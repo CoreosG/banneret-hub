@@ -16,11 +16,11 @@ The fork's last sync, "sync upstream T3 Code v0.1.14" (fork PR #400), was **squa
 has one parent, so git never recorded that v0.1.14 was merged. Git still treats the v0.1.13 point,
 `bc0f04da94` (2026-11-26), as the merge-base, although the fork's files already contain v0.1.14.
 
-| Measure                                                | From `bc0f04da94` (what git sees) | From v0.1.14 (what the fork actually contains) |
-| ------------------------------------------------------ | --------------------------------- | ---------------------------------------------- |
-| Upstream commits not yet in the fork                   | 3,889                             | **1,208**                                      |
-| Of those, `feat`, `refactor` or `perf`                 | 244                               | **114**                                        |
-| Files in conflict on a trial merge of upstream `main`  | **1,341**                         | **33** (44 conflict hunks)                     |
+| Measure                                               | From `bc0f04da94` (what git sees) | From v0.1.14 (what the fork actually contains) |
+| ----------------------------------------------------- | --------------------------------- | ---------------------------------------------- |
+| Upstream commits not yet in the fork                  | 3,889                             | **1,208**                                      |
+| Of those, `feat`, `refactor` or `perf`                | 244                               | **114**                                        |
+| Files in conflict on a trial merge of upstream `main` | **1,341**                         | **33** (44 conflict hunks)                     |
 
 The second column is the real work. The difference is the 2,681 commits up to v0.1.14 that #400 already
 brought in, without git knowing it.
@@ -38,14 +38,14 @@ on land as **merge commits, never squash** (the repository allows all three merg
 
 ## 2. How big the fork's own layer is
 
-| Measure (fork `main` against v0.1.14)                         | Value                                     |
-| ------------------------------------------------------------- | ----------------------------------------- |
-| Upstream files the fork edits                                 | 266 (1,917 lines changed in total)        |
-| The same, counted by `scripts/banneret/hook-budget.mjs`       | 216 files, 1,461 lines (it leaves out brand assets, generated files, fork workflows and lock files) |
-| Fork-owned files added                                        | 1,924 (about 379,000 lines)               |
-| Upstream files the fork deleted                               | 0                                         |
-| Fork-edited files that upstream also changed since v0.1.14    | 133                                       |
-| Add/add or rename conflicts on the trial merge                | 0                                         |
+| Measure (fork `main` against v0.1.14)                      | Value                                                                                               |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Upstream files the fork edits                              | 266 (1,917 lines changed in total)                                                                  |
+| The same, counted by `scripts/banneret/hook-budget.mjs`    | 216 files, 1,461 lines (it leaves out brand assets, generated files, fork workflows and lock files) |
+| Fork-owned files added                                     | 1,924 (about 379,000 lines)                                                                         |
+| Upstream files the fork deleted                            | 0                                                                                                   |
+| Fork-edited files that upstream also changed since v0.1.14 | 133                                                                                                 |
+| Add/add or rename conflicts on the trial merge             | 0                                                                                                   |
 
 Most fork edits to upstream files are a few lines that call into `banneret/` code, as
 `docs/banneret/maintaining.md` asks. That is why the conflict count is small. The larger risk is
@@ -60,12 +60,12 @@ history either, so every later sync would hit the same problem as #400. Upstream
 areas: thread groups (#51000) alone touch the orchestrator, MCP, hand-off, sidebar and contracts. A tag
 is a state upstream tested and released, so each stage starts from a known-good upstream.
 
-| Stage | What                                                                      | Upstream range                         | Size                                                                         | Effort (one agent)        |
-| ----- | ------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------- |
-| 0     | Record v0.1.14 as merged (`git merge -s ours v0.1.14`), and fix the sync job | none                                   | 1 commit, no file change; workflow fix                                       | S (half a day)            |
-| 1     | Merge stable v0.1.15                                                       | v0.1.14 → v0.1.15                      | 523 commits, 86 feat/refactor/perf; **19 files, 22 conflict hunks**          | M–L (2–3 days)            |
-| 2     | Merge current upstream `main`, straight after Stage 1                     | v0.1.15 → upstream `main`             | 685 commits so far, 28 feat/refactor/perf; **25 files, 54 hunks or fewer**, measured against today's `main` | L (3–4 days)              |
-| 3     | Adaptations: the "adapt ours on top" items in section 5, one PR each      | none                                   | about 12 PRs, S to L each                                                    | about 10–15 days in total |
+| Stage | What                                                                         | Upstream range            | Size                                                                                                        | Effort (one agent)        |
+| ----- | ---------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------- |
+| 0     | Record v0.1.14 as merged (`git merge -s ours v0.1.14`), and fix the sync job | none                      | 1 commit, no file change; workflow fix                                                                      | S (half a day)            |
+| 1     | Merge stable v0.1.15                                                         | v0.1.14 → v0.1.15         | 523 commits, 86 feat/refactor/perf; **19 files, 22 conflict hunks**                                         | M–L (2–3 days)            |
+| 2     | Merge current upstream `main`, straight after Stage 1                        | v0.1.15 → upstream `main` | 685 commits so far, 28 feat/refactor/perf; **25 files, 54 hunks or fewer**, measured against today's `main` | L (3–4 days)              |
+| 3     | Adaptations: the "adapt ours on top" items in section 5, one PR each         | none                      | about 12 PRs, S to L each                                                                                   | about 10–15 days in total |
 
 Notes on the sizes:
 
@@ -85,9 +85,9 @@ they are still an upstream Labs feature marked experimental.
 
 ### Conflicts found on the trial merges
 
-| Stage 1 (v0.1.15): 19 files                                                          | Stage 2 (to today's `main`): 25 files                                          |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `promptLinks/NewThreadLinkView.tsx` 2, `chat/MessagesTimeline.tsx` 2, `Sidebar.tsx` 2 | `settings/SettingsScopeSentence.tsx` 9, `Sidebar.tsx` 7, `chat/ChatComposer.tsx` 6 |
+| Stage 1 (v0.1.15): 19 files                                                                                                                                                                                                                                                                                                                                                                                               | Stage 2 (to today's `main`): 25 files                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `promptLinks/NewThreadLinkView.tsx` 2, `chat/MessagesTimeline.tsx` 2, `Sidebar.tsx` 2                                                                                                                                                                                                                                                                                                                                     | `settings/SettingsScopeSentence.tsx` 9, `Sidebar.tsx` 7, `chat/ChatComposer.tsx` 6                                                                                                                                                                                                                                                        |
 | 1 each: `vite.config.ts`, `pnpm-lock.yaml`, `ToolsSettingsPanel.tsx`, `SettingsScopeSentence.tsx`, `RightPanelSurfaceContent.tsx`, `ChatComposer.tsx`, `ThreadNotificationCoordinator.tsx`, `RightPanelTabs.tsx`, `appInit.tsx`, `terminal/Manager.ts`, `storageCleanup.ts`, `agentContextBudget.json`, `peer/handoff/ThreadHandoff.ts`, `peer/PeerMcpClient.ts`, `apps/server/package.json`, `DesktopBackendRecovery.ts` | `provider/EventNdjsonLogger.ts` 5, `terminal/Manager.ts` 4, `storageCleanup.ts` 3, `MessagesTimeline.tsx` 2, and 1 each in 19 more (right panel, command palette, closed-view store, settings inheritance, project settings, media actions, thread menu, session store, MCP project handlers, desktop Vite config, test fake environment) |
 
 ## 4. Test gates per stage
@@ -96,15 +96,15 @@ Every stage runs the fork's own CI unchanged: `banneret-server-tests`, `banneret
 `banneret-full-tests`, `banneret-hub-regression`, `banneret-relay-conformance`, `banneret-egress` and
 `banneret-docs`. A stage merges when they pass. On top of that:
 
-| Stage | Extra gate                                                                                                                                                                                                                           | Why                                                                                                    |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 0     | `git diff HEAD^1 HEAD` is empty; the merge-base with the v0.1.14 tag is the tag itself; a dry-run merge of v0.1.15 shows about 19 conflicts, not 1,000+; the sync job runs green on a manual trigger                                | Proves the record commit changed only history                                                          |
-| 1, 2  | The `UPSTREAM_TAG` file updated; the route tree regenerated; `check-identity.mjs` passes (upstream adds new T3 names every release); `hook-budget.mjs` reported in the PR; `check-no-source-patching` passes                             | The fork's existing sync steps (`maintaining.md`)                                                      |
-| 1, 2  | The Hub server starts. The fork refuses to start with an MCP tool missing from `banneret/dispatchCatalog.ts`. Upstream adds two after v0.1.14, `t3_thread_force_stop` and `t3_thread_group`, both in stage 2                          | A missing classification is a startup failure, not a test failure                                      |
-| 1, 2  | Mobile check (`scripts/banneret/mobile/check.sh`): the pinned stock client pairs, opens a company thread and answers a request                                                                                                         | Upstream pairing changes (#49448, #51174) touch the same server paths                                  |
-| 1, 2  | Layout browser tests over the viewport matrix for the sidebar, right panel and composer                                                                                                                                              | The three files with the most conflicts are layout code                                                |
-| 2     | Hand-off guard tests (`peer/handoff/ThreadHandoff.test.ts` and `src/banneret/`), the move-thread tests, and a check that no group id or name reaches a relay fact or a peer outside the thread's workspace                            | Upstream hand-off code roughly doubled, and groups add a new field that crosses peer links             |
-| 3     | Each adaptation PR carries its own tests and map update, as usual                                                                                                                                                                    | Normal delivery rules                                                                                  |
+| Stage | Extra gate                                                                                                                                                                                                   | Why                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| 0     | `git diff HEAD^1 HEAD` is empty; the merge-base with the v0.1.14 tag is the tag itself; a dry-run merge of v0.1.15 shows about 19 conflicts, not 1,000+; the sync job runs green on a manual trigger         | Proves the record commit changed only history                                              |
+| 1, 2  | The `UPSTREAM_TAG` file updated; the route tree regenerated; `check-identity.mjs` passes (upstream adds new T3 names every release); `hook-budget.mjs` reported in the PR; `check-no-source-patching` passes | The fork's existing sync steps (`maintaining.md`)                                          |
+| 1, 2  | The Hub server starts. The fork refuses to start with an MCP tool missing from `banneret/dispatchCatalog.ts`. Upstream adds two after v0.1.14, `t3_thread_force_stop` and `t3_thread_group`, both in stage 2 | A missing classification is a startup failure, not a test failure                          |
+| 1, 2  | Mobile check (`scripts/banneret/mobile/check.sh`): the pinned stock client pairs, opens a company thread and answers a request                                                                               | Upstream pairing changes (#49448, #51174) touch the same server paths                      |
+| 1, 2  | Layout browser tests over the viewport matrix for the sidebar, right panel and composer                                                                                                                      | The three files with the most conflicts are layout code                                    |
+| 2     | Hand-off guard tests (`peer/handoff/ThreadHandoff.test.ts` and `src/banneret/`), the move-thread tests, and a check that no group id or name reaches a relay fact or a peer outside the thread's workspace   | Upstream hand-off code roughly doubled, and groups add a new field that crosses peer links |
+| 3     | Each adaptation PR carries its own tests and map update, as usual                                                                                                                                            | Normal delivery rules                                                                      |
 
 Typecheck runs come from CI. Locally, run them only through the host's shared heavy-job lock.
 
@@ -122,11 +122,11 @@ duplication, not conflicts. "Stage 1" or "Stage 2" means it arrives with that me
 
 ### 5.1 Device trust and pairing
 
-| Upstream                                          | Arrives | Verdict                                                                                  | Effort                                     |
-| ------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- | ------------------------------------------ |
-| #49448 approve headless hosts from a signed-in device | Stage 1 | **Keep ours** for company "confirm new devices"; take upstream's code as-is (it stays dormant) | M (three server merges)                    |
-| #49797 connect to every machine on the account    | Stage 1 | Take as-is; dormant in fork builds                                                       | included above                             |
-| #51174 pair directly over T3 Connect              | Stage 2 | **Adapt:** use its key-bound pairing code on the server; the Connect trigger stays dormant | S                                          |
+| Upstream                                              | Arrives | Verdict                                                                                        | Effort                  |
+| ----------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------- | ----------------------- |
+| #49448 approve headless hosts from a signed-in device | Stage 1 | **Keep ours** for company "confirm new devices"; take upstream's code as-is (it stays dormant) | M (three server merges) |
+| #49797 connect to every machine on the account        | Stage 1 | Take as-is; dormant in fork builds                                                             | included above          |
+| #51174 pair directly over T3 Connect                  | Stage 2 | **Adapt:** use its key-bound pairing code on the server; the Connect trigger stays dormant     | S                       |
 
 The brief expected the company "confirm new devices" switch to reuse #49448's approval flow. **The code
 does not support that.**
@@ -162,8 +162,8 @@ ever offer T3 Connect as an opt-in switch, off by default, which alone would mak
 
 ### 5.2 MCP servers, and how Safeguards keys map onto them
 
-| Upstream                                                                   | Arrives | Verdict                                                                                     | Effort |
-| -------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ------ |
+| Upstream                                                                                                                                                     | Arrives | Verdict                                                                                                  | Effort |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------- | ------ |
 | #47943 Labs MCP gateway; #47948 Settings → Tools and import; #45175 per-thread servers and skills; #45362 per-project add; #45306 environment variable names | In fork | **Adapt.** The fork already hooks the right places and duplicates nothing. The work is in the key model. | M      |
 
 The fork hooks upstream at the right places:
@@ -177,13 +177,13 @@ changed how servers are named. The only related change is #52128, which marks al
 
 How the approved Safeguards keys (PRD-SAFE-workspace-policy-per-role) map onto upstream's model:
 
-| Safeguards key                    | Upstream identifier it matches                                                                                                                                                                  | Example                   | Can the Hub hold the call today?                                                                                       |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| built-in `banneret_*`             | The tool name on the app's own MCP server, as its handler receives it                                                                                                                             | `banneret_thread_move`    | Yes                                                                                                                    |
-| built-in upstream tools (`t3_*` and others) | Same handler, same bare name (`t3_mcp_server_update`, `pull_request_merge`, `delegate_task`, `t3_thread_force_stop`)                                                                     | `t3_mcp_server_update`    | **No.** The PRD's key pattern accepts only `banneret_*`.                                                                |
-| `mcp:<server>`                    | `McpServerName`, the key of `settings.mcpServers` (lowercase, at most 48 characters; `t3-code` and `t3-code-direct` are reserved). A project may replace a server of the same name; a thread can only switch servers on or off. | `mcp:tracker`             | **Only when the call goes through the gateway:** Labs gateway on, an HTTP server, and the app holding a sign-in token for it. Command-line servers, servers authorised only by a header key, and every server while Labs is off go from the agent straight to the server. |
-| `mcp:<server>/<tool>`             | Server as above. Tool is the bare `params.name` of the MCP `tools/call`, with no provider prefix.                                                                                                  | `mcp:tracker/create_issue` | Same limit as the row above                                                                                            |
-| `mcp:<server>` for a plugin or company source | The plugin manifest's `source`: `co-<sourceId>` for a company source, the plain id for a personal plugin                                                                              | `mcp:co-<sourceId>`       | Yes, through the plugin proxy                                                                                          |
+| Safeguards key                                | Upstream identifier it matches                                                                                                                                                                                                  | Example                    | Can the Hub hold the call today?                                                                                                                                                                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| built-in `banneret_*`                         | The tool name on the app's own MCP server, as its handler receives it                                                                                                                                                           | `banneret_thread_move`     | Yes                                                                                                                                                                                                                                                                       |
+| built-in upstream tools (`t3_*` and others)   | Same handler, same bare name (`t3_mcp_server_update`, `pull_request_merge`, `delegate_task`, `t3_thread_force_stop`)                                                                                                            | `t3_mcp_server_update`     | **No.** The PRD's key pattern accepts only `banneret_*`.                                                                                                                                                                                                                  |
+| `mcp:<server>`                                | `McpServerName`, the key of `settings.mcpServers` (lowercase, at most 48 characters; `t3-code` and `t3-code-direct` are reserved). A project may replace a server of the same name; a thread can only switch servers on or off. | `mcp:tracker`              | **Only when the call goes through the gateway:** Labs gateway on, an HTTP server, and the app holding a sign-in token for it. Command-line servers, servers authorised only by a header key, and every server while Labs is off go from the agent straight to the server. |
+| `mcp:<server>/<tool>`                         | Server as above. Tool is the bare `params.name` of the MCP `tools/call`, with no provider prefix.                                                                                                                               | `mcp:tracker/create_issue` | Same limit as the row above                                                                                                                                                                                                                                               |
+| `mcp:<server>` for a plugin or company source | The plugin manifest's `source`: `co-<sourceId>` for a company source, the plain id for a personal plugin                                                                                                                        | `mcp:co-<sourceId>`        | Yes, through the plugin proxy                                                                                                                                                                                                                                             |
 
 What has to be normalised:
 
@@ -214,11 +214,11 @@ upstream's server and tool names, so they inherit the gaps above but need no rew
 
 ### 5.3 Threads: move, import, hand-off, continue; file downloads
 
-| Upstream                                                                             | Arrives | Verdict                                                                                     | Effort                                   |
-| ------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| #47234 move threads between projects, recover missing folders                        | In fork | **Adapt.** Same-workspace project moves in `banneret_thread_move` should call upstream's `ThreadWorkspaceService.moveWorkspace` instead of rebuilding it. | M                                        |
-| #44773 import, #44774 hand-off to a linked machine, #44775 continue on another machine | In fork | **Keep ours.** The fork already wraps upstream's hand-off engine with guards and duplicates nothing. | M (upstream's hand-off code roughly doubled; re-run the guard tests) |
-| #43833, #33827 file downloads                                                        | In fork | **Adapt.** Web downloads already go through the fork's file transfer. Add the server-side check described below. | S + S                                    |
+| Upstream                                                                               | Arrives | Verdict                                                                                                                                                   | Effort                                                               |
+| -------------------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| #47234 move threads between projects, recover missing folders                          | In fork | **Adapt.** Same-workspace project moves in `banneret_thread_move` should call upstream's `ThreadWorkspaceService.moveWorkspace` instead of rebuilding it. | M                                                                    |
+| #44773 import, #44774 hand-off to a linked machine, #44775 continue on another machine | In fork | **Keep ours.** The fork already wraps upstream's hand-off engine with guards and duplicates nothing.                                                      | M (upstream's hand-off code roughly doubled; re-run the guard tests) |
+| #43833, #33827 file downloads                                                          | In fork | **Adapt.** Web downloads already go through the fork's file transfer. Add the server-side check described below.                                          | S + S                                                                |
 
 Move:
 
@@ -248,8 +248,8 @@ Downloads:
 
 ### 5.4 Thread groups and workspaces
 
-| Upstream                                                                 | Arrives | Verdict                                                                                     | Effort                                              |
-| ------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Upstream                                                                                          | Arrives | Verdict                                                                                                              | Effort                                                     |
+| ------------------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | #51000 group related threads across projects and machines (experimental, Labs); #51169 pin groups | Stage 2 | **Adapt:** workspaces sit on top of groups (approved direction). Take upstream's groups unchanged as the data model. | L in total: about 1.5 days of merge, plus the design below |
 
 What an upstream group is:
@@ -286,10 +286,10 @@ How they fit (agent recommendation):
   titles. Ids link threads across workspaces and machines.
 - **No migration.** The fork stores no group data today.
 
-| Option                                       | How                                                                                                                                                                                                                         | Effort            |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| **A. Each group sits inside one workspace** (agent recommendation) | A group belongs to the workspace of the thread it started on. The fork wraps `thread.group.set`, thread creation, agent spawn and hand-off import, and refuses a join from another workspace. An automatic join from another workspace starts the thread ungrouped instead of failing. `group` is removed from MCP and peer-link output for callers outside that workspace. A company workspace's groups are then exactly the groups over checkouts the person placed there. | M–L (2–3 days)    |
-| **B. Groups may span workspaces; workspaces are only a view** | The sidebar already shows each workspace its part of a group. The server removes `group` from everything that goes to a caller in another workspace, a linked machine or a shared host. Cheaper, but one group id links personal and company threads, and the UI shows partial groups. | M (1–2 days)      |
+| Option                                                             | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Effort         |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| **A. Each group sits inside one workspace** (agent recommendation) | A group belongs to the workspace of the thread it started on. The fork wraps `thread.group.set`, thread creation, agent spawn and hand-off import, and refuses a join from another workspace. An automatic join from another workspace starts the thread ungrouped instead of failing. `group` is removed from MCP and peer-link output for callers outside that workspace. A company workspace's groups are then exactly the groups over checkouts the person placed there. | M–L (2–3 days) |
+| **B. Groups may span workspaces; workspaces are only a view**      | The sidebar already shows each workspace its part of a group. The server removes `group` from everything that goes to a caller in another workspace, a linked machine or a shared host. Cheaper, but one group id links personal and company threads, and the UI shows partial groups.                                                                                                                                                                                       | M (1–2 days)   |
 
 Also:
 
@@ -304,9 +304,9 @@ Upstream files touched: `orchestration-v2/Orchestrator.ts`, `mcp/spawnGroup.ts`,
 
 ### 5.5 Subagents panel
 
-| Upstream                                                                        | Arrives | Verdict                                                                                     | Effort |
-| ------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ------ |
-| #49751 Subagents panel and lineage; #52489 delegate counting fix (one line)      | Stage 2 | **Adapt.** Keep "Working now" on Today; "Agents and chats" takes its agent rows from upstream's subagent tree and keeps its chat rows. | M      |
+| Upstream                                                                    | Arrives | Verdict                                                                                                                                | Effort |
+| --------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| #49751 Subagents panel and lineage; #52489 delegate counting fix (one line) | Stage 2 | **Adapt.** Keep "Working now" on Today; "Agents and chats" takes its agent rows from upstream's subagent tree and keeps its chat rows. | M      |
 
 - "Working now" covers every connected machine, linked peer and relay session, which upstream does not.
 - "Agents and chats" (`orchestratorSurface/workModel.ts`) lists only direct children on one machine.
@@ -321,10 +321,10 @@ replace "Agents and chats" there? Agent recommendation: suppress it on orchestra
 
 ### 5.6 Input needed, Workflows and Needs you
 
-| Upstream                                                               | Arrives | Verdict                                                                                     | Effort                                                     |
-| ---------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| #51045 a background wait can need the person                            | Stage 2 | **Adapt.** Read it in three fork places that today read only the old "pending request".     | M                                                          |
-| #48616 Workflows as one decision space                                 | In fork | **Adapt.** Show upstream's workflow questions in Needs you, linking to their row.            | M; L for drawing company cards inside Workflows            |
+| Upstream                                     | Arrives | Verdict                                                                                 | Effort                                          |
+| -------------------------------------------- | ------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| #51045 a background wait can need the person | Stage 2 | **Adapt.** Read it in three fork places that today read only the old "pending request". | M                                               |
+| #48616 Workflows as one decision space       | In fork | **Adapt.** Show upstream's workflow questions in Needs you, linking to their row.       | M; L for drawing company cards inside Workflows |
 
 #51045:
 
@@ -351,9 +351,9 @@ Agent recommendation: Needs you, with Workflows questions listed there. Related:
 
 ### 5.7 Notifications per tab, and workspace-tab signals
 
-| Upstream                                 | Arrives | Verdict                                                                                     | Effort                                               |
-| ---------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| #51172 notifications respect each tab's project filter | Stage 2 | **Adapt.** Build the planned workspace-tab signals on the coordinator #51172 extends.        | M, plus M to watch Needs on inactive workspaces      |
+| Upstream                                               | Arrives | Verdict                                                                               | Effort                                          |
+| ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| #51172 notifications respect each tab's project filter | Stage 2 | **Adapt.** Build the planned workspace-tab signals on the coordinator #51172 extends. | M, plus M to watch Needs on inactive workspaces |
 
 - #51172 silences notifications for threads outside a browser tab's sidebar filter, in
   `ThreadNotificationCoordinator.tsx`.
@@ -370,9 +370,9 @@ stop?
 
 ### 5.8 Machine load warnings and Health
 
-| Upstream                                                           | Arrives | Verdict                                                                                     | Effort |
-| ------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- | ------ |
-| #44713 machine load warnings; #45273 smaller, hideable warnings    | In fork | **Adapt.** One reading of the machine, one judgement.                                       | M      |
+| Upstream                                                        | Arrives | Verdict                                               | Effort |
+| --------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| #44713 machine load warnings; #45273 smaller, hideable warnings | In fork | **Adapt.** One reading of the machine, one judgement. | M      |
 
 - The Health tiles on Today come from company health sources, not this machine, so they do not
   overlap.
@@ -382,24 +382,24 @@ stop?
 - Take host memory, disk and pressure from `HostResources`. Keep the fork-only readings: cgroup quota,
   process count, inodes, out-of-memory kills, and pool limits.
 
-**Still open (no agent recommendation was given):** should upstream's sidebar load warning follow the company's pool warning
-thresholds, or keep upstream's fixed levels?
+**Agent decision, pending review:** upstream's fixed levels by default; a company's shared machine follows its pool's
+warning thresholds. See [PRD-POOL-quota-and-pressure-display](../prd/PRD-POOL-quota-and-pressure-display.md).
 
 ### 5.9 Environments
 
-| Upstream                                  | Arrives | Verdict                                                                                     | Effort |
-| ----------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ------ |
-| #49799 rename a machine everywhere        | Stage 1 | **Adapt.** Take it.                                                                         | S      |
-| #49354 pin favourite machines             | Stage 1 | **Adapt.** Take it, and add pins to the fork's own machine picker (`newThreadPickerGrouping.tsx`), which sorts without them. | S      |
-| #49772 stop waiting on often-offline machines | Stage 1 | **Take as-is.** It works with T3 Connect off. The fork picker can also treat those machines as expected to be silent. | S      |
+| Upstream                                      | Arrives | Verdict                                                                                                                      | Effort |
+| --------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- | ------ |
+| #49799 rename a machine everywhere            | Stage 1 | **Adapt.** Take it.                                                                                                          | S      |
+| #49354 pin favourite machines                 | Stage 1 | **Adapt.** Take it, and add pins to the fork's own machine picker (`newThreadPickerGrouping.tsx`), which sorts without them. | S      |
+| #49772 stop waiting on often-offline machines | Stage 1 | **Take as-is.** It works with T3 Connect off. The fork picker can also treat those machines as expected to be silent.        | S      |
 
 **Still open (no agent recommendation was given):** should renaming a machine also rename it in the company relay's directory?
 The relay label is copied once at join and follows stricter rules (`banneret/relay/Enrolment.ts`).
 
 ### 5.10 Outside MCP clients can force-stop stuck runs
 
-| Upstream                                   | Arrives | Verdict                                                                                     | Effort |
-| ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------- | ------ |
+| Upstream                                              | Arrives | Verdict                                                                                           | Effort |
+| ----------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------- | ------ |
 | #50935 `t3_thread_force_stop` for outside MCP clients | Stage 2 | **Take it;** classify it in `dispatchCatalog.ts` in the same merge, or the server will not start. | S      |
 
 - The tool is hidden from threads, so the Hub's orchestrators and delegates cannot use it. It serves
@@ -412,13 +412,13 @@ as still running? Agent recommendation: force-kill after a grace period.
 
 ### 5.11 Conflict risks
 
-| Upstream                                                       | Arrives | Verdict                                                                                     | Effort |
-| -------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- | ------ |
-| #43948 ask before reading usage and sign-in                    | In fork | **Keep ours.** The usage switch reads only what upstream's gated drivers publish. It never goes around the consent gate. Small fix: its "usage can't be read" state should offer upstream's usage-access prompt. | S      |
-| #42576 customisable sidebar rows; #45136 hide unused nav entries | In fork | **Keep ours.** The orchestrator marker sits in the title, so it moves with it. The company rows ignore the hide list. | S      |
-| #51169 pinned groups                                           | Stage 2 | **Keep ours;** merges cleanly. Unpinning a group affects only the active workspace's members, because the sidebar's thread list is already filtered. | S      |
-| `Sidebar.tsx` in general                                        | Stage 1 and 2 | Two real conflicts. (1) Rewrap upstream's new thread list with the fork's workspace filter. (2) Move the fork's draft filter into upstream's new `useSidebarDrafts`, or other workspaces' drafts leak into the count. | S–M    |
-| #49694 thread pop-out windows (Labs, desktop)                   | Stage 2 | **Adapt.** A pop-out draws the thread directly and skips the fork's workspace route guard. After a workspace switch in the main window, it keeps showing a thread from the old workspace. | M      |
+| Upstream                                                         | Arrives       | Verdict                                                                                                                                                                                                               | Effort |
+| ---------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| #43948 ask before reading usage and sign-in                      | In fork       | **Keep ours.** The usage switch reads only what upstream's gated drivers publish. It never goes around the consent gate. Small fix: its "usage can't be read" state should offer upstream's usage-access prompt.      | S      |
+| #42576 customisable sidebar rows; #45136 hide unused nav entries | In fork       | **Keep ours.** The orchestrator marker sits in the title, so it moves with it. The company rows ignore the hide list.                                                                                                 | S      |
+| #51169 pinned groups                                             | Stage 2       | **Keep ours;** merges cleanly. Unpinning a group affects only the active workspace's members, because the sidebar's thread list is already filtered.                                                                  | S      |
+| `Sidebar.tsx` in general                                         | Stage 1 and 2 | Two real conflicts. (1) Rewrap upstream's new thread list with the fork's workspace filter. (2) Move the fork's draft filter into upstream's new `useSidebarDrafts`, or other workspaces' drafts leak into the count. | S–M    |
+| #49694 thread pop-out windows (Labs, desktop)                    | Stage 2       | **Adapt.** A pop-out draws the thread directly and skips the fork's workspace route guard. After a workspace switch in the main window, it keeps showing a thread from the old workspace.                             | M      |
 
 - **Still open (no agent recommendation was given):** should "hide unused navigation entries" also
   cover the company rows (Today, Board, Map, Feed, Team)?
@@ -435,20 +435,20 @@ Method:
   upstream feature commits went through a file that merged cleanly. A clean merge can still break
   behaviour.
 
-| File                                                   | Conflict hunks (stage 1 + 2) | Upstream feat/refactor/perf commits | All upstream commits | Fork lines | Upstream lines | Notes                                                          |
-| ------------------------------------------------------ | ---------------------------- | ----------------------------------- | -------------------- | ---------- | -------------- | -------------------------------------------------------------- |
-| `apps/web/src/components/Sidebar.tsx`                  | 2 + 7                        | 10                                  | 18                   | 23         | 1,351          | Groups, pins, pop-outs, scope refactor, drafts                 |
-| `apps/web/src/components/chat/ChatComposer.tsx`        | 1 + 6                        | 7                                   | 16                   | 40         | 671            | Pop-outs and composer features                                  |
-| `apps/server/src/ws.ts`                                | 0                            | **18**                              | 27                   | 12         | 1,104          | Clean merge, but most behaviour churn; every new RPC crosses the fork's dispatch catalog |
-| `apps/web/src/components/settings/SettingsScopeSentence.tsx` | 1 + 9                  | 2                                   | 4                    | 5          | 398            | Largest single conflict                                         |
-| `apps/server/src/provider/EventNdjsonLogger.ts`        | 0 + 5                        | 0                                   | 1                    | 15         | 206            | Upstream rewrote the flush (#51606)                             |
-| `apps/server/src/peer/PeerLinks.ts`                    | 0                            | (pairing PRs)                       | –                    | 161        | 152            | Fork's largest upstream edit; device trust lives here           |
-| `packages/contracts/src/orchestrationV2.ts`            | 0                            | 8                                   | 21                   | 6          | 458            | Groups and input-needed fields                                  |
-| `apps/server/src/orchestration-v2/ProjectionStore.ts`  | 0                            | 8                                   | 16                   | 1          | 2,019          | Groups and input-needed projections                             |
-| `apps/web/src/components/chat/MessagesTimeline.tsx`    | 2 + 2                        | 7                                   | 14                   | 4          | 333            |                                                                |
-| `apps/server/src/terminal/Manager.ts`                  | 1 + 4                        | 4                                   | 8                    | 9          | 521            |                                                                |
-| `apps/web/src/components/CommandPalette.tsx`           | 0 + 1                        | 5                                   | 7                    | 48         | 160            | Subagents and pinned machines                                  |
-| `apps/server/src/peer/handoff/ThreadHandoff.ts`        | 1 + 1                        | –                                   | –                    | small      | about 543      | Hand-off guards; groups carried on import                       |
+| File                                                         | Conflict hunks (stage 1 + 2) | Upstream feat/refactor/perf commits | All upstream commits | Fork lines | Upstream lines | Notes                                                                                    |
+| ------------------------------------------------------------ | ---------------------------- | ----------------------------------- | -------------------- | ---------- | -------------- | ---------------------------------------------------------------------------------------- |
+| `apps/web/src/components/Sidebar.tsx`                        | 2 + 7                        | 10                                  | 18                   | 23         | 1,351          | Groups, pins, pop-outs, scope refactor, drafts                                           |
+| `apps/web/src/components/chat/ChatComposer.tsx`              | 1 + 6                        | 7                                   | 16                   | 40         | 671            | Pop-outs and composer features                                                           |
+| `apps/server/src/ws.ts`                                      | 0                            | **18**                              | 27                   | 12         | 1,104          | Clean merge, but most behaviour churn; every new RPC crosses the fork's dispatch catalog |
+| `apps/web/src/components/settings/SettingsScopeSentence.tsx` | 1 + 9                        | 2                                   | 4                    | 5          | 398            | Largest single conflict                                                                  |
+| `apps/server/src/provider/EventNdjsonLogger.ts`              | 0 + 5                        | 0                                   | 1                    | 15         | 206            | Upstream rewrote the flush (#51606)                                                      |
+| `apps/server/src/peer/PeerLinks.ts`                          | 0                            | (pairing PRs)                       | –                    | 161        | 152            | Fork's largest upstream edit; device trust lives here                                    |
+| `packages/contracts/src/orchestrationV2.ts`                  | 0                            | 8                                   | 21                   | 6          | 458            | Groups and input-needed fields                                                           |
+| `apps/server/src/orchestration-v2/ProjectionStore.ts`        | 0                            | 8                                   | 16                   | 1          | 2,019          | Groups and input-needed projections                                                      |
+| `apps/web/src/components/chat/MessagesTimeline.tsx`          | 2 + 2                        | 7                                   | 14                   | 4          | 333            |                                                                                          |
+| `apps/server/src/terminal/Manager.ts`                        | 1 + 4                        | 4                                   | 8                    | 9          | 521            |                                                                                          |
+| `apps/web/src/components/CommandPalette.tsx`                 | 0 + 1                        | 5                                   | 7                    | 48         | 160            | Subagents and pinned machines                                                            |
+| `apps/server/src/peer/handoff/ThreadHandoff.ts`              | 1 + 1                        | –                                   | –                    | small      | about 543      | Hand-off guards; groups carried on import                                                |
 
 **Top five to watch:** `Sidebar.tsx`, `ChatComposer.tsx`, `ws.ts`, `PeerLinks.ts` with
 `EnvironmentAuth.ts`, and `SettingsScopeSentence.tsx`.
@@ -473,12 +473,12 @@ Method:
 
 ## 8. In-flight fork work
 
-| Work                                                     | State                         | Recommendation                                                                                                                                         |
-| -------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Safeguards server (draft #581)                           | On hold                       | The three key questions in 5.2 are decided. Rebase after Stage 1; it touches only two upstream files, so it can land before Stage 2. Add the shared key function, widen the key pattern to upstream tools, key servers by name plus address, and show servers the Hub cannot hold as "can't be enforced". |
-| Safeguards UI (draft #580)                               | On hold                       | No upstream files touched. Rebase with #581 and land them together.                                                                                    |
-| Workspace-tab signals (draft #579, mockup only)          | Mockup                        | Keep it a mockup until Stage 2 lands. The signals should be built on #51172's coordinator (5.7), and the mockup should show how a tab looks when the project filter mutes it. |
-| Peer and device drafts #553, #552, #533                   | Draft                         | They touch `PeerLinks.ts` and device confirmation, which Stage 1 also changes. Land them before Stage 1, or rebase them right after it.                  |
+| Work                                            | State   | Recommendation                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Safeguards server (draft #581)                  | On hold | The three key questions in 5.2 are decided. Rebase after Stage 1; it touches only two upstream files, so it can land before Stage 2. Add the shared key function, widen the key pattern to upstream tools, key servers by name plus address, and show servers the Hub cannot hold as "can't be enforced". |
+| Safeguards UI (draft #580)                      | On hold | No upstream files touched. Rebase with #581 and land them together.                                                                                                                                                                                                                                       |
+| Workspace-tab signals (draft #579, mockup only) | Mockup  | Keep it a mockup until Stage 2 lands. The signals should be built on #51172's coordinator (5.7), and the mockup should show how a tab looks when the project filter mutes it.                                                                                                                             |
+| Peer and device drafts #553, #552, #533         | Draft   | They touch `PeerLinks.ts` and device confirmation, which Stage 1 also changes. Land them before Stage 1, or rebase them right after it.                                                                                                                                                                   |
 
 ## 9. Follow-up: pop a whole workspace out into its own window
 

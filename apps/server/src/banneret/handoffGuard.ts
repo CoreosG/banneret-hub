@@ -51,6 +51,7 @@ import {
   syncCompanyQuietly,
 } from "./OrchestratorRelay.ts";
 import { holdContinuation } from "./HeldContinuations.ts";
+import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
 import { readRelayDesignations } from "./relay/Designations.ts";
 import {
   recordScratchOwner,
@@ -638,6 +639,24 @@ export const importLayer = Layer.effect(
             { environmentId: sender, workspaceId: claim },
             { environmentId },
           )).unassigned;
+        // The thread keeps its group only where every thread of it here is in the same workspace.
+        if (landing.group !== undefined) {
+          const joined = { id: importedThreadId(input.source) as ThreadId, ...landing };
+          const groupId = landing.group.id;
+          const keeps =
+            !unassigned &&
+            Option.isSome(folders) &&
+            (yield* withRoleServices(
+              makeThreadGroupsFor(threads, projects).pipe(
+                Effect.flatMap((groups) => groups.mayStart(joined, groupId, claim ?? "personal")),
+                Effect.provideService(ManagedProjectFolders, folders.value),
+              ),
+            ).pipe(Effect.orElseSucceed(() => false)));
+          if (!keeps) {
+            const { group: _group, ...ungrouped } = landing;
+            landing = ungrouped;
+          }
+        }
         /**
          * A Personal claim nobody can vouch for lands owned by no workspace, and its agent does not
          * continue until a person has assigned it: no continuation prompt goes with it. The prompt is kept,

@@ -36,6 +36,7 @@ import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 import * as ServedSkills from "./skills/ServedSkills.ts";
 import * as CompanyFolderBackfill from "./companyFolderBackfill.ts";
+import * as CompanyThresholdsWatch from "./resources/CompanyThresholdsWatch.ts";
 
 export const httpRoutes = RecipeSetupHttp.layer.pipe(Layer.provideMerge(httpDispatchLayer));
 
@@ -60,6 +61,7 @@ const services = Layer.mergeAll(
   pairingCleanupLayer,
   ownerConfirmationLayer,
   OrchestratorWatch.layer,
+  CompanyThresholdsWatch.layer,
   handoffRecovery,
   Pause.layer,
   offeredLayer,

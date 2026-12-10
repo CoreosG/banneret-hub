@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  CALM_HOST_PRESSURE,
   CROSS_WORKSPACE_WS_METHODS,
   ORCHESTRATOR_SETUP_METHOD,
   EnvironmentId,
@@ -16,9 +17,11 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -280,9 +283,19 @@ const live = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(EnvironmentId.make("desk")) }),
   Layer.mock(ProjectService)({}),
   Layer.mock(ServerSettingsService)({}),
+  Layer.mock(HostResources.HostResources)({
+    read: Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: null,
+      cpuCount: 4,
+      availableMemoryBytes: 1,
+      totalMemoryBytes: 4,
+    }),
+    readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+  }),
   // A thread this machine cannot read has no skills: the tab still answers.
   Layer.mock(ThreadManagementService)({ getThreadRecords: () => Effect.fail("gone" as never) }),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, testAuthority)));
 
 const remote = ThreadId.make("remote-orchestrator");
 const seedLink = Effect.gen(function* () {
@@ -299,7 +312,7 @@ const seedLink = Effect.gen(function* () {
   });
   const grants = yield* crossWorkspaceGrants;
   yield* grants.ready;
-  yield* grants.grant(remote, "peer");
+  yield* grants.grant(remote, "peer", seededGrant(remote, "peer"));
 });
 
 it.effect(
@@ -320,7 +333,7 @@ it.effect(
       expect(yield* person.grants).toEqual([]);
       // A grant whose link has ended is deleted when the list is read.
       const stored = yield* crossWorkspaceGrants;
-      yield* stored.grant(remote, "peer");
+      yield* stored.grant(remote, "peer", seededGrant(remote, "peer"));
       yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'peer'`;
       expect(yield* person.grants).toEqual([]);
       expect(yield* stored.hasLink("peer", remote)).toBe(false);

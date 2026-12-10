@@ -133,6 +133,11 @@ body:has([data-slot="sheet-viewport"][data-open]) [data-banneret-narrow-switcher
   }
 }
 
+/* Tab names are 13px, between the type scale's steps. */
+[data-banneret-tabs-bar] [role="tab"] {
+  font-size: 0.8125rem;
+}
+
 /* A tab click still deciding what to show: the old page waits, dimmed after a moment. */
 [data-banneret-tabs-body][data-selecting] {
   opacity: 0.5;

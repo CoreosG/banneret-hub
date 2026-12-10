@@ -128,9 +128,22 @@ A machine can join several relays. Each relay gets its own Enterprise workspace,
 ### Machine resources
 
 The app reads resources from the viewer's own machine through its own server, every 15 seconds while the row is
-visible [MachineResources.tsx:12-33]. The relay never measures a person's machine. Readings: disk and inode
-meters, memory with floor and OOM kills, CPU quota and throttling, pids, pressure [banneretResources.ts:20-35].
-On macOS and Windows the own reading is "not measured" (`notMeasured: macos | windows`) [banneretResources.ts:12].
+visible. The relay never measures a person's machine.
+
+One reading and one judgement serve the sidebar warning and the Machines dialog
+[apps/server/src/banneret/resources/MachineReading.ts]:
+
+- Host memory, disk, pressure and the levels on them are upstream's
+  [apps/server/src/resourceTelemetry/HostResources.ts]. Only a severe level warns, in both places, and the dialog's
+  chip uses the sidebar's wording. A company's shared machine judges them by its pool warnings (POOL); every other
+  machine keeps upstream's fixed levels.
+- The fork adds only what upstream does not read: the person's own cgroup memory cap and CPU quota, process count,
+  inodes, out-of-memory kills and pool memory [apps/server/src/banneret/resources/OwnCgroup.ts]. Pressure inside the
+  person's own slice warns only against a pool's thresholds.
+- macOS and Windows have no cgroup limits; the dialog shows the host's memory, disk and CPU cores instead. On Windows,
+  a field with no reading says "Not available on Windows". Memory, CPU and I/O pressure are among them, so only disk
+  space can warn there.
+
 Shared-machine pressure and quotas are POOL's [pool-and-shared-machines.md](pool-and-shared-machines.md).
 
 ### Remote access
@@ -170,19 +183,34 @@ Open **Settings → Sharing & access** and select a connected machine. The machi
 confirm or revoke pairings, including when it attaches to the local background service. The list groups
 unconfirmed pairings by name and shows each device’s OS, IP address and last activity when available.
 
-| State or action                   | Behaviour                                                                                                                                                                                                                                                            |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Confirm on this machine           | Authorizes the exact pairing. Another machine the owner has confirmed at Full access can apply the confirmation to a pairing with the same device proof key or the same incoming link signing key and environment.                                                   |
-| Applied from another machine      | Shows **Confirmed on &lt;host&gt;, applied here**. An applied confirmation grants the same device or link authority on this machine. A host can share an applied confirmation through another confirmed Full-access link. The record carries the original host name. |
-| Remove confirmation here          | Withdraws that authority on this machine and prevents the same identity from being confirmed again through sync. The person can confirm it here again.                                                                                                               |
-| Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                                                           |
-| Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected.                                            |
+| State or action                   | Behaviour                                                                                                                                                                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirm on this machine           | Confirms the exact pairing on this host. A device confirmation can also apply to pairings with the same device proof key. An agent link requires a decision for its exact pairing.                                        |
+| Applied from another machine      | Shows **Confirmed on &lt;host&gt;, applied here** and grants the matching pairing the same authority as a local confirmation.                                                                                             |
+| Remove confirmation               | Permanently withdraws the device identity or agent pairing. A new device key or agent pairing can receive a new confirmation.                                                                                             |
+| Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                |
+| Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected. |
 
-A device signs a session-specific proof to identify an existing bearer pairing. A key-bound pairing already
-has its device proof. Hosts exchange confirmations only through reciprocal, active, confirmed Full-access
-links. Each side proves possession of the host signing key registered during pairing. A newly connected host
-can import existing confirmations through the same links. The host checks for updates every 30 seconds.
-[apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/personDeviceIdentity.ts]
+A paired device proves its signing key to the host. An agent link signs a fresh challenge for the destination
+and binds it to the OAuth pairing. An already-confirmed incoming link can also prove its key with a challenge
+bound to its current credential. A public key or an environment label alone grants no authority. Without the
+device confirmation policy, no host asks for this proof: linked organization uses the key the pairing named,
+and confirmations are neither signed nor exchanged.
+
+Hosts apply decisions in receipt order after checking each signature against the owner keys they currently
+trust. A relay preserves the signed record and carries no authority to approve it. A withdrawal takes effect
+before the next record in the batch is checked. A withdrawal is final for its identity regardless of when a
+confirmation was signed.
+
+The owner’s app delivers signed decisions automatically over its confirmed sessions. Linked hosts also exchange
+deltas every 30 seconds. A confirmed one-way link can carry updates in both directions. Each exchange carries
+up to 64 records and has a 1 MiB body limit. Hosts retain signed withdrawals and decisions for their own
+pairings. A relay keeps up to 128 other confirmations in memory and forwards the original signed bytes.
+
+A decision signed by a verified owner device can authorize the host’s shell key to sign withdrawals. Each
+receiving host checks that authorization against its own trusted owner keys. A terminal withdrawal is saved
+before the local credential is revoked.
+[apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/ownerConfirmationState.ts]
 
 When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access shows
 which host requested it and the selected device’s code. Mobile shows the waiting count, the code and the

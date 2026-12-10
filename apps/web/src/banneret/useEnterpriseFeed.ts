@@ -18,7 +18,7 @@ import { useWorkspaceFeatures } from "./featuresStore";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
-import { safeLinkOut } from "./relayFeed.logic";
+import { needInWorkspace } from "./relayFeed.logic";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
@@ -102,17 +102,13 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
   const teamChat = featureOn("teamChat");
   const sourceOn: typeof featureOn = (feature) =>
     feature === "health" ? health : featureOn(feature);
-  const sameWorkspace = (item: BanneretFeedNeedsItem) => {
-    const link = item.deepLink;
-    if (!link?.threadId) {
-      if (item.kind === "thread_approval") return !link && safeLinkOut(item.url) !== null;
-      return item.kind !== "thread_question";
-    }
-    return (
-      link.environmentId === environmentId &&
-      threadPlace(link.environmentId, link.threadId, activeId) === "here"
+  const sameWorkspace = (item: BanneretFeedNeedsItem) =>
+    needInWorkspace(
+      item,
+      environmentId,
+      (threadId) =>
+        environmentId !== null && threadPlace(environmentId, threadId, activeId) === "here",
     );
-  };
   const visible = (item: BanneretFeedNeedsItem) =>
     sameWorkspace(item) &&
     (item.kind === APPROVAL_REQUEST_NEEDS_KIND ? approvals : banneretNeedVisible(item, sourceOn));

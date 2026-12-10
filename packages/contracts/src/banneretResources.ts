@@ -5,6 +5,7 @@ import {
   type PoolWarnings,
 } from "./banneretPool.ts";
 import * as S from "effect/Schema";
+import { HostPressure as MachinePressure } from "./resourceTelemetry.ts";
 import { poolSizeName, poolSlots, poolSwitches } from "./banneretPoolFounder.ts";
 
 export * from "./banneretWorktrees.ts";
@@ -42,7 +43,8 @@ const OwnReading = S.Struct({
   pressure: S.Struct({ cpu: ownPsi, memory: ownPsi, io: ownPsi }),
 });
 export const ResourceReport = S.Struct({
-  windowsHost: S.optional(S.Struct({ memory: meter, diskFreeBytes: nullableNumber })),
+  /** Upstream's judgement of this machine, as the sidebar warning gets it. Older servers omit it. */
+  machine: S.optionalKey(S.Struct({ pressure: MachinePressure, memoryTotalBytes: S.Number })),
   recentOomKill: S.Boolean,
   own: OwnReading,
   host: HostPressure,

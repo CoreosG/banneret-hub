@@ -110,6 +110,8 @@ The Hub keeps at most 20 relay items per block and 32 not-measured lines
 [apps/server/src/banneret/relay/RelayFeed.ts:351-357].
 
 **Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. A thread
+whose agent marked a background wait that only the person can end (such as a sign-in link) appears as waiting,
+even after its run ended. A thread
 the sidebar shows as working because its delegated task runs on another connected environment appears too. Other
 queued and ended runs add no row. The Hub reads each connected environment's threads as the sidebar does, also
 while the thread list resynchronizes, and includes threads hidden by sidebar tag filters. Of those, only the
@@ -209,6 +211,17 @@ When the workspace has no usable main orchestrator, the page offers **Set up orc
 The Orchestrator surface has its own **Work** tab with Needs you rows that open their source, such as a message,
 an approval or a thread question.
 [Orchestrator surface](orchestrators.md#orchestrator-surface)
+
+Needs you is the one place that lists what waits on the person's decision. A background wait that only the
+person can end counts as a thread question: the relay is told the agent waits on a question, and the item stays
+until the wait ends [apps/server/src/banneret/NeedsWorkspace.ts] [apps/server/src/banneret/relay/Facts.ts].
+
+**Workflow questions.** In a company workspace, each open question of a workflow run is listed under **Workflow
+questions** (All and Questions), on the Work tab, and in the Needs you count. **Open in Workflows** opens the
+run's row there, which is where it is answered. A question is listed only when the threads it names (its run's
+latest agent thread, and a thread the run is about) are all the workspace's. A question that names no thread
+shows only in Workflows. Personal and Solo workspaces list none
+[apps/web/src/banneret/WorkflowQuestionNeeds.tsx] [apps/web/src/banneret/workflowQuestionNeeds.logic.ts].
 
 **Workspace.** The server scopes local Needs you reads to the active workspace before returning item titles.
 A thread belongs to the project it runs in on the machine that holds it. No project uses the thread's recorded
@@ -333,7 +346,7 @@ highlight it) or `unavailable`. The client then says the source is gone and offe
 - **Company relay sources** (asks, hand-offs, approval requests, join requests, agent inbox) are `available` in a
   company workspace and `not_available` elsewhere; the relay answers when the client opens them.
 
-**Needs you count.** The sidebar, Today and the Needs you header share the same count. Use the relay's count from the last `needs.changed` event when available. Otherwise, count the loaded visible rows from Needs you or, before that list arrives, the rows from Today. Add "+" when another page is available. Add pending held calls from the active workspace, including when the relay has no rows. Counts above 99 read "99+". Zero has no badge or header count. Today links to Needs you when calls are waiting for approval [apps/web/src/banneret/today.logic.ts] [apps/web/src/banneret/useEnterpriseFeed.ts] [apps/web/src/banneret/TodayPage.tsx].
+**Needs you count.** The sidebar, Today and the Needs you header share the same count. Use the relay's count from the last `needs.changed` event when available. Otherwise, count the loaded visible rows from Needs you or, before that list arrives, the rows from Today. Add "+" when another page is available. Add pending held calls and open workflow questions from the active workspace, including when the relay has no rows. Counts above 99 read "99+". Zero has no badge or header count. Today links to Needs you when calls are waiting for approval [apps/web/src/banneret/today.logic.ts] [apps/web/src/banneret/useEnterpriseFeed.ts] [apps/web/src/banneret/TodayPage.tsx].
 
 ### Feed and Graveyard
 
@@ -415,6 +428,7 @@ Flow, opening Today:
 
 ## Known gaps
 
+- A workflow question from a run with no agent thread cannot be tied to a workspace, so Needs you does not list it. A tool call held for a workflow step has no link to its run, and Workflows does not draw company approval cards. → [#587](https://github.com/CoreosG/banneret-hub/issues/587).
 - The Needs page always shows four filters, even with three items. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) R4.
 - The relay's own web pages still store one last-visit time per person (`visits` table), and the GitHub poll reads the oldest one. → [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md).
 - Needs classes, stuck rules and the relay's built-in health lines are fixed in code. → PRD-PLUG-neutral-1-provider-seams (see [providers](providers.md)).

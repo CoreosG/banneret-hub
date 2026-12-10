@@ -20,6 +20,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { handlers } from "./rpc.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
@@ -38,6 +39,7 @@ const layer = Layer.mergeAll(
   Layer.mock(ProviderRegistry)({}),
   Layer.mock(ScheduledTaskService)({}),
   Layer.mock(ServerSettingsService)({}),
+  Layer.mock(HostResources.HostResources)({}),
   SecureRandom.layerWebCrypto,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 

@@ -587,7 +587,7 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
-      yield* bindPeerLinkEnvironment(issued.sessionId, pending);
+      yield* bindPeerLinkEnvironment(issued.sessionId, pending, verifier);
       return {
         access_token: issued.token,
         token_type: "Bearer",

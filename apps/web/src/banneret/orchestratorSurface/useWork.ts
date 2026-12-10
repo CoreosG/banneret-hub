@@ -16,8 +16,15 @@ import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
 import { offersSection } from "../relayFeed.logic";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
+import { useWorkflowQuestionNeeds } from "../WorkflowQuestionNeeds";
 import { threadPlace } from "./inWorkspace";
-import { feedRows, heldCallRows, recipeDraftRows, type NeedsRow } from "./needsYou";
+import {
+  feedRows,
+  heldCallRows,
+  recipeDraftRows,
+  workflowQuestionRows,
+  type NeedsRow,
+} from "./needsYou";
 import { byNewestChange, useOpenItems } from "./openItems";
 import type { OrchestratorRole } from "./role";
 import { projectOrchestratorRow, pullRequestRows, workRows } from "./workModel";
@@ -103,12 +110,13 @@ export function useWork(
       },
     ];
   });
+  const workflows = workflowQuestionRows(useWorkflowQuestionNeeds(here));
   const recipeTarget =
     companyChat && recipesOffered(companyChat.feed.chatFlags ?? []) ? companyChat.target : null;
   const pendingRecipes = usePendingRecipes(recipeTarget);
   const drafts =
     recipeTarget && !pendingRecipes.error ? recipeDraftRows(pendingRecipes.value ?? []) : [];
-  const needs: NeedsRow[] = [...calls, ...asking, ...drafts, ...fromRelay];
+  const needs: NeedsRow[] = [...calls, ...asking, ...workflows, ...drafts, ...fromRelay];
 
   const live = [...items].sort(byNewestChange);
   const closed = [...closedItems].sort(byNewestChange);

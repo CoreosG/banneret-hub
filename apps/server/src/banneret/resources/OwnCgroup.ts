@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - Native filesystem statistics, cgroup paths and the injected sampling clock.
 // All paths are server-selected. There is no API to inspect a different uid or directory.
+// Only what upstream's HostResources does not read: the person's own cgroup quota, process count,
+// inodes, out-of-memory kills and the pool's limits. Host memory, disk and pressure are its.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -57,16 +59,10 @@ interface Point {
   throttled: number;
   usage: number;
 }
-function cpuSnapshot() {
-  const cpus = NodeOS.cpus();
-  let total = 0;
-  let idle = 0;
-  for (const { times } of cpus) {
-    total += times.user + times.nice + times.sys + times.irq + times.idle;
-    idle += times.idle;
-  }
-  return { count: cpus.length, total, idle };
-}
+export type SeatReading = Omit<ResourceReport["own"], "disk"> &
+  Pick<ResourceReport, "recentOomKill" | "cpuCores" | "coreLimit"> &
+  Pick<ResourceReport["host"], "poolMemoryUsedBytes" | "poolMemoryLimitBytes">;
+
 export function createResourceReader(
   options = {
     proc: "/proc",
@@ -76,15 +72,14 @@ export function createResourceReader(
     home: NodeOS.homedir(),
     now: Date.now,
   },
-  readCpu = cpuSnapshot,
 ) {
-  const windows = options.platform === "win32";
-  let previousCpu = windows ? readCpu() : null;
   let points: Point[] = [];
   let lastKill: number | null = null;
   let killedUntil = 0;
   let lastSlice = "";
-  return async (policy = defaults, workspace = options.home): Promise<ResourceReport> => {
+  /** `policy` is a company pool's; without one, pressure is left to the machine's own levels. */
+  return async (policy?: WarningPolicy): Promise<SeatReading> => {
+    const limits = policy ?? defaults;
     const linux = options.platform === "linux";
     const path = linux
       ? (await contents(NodePath.join(options.proc, "self/cgroup")))
@@ -100,8 +95,6 @@ export function createResourceReader(
         : "";
     const local = (file: string) =>
       slice ? contents(NodePath.join(slice, file)) : Promise.resolve("");
-    const host = (file: string) =>
-      linux ? contents(NodePath.join(options.proc, file)) : Promise.resolve("");
     const [
       mem,
       cap,
@@ -111,7 +104,6 @@ export function createResourceReader(
       max,
       pids,
       pidsMax,
-      meminfo,
       poolUsed,
       poolLimit,
       fs,
@@ -125,13 +117,9 @@ export function createResourceReader(
       local("cpu.max"),
       local("pids.current"),
       local("pids.max"),
-      host("meminfo"),
       linux ? contents(NodePath.join(options.cgroups, "user.slice/memory.current")) : "",
       linux ? contents(NodePath.join(options.cgroups, "user.slice/memory.max")) : "",
-      linux || windows
-        ? NodeFSP.statfs(windows ? workspace : options.home).catch(() => null)
-        : null,
-      ...["cpu", "io", "memory"].map((k) => host("pressure/" + k).then(psi)),
+      linux ? NodeFSP.statfs(options.home).catch(() => null) : null,
       ...["cpu", "io", "memory"].map((k) => local(k + ".pressure").then(psi)),
     ] as const);
     const now = options.now();
@@ -148,8 +136,8 @@ export function createResourceReader(
     const [quota, period] = max.split(/\s+/);
     const periodUsec = number(period),
       quotaUsec = number(quota);
-    let coreLimit = periodUsec && quotaUsec !== null ? quotaUsec / periodUsec : null;
-    let cpu: ResourceReport["own"]["cpu"] = null;
+    const coreLimit = periodUsec && quotaUsec !== null ? quotaUsec / periodUsec : null;
+    let cpu: SeatReading["cpu"] = null;
     let cpuCores: number | null = null;
     if (periods != null && throttled != null && usage != null) {
       const latest = points.at(-1);
@@ -182,7 +170,7 @@ export function createResourceReader(
           periodUsec,
           quotaUsec,
           throttledPercent,
-          warn: throttledPercent > policy.cpu_throttled_percent,
+          warn: throttledPercent > limits.cpu_throttled_percent,
         };
       }
       if (!previous || now - previous.at >= 1000)
@@ -191,7 +179,7 @@ export function createResourceReader(
     const oomKills = fields(events).get("oom_kill") ?? null;
     if (oomKills !== null && lastKill !== null && oomKills > lastKill) killedUntil = now + 60_000;
     const recentOomKill = now < killedUntil;
-    const memoryMeter = meter(number(mem), number(cap), policy.memory_percent);
+    const memoryMeter = meter(number(mem), number(cap), limits.memory_percent);
     const low = number(floor);
     const memory =
       memoryMeter && (cap === "max" || number(cap) !== null) && low !== null && oomKills !== null
@@ -203,85 +191,43 @@ export function createResourceReader(
           }
         : null;
     lastKill = oomKills;
-    const [cpuPsi, ioPsi, memoryPsi] = samples;
-    const pressure = { cpu: cpuPsi ?? null, memory: memoryPsi ?? null, io: ioPsi ?? null };
-    const ownPressure = (sample: typeof cpuPsi, limit: number) =>
-      sample ? { sample, limit, warn: sample.some.avg60 > limit } : null;
-    const disk =
-      fs && fs.blocks > 0
-        ? meter(
-            (fs.blocks - fs.bfree) * fs.bsize,
-            (fs.blocks - fs.bfree + fs.bavail) * fs.bsize,
-            policy.quota_percent,
-          )
-        : null;
+    const ownPressure = (sample: (typeof samples)[number] | undefined, limit: number) =>
+      sample ? { sample, limit, warn: policy !== undefined && sample.some.avg60 > limit } : null;
     const inodes =
-      fs && fs.files > 0 ? meter(fs.files - fs.ffree, fs.files, policy.quota_percent) : null;
+      fs && fs.files > 0 ? meter(fs.files - fs.ffree, fs.files, limits.quota_percent) : null;
     const pidMeter =
       pidsMax === "max" || number(pidsMax) !== null
-        ? meter(number(pids), number(pidsMax), policy.pids_percent)
+        ? meter(number(pids), number(pidsMax), limits.pids_percent)
         : null;
-    const available = number(meminfo.match(/^MemAvailable:\s+(\d+)/m)?.[1]);
-    let windowsHost: ResourceReport["windowsHost"];
-    const freeMemory = windows ? NodeOS.freemem() : null;
-    if (freeMemory !== null) {
-      const total = NodeOS.totalmem();
-      const used = total - freeMemory;
-      windowsHost = {
-        memory: { used, limit: total, warn: used >= (total * policy.memory_percent) / 100 },
-        diskFreeBytes: fs ? fs.bavail * fs.bsize : null,
-      };
-      const current = readCpu();
-      if (previousCpu && current.count === previousCpu.count && current.total > previousCpu.total) {
-        cpuCores =
-          current.count *
-          (1 - (current.idle - previousCpu.idle) / (current.total - previousCpu.total));
-      }
-      previousCpu = current;
-      coreLimit = current.count || null;
-    }
     return {
-      ...(windowsHost ? { windowsHost } : {}),
+      measuredAt: new Date(now).toISOString(),
+      notMeasured:
+        options.platform === "darwin"
+          ? "macos"
+          : options.platform === "win32"
+            ? "windows"
+            : !memory ||
+                !periodUsec ||
+                usage == null ||
+                !inodes ||
+                !pidMeter ||
+                samples.some((s) => !s)
+              ? "missing_files"
+              : null,
+      memory,
+      cpu,
+      inodes,
+      pids: pidMeter,
+      pressure: {
+        cpu: ownPressure(samples[0], limits.pressure.cpu),
+        io: ownPressure(samples[1], limits.pressure.io),
+        memory: ownPressure(samples[2], limits.pressure.memory),
+      },
       recentOomKill,
       cpuCores,
       coreLimit,
-      own: {
-        measuredAt: new Date(now).toISOString(),
-        notMeasured:
-          options.platform === "darwin"
-            ? "macos"
-            : options.platform === "win32"
-              ? "windows"
-              : !memory ||
-                  !periodUsec ||
-                  usage == null ||
-                  !disk ||
-                  !inodes ||
-                  !pidMeter ||
-                  samples.slice(3).some((s) => !s)
-                ? "missing_files"
-                : null,
-        memory,
-        cpu,
-        disk,
-        inodes: windows ? null : inodes,
-        pids: pidMeter,
-        pressure: {
-          cpu: ownPressure(samples[3], policy.pressure.cpu),
-          io: ownPressure(samples[4], policy.pressure.io),
-          memory: ownPressure(samples[5], policy.pressure.memory),
-        },
-      },
-      host: {
-        pressure,
-        busy:
-          (memoryPsi?.full.avg60 ?? 0) > policy.host_busy.memory_full_avg60 ||
-          (ioPsi?.some.avg60 ?? 0) > policy.host_busy.io_some_avg60 ||
-          (cpuPsi?.some.avg60 ?? 0) > policy.host_busy.cpu_some_avg60,
-        memAvailableBytes: freeMemory ?? (available === null ? null : available * 1024),
-        poolMemoryUsedBytes: number(poolUsed),
-        poolMemoryLimitBytes: number(poolLimit),
-      },
+      poolMemoryUsedBytes: number(poolUsed),
+      poolMemoryLimitBytes: number(poolLimit),
     };
   };
 }

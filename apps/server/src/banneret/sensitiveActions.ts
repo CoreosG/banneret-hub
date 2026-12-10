@@ -232,6 +232,8 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("safe", [
       "ci_rerun",
       "task_cancel",
+      // Handoff stages its bundle with this before the import, which is the sensitive step.
+      "t3_attachment_prepare_upload",
       "t3_pending_request",
       "t3_project_clone",
       "t3_queue",

@@ -34,6 +34,21 @@ Any history or chart of a person's use. Tracking human activity.
 
 None.
 
+## One reading for the sidebar and the dialog
+
+Built with upstream's machine load warnings (sync plan 5.8). The sidebar warning and the Machines dialog take host
+memory, disk and pressure, and the judgement on them, from upstream's `HostResources`; the fork keeps only the cgroup,
+inode, out-of-memory and pool readings.
+
+- Agent decision, pending review: upstream's fixed levels apply by default; only a company's shared machine whose pool
+  sets warnings is judged by them (`host_busy` for memory, CPU and I/O, `quota_percent` also for disk).
+- Agent decision, pending review: seat-only limits (seat memory cap, processes, inodes, CPU throttling, slice pressure,
+  out-of-memory kills) warn in the Machines dialog only; the sidebar has no wording for them.
+- Agent decision, pending review: without a pool's thresholds, pressure inside the person's own slice no longer warns,
+  since the machine's own levels already judge it.
+- Agent decision, pending review: on Windows only disk space can warn, as upstream reads no memory or CPU pressure
+  there; the old 80% host-memory chip is gone.
+
 ## Folds into
 
 [map/pool-and-shared-machines.md](../map/pool-and-shared-machines.md), "Quota and host pressure display".

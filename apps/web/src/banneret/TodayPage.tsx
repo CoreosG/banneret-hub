@@ -27,6 +27,7 @@ import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useActiveFeature } from "./featuresStore";
 import { useHeldCallCount } from "./CallApprovals";
+import { useWorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
 import { FeedStatus, ReloadButton, SourceFailureDetails } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
 import { refreshApprovalFeeds, refreshToday, retrySnapshot } from "./relayFeedStore";
@@ -254,6 +255,7 @@ export function TodayPage() {
   const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
   const held = useHeldCallCount();
+  const workflowQuestions = useWorkflowQuestionNeeds(enterprise?.workspace.id ?? null).length;
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
   const activeAgents = useAgentActivity(
@@ -303,7 +305,7 @@ export function TodayPage() {
     );
   }
 
-  const needs = needsFigure(feed, held);
+  const needs = needsFigure(feed, held + workflowQuestions);
   const working = workingAgentRows(
     activeAgents,
     today?.working.items ?? [],
@@ -406,6 +408,13 @@ export function TodayPage() {
                     {held === 1
                       ? "1 tool call needs your approval."
                       : `${held} tool calls need your approval.`}
+                  </p>
+                ) : null}
+                {workflowQuestions > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {workflowQuestions === 1
+                      ? "1 workflow question waits for your answer."
+                      : `${workflowQuestions} workflow questions wait for your answer.`}
                   </p>
                 ) : null}
               </Block>

@@ -1,6 +1,6 @@
 // Banneret Hub: plain words for the relay's Today and Needs you values. Every set the relay sends is
 // open (relay-v1 "Open sets"), so each mapping has a generic fallback and never fails.
-import type { BanneretFeedDeepLink } from "@t3tools/contracts";
+import type { BanneretFeedDeepLink, BanneretFeedNeedsItem } from "@t3tools/contracts";
 
 const NEEDS_KINDS: Readonly<Record<string, string>> = {
   chat_ask: "An agent asks you",
@@ -199,3 +199,20 @@ export const offersSection = (
   kind: string,
 ) =>
   !feed.disabledSections?.includes(kind) && (!feed.sectionsKnown || feed.sections.includes(kind));
+
+/**
+ * Whether a Needs you item shows in a workspace: one about a thread only when that thread is the
+ * workspace's on this machine, and a thread approval or question that names none only as a link out.
+ */
+export function needInWorkspace(
+  item: Pick<BanneretFeedNeedsItem, "kind" | "deepLink" | "url">,
+  environmentId: string | null,
+  threadIsHere: (threadId: string) => boolean,
+): boolean {
+  const link = item.deepLink;
+  if (!link?.threadId) {
+    if (item.kind === "thread_approval") return !link && safeLinkOut(item.url) !== null;
+    return item.kind !== "thread_question";
+  }
+  return link.environmentId === environmentId && threadIsHere(link.threadId);
+}

@@ -28,6 +28,9 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
    pressed. They also set the personal pause (R1).
 8. **R8. Resume.** Resume clears the personal pause on the relay. Each machine then sends its held messages in
    arrival order, as today.
+9. **R9. A run that ignores Stop is force stopped.** After **Stop** or **Stop all**, a run still going when the
+   grace period ends is force stopped, and the Hub reports which runs were. Resume during the grace period
+   cancels it. Threads get no force-stop tool. Built. Owner decision, 2026-12-10.
 
 ## Acceptance criteria
 
@@ -43,6 +46,8 @@ The [safety map](../map/safety.md#pause-and-stop-all) describes the Hub service 
    machine keeps these controls local. Personal automatic work can start while an enrolled company is
    paused or unreachable. The unsupported-relay message appears only in the affected company.
 7. A restart of any machine reads the relay value and keeps the pause.
+8. A run that ends on Stop is left alone. A run that ignores Stop is force stopped 30 seconds later and appears
+   in the pause status. Resume within those 30 seconds leaves it running.
 
 ## Mechanism vs default
 
@@ -77,6 +82,15 @@ shows where it is waiting and offers local interruption. An inbox read leaves as
 until admission is known. Each held delivery records its originating relay. It can dispatch only
 to that relay, waits when the destination is unresolved and is discarded with a visible reason
 when the destination changes.
+
+Agent decision, pending review: the grace period is one fixed 30 seconds, twice the 15 seconds the Hub waits
+for a provider to confirm an interrupt, with no setting.
+
+Agent decision, pending review: any Resume on this machine cancels every pending force stop. A company resume
+does not, because the person's own pause from Stop is still on.
+
+Agent decision, pending review: force-stopped runs are reported in the pause status and the server log, with no
+new UI.
 
 ## Folds into
 

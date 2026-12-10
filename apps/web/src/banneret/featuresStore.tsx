@@ -72,6 +72,8 @@ function enabled(
   );
 }
 
+export { enabled as featureEnabled };
+
 const pageFeatures = new Map<string, BanneretFeature>([
   ["/today", "today"],
   ["/team", "teamOffice"],

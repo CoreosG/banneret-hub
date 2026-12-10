@@ -21,7 +21,7 @@ import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { resolveWorkspacePolicy, toolAsksFirst } from "../workspacePolicy.ts";
-import { wasConfirmedDevice } from "../personSession.ts";
+import { wasConfirmedPeer } from "../personSession.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
@@ -61,7 +61,7 @@ export const isForeignOrganizationTarget = Effect.fn("BanneretAgents.foreignTarg
       projectId: thread.projectId,
       sessionId: thread.linkOrigin.sessionId,
     })) &&
-    !(yield* wasConfirmedDevice(thread.linkOrigin.sessionId))
+    !(yield* wasConfirmedPeer(thread.linkOrigin.sessionId))
   );
 });
 
