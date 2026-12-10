@@ -1,4 +1,5 @@
 import { knownDispatch, sensitiveAction } from "../sensitiveActions.ts";
+import { toolAsksFirst } from "../workspacePolicy.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { Features, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
@@ -284,7 +285,15 @@ const proxy = Effect.gen(function* () {
       if (!listed || !allows(initial, listed, plugin.manifest.toolPrefix))
         return refuse(denied(name, plugin.manifest.source, initial));
       const kind = sensitive ? "sensitive" : classify(listed, plugin.manifest.toolPrefix);
-      if (kind !== "read" || (listed.annotations?.readOnlyHint !== true && (yield* isAnswering))) {
+      const asksFirst = yield* toolAsksFirst(
+        { server: plugin.manifest.source, tool: name },
+        { environmentId: invocation.environmentId, threadId: thread },
+      );
+      if (
+        asksFirst ||
+        kind !== "read" ||
+        (listed.annotations?.readOnlyHint !== true && (yield* isAnswering))
+      ) {
         const machine = yield* approvalMachine(invocation.environmentId);
         const result = yield* machine.submit(
           invocation,
@@ -293,6 +302,7 @@ const proxy = Effect.gen(function* () {
           rpc.params?.arguments,
           kind === "sensitive",
           storedTransport(web, plugin.endpoint, body!),
+          kind === "read",
         );
         return reply({ result });
       }

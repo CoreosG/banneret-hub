@@ -2,6 +2,7 @@ import {
   hasWorkspacePolicy,
   resolveWorkspacePolicy,
   type WorkspacePolicyTarget,
+  anyWorkspacePolicy,
 } from "./workspacePolicy.ts";
 // A Full-access link can reach a thread by ID. With workspace grants on, reaching a thread
 // outside the links' own threads needs a grant for the authenticated link and calling thread.
@@ -61,7 +62,7 @@ export const makePeerReach = Effect.gen(function* () {
   ) {
     if (
       !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", {
-        ...target,
+        ...(target ?? { anyWorkspace: true }),
         sessionId: link.sessionId,
       }))
     )
@@ -254,9 +255,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             )
           : [];
         const grantsEnabled =
-          (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
-          open.length > 0 ||
-          rows.length > 0;
+          (yield* anyWorkspacePolicy("crossWorkspaceGrants")) || open.length > 0 || rows.length > 0;
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
           return {

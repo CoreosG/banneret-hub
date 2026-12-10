@@ -46,7 +46,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { modelForNewThread } from "../Orchestrator.ts";
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import { toolAsksFirst } from "../workspacePolicy.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { askUnavailable, readRecipeAsk } from "./RecipeAskDraft.ts";
@@ -1000,11 +1000,10 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       !relayDraft &&
       row.posting === "now" &&
       !output.keep &&
-      !(yield* resolveWorkspacePolicy("approvals", {
-        threadId: thread,
-        projectId: row.project,
-        relayOrigin: row.origin,
-      }))
+      !(yield* toolAsksFirst(
+        { tool: "banneret_recipe_approval" },
+        { threadId: thread, projectId: row.project, relayOrigin: row.origin },
+      ))
     ) {
       const scanner = yield* relay.secretScanner.pipe(Effect.option);
       if (Option.isSome(scanner) && !scanner.value.has({ text: draft })) {

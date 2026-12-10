@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { anyWorkspacePolicy } from "./workspacePolicy.ts";
 import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
@@ -202,9 +202,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const confirmedPeerLink = Effect.fn("Banneret.confirmedThreadLink")(function* (
     sessionId: string,
   ) {
+    // A link belongs to no workspace here, so any workspace that asks counts.
     if (
-      !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId })) ||
-      !(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId }))
+      !(yield* anyWorkspacePolicy("crossWorkspaceGrants")) ||
+      !(yield* anyWorkspacePolicy("deviceConfirmation"))
     )
       return false;
     if (!(yield* wasConfirmedDevice(sessionId).pipe(Effect.provideService(ServerConfig, config))))
@@ -233,11 +234,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       (yield* grantedSender(link).pipe(Effect.orElseSucceed(() => undefined)))
     )
       return;
-    if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId: link.sessionId })))
-      return;
+    if (!(yield* anyWorkspacePolicy("crossWorkspaceGrants"))) return;
     if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
-    if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: link.sessionId })))
-      return;
+    if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return;
     if (!link.senderThread && (yield* confirmedPeerLink(link.sessionId)))
       return yield* Ref.set(call.refusal, "agent");
     yield* Ref.set(call.refusal, "unconfirmed");

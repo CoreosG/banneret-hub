@@ -1,6 +1,7 @@
 import {
   hasWorkspacePolicy,
   resolveWorkspacePolicy,
+  workspacePolicyChanges,
   WorkspacePolicyContext,
 } from "../workspacePolicy.ts";
 import { TaskLeaseError, type CallApproval, ThreadId } from "@t3tools/contracts";
@@ -30,6 +31,7 @@ function card(
     sensitive,
     allowAlways,
     created,
+    expires,
     state,
     actor,
     reason,
@@ -48,6 +50,7 @@ function card(
     sensitive,
     allowAlways,
     created,
+    ...(expires !== undefined && { expires }),
     state,
     actor,
     reason,
@@ -58,53 +61,63 @@ const environmentId = Effect.flatMap(
   (environment) => environment.getEnvironmentId,
 );
 const failure = (e: Error) => new TaskLeaseError({ reason: "failed", detail: e.message });
+const waitingCards = (
+  input: { threadId: ThreadId } | { workspaceId: string },
+  person: Effect.Effect<boolean>,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const env = yield* environmentId;
+      const m = yield* machine;
+      if ("threadId" in input)
+        return m.updates.pipe(
+          Stream.mapEffect(() => m.list(input.threadId)),
+          Stream.map((rows) =>
+            rows.filter((row) => row.source !== "banneret-background").map((row) => card(row, env)),
+          ),
+        );
+      const events = (yield* OrchestratorV2).streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "thread.metadata-updated" ||
+            event.type === "thread.archived" ||
+            event.type === "thread.unarchived" ||
+            event.type === "thread.deleted",
+        ),
+        Stream.catch(() => Stream.empty),
+      );
+      return Stream.merge(m.updates, events).pipe(
+        Stream.mapEffect(() =>
+          Effect.gen(function* () {
+            const rows = yield* m.list();
+            if (rows.length === 0) return [];
+            const threads = yield* scopedNeedsThreads(input.workspaceId, [
+              ...new Set(rows.map((row) => ThreadId.make(row.threadId))),
+            ]);
+            const maySeeBackground = input.workspaceId === PERSONAL_KEY && (yield* person);
+            return rows
+              .filter((row) =>
+                row.source === "banneret-background"
+                  ? maySeeBackground
+                  : threads.has(ThreadId.make(row.threadId)),
+              )
+              .map((row) => card(row, env));
+          }),
+        ),
+      );
+    }),
+  );
 export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Effect<boolean>) => ({
+  // An admin may turn the first safeguard on, or the last one off, while this stays open.
   "plugins.approvals": (input: { threadId: ThreadId } | { workspaceId: string }) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const env = yield* environmentId;
-        if (!(yield* hasWorkspacePolicy)) return Stream.succeed<CallApproval[]>([]);
-        const m = yield* machine;
-        if ("threadId" in input)
-          return m.updates.pipe(
-            Stream.mapEffect(() => m.list(input.threadId)),
-            Stream.map((rows) =>
-              rows
-                .filter((row) => row.source !== "banneret-background")
-                .map((row) => card(row, env)),
-            ),
-          );
-        const events = (yield* OrchestratorV2).streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "thread.metadata-updated" ||
-              event.type === "thread.archived" ||
-              event.type === "thread.unarchived" ||
-              event.type === "thread.deleted",
-          ),
-          Stream.catch(() => Stream.empty),
-        );
-        return Stream.merge(m.updates, events).pipe(
-          Stream.mapEffect(() =>
-            Effect.gen(function* () {
-              const rows = yield* m.list();
-              if (rows.length === 0) return [];
-              const threads = yield* scopedNeedsThreads(input.workspaceId, [
-                ...new Set(rows.map((row) => ThreadId.make(row.threadId))),
-              ]);
-              const maySeeBackground = input.workspaceId === PERSONAL_KEY && (yield* person);
-              return rows
-                .filter((row) =>
-                  row.source === "banneret-background"
-                    ? maySeeBackground
-                    : threads.has(ThreadId.make(row.threadId)),
-                )
-                .map((row) => card(row, env));
-            }),
-          ),
-        );
-      }),
-    ).pipe(Stream.mapError(failure)),
+    workspacePolicyChanges.pipe(
+      Stream.mapEffect(() => hasWorkspacePolicy),
+      Stream.changes,
+      Stream.switchMap((on) =>
+        on ? waitingCards(input, person) : Stream.succeed<CallApproval[]>([]),
+      ),
+      Stream.mapError(failure),
+    ),
   "plugins.decide": Effect.fn(function* ({
     id,
     choice,

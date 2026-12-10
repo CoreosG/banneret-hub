@@ -70,7 +70,10 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
       : [];
   const person =
     mainWorkspaces.length > 0 &&
-    (!(yield* resolveWorkspacePolicy("personAuthority", { environmentId, threadId: thread.id })) ||
+    (!(yield* resolveWorkspacePolicy("deviceConfirmation", {
+      environmentId,
+      threadId: thread.id,
+    })) ||
       (yield* session?.verifiedPerson ?? Effect.succeed(false)));
   const workspaces = yield* readForMemory;
   const needsFreshIdentity =
