@@ -73,13 +73,21 @@ function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, pe
         _tag: "Success",
         value: person
           ? {
+              grantsEnabled: true,
               person,
               grants: [...grants],
               requests: [...requests],
               incoming: [],
               waiting: requests.length + hidden,
             }
-          : { person, grants: [], requests: [], incoming: [], waiting: requests.length + hidden },
+          : {
+              grantsEnabled: true,
+              person,
+              grants: [],
+              requests: [],
+              incoming: [],
+              waiting: requests.length + hidden,
+            },
       };
     if (tag === CROSS_WORKSPACE_WS_METHODS.act) {
       if (input.kind === "revoke") {
@@ -101,6 +109,68 @@ function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, pe
     throw new Error(tag);
   });
 }
+
+it("hides the section on a machine whose policy leaves grants off", async () => {
+  const off = EnvironmentId.make("no-policy");
+  machine();
+  const withPolicy = respond.getMockImplementation()!;
+  respond.mockImplementation(async (registry, command, request) =>
+    request.environmentId === off
+      ? {
+          _tag: "Success",
+          value: {
+            grantsEnabled: false,
+            person: true,
+            grants: [],
+            requests: [],
+            incoming: [],
+            waiting: 0,
+          },
+        }
+      : withPolicy(registry, command, request),
+  );
+  // The second section's rows appearing shows both machines have answered.
+  await using _screen = await render(
+    <>
+      <PeerGrantsSection environmentId={off} />
+      <PeerGrantsSection environmentId={environmentId} />
+    </>,
+  );
+  await expect.element(page.getByText("Plan the release")).toBeVisible();
+  expect(page.getByText("Cross-workspace access", { exact: true }).elements()).toHaveLength(1);
+  expect(page.getByText("Loading grants…").elements()).toHaveLength(0);
+});
+
+it("names an untitled grant and request by host and thread id", async () => {
+  respond.mockReset();
+  respond.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      grantsEnabled: true,
+      person: true,
+      grants: [{ ...grant, title: null }],
+      requests: [
+        {
+          ...waitingRequest,
+          threadId: ThreadId.make("unnamed-request"),
+          threadTitle: null,
+          environmentLabel: "Build server",
+          linkId: "link-9",
+        },
+      ],
+      incoming: [],
+      waiting: 1,
+    },
+  });
+  await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
+  await expect.element(page.getByText("remote-orchestrator", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Laptop", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText("Give cross-workspace access: unnamed-request"))
+    .toBeVisible();
+  await expect.element(page.getByText("Build server", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Thread title unavailable")).not.toBeInTheDocument();
+});
 
 it("lists linked threads that hold a grant here and revokes one", async () => {
   machine();

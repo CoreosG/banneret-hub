@@ -19,6 +19,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
@@ -314,13 +315,17 @@ it.effect(
       expect(
         (yield* person.grants).map(({ linkId, threadId, title }) => [linkId, threadId, title]),
       ).toEqual([["peer", remote, null]]);
+      // Its link has ended and nothing names the thread: not listed, still stored.
       yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'peer'`;
-      expect(yield* person.grants).toMatchObject([
-        { linkId: "peer", threadId: remote, title: null },
-      ]);
-      yield* person.revokeGrant("peer", remote);
       expect(yield* person.grants).toEqual([]);
-    }).pipe(Effect.provide(live)),
+      const stored = yield* crossWorkspaceGrants;
+      expect(yield* stored.hasLink("peer", remote)).toBe(true);
+      yield* person.revokeGrant("peer", remote);
+      expect(yield* stored.hasLink("peer", remote)).toBe(false);
+    }).pipe(
+      Effect.provide(live),
+      Effect.provideService(WorkspacePolicySource, () => ({ crossWorkspaceGrants: true })),
+    ),
 );
 
 it.effect(

@@ -620,9 +620,11 @@ many requests wait, not a grant, request, link, environment or thread name. A de
 link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
 read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
 The view reads the thread title and host from the server or its confirmed Full-access link. It retains the last
-known names and hides a request when its link has ended and the thread title is unavailable. Settings lists every
-saved grant for revocation, with a fallback label when the title is unavailable
-[apps/server/src/banneret/crossWorkspacePeers.ts].
+known names. A grant or request whose link has ended and whose thread has no known title is not listed; one on a live
+link with no title shows its host and thread ID. Without a workspace policy that turns grants on, Settings shows no
+Cross-workspace access section; saved grants are kept [apps/server/src/banneret/crossWorkspacePeers.ts].
+**Agent decision.** On mobile, where that section also carries device confirmation, a device waiting for
+confirmation still shows, headed **Device confirmation**, when grants are off: device confirmation has its own policy.
 A linked grant needs a verified title and a live link before it can be confirmed. A confirmation is held back, and the request stays pending,
 when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
 **Agent decision.** An agent that can read and write the server's database can still edit the grants table

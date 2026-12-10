@@ -54,6 +54,8 @@ const BanneretIncomingLink = Schema.Struct({
 });
 
 export const BanneretPeerGrantList = Schema.Struct({
+  /** Whether workspace policy turns grants on. While off, no grant or request is listed. */
+  grantsEnabled: Schema.Boolean,
   /** Whether the session is a person's. Any other session gets no grant, request or name: `waiting` alone. */
   person: Schema.Boolean,
   grants: Schema.Array(BanneretPeerGrant),

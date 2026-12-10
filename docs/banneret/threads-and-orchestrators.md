@@ -72,6 +72,9 @@ ends the role.
 
 ## Reach other workspaces
 
+Cross-workspace grants apply only where a company workspace policy turns them on. Without one, a Full access link
+needs no grant and Settings shows no **Cross-workspace access** section.
+
 An agent works in its own workspace. To let one thread reach threads in every workspace on a machine, ask on that
 machine: `t3 thread cross-workspace grant <thread>`. The command only asks and prints "Waiting for confirmation in the
 app": a person confirms or declines it in **Settings → Environments → Cross-workspace access**, under **Waiting for
@@ -83,8 +86,8 @@ asks with the same arguments, and `t3 thread cross-workspace list` shows every g
 links, which are this machine's own links to others (a grant never goes on these). No agent tool grants access.
 
 **Settings → Environments → Cross-workspace access** lists the linked threads that hold a grant here, with the link
-they call through, and **Revoke**. On mobile the same list is on the environment's settings screen. The list names a
-thread once it has called this machine.
+they call through, and **Revoke**. On mobile the same list is on the environment's settings screen. A thread with no
+known title shows by its ID, and is left out once its link has ended.
 
 A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
 To let it read, message, wait on, interrupt or change another thread here by ID, grant it; without a grant the

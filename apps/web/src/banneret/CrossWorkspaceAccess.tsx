@@ -127,9 +127,12 @@ export function IncomingLinks({
   return (
     <section className="space-y-1">
       <h4 className="font-medium text-foreground">Incoming links</h4>
-      <p className="text-muted-foreground">
-        A cross-workspace grant here applies to an incoming link and one thread calling through it.
-      </p>
+      {loaded.grantsEnabled ? (
+        <p className="text-muted-foreground">
+          A cross-workspace grant here applies to an incoming link and one thread calling through
+          it.
+        </p>
+      ) : null}
       <ul className="max-h-48 divide-y divide-border/60 overflow-y-auto">
         {loaded.incoming.map((link) => (
           <li
@@ -149,7 +152,7 @@ export function IncomingLinks({
 
 const requestTitle = (request: BanneretPersonRequest) =>
   `${request.action === "grant" ? "Give" : "Take away"} cross-workspace access: ${
-    request.threadTitle ?? "Thread title unavailable"
+    request.threadTitle ?? request.threadId
   }`;
 const requestDetail = (request: BanneretPersonRequest) =>
   request.environmentLabel ??
@@ -191,7 +194,10 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
       current = false;
     };
   }, [canRead, environmentId, confirmationKey]);
-  if (!canRead) return null;
+  // Hidden until the machine says grants are on, so a machine without them never flashes it.
+  const answered =
+    loadedSnapshot?.environmentId === environmentId ? loadedSnapshot.value : undefined;
+  if (!canRead || !answered || (answered.kind === "ready" && !answered.grantsEnabled)) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
     const key = `${grant.linkId}/${grant.threadId}`;
@@ -293,7 +299,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
               <div className={ITEM_ROW_INNER_CLASSNAME}>
                 <div className="min-w-0 flex-1 space-y-1">
                   <h3 className="truncate text-sm font-medium text-foreground">
-                    {grant.title ?? "Thread title unavailable"}
+                    {grant.title ?? grant.threadId}
                   </h3>
                   <p className="truncate text-xs text-muted-foreground">
                     {grant.environmentLabel ?? grant.linkLabel ?? "Host unavailable"}

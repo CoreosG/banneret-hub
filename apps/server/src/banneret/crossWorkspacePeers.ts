@@ -227,13 +227,23 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   return {
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
-        const open = (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
+        const grantsEnabled = yield* resolveWorkspacePolicy("crossWorkspaceGrants");
+        const open = grantsEnabled
           ? yield* requests.ready.pipe(Effect.andThen(requests.pending()))
           : [];
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
-          return { person: false, grants: [], requests: [], incoming: [], waiting: open.length };
-        const rows = yield* grants.ready.pipe(Effect.andThen(grants.listLinks));
+          return {
+            grantsEnabled,
+            person: false,
+            grants: [],
+            requests: [],
+            incoming: [],
+            waiting: open.length,
+          };
+        const rows = grantsEnabled
+          ? yield* grants.ready.pipe(Effect.andThen(grants.listLinks))
+          : [];
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
         const labels = yield* labelsFor(
@@ -247,28 +257,32 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const requestRows = yield* described(open);
         const incoming = yield* sessions.all;
         const liveLinks = new Set(incoming.map(({ linkId }) => linkId));
+        // A row on an ended link that nothing can name tells the person nothing.
+        const nameable = (linkId: string, title: string | null) =>
+          liveLinks.has(linkId) || !!title?.trim();
         const visibleRequests = requestRows.filter(
-          ({ linkId, threadTitle }) =>
-            linkId === null || !!threadTitle?.trim() || liveLinks.has(linkId),
+          ({ linkId, threadTitle }) => linkId === null || nameable(linkId, threadTitle),
         );
+        const listed = rows.map((row): BanneretPeerGrant => {
+          const session = linked.get(row.linkId);
+          const environmentId = session?.environmentId ?? null;
+          const saved = labels.get(`${row.linkId}/${row.threadId}`);
+          const title = row.title?.trim() ? row.title : (saved?.title ?? null);
+          return {
+            ...row,
+            title: title?.trim() ? title : null,
+            linkLabel: session?.label ?? null,
+            environmentId,
+            environmentLabel:
+              (environmentId === null ? undefined : names.get(environmentId)) ??
+              saved?.host ??
+              null,
+          };
+        });
         return {
+          grantsEnabled,
           person: true,
-          grants: rows.map((row): BanneretPeerGrant => {
-            const session = linked.get(row.linkId);
-            const environmentId = session?.environmentId ?? null;
-            const saved = labels.get(`${row.linkId}/${row.threadId}`);
-            const title = row.title?.trim() ? row.title : (saved?.title ?? null);
-            return {
-              ...row,
-              title: title?.trim() ? title : null,
-              linkLabel: session?.label ?? null,
-              environmentId,
-              environmentLabel:
-                (environmentId === null ? undefined : names.get(environmentId)) ??
-                saved?.host ??
-                null,
-            };
-          }),
+          grants: listed.filter(({ linkId, title }) => nameable(linkId, title)),
           requests: visibleRequests,
           incoming,
           waiting: visibleRequests.length,
