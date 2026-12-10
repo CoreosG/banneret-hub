@@ -9,6 +9,7 @@ import {
 import { ContextHandoffId, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 import { ProviderDriverKind, type ProviderInstanceId } from "./providerInstance.ts";
+import { memoryProviderFilesRequest, memoryProviderFilesView } from "./banneretMemoryFiles.ts";
 import { TaskLeaseError } from "./taskLeases.ts";
 
 const error = Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]);
@@ -551,6 +552,12 @@ export const MEMORY_RPCS = [
     success: Schema.Void,
     error,
   }),
+  /** Provider files: what they already have, and notes imported by link. Person only. */
+  Rpc.make("memory.providerFiles", {
+    payload: memoryProviderFilesRequest,
+    success: memoryProviderFilesView,
+    error,
+  }),
   Rpc.make("memory.importProvider", {
     payload: providerImport,
     success: Schema.Struct({
@@ -631,6 +638,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.switchNotice": AuthOrchestrationOperateScope,
   "memory.summary": AuthOrchestrationOperateScope,
   "memory.importProvider": AuthSettingsWriteScope,
+  "memory.providerFiles": AuthSettingsWriteScope,
   "memory.getMode": AuthOrchestrationReadScope,
   "memory.setMode": AuthSettingsWriteScope,
   "memory.sessionMode": AuthOrchestrationReadScope,
@@ -668,6 +676,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.switchNotice": "leases",
   "memory.summary": "leases",
   "memory.importProvider": "leases",
+  "memory.providerFiles": "leases",
   "memory.getMode": "leases",
   "memory.setMode": "leases",
   "memory.sessionMode": "leases",

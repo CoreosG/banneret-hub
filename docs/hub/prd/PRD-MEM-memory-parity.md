@@ -12,6 +12,9 @@ budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup s
 Summaries and reminders still need to use the memory models list (S18). The remaining memory behavior is
 specified below and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
+S39–S41 are built on the server ([provider files](../map/memory.md#provider-files)), with matching off by default.
+Their screens are not built.
+
 ## Current behaviour
 
 - The turn hook offers the private index to eligible Hub chats, including builders. It includes recently confirmed
@@ -226,6 +229,20 @@ Cross-provider without double loading
   (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `autoMemoryEnabled`) and Codex memories (`memories.use_memories`,
   `memories.generate_memories`). `CLAUDE.md`, `AGENTS.md` and rules files are instructions and always stay
   ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md)).
+
+- Agent decision, pending review: provider-file matching is off until it is turned on for the machine.
+- Agent decision, pending review: only what a provider loads when a session starts holds a note back, so Claude's
+  topic files and Codex's `MEMORY.md` can be imported but never stop a delivery.
+- Agent decision, pending review: a word-for-word match needs no model; a reworded one is judged by a memory model
+  in the background, so one delivery may still carry the note.
+- Agent decision, pending review: a "link" is a file on the machine and a line in it; web addresses are not fetched.
+- Agent decision, pending review: a linked note keeps the words the person confirmed, and a changed source is
+  offered to them, never applied by itself.
+- Agent decision, pending review: rules from a home file are imported into Personal, and rules from a project file
+  into Project.
+- Agent decision, pending review: a file with anything the secret list matches is refused whole.
+- Agent decision, pending review: the existing file-picker import still copies, because a picked file has no path
+  to link to.
 
 Screens
 

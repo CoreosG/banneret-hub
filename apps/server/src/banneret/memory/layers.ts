@@ -5,6 +5,7 @@ import { noteBoxes, resolveClash, type MemoryBox } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { unavailable } from "./access.ts";
 import type { agentAccess } from "./agentAccess.ts";
+import { heldByProvider } from "./providerMatch.ts";
 import type { ModelNoteScope, NoteStore } from "./store.ts";
 
 type Access = Effect.Success<ReturnType<typeof agentAccess>>;
@@ -91,7 +92,8 @@ const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Acce
 
 /**
  * The note index: workspace and project layers, then Personal, within one budget. `personal: false`
- * leaves Personal out, as for a turn the company relay started.
+ * leaves Personal out, as for a turn the company relay started. A note the chat's provider already has
+ * in its own files is left out too.
  */
 export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
   access: Access,
@@ -111,20 +113,29 @@ export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
   // Both layers hold these keys; the winner delivers it and the other layer leaves it out.
   const workspaceLoses = new Set(clash.filter((c) => c.winner === "personal").map((c) => c.key));
   const personalLoses = new Set(clash.filter((c) => c.winner !== "personal").map((c) => c.key));
+  const held = yield* heldByProvider(
+    { ...access, personal: reads.personal },
+    context.thread,
+    context.driver,
+  );
   const merge = (read: { parts: string[]; omitted: number; bytes: number }) => {
     parts.push(...read.parts);
     used += read.bytes;
     omitted += read.omitted;
   };
-  if (reads.workspace)
-    merge(yield* access.open((s) => s.index(context, budget, true, workspaceLoses), mode));
-  if (reads.personal)
+  if (reads.workspace) {
+    const skip = new Set([...workspaceLoses, ...held.workspace]);
+    merge(yield* access.open((s) => s.index(context, budget, true, skip), mode));
+  }
+  if (reads.personal) {
+    const skip = new Set([...personalLoses, ...held.personal]);
     merge(
       yield* access.openPersonal(
-        (s) => s.index(context, budget - used, !reads.workspace, personalLoses),
+        (s) => s.index(context, budget - used, !reads.workspace, skip),
         mode,
       ),
     );
+  }
   if (clash.length && context.thread)
     yield* flagClashes(access, context.thread, clash).pipe(Effect.ignoreCause);
   return { parts, omitted };
