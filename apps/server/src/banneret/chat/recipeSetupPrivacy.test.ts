@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -23,6 +24,7 @@ import { layer, RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
 import {
   onlySetupOwnerShell,
   onlySetupOwnerThread,
+  publicThread,
   setupRpcAccess,
   withSetupHttpPrivacy,
 } from "./recipeSetupPrivacy.ts";
@@ -150,6 +152,20 @@ it.effect("stops an open setup stream when its session stops counting as the own
     ]);
   }),
 );
+
+it("keeps a persona chat with its person, in its own folder", () => {
+  const persona = ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000001");
+  const dispatch = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
+  expect(setupRpcAccess(method, { threadId: persona })).toBe("owner");
+  expect(setupRpcAccess(dispatch, { type: "message.send", threadId: persona })).toBe("owner");
+  expect(setupRpcAccess(dispatch, { type: "thread.fork", sourceThreadId: persona })).toBe("deny");
+  expect(setupRpcAccess(WS_METHODS.threadHandoffStart, { threadId: persona })).toBe("deny");
+  expect(setupRpcAccess(WS_METHODS.threadsMoveWorkspace, { threadId: persona })).toBe("deny");
+  expect(setupRpcAccess(WS_METHODS.projectsCreateFromThread, { threadId: persona })).toBe("deny");
+  expect(publicThread({ id: persona })).toBe(false);
+  expect(publicThread({ id: "child", lineage: { rootThreadId: persona } })).toBe(false);
+  expect(publicThread({ id: "child", lineage: { rootThreadId: "ordinary" } })).toBe(true);
+});
 
 it.effect("cannot re-import a private setup chat from its native provider history", () =>
   Effect.gen(function* () {

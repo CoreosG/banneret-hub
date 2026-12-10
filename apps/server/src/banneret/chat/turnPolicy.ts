@@ -5,8 +5,10 @@ import type {
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { inlineIndexDrivers, promptReminders } from "../memory/promptHook.ts";
+import { personaReminder } from "../personas/turnGate.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
 
 /** A resumed turn already carries its reminders. */
@@ -17,7 +19,13 @@ const turnReminders = (turn: {
 }) =>
   turn.resume
     ? Effect.succeed([])
-    : promptReminders(turn.run.threadId, turn.run.id, turn.message.messageId);
+    : Effect.zipWith(
+        promptReminders(turn.run.threadId, turn.run.id, turn.message.messageId),
+        Effect.map(DateTime.now, (now) =>
+          personaReminder(turn.run.threadId, DateTime.formatIso(now)),
+        ),
+        (reminders, persona) => [...persona, ...reminders],
+      );
 
 const deliveredInline = new Map<string, { signature: string; message: MessageId }>();
 

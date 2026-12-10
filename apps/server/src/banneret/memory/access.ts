@@ -5,6 +5,7 @@ import { readPlugins } from "../plugins/registry.ts";
 // @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
 import * as NodeCrypto from "node:crypto";
 import {
+  isPersonaChatThread,
   OrchestratorMcpFailure,
   type ThreadId,
   type EnvironmentId,
@@ -98,7 +99,9 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   environment: EnvironmentId,
   capability: "memory" | "skills" | "search",
 ) {
-  if (capability === "memory" && !(yield* memoryEnabled)) return false;
+  // A persona chat has the persona's memory only, so the Hub's never reaches it or learns from it.
+  if (capability === "memory" && (isPersonaChatThread(threadId) || !(yield* memoryEnabled)))
+    return false;
   const owner = yield* ownerOfThread(threadId, environment);
   if (capability === "memory") return yield* workspaceServesMemory(owner);
   if (
@@ -162,6 +165,12 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     if (capability === "memory" && !(yield* memoryEnabled)) return yield* featureOff();
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
     if (isLinkedThread(thread) || thread.guestShare || thread.deletedAt || thread.archivedAt)
+      return yield* unavailable();
+    // Nor do a persona chat's delegated or forked threads, which carry its conversation.
+    if (
+      capability === "memory" &&
+      (isPersonaChatThread(threadId) || isPersonaChatThread(thread.lineage.rootThreadId))
+    )
       return yield* unavailable();
     const workspace = yield* threadWorkspace(threadId, thread.projectId, environment);
     if (!workspace) return yield* unavailable();
