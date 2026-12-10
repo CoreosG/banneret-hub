@@ -6984,6 +6984,12 @@ components:
       type: object
       required: [skills]
       properties:
+        bundleSha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: >-
+            Hash of this set (README, Served skills). A relay that sends it also accepts
+            `MachineFacts.setup`. Without it no Hub installs the set.
         skills:
           type: array
           items:
@@ -7547,6 +7553,19 @@ components:
               oneOf:
                 - { type: string, pattern: "^[a-z0-9][a-z0-9._/:-]{0,190}@sha256:[0-9a-f]{64}$" }
                 - { type: "null" }
+        setup:
+          description: Sent only by a machine that installs this relay's served skills.
+          $ref: "#/components/schemas/MachineSetup"
+    MachineSetup:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          description: '`changed` means a served file was edited or removed on the machine.'
+          type: string
+          enum: [up_to_date, updating, outdated, changed]
+        bundleSha: { type: string, pattern: "^[0-9a-f]{40}$" }
     EnrolStartRequest:
       type: object
       additionalProperties: false
@@ -7664,6 +7683,7 @@ components:
           properties:
             enabled: { type: boolean }
             image: { type: [string, "null"] }
+        setup: { $ref: "#/components/schemas/MachineSetup" }
         enrolledAt: { $ref: "#/components/schemas/Timestamp" }
         lastHeardAt:
           description: When the relay last accepted a heartbeat, or null before the first.
