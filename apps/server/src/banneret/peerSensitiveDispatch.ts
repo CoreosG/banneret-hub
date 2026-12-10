@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { OrchestratorMcpFailure, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,9 +10,10 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { isDeviceConfirmationResponse, unconfirmedPeer } from "./deviceConfirmationRefusal.ts";
 import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
-import { dispatchKind, sensitiveApprovalRequired } from "./sensitiveActions.ts";
+import { dispatchKind, knownDispatch, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import {
   peerApprovalHeader,
+  peerApprovalNeeded,
   PeerApprovalPhase,
   peerPrepareTool,
   PeerWriteProof,
@@ -60,6 +62,15 @@ const guardPeerDispatch =
     const kind = dispatchKind("peer", input.tool, input.arguments);
     if (kind === "read" || kind === "safe" || kind === "attested") return call(input);
     return Effect.gen(function* () {
+      if (!knownDispatch("peer", input.tool))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: sensitiveApprovalRequired,
+        });
+      const sourceRequiresApproval = yield* resolveWorkspacePolicy("approvals", {
+        environmentId: here,
+        ...(input.sender && { threadId: input.sender.threadId }),
+      });
       const args = structuredClone(input.arguments);
       const limits = { ...input.limits };
       const { tool, environmentId } = input;
@@ -72,6 +83,23 @@ const guardPeerDispatch =
         limits,
         ...(sender ? { sender } : {}),
       };
+      const preparedCall = Effect.gen(function* () {
+        const { proof } = yield* call({
+          ...snapshot,
+          tool: peerPrepareTool,
+          arguments: { tool, arguments: args },
+          success: PeerWriteProof,
+        });
+        return yield* call(snapshot).pipe(Effect.provideService(PeerApprovalPhase, proof));
+      });
+      if (!sourceRequiresApproval)
+        return yield* call(snapshot).pipe(
+          Effect.catchIf(
+            (failure) =>
+              failure.code === "invalid_request" && failure.message === peerApprovalNeeded,
+            () => preparedCall,
+          ),
+        );
       const outcome = yield* makeSensitiveCompletion;
       return yield* Effect.gen(function* () {
         const approved = yield* requestSensitiveDispatch(here, {
@@ -93,13 +121,7 @@ const guardPeerDispatch =
             message: sensitiveApprovalRequired,
           });
         }
-        const { proof } = yield* call({
-          ...snapshot,
-          tool: peerPrepareTool,
-          arguments: { tool, arguments: args },
-          success: PeerWriteProof,
-        });
-        return yield* call(snapshot).pipe(Effect.provideService(PeerApprovalPhase, proof));
+        return yield* preparedCall;
       }).pipe(outcome.observe(() => null));
     });
   };

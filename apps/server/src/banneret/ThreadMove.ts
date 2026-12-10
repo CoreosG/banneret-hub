@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
@@ -521,7 +522,12 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       "This thread has work in its own folder. Copy it into the project instead.",
     );
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
-  if (!linked && result.endedRoles.length > 0 && (yield* VerifiedInputAuthor) !== "user") {
+  if (
+    !linked &&
+    result.endedRoles.length > 0 &&
+    (yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })) &&
+    (yield* VerifiedInputAuthor) !== "user"
+  ) {
     const approval = yield* SensitiveCallApproval;
     if (
       approval?.name !== "banneret_thread_move" ||

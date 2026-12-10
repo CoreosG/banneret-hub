@@ -141,21 +141,17 @@ test("Outside chat, tools and claims are refused with the gate off", WEB, async 
           const sandbox = BANNERET_RELAY_WS_METHODS.sandbox;
           const state = yield* person[preference]({ kind: "read" });
           const cli = yield* cliClient(origin);
-          const unconfirmed = yield* pairedClient(origin);
-
-          for (const session of [cli, unconfirmed]) {
-            const control = yield* Effect.flip(
-              session[preference]({ kind: "set", control: "outside" }),
-            );
-            expect(control.message).toMatch(/only a confirmed device/i);
-            const launch = yield* Effect.flip(
-              session[sandbox]({
-                relayOrigin: relay.url,
-                action: { kind: "launch", hostId, size: "small", image, control: "outside" },
-              }),
-            );
-            expect(launch.message).toMatch(/only a confirmed device/i);
-          }
+          const paired = yield* pairedClient(origin);
+          const control = yield* Effect.flip(cli[preference]({ kind: "set", control: "outside" }));
+          expect(control).toMatchObject({ code: "not_person" });
+          const launch = yield* Effect.flip(
+            cli[sandbox]({
+              relayOrigin: relay.url,
+              action: { kind: "launch", hostId, size: "small", image, control: "outside" },
+            }),
+          );
+          expect(launch.message).toMatch(/confirmed device/i);
+          expect(yield* paired[preference]({ kind: "set", control: state })).toBe(state);
           expect(yield* person[preference]({ kind: "read" })).toBe(state);
           expect(yield* chat({ kind: "available" })).toEqual({ state: "unavailable" });
           expect(

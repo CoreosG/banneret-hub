@@ -23,7 +23,13 @@ import {
   toRecipeRun,
   type RunRow,
 } from "./RecipeRuns.ts";
+import { builtInSecrets } from "../safety/secretScan.ts";
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
 import { makeRecipes, type RecipeRow } from "./Recipes.ts";
+
+const withApprovalPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+}));
 
 const origin = "https://relay.example.test";
 const NOW = Date.parse("2026-12-06T12:00:00Z");
@@ -153,6 +159,7 @@ const relayOf = (
 ) =>
   ({
     origin,
+    secretScanner: Effect.succeed(builtInSecrets),
     signedChat: (method: string, path: string, body?: unknown) => {
       calls.push({ method, path, body });
       const error = fail?.(path);
@@ -454,9 +461,9 @@ const started = (f: Fakes, ask = false) =>
     return runs;
   });
 
-it.effect(
-  "keeps the result until the owner approves a single post, in the reply thread, as the recipe's handle",
-  () => {
+it.effect.each([true, false])(
+  "posts the recipe result once with workspace approvals %s",
+  (approvals) => {
     const f = fakes();
     return run(
       f,
@@ -470,10 +477,12 @@ it.effect(
         const calls: Array<{ method: string; path: string; body: any }> = [];
         yield* runs.reconcile(relayOf(calls));
         yield* runs.reconcile(relayOf(calls));
-        expect(calls).toEqual([]);
-        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("kept");
-        expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(true);
-        yield* runs.reconcile(relayOf(calls));
+        if (approvals) {
+          expect(calls).toEqual([]);
+          expect((yield* runs.store.get(origin, "d1"))?.state).toBe("kept");
+          expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(true);
+          yield* runs.reconcile(relayOf(calls));
+        }
         expect(calls).toHaveLength(1);
         expect(calls[0]).toMatchObject({
           method: "POST",
@@ -498,9 +507,65 @@ it.effect(
         ).toBeUndefined();
         expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
       }),
+    ).pipe(
+      Effect.provideService(WorkspacePolicySource, () =>
+        approvals ? { approvals: true } : undefined,
+      ),
     );
   },
 );
+
+it.effect("Post now answers a direct ask once without staging a draft", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      const deliveryWithAsk = delivery({}, true);
+      const person = { id: "p1", login: "person-b" };
+      const ask = {
+        ...deliveryWithAsk.message.ask!,
+        mode: "answer",
+        to: { kind: "agent", handle: "h_recipe", owner: person },
+        from: { handle: "h_other", owner: person },
+        onBehalfOf: person,
+        choices: [],
+        receipts: [],
+        depth: 1,
+        createdAt: iso(NOW),
+        expiresAt: iso(NOW + 3600000),
+      } as const;
+      const posts: Array<{ path: string; body: unknown }> = [];
+      const relay = {
+        origin,
+        secretScanner: Effect.succeed(builtInSecrets),
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            if (method === "GET") return { status: 200, body: { items: [ask], nextCursor: null } };
+            posts.push({ path, body });
+            return { status: 200, body: {} };
+          }),
+      } as unknown as RelayEnrolment;
+      yield* TestClock.setTime(NOW);
+      yield* (yield* makeRecipes).put(recipe());
+      const runs = yield* makeRuns();
+      yield* invokeWith(runs, relay, {
+        ...deliveryWithAsk,
+        message: { ...deliveryWithAsk.message, ask },
+      });
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "Export finished.", keep: false } },
+      });
+      yield* runs.reconcile(relay);
+      yield* runs.reconcile(relay);
+      expect(posts).toEqual([
+        { path: "asks/a1/answer", body: { asHandle: "h_recipe", text: "Export finished." } },
+      ]);
+      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+    }),
+  );
+});
 
 it.effect("does not redirect a result to the channel when the ask is already closed", () => {
   const f = fakes();
@@ -516,6 +581,7 @@ it.effect("does not redirect a result to the channel when the ask is already clo
       const calls: Array<{ method: string; path: string; body: any }> = [];
       const relay = {
         origin,
+        secretScanner: Effect.succeed(builtInSecrets),
         signedChat: (method: string, path: string, body?: unknown) =>
           Effect.sync(() => {
             calls.push({ method, path, body });
@@ -823,7 +889,6 @@ it.effect("keeps a result the relay refuses to post, for the owner to see", () =
       });
       const refusing = relayOf([], () => ({ code: "secret_detected", message: "no" }));
       yield* runs.reconcile(refusing);
-      yield* settleKept(runs.store, refusing, "d1", "post");
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "kept",
         draft: "Looks like a secret.",
@@ -1123,7 +1188,7 @@ it.effect(
         yield* runs.reconcile(recoveredRelay);
         expect(retry.calls).toHaveLength(1);
       }),
-    );
+    ).pipe(withApprovalPolicy);
   },
 );
 
@@ -1198,6 +1263,6 @@ it.effect(
         yield* runs.reconcile(relayOf(calls));
         expect(calls.map(({ body }) => body.text)).toEqual(["Second draft", "Second draft"]);
       }),
-    );
+    ).pipe(withApprovalPolicy);
   },
 );

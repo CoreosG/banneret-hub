@@ -6,17 +6,21 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthAccessWriteScope,
+  AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   OrchestratorDesignations,
   ProjectId,
   ProviderInstanceId,
+  TASK_LEASE_WS_METHODS,
   ThreadId,
   type ModelSelection,
   type OrchestrationV2ServerCommand,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -48,6 +53,9 @@ import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { sessionHandlers } from "./lease/LeaseService.ts";
+import { isVerifiedPersonSession } from "./personSession.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
@@ -290,7 +298,7 @@ it.effect("Only the verified person path creates a main orchestrator", () => {
     yield* w.run(
       Effect.gen(function* () {
         expect(yield* Effect.flip(orchestratorHandler(mine, { action: "create" }))).toMatchObject({
-          message: "Only a confirmed device of the person can change the main orchestrator.",
+          message: "Ask your person to make this main orchestrator change.",
         });
         expect(w.launched).toEqual([]);
         expect((yield* selection({ action: "create" }, "person")).main).toBe(created);
@@ -334,7 +342,7 @@ it.effect("A deferred answer allows an approved main designation", () => {
         yield* choose({}, "deferred");
         const request = orchestratorHandler(mine, { action: "set" });
         expect(yield* Effect.flip(request)).toMatchObject({
-          message: "Only a confirmed device of the person can change the main orchestrator.",
+          message: "Ask your person to make this main orchestrator change.",
         });
         expect(
           yield* request.pipe(Effect.provideService(ConfirmedMainChange, "set")),
@@ -346,6 +354,67 @@ it.effect("A deferred answer allows an approved main designation", () => {
     );
   });
 });
+
+it.effect(
+  "a paired person's main request requires device confirmation only in the managed workspace",
+  () => {
+    const w = world();
+    return Effect.gen(function* () {
+      const dir = yield* w.folder;
+      yield* w.run(
+        Effect.gen(function* () {
+          const session: AuthenticatedSession = {
+            sessionId: AuthSessionId.make("paired"),
+            scopes: [AuthAccessWriteScope],
+            subject: "one-time-token",
+            method: "browser-session-cookie",
+          };
+          const issuedAt = yield* DateTime.now;
+          const auth = yield* EnvironmentAuth.pipe(
+            Effect.provide(
+              Layer.mock(EnvironmentAuth)({
+                listClientSessions: () =>
+                  Effect.succeed([
+                    {
+                      ...session,
+                      issuedAt,
+                      expiresAt: DateTime.add(issuedAt, { hours: 1 }),
+                      lastConnectedAt: null,
+                      connected: true,
+                      current: true,
+                      client: { deviceType: "desktop" },
+                    },
+                  ]),
+              }),
+            ),
+          );
+          const context =
+            yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
+          const person = isVerifiedPersonSession(session, auth).pipe(
+            Effect.provideContext(context),
+          );
+          const request = sessionHandlers(session, auth, person)[
+            TASK_LEASE_WS_METHODS.orchestrator
+          ];
+          const managed = Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
+            workspaceId === "company" ? { deviceConfirmation: true } : undefined,
+          );
+          const set = { ...company, action: "set", threadId: companyThread } as const;
+
+          expect(yield* Effect.flip(request(set).pipe(managed))).toMatchObject({
+            detail: "Only a confirmed device of the person can change the main orchestrator.",
+          });
+          expect(yield* get(company)).toEqual(empty);
+          expect(yield* request({ action: "set", threadId: mine }).pipe(managed)).toMatchObject({
+            main: mine,
+          });
+          expect(yield* request(set)).toMatchObject({ main: companyThread });
+        }),
+        dir,
+      );
+    });
+  },
+);
 
 it.effect("Default can create a main orchestrator too", () => {
   const w = world();

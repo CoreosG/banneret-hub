@@ -5,6 +5,14 @@ import * as Effect from "effect/Effect";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { holdWrite } from "./approvals.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
+
 const environmentId = EnvironmentId.make("recipe-approvals");
 const scope = (thread: string) =>
   ({
@@ -41,7 +49,7 @@ it.effect("agent answers and asks need approval in recipe runs and ordinary thre
         expect(calls).toEqual([]);
       }
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("a recipe run's other write tools wait too, whatever the first message's id said", () =>
@@ -50,5 +58,5 @@ it.effect("a recipe run's other write tools wait too, whatever the first message
     const held = yield* call("banneret_chat_post", "recipe-run-0123456789abcdef", calls);
     expect(held._tag).toBe("Failure");
     expect(calls).toEqual([]);
-  }),
+  }).pipe(withCompanyPolicy),
 );

@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
 import { OrchestratorDesignations, ThreadHandoffError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -35,7 +36,14 @@ export const reserveHandoffStart = (id: ThreadId) =>
         startingHandoffs.delete(id);
       }),
   );
-/** Only a replay of the exact call a verified person decided supplies this. */
+export const mainOrchestratorRequestRequired = (target: WorkspacePolicyTarget) =>
+  Effect.map(resolveWorkspacePolicy("deviceConfirmation", target), (confirmation) =>
+    confirmation
+      ? "Only a confirmed device of the person can change the main orchestrator."
+      : "Ask your person to make this main orchestrator change.",
+  );
+
+/** A replay of an exact change that the person authorized. */
 export const ConfirmedMainChange = Context.Reference<"set" | "clear" | undefined>(
   "banneret/ConfirmedMainChange",
   { defaultValue: () => undefined },

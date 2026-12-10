@@ -104,6 +104,13 @@ import { scopedScheduledTasks, scopedWorkflows } from "./scopedTasksAndWorkflows
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  crossWorkspaceGrants: true,
+  deviceConfirmation: true,
+}));
+
 const company = {
   id: "company",
   name: "Company",
@@ -335,7 +342,7 @@ it.effect("only reaches its own workspace when a client has no local CLI thread 
     expect(yield* reach(granted)).toEqual(none);
     yield* grantTo(grantedThread);
     expect(yield* reach(granted)).toEqual(all);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("only the local CLI thread tools use their session's workspace selection", () =>
@@ -370,7 +377,7 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
     yield* bind(Option.some("personal"));
     expect(yield* companyReach).toEqual(none);
     expect(yield* Ref.get(outsideWorkspace)).toBe(true);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("lets a local wake reach work started through an old Full access link", () =>
@@ -434,6 +441,7 @@ it.effect("lets a local wake reach work started through an old Full access link"
       ),
     ),
     Effect.scoped,
+    withCompanyPolicy,
   ),
 );
 
@@ -536,7 +544,7 @@ it.effect(
           ),
         ),
       ).toEqual(none);
-    }).pipe(Effect.provide(testLayer), Effect.scoped),
+    }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("hides guest-shared threads from local CLI listing, reads and sends", () =>
@@ -557,7 +565,7 @@ it.effect("hides guest-shared threads from local CLI listing, reads and sends", 
       ),
     ).toEqual(none);
     expect(yield* Ref.get(outsideWorkspace)).toBe(false);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("discards a CLI wait result when the thread gains a guest share during the wait", () =>
@@ -585,7 +593,7 @@ it.effect("discards a CLI wait result when the thread gains a guest share during
     yield* Ref.set(shared, true);
     yield* Deferred.succeed(reply, undefined);
     expect(yield* Fiber.join(result)).toEqual({ ...all, wait: false });
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("denies Personal thread access when the CLI workspace lookup fails", () =>
@@ -609,7 +617,7 @@ it.effect("denies Personal thread access when the CLI workspace lookup fails", (
       ),
     ).toEqual(none);
     expect(yield* Ref.get(lookupFailed)).toBe(true);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("refuses a launch into an Enterprise project whose enrolment was revoked", () =>
@@ -654,7 +662,7 @@ it.effect("refuses a launch into an Enterprise project whose enrolment was revok
       Effect.flip,
     );
     expect(failure.message).toBe("The project is no longer available.");
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.live("refuses every CLI thread operation when the repo ownership lookup times out", () =>
@@ -734,7 +742,7 @@ it.live("refuses every CLI thread operation when the repo ownership lookup times
         }),
       );
     }).pipe(Effect.provide(fixtures));
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("reaches other workspaces from an orchestrator thread only while it is granted", () =>
@@ -750,7 +758,7 @@ it.effect("reaches other workspaces from an orchestrator thread only while it is
     expect(yield* reach(outsideAgent)).toEqual(none);
     yield* grants.revoke(orchestrator);
     expect(yield* reach(orchestratorCaller)).toEqual(none);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("grants nothing when the grants cannot be read", () =>
@@ -766,7 +774,7 @@ it.effect("grants nothing when the grants cannot be read", () =>
       thread: { ...orchestratorCaller.thread!, threadId: companyThread },
     });
     expect(own).toEqual(all);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("keeps linked clients below Full access to their own link's work", () =>
@@ -777,7 +785,7 @@ it.effect("keeps linked clients below Full access to their own link's work", () 
       client: { sessionId: "peer", label: "Peer", linked: true, access: "approval-required" },
     });
     expect(yield* reach(linked)).toEqual(none);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("searches only threads the caller can reach", () =>
@@ -823,7 +831,7 @@ it.effect("searches only threads the caller can reach", () =>
       companyThread,
     ]);
     expect(yield* found(outsideAgent)).not.toContain(companyThread);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 const searchHit = (threadId: ThreadId, source: "title" | "user") => ({
@@ -832,104 +840,118 @@ const searchHit = (threadId: ThreadId, source: "title" | "user") => ({
   title: threadId,
   source,
 });
-it.live("keeps workspace search scoped when the HTTP request supplies a search service", () =>
-  Effect.gen(function* () {
-    yield* ownWorkspaces;
-    const search = ThreadSearch.of({
-      searchThreads: () =>
-        Effect.succeed({
-          matches: [searchHit(companyThread, "title"), searchHit(personalThread, "title")],
+it.live.each([true, false])(
+  "uses the workspace policy (%s) when HTTP supplies a search service",
+  (grantsEnabled) =>
+    Effect.gen(function* () {
+      yield* ownWorkspaces;
+      const search = ThreadSearch.of({
+        searchThreads: () =>
+          Effect.succeed({
+            matches: [searchHit(companyThread, "title"), searchHit(personalThread, "title")],
+          }),
+        search: () => Effect.succeed({ matches: [] }),
+        searchOlderSettled: () => Effect.succeed([]),
+      });
+      const toolkit = Toolkit.make(
+        Tool.make("t3_thread_search", {
+          parameters: Schema.Struct({ query: Schema.String }),
+          success: Schema.Struct({ matches: Schema.Array(ThreadId) }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: [ThreadSearch],
         }),
-      search: () => Effect.succeed({ matches: [] }),
-      searchOlderSettled: () => Effect.succeed([]),
-    });
-    const toolkit = Toolkit.make(
-      Tool.make("t3_thread_search", {
-        parameters: Schema.Struct({ query: Schema.String }),
-        success: Schema.Struct({ matches: Schema.Array(ThreadId) }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-        dependencies: [ThreadSearch],
-      }),
-    );
-    const registrations = McpHttpServer.toolkitRegistration(
-      toolkit,
-      McpToolAccess.toLayer(toolkit, {
-        t3_thread_search: McpToolAccess.reads(({ query }) =>
-          Effect.gen(function* () {
-            const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
-              Effect.mapError(
-                () =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: "Search could not be completed.",
-                  }),
-              ),
-            );
-            return { matches: matches.map(({ threadId }) => threadId) };
+      );
+      const registrations = McpHttpServer.toolkitRegistration(
+        toolkit,
+        McpToolAccess.toLayer(toolkit, {
+          t3_thread_search: McpToolAccess.reads(({ query }) =>
+            Effect.gen(function* () {
+              const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
+                Effect.mapError(
+                  () =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: "Search could not be completed.",
+                    }),
+                ),
+              );
+              return { matches: matches.map(({ threadId }) => threadId) };
+            }),
+          ),
+        }),
+      ).pipe(Layer.provide(scopedThreads));
+      const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
+        Layer.provide(threadMocks),
+        Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+        Layer.provide(Layer.succeed(ThreadSearch, search)),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry)({
+            resolve: () =>
+              Effect.succeed({
+                ...orchestratorCaller,
+                thread: orchestratorCaller.thread!,
+              }),
           }),
         ),
-      }),
-    ).pipe(Layer.provide(scopedThreads));
-    const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
-      Layer.provide(threadMocks),
-      Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
-      Layer.provide(Layer.succeed(ThreadSearch, search)),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(
-        Layer.mock(McpSessionRegistry)({
-          resolve: () =>
-            Effect.succeed({
-              ...orchestratorCaller,
-              thread: orchestratorCaller.thread!,
-            }),
+      );
+      yield* Layer.build(
+        HttpRouter.serve(routes, {
+          disableListenLog: true,
+          disableLogger: true,
+          middleware: (effect) =>
+            effect.pipe(
+              Effect.provideService(ThreadSearch, search),
+              Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+                grantsEnabled && threadId === orchestratorCaller.thread?.threadId
+                  ? { crossWorkspaceGrants: true }
+                  : undefined,
+              ),
+            ),
         }),
-      ),
-    );
-    yield* Layer.build(
-      HttpRouter.serve(routes, {
-        disableListenLog: true,
-        disableLogger: true,
-        middleware: (effect) => Effect.provideService(effect, ThreadSearch, search),
-      }),
-    );
-    const client = yield* HttpClient.HttpClient;
-    const send = (method: string, params: object, sessionId?: string) =>
-      client.post("/mcp", {
-        headers: {
-          authorization: "Bearer fixture",
-          accept: "application/json, text/event-stream",
-          ...(sessionId === undefined
-            ? {}
-            : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
-        },
-        body: HttpBody.jsonUnsafe({
-          jsonrpc: "2.0",
-          ...(method === "notifications/initialized" ? {} : { id: 1 }),
-          method,
-          params,
-        }),
+      );
+      const client = yield* HttpClient.HttpClient;
+      const send = (method: string, params: object, sessionId?: string) =>
+        client.post("/mcp", {
+          headers: {
+            authorization: "Bearer fixture",
+            accept: "application/json, text/event-stream",
+            ...(sessionId === undefined
+              ? {}
+              : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
+          },
+          body: HttpBody.jsonUnsafe({
+            jsonrpc: "2.0",
+            ...(method === "notifications/initialized" ? {} : { id: 1 }),
+            method,
+            params,
+          }),
+        });
+      const initial = yield* send("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "search-fixture", version: "1" },
       });
-    const initial = yield* send("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "search-fixture", version: "1" },
-    });
-    const sessionId = initial.headers["mcp-session-id"];
-    expect(initial.status).toBe(200);
-    expect(yield* initial.json).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
-    expect(sessionId).toBeDefined();
-    yield* send("notifications/initialized", {}, sessionId);
-    const result = yield* send(
-      "tools/call",
-      { name: "t3_thread_search", arguments: { query: "work" } },
-      sessionId,
-    );
-    expect(result.status).toBe(200);
-    expect(yield* result.json).toMatchObject({
-      result: { structuredContent: { matches: [personalThread] } },
-    });
-  }).pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped),
+      const sessionId = initial.headers["mcp-session-id"];
+      expect(initial.status).toBe(200);
+      expect(yield* initial.json).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+      expect(sessionId).toBeDefined();
+      yield* send("notifications/initialized", {}, sessionId);
+      const result = yield* send(
+        "tools/call",
+        { name: "t3_thread_search", arguments: { query: "work" } },
+        sessionId,
+      );
+      expect(result.status).toBe(200);
+      expect(yield* result.json).toMatchObject({
+        result: {
+          structuredContent: {
+            matches: grantsEnabled ? [personalThread] : [companyThread, personalThread],
+          },
+        },
+      });
+    }).pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped),
 );
 
 const searchMatch = (threadId: ThreadId) => ({
@@ -1038,7 +1060,7 @@ it.effect("finds visible message hits that hidden threads crowd out of the first
       .searchThreads({ query: "work", projectId: scratch, limit: 10 })
       .pipe(Effect.provideService(McpInvocationContext, orchestratorCaller));
     expect(few.matches.map((match) => match.threadId)).toEqual([personalThread]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("lets a peer link discover only its own link's threads, at any access", () =>
@@ -1080,7 +1102,7 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
       orchestrator,
       peerThread,
     ]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 const laptop = EnvironmentId.make("laptop");
@@ -1242,7 +1264,7 @@ it.effect("only uses the sender credential bound to the authenticated link and t
     expect(yield* ops(approved, companyThread, "")).toEqual(notFound);
     // The ordinary sender is authenticated on the same link. Its key cannot name the granted thread.
     expect(yield* ops(approved, companyThread, ordinaryCredential)).toEqual(notFound);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("refuses an agent's wait when its grant is revoked before the result", () =>
@@ -1261,7 +1283,7 @@ it.effect("refuses an agent's wait when its grant is revoked before the result",
     expect(result.read).toBe(true);
     expect(yield* Ref.get(revokedDuringWait)).toBe(true);
     expect(result.wait).toBe(false);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("refuses MCP wait output when access ends during result preparation", () =>
@@ -1292,7 +1314,7 @@ it.effect("refuses MCP wait output when access ends during result preparation", 
       .waitForThread(orchestratorCaller, { threadId: companyThread })
       .pipe(Effect.flip);
     expect(refusal.code).toBe("thread_not_found");
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped, withCompanyPolicy),
 );
 
 const peerAgent = ThreadId.make("peer-agent");
@@ -1338,7 +1360,7 @@ it.effect("lets an agent in a thread a peer link started discover only what that
     // A grant naming the thread is a local caller's grant; this agent acts for the link.
     yield* (yield* crossWorkspaceGrants).grant(peerAgent);
     expect(yield* seen).toEqual(asLink);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("reaches another workspace's thread from a Full access link only with its grant", () =>
@@ -1372,7 +1394,7 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     expect(yield* ops(full, peerThread)).toEqual(reached);
     yield* grants.revoke(remoteOrchestrator, "peer");
     expect(yield* ops(full, companyThread)).toEqual(notFound);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("never lets another link that names the same environment use a link's grant", () =>
@@ -1388,7 +1410,7 @@ it.effect("never lets another link that names the same environment use a link's 
     expect(yield* ops(peerFrom(laptop, "full-access", "impostor"), companyThread)).toEqual(
       notFound,
     );
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("denies when the grants cannot be read, and says so", () =>
@@ -1404,7 +1426,7 @@ it.effect("denies when the grants cannot be read, and says so", () =>
     expect(lines[0]).toBe(
       "Denied cross-workspace access: the grants could not be read read company company",
     );
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("logs a below-Full link's denials, which no grant widens", () =>
@@ -1420,7 +1442,7 @@ it.effect("logs a below-Full link's denials, which no grant widens", () =>
       ),
     });
     expect(yield* ops(peerFrom(laptop, "approval-required"), peerThread)).toEqual(reached);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("shows a context transfer only when the caller reaches both of its threads", () =>
@@ -1466,7 +1488,7 @@ it.effect("shows a context transfer only when the caller reaches both of its thr
         );
     expect(yield* transfers(peerFrom(laptop, "full-access"))).toEqual(["within-link"]);
     expect(yield* transfers(granted)).toEqual(["into-company", "within-link"]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 /** A thread service that records every change that reaches it. */
@@ -1576,7 +1598,7 @@ it.effect("ends every change to a thread a linked peer cannot reach before it to
     yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
     expect((yield* run(peerFrom(laptop, "full-access"), companyThread)).every(Boolean)).toBe(true);
     expect(touched).toContain(`stopWorkflow ${companyThread}`);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 const StopToolkit = Toolkit.make(
@@ -1633,7 +1655,7 @@ it.effect("answers a denied workflow stop with thread_not_found before the stop 
     expect(touched).toEqual([]);
     expect(yield* stop(peerFrom(laptop, "full-access"), peerThread)).toEqual({});
     expect(touched).toEqual([`stopWorkflow ${peerThread}`]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("leaves local callers' reach to the local rules", () =>
@@ -1645,7 +1667,7 @@ it.effect("leaves local callers' reach to the local rules", () =>
     expect(yield* ops(granted, companyThread)).toEqual(reached);
     expect(yield* ops(orchestratorCaller, companyThread)).toEqual(notFound);
     expect(yield* ops(orchestratorCaller, personalThread)).toEqual(reached);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("lists and revokes linked threads' grants for Settings, which cannot grant", () =>
@@ -1702,7 +1724,7 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
     );
     expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.list]).toBe(AuthAccessReadScope);
     expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.act]).toBe(AuthAccessWriteScope);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("keeps grants revocable and hides unnamed requests when their link ends", () =>
@@ -1723,12 +1745,16 @@ it.effect("keeps grants revocable and hides unnamed requests when their link end
     const live = yield* requests.ask("grant", remoteOrchestrator, "live");
 
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
-    const result = yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]();
-    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
+    const list = handlers[CROSS_WORKSPACE_WS_METHODS.list];
+    const dormant = yield* list();
+    expect(dormant.requests).toEqual([]);
+    expect(dormant.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
       ["ended", null],
       ["ended", "Plan the release"],
       ["live", null],
     ]);
+    const result = yield* list().pipe(withCompanyPolicy);
+    expect(result.grants).toEqual(dormant.grants);
     expect(result.requests).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: saved, threadTitle: "Plan the release" }),
@@ -1756,7 +1782,7 @@ it.effect("gives agents no MCP tool that grants", () =>
       }
     }
     expect(scanned).toBeGreaterThan(20);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 const settled = (threadId: ThreadId, parentThreadId: ThreadId | null = null): MilestoneEvent => ({
@@ -1834,7 +1860,7 @@ it.effect("shows outside clients milestones only for threads they may discover",
     expect(yield* shown(outsideStream)).toEqual([personal, peerWork, workflow]);
     expect(yield* polled(granted)).toEqual([company, personal, peerWork, peerChild, workflow]);
     expect(yield* polled()).toEqual([]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 const remoteThread = ThreadId.make("remote");
@@ -1913,7 +1939,7 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
     expect(yield* listed(companyCaller)).toEqual(["company", "made-by-1"]);
     yield* grantOrchestrator;
     expect(yield* listed(orchestratorCaller)).toEqual([...every, "made-by-0", "made-by-1"]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect(
@@ -2027,7 +2053,7 @@ it.effect(
       expect(yield* shown(granted)).toEqual(every);
       yield* grantOrchestrator;
       expect(yield* shown(orchestratorCaller)).toEqual(every);
-    }).pipe(Effect.provide(testLayer), Effect.scoped),
+    }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("leaves out related thread ids the caller may not discover", () =>
@@ -2095,7 +2121,7 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
     expect(yield* shown(granted)).toEqual(unchanged);
     yield* grantOrchestrator;
     expect(yield* shown(orchestratorCaller)).toEqual(unchanged);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 const makeReceiptFixtureHome = Effect.fnUntraced(function* () {
@@ -2170,6 +2196,13 @@ it.effect(
             Effect.scoped,
           );
         });
+      const withoutPolicy = Effect.provideService(WorkspacePolicySource, () => undefined);
+      yield* run("grant", "no-policy").pipe(withoutPolicy);
+      expect((yield* TestConsole.logLines).at(-1)).toBe("Cross-workspace approval is disabled.");
+      yield* run("list").pipe(withoutPolicy);
+      expect(yield* TestConsole.logLines).toContain(
+        "Local agents can reach threads in every local workspace.",
+      );
       const listed0 = (yield* TestConsole.logLines).length;
       yield* run("grant", "withdraw-me");
       const defaultPath = yield* defaultReceiptPath;
@@ -2282,7 +2315,7 @@ it.effect(
         "Waiting for confirmation in the app",
       );
       yield* run("list");
-      expect(yield* TestConsole.logLines).toContain("No thread reaches other workspaces.");
+      expect(yield* TestConsole.logLines).toContain("No cross-workspace grants.");
       yield* answerAll("decline");
       yield* run("list");
       expect(yield* TestConsole.logLines).not.toContain(orchestrator);
@@ -2450,6 +2483,7 @@ it.effect(
         Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
       ),
       Effect.scoped,
+      withCompanyPolicy,
     ),
 );
 
@@ -2496,7 +2530,7 @@ it.effect("only the creator's receipt or a verified person can withdraw a pendin
     yield* TestClock.adjust("24 hours");
     expect(yield* requests.withdraw("revoke", other.receipt!, false)).toBe(false);
     expect(yield* grants.list).toEqual([]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("a CLI's ask records a pending request, changes no grant, and asking twice is one", () =>
@@ -2510,7 +2544,7 @@ it.effect("a CLI's ask records a pending request, changes no grant, and asking t
     expect(yield* requests.ask("revoke", orchestrator)).not.toBe(first);
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.state(first)).toBe("pending");
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("a confirmation applies the request once, a decline applies nothing", () =>
@@ -2541,7 +2575,7 @@ it.effect("a confirmation applies the request once, a decline applies nothing", 
     yield* requests.decide(revoke, "confirm", revokeShown, noCheck);
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.pending()).toEqual([]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("a request expires after 24 hours and then applies nothing", () =>
@@ -2562,7 +2596,7 @@ it.effect("a request expires after 24 hours and then applies nothing", () =>
     const again = yield* requests.ask("grant", orchestrator);
     expect(again).not.toBe(id);
     expect(yield* requests.state(again)).toBe("pending");
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("two confirmations at once apply the request once", () =>
@@ -2577,7 +2611,7 @@ it.effect("two confirmations at once apply the request once", () =>
     expect(answers.filter((answer) => answer?.applied).length).toBe(1);
     expect(answers.every((answer) => answer?.state === "confirmed")).toBe(true);
     expect(yield* grants.list).toEqual([orchestrator]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("a row written as confirmed grants nothing: only a decision applies", () =>
@@ -2597,7 +2631,7 @@ it.effect("a row written as confirmed grants nothing: only a decision applies", 
     // A thread's reach does not follow the row either.
     const reach = yield* setup();
     expect(yield* reach(orchestratorCaller)).toEqual(none);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("a confirmation the server cannot apply stays pending, and can be declined", () =>
@@ -2617,7 +2651,7 @@ it.effect("a confirmation the server cannot apply stays pending, and can be decl
       state: "declined",
       applied: false,
     });
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("only a person answers in the app, and others learn that a request waits, not what", () =>
@@ -2687,7 +2721,7 @@ it.effect("only a person answers in the app, and others learn that a request wai
     ).toEqual({ state: "declined" });
     expect(yield* grants.listLinks).toEqual([]);
     expect((yield* person[CROSS_WORKSPACE_WS_METHODS.list]()).waiting).toBe(0);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("holds a confirmation back when the thread is gone or the link has ended", () =>
@@ -2719,7 +2753,7 @@ it.effect("holds a confirmation back when the thread is gone or the link has end
     }
     expect(yield* grants.list).toEqual([]);
     expect(yield* grants.listLinks).toEqual([]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("shows a session that is not a person no grant, link, environment or title", () =>
@@ -2743,7 +2777,7 @@ it.effect("shows a session that is not a person no grant, link, environment or t
     expect(shown.grants.map((grant) => [grant.linkLabel, grant.environmentId])).toEqual([
       ["T3 Code · Laptop", laptop],
     ]);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect(
@@ -2803,7 +2837,7 @@ it.effect(
       );
       expect(yield* confirm(live)).toEqual({ state: "confirmed" });
       expect(yield* grants.list).toEqual([orchestrator]);
-    }).pipe(Effect.provide(testLayer), Effect.scoped),
+    }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("answers only the request the person was shown", () =>
@@ -2840,7 +2874,7 @@ it.effect("answers only the request the person was shown", () =>
       state: "confirmed",
       applied: true,
     });
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
 it.effect("reads the expiry at the update itself, after a slow check", () =>
@@ -2856,5 +2890,13 @@ it.effect("reads the expiry at the update itself, after a slow check", () =>
     });
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.state(id)).toBe("expired");
+  }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
+);
+
+it.effect("local agents can reach other local workspaces without a grant store", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup();
+    expect(yield* reach(orchestratorCaller)).toEqual(all);
+    expect(yield* reach(outsideAgent)).toEqual(none);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

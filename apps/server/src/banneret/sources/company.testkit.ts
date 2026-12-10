@@ -15,7 +15,6 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import { layerMemory } from "../../persistence/Sqlite.ts";
@@ -55,18 +54,6 @@ export const nextApproval = (approvals: Effect.Success<ReturnType<typeof approva
     Effect.map((rows) => rows[0]!),
     Effect.timeout("5 seconds"),
   );
-
-export const approvedCompanyCall = <A, E, R>(tool: string, call: Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const approvals = yield* approvalMachine(environmentId);
-      const pending = yield* call.pipe(Effect.forkScoped);
-      const card = yield* nextApproval(approvals);
-      if (card.name !== tool) return yield* Effect.die(`Expected ${tool}, got ${card.name}`);
-      yield* approvals.decide(card.id, "once", "Member A", "");
-      return yield* Fiber.join(pending);
-    }),
-  ).pipe(Effect.timeout("10 seconds"));
 
 export const startTurn = (name: string) => {
   run = RunId.make(name);

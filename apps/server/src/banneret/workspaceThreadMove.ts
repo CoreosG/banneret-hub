@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import {
   allBoardCards,
   AuthEnvironmentMaintainScope,
@@ -68,7 +69,9 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
       ? Object.entries(yield* readDesignations).filter(([, roles]) => roles.main === thread.id)
       : [];
   const person =
-    mainWorkspaces.length > 0 && (yield* session?.verifiedPerson ?? Effect.succeed(false));
+    mainWorkspaces.length > 0 &&
+    (!(yield* resolveWorkspacePolicy("personAuthority", { environmentId, threadId: thread.id })) ||
+      (yield* session?.verifiedPerson ?? Effect.succeed(false)));
   const workspaces = yield* readForMemory;
   const needsFreshIdentity =
     !person &&

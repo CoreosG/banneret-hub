@@ -1,9 +1,10 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
-import { dispatchKind, sensitiveApprovalRequired } from "./sensitiveActions.ts";
+import { dispatchKind, knownDispatch, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
 
 type Operation = (
@@ -17,6 +18,10 @@ const guarded = <Group extends object>(here: EnvironmentId, group: string, servi
       const name = `${group}.${method}`;
       if (dispatchKind("workflow", name, {}) === "read") return [method, call];
       const dispatch: Operation = Effect.fn("Workflow.sensitiveDispatch")(function* (...args) {
+        if (!knownDispatch("workflow", name))
+          return yield* new WorkflowForge.WorkflowForgeError({ reason: sensitiveApprovalRequired });
+        if (!(yield* resolveWorkspacePolicy("approvals", { environmentId: here })))
+          return yield* call(...args);
         const snapshot = structuredClone(args);
         const outcome = yield* makeSensitiveCompletion;
         return yield* Effect.gen(function* () {

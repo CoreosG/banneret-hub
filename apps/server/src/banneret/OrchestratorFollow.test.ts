@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { generateMachineKey, RelayClient, startFakeRelay } from "@t3tools/banneret-relay-fake";
 import * as Effect from "effect/Effect";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -169,7 +170,7 @@ const scratchProject = {
 } as unknown as OrchestrationProjectShell;
 
 /** One machine's Hub: its own state folder, the company joined, and the threads it holds. */
-const hub = Effect.fn(function* (origin: string, machine: Machine) {
+const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = true) {
   let projectRow = project(machine.environmentId);
   const departed = new Set<ThreadId>();
   const working = new Set<ThreadId>();
@@ -279,7 +280,14 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
   const context = yield* Layer.build(layer);
   yield* company.pipe(Effect.provideContext(context));
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
-    effect.pipe(Effect.provideContext(context));
+    effect.pipe(
+      Effect.provideContext(context),
+      Effect.provideService(WorkspacePolicySource, () =>
+        approvals
+          ? { approvals: true, deviceConfirmation: true, personAuthority: true }
+          : undefined,
+      ),
+    );
   /** A link session here that was paired by `from`, as the receiver's own record names it. */
   const link = (from: string) =>
     run(
@@ -865,25 +873,31 @@ it.effect("a handoff retry cannot install a main named by a relay record", () =>
   ),
 );
 
-it.effect("a project orchestrator follows only after approval on its destination", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { origin, home, away } = yield* world;
-      const source = yield* asHome(origin, home);
-      yield* source.run(
-        selection({ action: "set", threadId: old, projectId: repo, relayOrigin: origin }),
-      );
-      const [held] = yield* relayHeld(home);
-      expect(held?.slot).toMatch(/^project-[0-9a-f]{64}$/);
-      const destination = yield* hub(origin, away);
-      const link = yield* destination.link("machine-a");
-      yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
-      expect((yield* designated(destination, origin)).projects).toEqual({});
-      expect(yield* destination.cards.at(-1)!.approve).toBe(true);
-      expect((yield* designated(destination, origin)).projects).toEqual({ [repo]: arrived });
-      expect(yield* relayHeld(away)).toMatchObject([{ slot: held?.slot, threadId: arrived }]);
-    }),
-  ),
+it.effect.each([true, false])(
+  "a project orchestrator follows with workspace approvals %s",
+  (approvals) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { origin, home, away } = yield* world;
+        const source = yield* asHome(origin, home);
+        yield* source.run(
+          selection({ action: "set", threadId: old, projectId: repo, relayOrigin: origin }),
+        );
+        const [held] = yield* relayHeld(home);
+        expect(held?.slot).toMatch(/^project-[0-9a-f]{64}$/);
+        const destination = yield* hub(origin, away, approvals);
+        const link = yield* destination.link("machine-a");
+        yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
+        if (approvals) {
+          expect((yield* designated(destination, origin)).projects).toEqual({});
+          expect(yield* destination.cards.at(-1)!.approve).toBe(true);
+        } else {
+          expect(destination.cards).toEqual([]);
+        }
+        expect((yield* designated(destination, origin)).projects).toEqual({ [repo]: arrived });
+        expect(yield* relayHeld(away)).toMatchObject([{ slot: held?.slot, threadId: arrived }]);
+      }),
+    ),
 );
 
 it.effect("a machine the relay hears from reads as online", () =>

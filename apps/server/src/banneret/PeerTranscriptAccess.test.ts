@@ -37,6 +37,13 @@ import { PeerSenderKeys } from "./peerSenderIdentity.ts";
 import * as LinkThreadHttp from "./peerTranscriptHttp.ts";
 import { installPeerTranscriptViewer } from "./peerTranscriptViewer.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  crossWorkspaceGrants: true,
+  deviceConfirmation: true,
+}));
+
 const box = descriptorOf("remote-box", "Box", { linkThreadStream: true });
 const laptop = descriptorOf("local-laptop", "Laptop");
 const target = ThreadId.make("target-thread");
@@ -170,6 +177,24 @@ const codes = (
     ),
   );
 
+it.live.each([
+  { access: "full-access", status: 200 },
+  { access: "read-only", status: 404 },
+] as const)("checks $access transcript reach without a workspace policy", ({ access, status }) =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, grants, owner } = yield* fixture(access);
+    const routes = [PEER_LINK_THREAD_HISTORY_ROUTE, PEER_LINK_THREAD_ITEM_ROUTE];
+    expect(yield* grants.hasLink(sessionId, sender)).toBe(false);
+    expect(yield* codes(peer.url, token, {}, target, routes)).toEqual([status, status]);
+    expect(yield* codes(peer.url, token, {}, privateTarget, routes)).toEqual([404, 404]);
+    yield* Ref.set(owner, sessionId);
+    expect(yield* codes(peer.url, token, {}, target, routes)).toEqual([200, 200]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+  ),
+);
+
 it.effect(
   "uses the same 404 for an unknown thread, no grant, a forged sender, and a revoked grant on all transcript routes",
   () =>
@@ -197,6 +222,7 @@ it.effect(
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+      withCompanyPolicy,
     ),
 );
 
@@ -237,6 +263,7 @@ it.effect("authorizes the target on mixed-case and percent-encoded peer paths", 
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+    withCompanyPolicy,
   ),
 );
 
@@ -282,6 +309,7 @@ it.effect.each(["grant revoked", "re-paired as Read only"] as const)(
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+      withCompanyPolicy,
     ),
 );
 
@@ -339,5 +367,5 @@ it.effect("only the verified viewer relays its configured sending identity", () 
     expect(
       yield* handlers[WS_METHODS.peerLinksThreadItem]({ ...input, itemId }).pipe(Effect.flip),
     ).toMatchObject({ reason: "thread_not_found" });
-  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest), withCompanyPolicy),
 );

@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
 // Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
 // row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
@@ -621,13 +622,15 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     target === null
       ? []
       : yield* groupsFor(target.threadId).pipe(Effect.orElseSucceed((): SettingGroup[] => []));
+  const gated = yield* resolveWorkspacePolicy("approvals", target ?? {});
   const pluginGroups =
     target === null
       ? [...pluginTools.keys()]
       : groups.filter((group) => group.id !== toolkitSource).map((group) => group.id);
-  const offered = target === null ? undefined : yield* (yield* OfferedBuiltins)(target.threadId);
+  const offered =
+    gated && target !== null ? yield* (yield* OfferedBuiltins)(target.threadId) : undefined;
   return {
-    rows: rowsFor(context, pluginGroups, offered),
+    rows: gated ? rowsFor(context, pluginGroups, offered) : [],
     groups,
     ...(context.company !== undefined && { company: context.company }),
     memory: memoryFor(context),

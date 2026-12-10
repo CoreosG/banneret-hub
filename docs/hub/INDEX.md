@@ -72,6 +72,10 @@ Every map page separates these, in its "Mechanism and shipped defaults" table.
 | Fixed rule      | A rule no setting changes, for everyone. It is not a safety limit: a company may loosen a safety limit, but no setting changes a fixed rule.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Company value   | True only for one company: its organisation, repositories, hosts, people and rules. It lives only in that company's own configuration record, never in the product or its default templates.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
+The public Hub and Banneret deployments use T3 Code authorization when no workspace policy is set.
+Hub exact approvals, device confirmation, person-authority checks and cross-workspace grants are
+policy mechanisms that ship dormant. See [the security model](map/safety.md).
+
 A policy value such as the same-owner reviewer refusal, the 7-day approval wait, or the pool's 2-hour limit with
 no extension is therefore: empty in the mechanism, present in the shipped default template pack, enabled out of
 the box and replaceable.

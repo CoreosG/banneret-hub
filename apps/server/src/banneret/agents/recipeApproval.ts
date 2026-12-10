@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import { OrchestratorMcpFailure, RECIPE_DRAFT_MAX, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -71,13 +72,16 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
     !run ||
     !opening ||
     opening.senderThreadId !== undefined ||
-    !(yield* personStartedTurn(threads, caller, run.id).pipe(Effect.orElseSucceed(() => false)))
+    opening.linkedSender !== undefined ||
+    opening.context?.guest ||
+    ((yield* resolveWorkspacePolicy("personAuthority", { threadId: caller })) &&
+      !(yield* personStartedTurn(threads, caller, run.id).pipe(Effect.orElseSucceed(() => false))))
   ) {
     return yield* denied("Recipe approval is available in the owner's conversation.");
   }
   const access = yield* levelFor(caller, toolkitSource);
   const { action, deliveryId, text } = input;
-  if (action === "post") {
+  if (action === "post" && (yield* resolveWorkspacePolicy("approvals", { threadId: caller }))) {
     const approval = yield* SensitiveCallApproval;
     if (!approvalMatches(approval, "banneret_recipe_approval", input))
       return yield* denied(sensitiveApprovalRequired);

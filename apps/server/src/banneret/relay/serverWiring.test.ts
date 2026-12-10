@@ -92,89 +92,82 @@ const webSocketProtocol = Effect.fnUntraced(function* (
   );
 });
 
-it.live(
-  "a desktop attached to the local service can open device confirmation and forwarded requests cannot",
-  () =>
-    Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(() => bootServer(undefined, undefined, true)),
-        (booted) => Effect.promise(() => stopServer(booted)),
-      );
-      yield* Effect.promise(() => server.ready);
-      const secretPath = NodePath.join(
-        server.home,
-        "userdata",
-        "desktop",
-        `desktop-attach-${server.child.pid}`,
-      );
-      const secret = yield* Effect.promise(() => NodeFSP.readFile(secretPath, "utf8"));
-      const window = Math.floor((yield* Clock.currentTimeMillis) / (12 * 60 * 60 * 1000));
-      const bootstrap = NodeCrypto.createHmac("sha256", secret)
-        .update(`t3-desktop-bootstrap:${window}`)
-        .digest("hex");
-      const forwarded = { "x-forwarded-for": "198.51.100.27" };
-      expect((yield* Effect.promise(() => exchange(server, bootstrap, forwarded))).status).toBe(
-        401,
-      );
-      const desktop = { ...server, bootstrap };
-      const bearer = yield* Effect.promise(() => desktopBearer(desktop));
-      const state = yield* Effect.promise(() =>
-        fetch(`${server.origin}/api/auth/session`, {
-          headers: {
-            ...forwarded,
-            Authorization: `Bearer ${bearer}`,
-            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-          },
-        }).then((response) => response.json()),
-      );
-      expect(state).toMatchObject({ authenticated: false });
-      const socketTicket = yield* Effect.promise(() => webSocketTicket(server, bearer));
-      const refused = yield* Effect.promise(() =>
-        fetch(
-          `${server.origin}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(socketTicket)}`,
-          { headers: forwarded },
-        ),
-      );
-      expect(refused.status).toBe(401);
-      const protocol = yield* webSocketProtocol(desktop, bearer);
-      const pair = yield* Effect.promise(async () => {
-        const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${bearer}`,
-            "Content-Type": "application/json",
-            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-          },
-          body: JSON.stringify({ label: "Paired PC" }),
-        });
-        return decodePairing(await reply.json());
+it.live("local desktop authentication and a new pairing work without device confirmation", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootServer(undefined, undefined, true)),
+      (booted) => Effect.promise(() => stopServer(booted)),
+    );
+    yield* Effect.promise(() => server.ready);
+    const secretPath = NodePath.join(
+      server.home,
+      "userdata",
+      "desktop",
+      `desktop-attach-${server.child.pid}`,
+    );
+    const secret = yield* Effect.promise(() => NodeFSP.readFile(secretPath, "utf8"));
+    const window = Math.floor((yield* Clock.currentTimeMillis) / (12 * 60 * 60 * 1000));
+    const bootstrap = NodeCrypto.createHmac("sha256", secret)
+      .update(`t3-desktop-bootstrap:${window}`)
+      .digest("hex");
+    const forwarded = { "x-forwarded-for": "198.51.100.27" };
+    expect((yield* Effect.promise(() => exchange(server, bootstrap, forwarded))).status).toBe(401);
+    const desktop = { ...server, bootstrap };
+    const bearer = yield* Effect.promise(() => desktopBearer(desktop));
+    const state = yield* Effect.promise(() =>
+      fetch(`${server.origin}/api/auth/session`, {
+        headers: {
+          ...forwarded,
+          Authorization: `Bearer ${bearer}`,
+          [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+        },
+      }).then((response) => response.json()),
+    );
+    expect(state).toMatchObject({ authenticated: false });
+    const socketTicket = yield* Effect.promise(() => webSocketTicket(server, bearer));
+    const refused = yield* Effect.promise(() =>
+      fetch(
+        `${server.origin}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(socketTicket)}`,
+        { headers: forwarded },
+      ),
+    );
+    expect(refused.status).toBe(401);
+    const protocol = yield* webSocketProtocol(desktop, bearer);
+    const pair = yield* Effect.promise(async () => {
+      const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          "Content-Type": "application/json",
+          [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+        },
+        body: JSON.stringify({ label: "Paired PC" }),
       });
-      const paired = yield* webSocketProtocol({ ...server, bootstrap: pair.credential });
-      yield* Effect.gen(function* () {
-        const client = yield* RpcClient.make(WsRpcGroup);
-        const list = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
-        expect(list).toMatchObject({ canConfirm: true, unconfirmed: 1 });
-        const device = list.devices.find(({ label }) => label === "Paired PC");
-        expect(device).toMatchObject({ confirmable: true });
-        const readPaired = Effect.gen(function* () {
-          const pc = yield* RpcClient.make(WsRpcGroup);
-          return yield* pc[PERSON_DEVICE_WS_METHOD]({ action: "list" });
-        }).pipe(Effect.provide(paired));
-        expect(yield* readPaired).toMatchObject({
-          canConfirm: false,
-          devices: [],
-          identityChallenge: device!.sessionId,
-          confirmFrom: "the local desktop app",
-        });
-        expect(
-          yield* client[PERSON_DEVICE_WS_METHOD]({
-            action: "confirm",
-            sessionId: device!.sessionId,
-            confirmed: true,
-          }),
-        ).toMatchObject({ unconfirmed: 0 });
-      }).pipe(Effect.provide(protocol));
-    }).pipe(Effect.scoped),
+      return decodePairing(await reply.json());
+    });
+    const paired = yield* webSocketProtocol({ ...server, bootstrap: pair.credential });
+    yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const list = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+      expect(list).toMatchObject({ canConfirm: true, unconfirmed: 0, firstDeviceAvailable: false });
+      expect(list.devices.find(({ label }) => label === "Paired PC")).toMatchObject({
+        confirmable: false,
+      });
+      const readPaired = Effect.gen(function* () {
+        const pc = yield* RpcClient.make(WsRpcGroup);
+        return yield* pc[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+      }).pipe(Effect.provide(paired));
+      const pairedStatus = yield* readPaired;
+      expect(pairedStatus).toMatchObject({
+        canConfirm: true,
+        unconfirmed: 0,
+        firstDeviceAvailable: false,
+        firstDeviceCode: null,
+      });
+      expect(pairedStatus).not.toHaveProperty("identityChallenge");
+      expect(pairedStatus).not.toHaveProperty("confirmFrom");
+    }).pipe(Effect.provide(protocol));
+  }).pipe(Effect.scoped),
 );
 
 it.live(
@@ -397,65 +390,63 @@ it.live("redeems workspace file transfer URLs without a session", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live(
-  "device revoke uses the real server to review stale duplicates and revoke an exact pairing",
-  () =>
-    Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(() => bootServer()),
-        (value) => Effect.promise(() => stopServer(value)),
+it.live("device revoke works with workspace device confirmation off", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootServer()),
+      (value) => Effect.promise(() => stopServer(value)),
+    );
+    const bearer = yield* Effect.promise(() => desktopBearer(server));
+    const pair = (label: string) =>
+      Effect.promise(async () => {
+        const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            "Content-Type": "application/json",
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
+          body: JSON.stringify({ label }),
+        });
+        const { credential } = decodePairing(await reply.json());
+        return decodeToken(await (await exchange(server, credential)).json()).access_token;
+      });
+    const phone = yield* pair("Phone");
+    const desktop = yield* pair("Desktop app on this computer");
+    const newestDesktop = yield* pair("Desktop app on this computer");
+    const protocol = yield* webSocketProtocol(server, bearer);
+    const target = yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const states = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+      return states.devices.find(({ label }) => label === "Phone")?.sessionId;
+    }).pipe(Effect.provide(protocol));
+    expect(target).toBeDefined();
+    const cli = (args: string[]) =>
+      Effect.promise(() =>
+        NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
+          NodePath.join(import.meta.dirname, "../../bin.ts"),
+          "device",
+          "revoke",
+          ...args,
+          "--base-dir",
+          server.home,
+        ]).then(({ stdout }) => stdout),
       );
-      const bearer = yield* Effect.promise(() => desktopBearer(server));
-      const pair = (label: string) =>
-        Effect.promise(async () => {
-          const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${bearer}`,
-              "Content-Type": "application/json",
-              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            },
-            body: JSON.stringify({ label }),
-          });
-          const { credential } = decodePairing(await reply.json());
-          return decodeToken(await (await exchange(server, credential)).json()).access_token;
+    const authenticated = (token: string) =>
+      Effect.promise(async () => {
+        const reply = await fetch(`${server.origin}/api/auth/session`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
         });
-      const phone = yield* pair("Phone");
-      const desktop = yield* pair("Desktop app on this computer");
-      const newestDesktop = yield* pair("Desktop app on this computer");
-      const protocol = yield* webSocketProtocol(server, bearer);
-      const target = yield* Effect.gen(function* () {
-        const client = yield* RpcClient.make(WsRpcGroup);
-        const states = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
-        return states.devices.find(({ label }) => label === "Phone")?.sessionId;
-      }).pipe(Effect.provide(protocol));
-      expect(target).toBeDefined();
-      const cli = (args: string[]) =>
-        Effect.promise(() =>
-          NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
-            NodePath.join(import.meta.dirname, "../../bin.ts"),
-            "device",
-            "revoke",
-            ...args,
-            "--base-dir",
-            server.home,
-          ]).then(({ stdout }) => stdout),
-        );
-      const authenticated = (token: string) =>
-        Effect.promise(async () => {
-          const reply = await fetch(`${server.origin}/api/auth/session`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            },
-          });
-          return reply.json();
-        });
-      expect(yield* cli(["--stale", "--yes"])).toContain("Revoked 1 pairing.");
-      expect(yield* authenticated(desktop)).toMatchObject({ authenticated: false });
-      expect(yield* authenticated(newestDesktop)).toMatchObject({ authenticated: true });
-      expect(yield* authenticated(phone)).toMatchObject({ authenticated: true });
-      expect(yield* cli([deviceFingerprint(target!), "--yes"])).toContain("Revoked 1 pairing.");
-      expect(yield* authenticated(phone)).toMatchObject({ authenticated: false });
-    }).pipe(Effect.scoped),
+        return reply.json();
+      });
+    expect(yield* cli(["--stale", "--yes"])).toContain("Revoked 0 pairings.");
+    expect(yield* authenticated(desktop)).toMatchObject({ authenticated: true });
+    expect(yield* authenticated(newestDesktop)).toMatchObject({ authenticated: true });
+    expect(yield* authenticated(phone)).toMatchObject({ authenticated: true });
+    expect(yield* cli([deviceFingerprint(target!), "--yes"])).toContain("Revoked 1 pairing.");
+    expect(yield* authenticated(phone)).toMatchObject({ authenticated: false });
+  }).pipe(Effect.scoped),
 );

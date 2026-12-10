@@ -112,6 +112,7 @@ const admitLink = Effect.gen(function* () {
       Option.isSome(current) &&
       current.value.peerLink &&
       current.value.sessionId === link.sessionId &&
+      current.value.access === link.access &&
       (yield* linksEnabled) &&
       (yield* allowed(current.value.access))
     );

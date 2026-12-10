@@ -34,6 +34,7 @@ import {
   ThreadManagementService,
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
@@ -292,49 +293,56 @@ it.effect("writes the file through a temp name of its own", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("hides No project threads from a Default agent while ownership cannot be read", () =>
-  Effect.gen(function* () {
-    yield* writeOwnersFile("{broken");
-    yield* put({ workspaces: [company] });
-    const personalApp = ProjectId.make("personal-app");
-    const caller = ThreadId.make("caller");
-    const sibling = ThreadId.make("sibling");
-    const shells = new Map([
-      [caller, { ...liveThreadShell(caller), projectId: personalApp }],
-      [sibling, { ...liveThreadShell(sibling), projectId: personalApp }],
-      [companyThread, { ...liveThreadShell(companyThread), projectId: scratch }],
-    ]);
-    const readShell: ThreadManagementService["Service"]["getThreadShell"] = (id) =>
-      Effect.succeed(shells.get(id) ?? null);
-    const mocks = yield* Layer.build(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService)({ getThreadShell: readShell }),
-        Layer.mock(OrchestratorV2)({ getThreadShell: readShell }),
-      ),
-    );
-    const [, engine] = yield* makeAgentWorkspaceThreads(
-      Context.get(mocks, ThreadManagementService),
-      Context.get(mocks, OrchestratorV2),
-      {
-        listShells: () =>
-          Effect.succeed([
-            { id: personalApp, workspaceRoot: "/me/app", repositoryIdentity: null } as never,
-          ]),
-      },
-    );
-    const agent: McpInvocationContext["Service"] = {
-      environmentId,
-      capabilities: new Set(["orchestration"]),
-      issuedAt: 0,
-      requestNamespace: "test",
-      thread: { threadId: caller } as NonNullable<McpInvocationContext["Service"]["thread"]>,
-      client: undefined,
-    };
-    yield* Effect.gen(function* () {
-      expect(yield* engine.getThreadShell(companyThread)).toBeNull();
-      expect(yield* engine.getThreadShell(sibling)).toMatchObject({ id: sibling });
-    }).pipe(Effect.provideService(McpInvocationContext, agent));
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+it.effect.each([true, false])(
+  "hides No project threads with unreadable ownership and workspace grants %s",
+  (grantsEnabled) =>
+    Effect.gen(function* () {
+      yield* writeOwnersFile("{broken");
+      yield* put({ workspaces: [company] });
+      const personalApp = ProjectId.make("personal-app");
+      const caller = ThreadId.make("caller");
+      const sibling = ThreadId.make("sibling");
+      const shells = new Map([
+        [caller, { ...liveThreadShell(caller), projectId: personalApp }],
+        [sibling, { ...liveThreadShell(sibling), projectId: personalApp }],
+        [companyThread, { ...liveThreadShell(companyThread), projectId: scratch }],
+      ]);
+      const readShell: ThreadManagementService["Service"]["getThreadShell"] = (id) =>
+        Effect.succeed(shells.get(id) ?? null);
+      const mocks = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({ getThreadShell: readShell }),
+          Layer.mock(OrchestratorV2)({ getThreadShell: readShell }),
+        ),
+      );
+      const [, engine] = yield* makeAgentWorkspaceThreads(
+        Context.get(mocks, ThreadManagementService),
+        Context.get(mocks, OrchestratorV2),
+        {
+          listShells: () =>
+            Effect.succeed([
+              { id: personalApp, workspaceRoot: "/me/app", repositoryIdentity: null } as never,
+            ]),
+        },
+      );
+      const agent: McpInvocationContext["Service"] = {
+        environmentId,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        requestNamespace: "test",
+        thread: { threadId: caller } as NonNullable<McpInvocationContext["Service"]["thread"]>,
+        client: undefined,
+      };
+      yield* Effect.gen(function* () {
+        expect(yield* engine.getThreadShell(companyThread)).toBeNull();
+        expect(yield* engine.getThreadShell(sibling)).toMatchObject({ id: sibling });
+      }).pipe(
+        Effect.provideService(McpInvocationContext, agent),
+        Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+          grantsEnabled && threadId === caller ? { crossWorkspaceGrants: true } : undefined,
+        ),
+      );
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 it.effect("partitions the input to agent counting and pagination by the caller's workspace", () =>
@@ -353,9 +361,9 @@ it.effect("partitions the input to agent counting and pagination by the caller's
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect(
-  "hides direct shell, message, timeline and mutation targets outside an agent workspace",
-  () =>
+it.effect.each([true, false])(
+  "scopes direct thread reads and mutations when workspace grants are %s",
+  (grantsEnabled) =>
     Effect.gen(function* () {
       yield* put({ workspaces: [company] });
       yield* recordScratchOwner(companyThread, company.id);
@@ -376,7 +384,8 @@ it.effect(
             getMessagesById: readMessages,
             getTimelinePage: shouldNotRun,
             waitForThread: shouldNotRun,
-            sendToThread: shouldNotRun,
+            sendToThread: () =>
+              Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
           }),
           Layer.mock(OrchestratorV2)({ getThreadShell: readShell, getMessagesById: readMessages }),
         ),
@@ -397,6 +406,26 @@ it.effect(
         client: undefined,
       };
       yield* Effect.gen(function* () {
+        if (!grantsEnabled) {
+          expect(yield* threads.getThreadShell(companyThread)).toEqual(shell(companyThread));
+          expect(yield* engine.getThreadShell(companyThread)).toEqual(shell(companyThread));
+          yield* engine.getMessagesById(companyThread, []);
+          expect(called).toEqual([companyThread]);
+          expect(
+            (yield* threads.sendToThread({
+              threadId: companyThread,
+              projectId: scratch,
+              commandId: CommandId.make("send"),
+              messageId: MessageId.make("hello"),
+              text: "Hello",
+              attachments: [],
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "mcp",
+            })).delivery,
+          ).toBe("queued");
+          return;
+        }
         const unknown = ThreadId.make("unknown");
         expect(yield* threads.getThreadShell(companyThread)).toBe(
           yield* threads.getThreadShell(unknown),
@@ -423,119 +452,136 @@ it.effect(
           ).toBe("ThreadManagementThreadNotFoundError");
         }
         expect(called).toEqual([personalThread]);
-      }).pipe(Effect.provideService(McpInvocationContext, agent));
+      }).pipe(
+        Effect.provideService(McpInvocationContext, agent),
+        Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+          grantsEnabled && threadId === personalThread ? { crossWorkspaceGrants: true } : undefined,
+        ),
+      );
     }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("lets a full-access peer reach existing No project threads only with a grant", () =>
-  Effect.gen(function* () {
-    yield* put({ workspaces: [company] });
-    yield* recordScratchOwner(companyThread, company.id);
-    const shells = [personalThread, companyThread].map((id) => ({
-      ...liveThreadShell(id),
-      projectId: scratch,
-    }));
-    const unresolved = liveThreadShell(ThreadId.make("unresolved"));
-    const delivered: ThreadId[] = [];
-    const mocks = yield* Layer.build(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService)({
-          getThreadShell: (id) =>
-            Effect.succeed(
-              id === unresolved.id ? unresolved : (shells.find((shell) => shell.id === id) ?? null),
-            ),
-          listProjectThreads: () => Effect.succeed(shells),
-          sendToThread: ({ threadId }) =>
-            Effect.sync(() => {
-              delivered.push(threadId);
-              return { delivery: "queued" } as ThreadManagementSendResult;
-            }),
-          waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
-        }),
-        Layer.mock(OrchestratorV2)({}),
-      ),
-    );
-    const [threads] = yield* makeAgentWorkspaceThreads(
-      Context.get(mocks, ThreadManagementService),
-      Context.get(mocks, OrchestratorV2),
-      { listShells: () => Effect.succeed([]) },
-    );
-    const grants = yield* crossWorkspaceGrants;
-    yield* grants.ready;
-    const sender = ThreadId.make("remote-orchestrator");
-    const credential = Buffer.alloc(32, 4).toString("base64url");
-    const digest = yield* Effect.promise(() =>
-      crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential)),
-    ).pipe(Effect.map((value) => Buffer.from(value).toString("base64url")));
-    const cases = [
-      { access: "approval-required", granted: false },
-      { access: "full-access", granted: false },
-      { access: "full-access", granted: true },
-      // Below Full access a grant widens nothing.
-      { access: "approval-required", granted: true },
-    ] as const;
-    for (const { access, granted } of cases) {
-      if (granted) yield* grants.grant(sender, "peer");
-      yield* Effect.gen(function* () {
-        expect(yield* threads.listProjectThreads({ includeSubagents: false })).toEqual([]);
-        expect(yield* threads.getThreadShell(unresolved.id)).toBeNull();
-        for (const shell of shells) {
-          const target = { threadId: shell.id, projectId: scratch };
-          const send = threads.sendToThread({
-            ...target,
-            commandId: CommandId.make("send"),
-            messageId: MessageId.make("hello"),
-            text: "Hello",
-            attachments: [],
-            mode: "auto",
-            createdBy: "agent",
-            creationSource: "mcp",
-          });
-          if (access === "full-access" && granted) {
-            expect((yield* send).delivery).toBe("queued");
-            expect(yield* threads.getThreadShell(shell.id)).toEqual(shell);
-            expect((yield* threads.waitForThread({ ...target, timeoutMs: 1 })).threadId).toBe(
-              shell.id,
-            );
-          } else {
-            expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
-            expect(yield* threads.getThreadShell(shell.id)).toBeNull();
-          }
-        }
-      }).pipe(
-        Effect.provideService(PeerSenderKeys, {
-          incoming: [{ sessionId: "peer", threadId: sender, digest }],
-          outgoing: [],
-        }),
-        Effect.provideService(
-          HttpServerRequest.HttpServerRequest,
-          HttpServerRequest.fromWeb(
-            new Request("https://peer.example/mcp", { headers: { "x-api-key": credential } }),
-          ),
+it.effect.each([true, false])(
+  "checks a Full-access peer's reach to No project threads with workspace grants %s",
+  (grantsEnabled) =>
+    Effect.gen(function* () {
+      yield* put({ workspaces: [company] });
+      yield* recordScratchOwner(companyThread, company.id);
+      const shells = [personalThread, companyThread].map((id) => ({
+        ...liveThreadShell(id),
+        projectId: scratch,
+      }));
+      const unresolved = liveThreadShell(ThreadId.make("unresolved"));
+      const delivered: ThreadId[] = [];
+      const mocks = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === unresolved.id
+                  ? unresolved
+                  : (shells.find((shell) => shell.id === id) ?? null),
+              ),
+            listProjectThreads: () => Effect.succeed(shells),
+            sendToThread: ({ threadId }) =>
+              Effect.sync(() => {
+                delivered.push(threadId);
+                return { delivery: "queued" } as ThreadManagementSendResult;
+              }),
+            waitForThread: ({ threadId }) =>
+              Effect.succeed({ threadId, run: null, timedOut: false }),
+          }),
+          Layer.mock(OrchestratorV2)({}),
         ),
-        Effect.provideService(McpInvocationContext, {
-          environmentId,
-          capabilities: new Set(["orchestration"] as const),
-          issuedAt: 0,
-          requestNamespace: "client:peer",
-          thread: undefined,
-          client: {
-            sessionId: "peer",
-            label: "Peer",
-            linked: true,
-            access,
-            senderThread: {
-              environmentId: EnvironmentId.make("laptop"),
-              threadId: sender,
-              title: "Plan",
-            },
-          },
-        }),
       );
-    }
-    expect(delivered).toEqual([personalThread, companyThread]);
-    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+      const [threads] = yield* makeAgentWorkspaceThreads(
+        Context.get(mocks, ThreadManagementService),
+        Context.get(mocks, OrchestratorV2),
+        { listShells: () => Effect.succeed([]) },
+      );
+      const grants = yield* crossWorkspaceGrants;
+      yield* grants.ready;
+      const sender = ThreadId.make("remote-orchestrator");
+      const credential = Buffer.alloc(32, 4).toString("base64url");
+      const digest = yield* Effect.promise(() =>
+        crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential)),
+      ).pipe(Effect.map((value) => Buffer.from(value).toString("base64url")));
+      const cases = [
+        { access: "approval-required", granted: false },
+        { access: "full-access", granted: false },
+        { access: "full-access", granted: true },
+        // Below Full access a grant widens nothing.
+        { access: "approval-required", granted: true },
+      ] as const;
+      for (const { access, granted } of cases) {
+        if (granted) yield* grants.grant(sender, "peer");
+        yield* Effect.gen(function* () {
+          expect(yield* threads.listProjectThreads({ includeSubagents: false })).toEqual([]);
+          expect(yield* threads.getThreadShell(unresolved.id)).toBeNull();
+          for (const shell of shells) {
+            const target = { threadId: shell.id, projectId: scratch };
+            const send = threads.sendToThread({
+              ...target,
+              commandId: CommandId.make("send"),
+              messageId: MessageId.make("hello"),
+              text: "Hello",
+              attachments: [],
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            if (access === "full-access" && (!grantsEnabled || granted)) {
+              expect((yield* send).delivery).toBe("queued");
+              expect(yield* threads.getThreadShell(shell.id)).toEqual(shell);
+              expect((yield* threads.waitForThread({ ...target, timeoutMs: 1 })).threadId).toBe(
+                shell.id,
+              );
+            } else {
+              expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
+              expect(yield* threads.getThreadShell(shell.id)).toBeNull();
+            }
+          }
+        }).pipe(
+          Effect.provideService(WorkspacePolicySource, ({ sessionId }) =>
+            grantsEnabled && sessionId === "peer" ? { crossWorkspaceGrants: true } : undefined,
+          ),
+          Effect.provideService(PeerSenderKeys, {
+            incoming: [{ sessionId: "peer", threadId: sender, digest }],
+            outgoing: [],
+          }),
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request("https://peer.example/mcp", { headers: { "x-api-key": credential } }),
+            ),
+          ),
+          Effect.provideService(McpInvocationContext, {
+            environmentId,
+            capabilities: new Set(["orchestration"] as const),
+            issuedAt: 0,
+            requestNamespace: "client:peer",
+            thread: undefined,
+            client: {
+              sessionId: "peer",
+              label: "Peer",
+              linked: true,
+              access,
+              senderThread: {
+                environmentId: EnvironmentId.make("laptop"),
+                threadId: sender,
+                title: "Plan",
+              },
+            },
+          }),
+        );
+      }
+      expect(delivered).toEqual([
+        ...(!grantsEnabled ? [personalThread, companyThread] : []),
+        personalThread,
+        companyThread,
+      ]);
+      expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 it.effect(

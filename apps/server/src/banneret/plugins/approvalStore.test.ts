@@ -50,11 +50,21 @@ test("pending survives restart and a destructive call cannot create or use an al
   store.decide(first.id, "always", "Ana", "");
   expect(store.hold({ ...call, args: "{}" }, "{}", false, true).state).toBe("running");
   const sensitive = store.hold({ ...call, sensitive: true, allowAlways: false });
+  const designation = store.hold({
+    ...call,
+    name: "banneret_orchestrator",
+    args: '{"action":"set","projectId":"project"}',
+    sensitive: true,
+    allowAlways: false,
+  });
   db.close();
   using reopened = new NodeSqlite.DatabaseSync(file);
   const recovered = approvalStore(reopened);
   expect(recovered.get(first.id).state).toBe("unknown");
   expect(recovered.get(sensitive.id).state).toBe("pending");
+  expect(recovered.get(designation.id).state).toBe("pending");
+  expect(recovered.release(designation.id)).toBe(true);
+  expect(recovered.get(designation.id).state).toBe("running");
   expect(() => recovered.decide(sensitive.id, "always", "Ana", "")).toThrow();
 });
 
@@ -380,4 +390,17 @@ test("an Always decision for one linked environment cannot approve another linke
     state: "pending",
     authorized: "",
   });
+});
+
+test("releasing an unexpired hold claims it once without recording a person's approval", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  let now = 0;
+  const store = approvalStore(db, undefined, () => now);
+  const old = store.hold(call);
+  now = approvalWaitLimitMs;
+  const current = store.hold({ ...call, args: "{}" });
+  expect(store.release(old.id)).toBe(false);
+  expect(store.release(current.id)).toBe(true);
+  expect(store.release(current.id)).toBe(false);
+  expect(store.get(current.id)).toMatchObject({ state: "running", authorized: "", actor: "" });
 });

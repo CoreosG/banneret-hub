@@ -1,3 +1,8 @@
+import {
+  hasWorkspacePolicy,
+  resolveWorkspacePolicy,
+  WorkspacePolicyContext,
+} from "../workspacePolicy.ts";
 import { TaskLeaseError, type CallApproval, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
@@ -10,7 +15,7 @@ import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 import type { Choice } from "./approvalStore.ts";
 const machine = Effect.gen(function* () {
-  return yield* approvalMachine(yield* (yield* ServerEnvironment).getEnvironmentId);
+  return yield* approvalMachine(yield* environmentId);
 });
 // These fields are safe to send to the approval card. The saved MCP transport stays on the server.
 function card(
@@ -57,8 +62,9 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
   "plugins.approvals": (input: { threadId: ThreadId } | { workspaceId: string }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const m = yield* machine;
         const env = yield* environmentId;
+        if (!(yield* hasWorkspacePolicy)) return Stream.succeed<CallApproval[]>([]);
+        const m = yield* machine;
         if ("threadId" in input)
           return m.updates.pipe(
             Stream.mapEffect(() => m.list(input.threadId)),
@@ -108,12 +114,21 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
     choice: Choice;
     reason: string;
   }) {
-    if (!(yield* person))
+    const noApproval = new TaskLeaseError({
+      reason: "refused",
+      detail: "No approval is required.",
+    });
+    if (!(yield* hasWorkspacePolicy)) return yield* noApproval;
+    const m = yield* machine.pipe(Effect.orElseSucceed(() => undefined));
+    const target = m && (yield* m.target(id));
+    if (!m || !target || !(yield* resolveWorkspacePolicy("approvals", target)))
+      return yield* noApproval;
+    const { sessionId: _originalCaller, ...destination } = target;
+    if (!(yield* person.pipe(Effect.provideService(WorkspacePolicyContext, destination))))
       return yield* new TaskLeaseError({
         reason: "refused",
         detail: deviceConfirmationRefusal(yield* localMachineLabel).message,
       });
-    const m = yield* machine;
     const row = yield* m.decide(id, choice, yield* actor, reason);
     return card(yield* m.awaitOutcome(row), yield* environmentId);
   }, Effect.mapError(failure)),

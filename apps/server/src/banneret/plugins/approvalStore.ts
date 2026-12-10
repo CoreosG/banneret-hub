@@ -119,10 +119,7 @@ export function approvalStore(
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
-    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source IN ('banneret-local', 'banneret-background'));
-    UPDATE calls SET state='expired'
-      WHERE state='pending' AND source='banneret' AND name='banneret_orchestrator'
-        AND CASE WHEN json_valid(args) THEN json_extract(args, '$.action') END='set' `);
+    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source IN ('banneret-local', 'banneret-background'));`);
   const columns = new Set(
     db
       .prepare("PRAGMA table_info(calls)")
@@ -155,6 +152,10 @@ export function approvalStore(
   return {
     get,
     expire,
+    release: (id: string) =>
+      db
+        .prepare("UPDATE calls SET state='running' WHERE id=? AND state='pending' AND created>?")
+        .run(id, now() - approvalWaitLimitMs).changes > 0,
     oldestPendingCreated() {
       const created = db
         .prepare("SELECT created FROM calls WHERE state='pending' ORDER BY created LIMIT 1")

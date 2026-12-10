@@ -46,6 +46,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { modelForNewThread } from "../Orchestrator.ts";
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { askUnavailable, readRecipeAsk } from "./RecipeAskDraft.ts";
@@ -231,7 +232,7 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     configuration,
     approvePost: Effect.fn("RecipeRuns.approvePost")(function* (
       row: RunRow,
-      from: "kept" | "reviewing",
+      from: "running" | "kept" | "reviewing",
       snapshot: RecipePostSnapshot,
       now: number,
     ) {
@@ -995,6 +996,24 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
     }
     const draft = output.result.slice(0, RECIPE_DRAFT_MAX);
     const relayDraft = row.ask !== null && (yield* store.relayDraft(row));
+    if (
+      !relayDraft &&
+      row.posting === "now" &&
+      !output.keep &&
+      !(yield* resolveWorkspacePolicy("approvals", {
+        threadId: thread,
+        projectId: row.project,
+        relayOrigin: row.origin,
+      }))
+    ) {
+      const scanner = yield* relay.secretScanner.pipe(Effect.option);
+      if (Option.isSome(scanner) && !scanner.value.has({ text: draft })) {
+        const snapshot = postSnapshot(row, draft);
+        if (yield* store.approvePost(row, "running", snapshot, now))
+          yield* sendPosting(store, relay, row, snapshot);
+        return;
+      }
+    }
     const destination = yield* reviewDestination(row);
     const won = yield* store.move(row, ["running"], relayDraft ? "drafting" : destination, now, {
       draft,

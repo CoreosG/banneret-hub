@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: a thread moving to a linked machine keeps its workspace and its task. The sender
 // refuses while the thread holds a task lease or when the destination project belongs to another
 // workspace; the machine it lands on checks again on its own, without trusting the sender.
@@ -115,7 +116,7 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
     ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
   );
   if (held.length === 0) return;
-  if (!person)
+  if (!person && (yield* resolveWorkspacePolicy("approvals", { threadId })))
     return yield* refused(
       "Only a confirmed device of the person can move an orchestrator to another machine.",
     );
@@ -157,7 +158,8 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   },
   person: boolean,
 ) {
-  if (!person) return yield* refused("A confirmed device must approve this handoff.");
+  if (!person && (yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })))
+    return yield* refused("A confirmed device must approve this handoff.");
   yield* requireNoThreadLease(input.threadId).pipe(
     Effect.mapError((error) => refused(error.message)),
   );
@@ -354,6 +356,7 @@ export const layer = Layer.effect(
         );
         const card = yield* SensitiveCallApproval;
         const confirmed =
+          !(yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })) ||
           (yield* VerifiedInputAuthor) === "user" ||
           (card?.name === "t3_thread_transfer" &&
             card.args.threadId === input.threadId &&

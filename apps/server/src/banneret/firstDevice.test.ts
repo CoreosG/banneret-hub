@@ -31,6 +31,12 @@ import {
   personDevicesHandler,
 } from "./personSession.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  deviceConfirmation: true,
+}));
+
 const layers = ServerConfig.layerTest(process.cwd(), { prefix: "confirm-first-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
 );
@@ -99,7 +105,11 @@ it.effect("preserves a desktop-launched WSL connection without accepting remote 
     ).toMatchObject({
       _tag: "ServerAuthInvalidCredentialError",
     });
-  }).pipe(Effect.provideService(ServerActivation, Effect.void), Effect.provide(layers)),
+  }).pipe(
+    Effect.provideService(ServerActivation, Effect.void),
+    Effect.provide(layers),
+    withCompanyPolicy,
+  ),
 );
 
 it.effect("an owner can confirm a second pairing by its listed ID and the target's code", () =>
@@ -143,7 +153,7 @@ it.effect("an owner can confirm a second pairing by its listed ID and the target
       "confirmed",
     );
     expect(yield* isVerifiedPersonSession(target.caller, target.auth)).toBe(true);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("only the chosen session sees the code and only it counts, with a durable notice", () =>
@@ -188,7 +198,7 @@ it.effect("only the chosen session sees the code and only it counts, with a dura
     expect(yield* Effect.flip(beginFirstDevice(sessions, other.sessionId))).toMatchObject({
       message: expect.stringContaining("already counts"),
     });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -213,7 +223,7 @@ it.effect(
         message: expect.stringContaining("expired"),
       });
       expect((yield* beginFirstDevice(sessions, other.sessionId)).id).not.toBe(challenge.id);
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("refuses a first confirmation when a root device counts or the target leaves", () =>
@@ -235,7 +245,7 @@ it.effect("refuses a first confirmation when a root device counts or the target 
     });
     yield* TestClock.adjust("5 minutes");
     expect((yield* status(paired.sessionId)).firstDeviceCode).toBeNull();
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("publishes an update to a different session already listening", () =>
@@ -257,7 +267,7 @@ it.effect("publishes an update to a different session already listening", () =>
       { firstDeviceAvailable: true, confirmedAt: null, challenge: null },
       { firstDeviceAvailable: false, confirmedAt: 0, challenge: null },
     ]);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 const auditPath = Effect.gen(function* () {
@@ -314,7 +324,7 @@ it.effect("reopens after the last confirmation expires and appends the next audi
       firstLine +
         `{"event":"first-device-confirmation-authorized","at":5000,"fingerprint":"${deviceFingerprint(other.sessionId)}"}\n`,
     );
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("does not publish a confirmation when its audit record cannot be appended", () =>
@@ -333,5 +343,5 @@ it.effect("does not publish a confirmation when its audit record cannot be appen
     });
     yield* fs.remove(audit);
     expect(yield* submitFirstDevice(sessions, challenge.id, code)).toBe("confirmed");
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );

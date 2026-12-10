@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - confirms ownership of the local state before opening the database.
 import * as NodeFS from "node:fs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -133,6 +134,10 @@ const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
 );
 
 const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint?: string) {
+  if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) {
+    yield* Console.log("Paired devices are ready to use.");
+    return;
+  }
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessions = auth.listSessions();
   let challenge;
@@ -196,6 +201,7 @@ const list = Command.make("list", authLocationFlags).pipe(
       Effect.gen(function* () {
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
         const rows = yield* terminalDevices(auth.listSessions());
+        const confirmation = yield* resolveWorkspacePolicy("deviceConfirmation");
         if (rows.length === 0) return yield* Console.log("No paired devices.");
         for (const { row, counts } of rows) {
           const { sessionId, client } = row;
@@ -210,7 +216,7 @@ const list = Command.make("list", authLocationFlags).pipe(
           yield* Console.log(
             [
               deviceFingerprint(sessionId),
-              counts ? "Confirmed" : "Unconfirmed",
+              ...(confirmation ? [counts ? "Confirmed" : "Unconfirmed"] : []),
               ...detail,
               `Last seen ${lastSeen}`,
             ].join(" · "),

@@ -24,6 +24,8 @@ import { HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { registerSensitiveCards } from "../banneret/sensitiveCards.ts";
+import { WorkspacePolicySource } from "../banneret/workspacePolicy.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -284,11 +286,15 @@ const shared = McpGateway.layer.pipe(
 /** The relay as settings currently configure it: these servers, and the Labs switch. */
 const handlerFor = (
   services: Context.Context<McpGateway.McpGateway | McpClientOAuth.McpClientOAuth>,
-  options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  options: {
+    readonly enabled: boolean;
+    readonly servers: ReadonlyArray<ResolvedMcpServer>;
+    readonly approvalThread?: ThreadId;
+  },
 ) =>
   Effect.acquireRelease(
-    Effect.sync(() =>
-      HttpRouter.toWebHandler(
+    Effect.sync(() => {
+      const app = HttpRouter.toWebHandler(
         McpGatewayHttp.layer.pipe(
           Layer.provide(Layer.succeedContext(services)),
           Layer.provide(registry),
@@ -309,8 +315,14 @@ const handlerFor = (
           ),
         ),
         { disableLogger: true },
-      ),
-    ),
+      );
+      const policy = Context.make(WorkspacePolicySource, ({ threadId }) =>
+        options.approvalThread !== undefined && threadId === options.approvalThread
+          ? { approvals: true }
+          : undefined,
+      );
+      return { ...app, handler: (request: Request) => app.handler(request, policy) };
+    }),
     ({ dispose }) => Effect.promise(dispose),
   );
 
@@ -529,6 +541,38 @@ it.live("relays a routed session to its upstream with T3's token added only ther
       upstream.hits.slice(-2).map((entry) => entry.headers.authorization),
       ["Bearer first", "Bearer second"],
     );
+  }).pipe(Effect.scoped),
+);
+
+it.live("forwards MCP responses and notifications when the thread requires approvals", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, {
+      enabled: true,
+      servers,
+      approvalThread: threadA,
+    });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    const cards: string[] = [];
+    yield* registerSensitiveCards(scopeOf(threadA, "credential-a").environmentId, (card) =>
+      Effect.sync(() => {
+        cards.push(card.name);
+        return false;
+      }),
+    );
+    const send = (payload: object) =>
+      call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: JSON.stringify({ jsonrpc: "2.0", ...payload }),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+    assert.strictEqual((yield* send({ id: 2, result: { action: "accept" } })).status, 200);
+    assert.strictEqual((yield* send({ method: "notifications/progress" })).status, 202);
+    const held = yield* send({ id: 3, method: "tools/call", params: { name: "echo" } });
+    assert.deepEqual(cards, ["echo"]);
+    assert.strictEqual(held.status, 403);
+    assert.strictEqual(upstream.hits.length, 3);
   }).pipe(Effect.scoped),
 );
 

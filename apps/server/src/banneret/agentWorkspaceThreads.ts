@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
@@ -9,6 +10,7 @@ import {
   type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
   ThreadId,
+  UNASSIGNED_SCRATCH_OWNER,
 } from "@t3tools/contracts";
 import { isLinkedThread } from "./linkedThread.ts";
 import { chunksOf } from "effect/Array";
@@ -30,6 +32,7 @@ import {
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { LocalCliSendDispatch } from "./localCliDispatch.ts";
@@ -40,7 +43,7 @@ import {
   makeLocalThreadCliScope,
   type LocalCliWorkspaceSelection,
 } from "./localThreadCli.ts";
-import { unassignedScratchIds } from "./ScratchOwnership.ts";
+import { readScratchOwners } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { wasConfirmedDevice } from "./personSession.ts";
 import { isLiveIncomingPeer } from "./peerLinkEnvironment.ts";
@@ -81,12 +84,24 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
   const cliWorkspace = yield* makeLocalThreadCliScope;
   const resolveWorkspaces = yield* makeWorkspaceResolver;
-  const ownership = yield* Effect.context<Effect.Services<typeof unassignedScratchIds>>();
-  // Reaching every workspace never reaches a thread whose owner was lost: only a person assigns it.
-  const unassigned = unassignedScratchIds.pipe(Effect.provideContext(ownership));
-  const assigned = <T extends { readonly id: ThreadId }>(targets: ReadonlyArray<T>) =>
-    Effect.map(unassigned, (hidden) =>
-      targets.filter((target) => publicThread(target) && !hidden.has(target.id)),
+  const ownership = yield* Effect.context<Effect.Services<typeof readScratchOwners>>();
+  const folders = yield* ManagedProjectFolders;
+  const scratchOwners = readScratchOwners.pipe(Effect.provideContext(ownership), Effect.option);
+  // Cross-workspace reach still requires a workspace for No project threads.
+  const assigned = <T extends Pick<ThreadShell, "id" | "projectId">>(targets: ReadonlyArray<T>) =>
+    Effect.flatMap(scratchOwners, (owners) =>
+      Option.match(owners, {
+        onSome: (known) =>
+          Effect.succeed(
+            targets.filter(
+              (target) => publicThread(target) && known[target.id] !== UNASSIGNED_SCRATCH_OWNER,
+            ),
+          ),
+        onNone: () =>
+          Effect.filter(targets.filter(publicThread), (target) =>
+            folders.isScratchProject(target.projectId).pipe(Effect.map((scratch) => !scratch)),
+          ),
+      }),
     );
   const { reach: peerReach, grantedSender } = yield* makePeerReach;
   const sql = yield* SqlClient;
@@ -187,6 +202,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const confirmedPeerLink = Effect.fn("Banneret.confirmedThreadLink")(function* (
     sessionId: string,
   ) {
+    if (
+      !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId })) ||
+      !(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId }))
+    )
+      return false;
     if (!(yield* wasConfirmedDevice(sessionId).pipe(Effect.provideService(ServerConfig, config))))
       return false;
     return yield* isLiveIncomingPeer(sql, sessionId).pipe(Effect.orElseSucceed(() => false));
@@ -213,7 +233,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       (yield* grantedSender(link).pipe(Effect.orElseSucceed(() => undefined)))
     )
       return;
+    if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId: link.sessionId })))
+      return;
     if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
+    if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: link.sessionId })))
+      return;
     if (!link.senderThread && (yield* confirmedPeerLink(link.sessionId)))
       return yield* Ref.set(call.refusal, "agent");
     yield* Ref.set(call.refusal, "unconfirmed");
@@ -363,8 +387,16 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const owner = yield* ownerLink(caller);
     caller = yield* actingFor(caller);
     if (owner || (yield* reachesEveryWorkspace(caller))) {
-      const hidden = yield* unassigned;
-      return items.map((ids) => ids.every((id) => !hidden.has(id) && !isRecipeSetupThread(id)));
+      const owners = yield* scratchOwners;
+      if (Option.isSome(owners))
+        return items.map((ids) =>
+          ids.every(
+            (id) => owners.value[id] !== UNASSIGNED_SCRATCH_OWNER && !isRecipeSetupThread(id),
+          ),
+        );
+      const shells = yield* loadThreadShells([...new Set(items.flat())]);
+      const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
+      return items.map((ids) => ids.every((id) => known.has(id)));
     }
     const ids = yield* discoverableIds(caller, items.flat());
     return items.map((threads) =>

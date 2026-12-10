@@ -1,5 +1,5 @@
 // RPC clients for the three kinds of session a Hub sees: the person's own, a CLI-issued session (a bot, whatever
-// scopes it holds) and a paired device nobody confirmed yet. Only the first counts as the person.
+// scopes it holds) and a newly paired device.
 import { EnvironmentHttpApi, ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Effect from "effect/Effect";
