@@ -158,8 +158,8 @@ export function workspaceOwnerOfKeys(
 }
 
 /**
- * {@link workspaceOwnerOfKeys} for anything that acts for or reports to a company: null as soon as
- * two workspaces claim the project, whichever of them would show it.
+ * {@link workspaceOwnerOfKeys} for anything that acts for or reports to a company: null when two
+ * workspaces claim the project, or when a company claims its repository but not this folder.
  */
 export function uncontestedWorkspaceOwnerOfKeys(
   owners: WorkspaceOwners,
@@ -167,7 +167,9 @@ export function uncontestedWorkspaceOwnerOfKeys(
 ): BanneretWorkspace | null | undefined {
   const claimants = new Set(keys.flatMap((key) => owners.get(key)?.id ?? []));
   if (claimants.size > 1 || keys.some((key) => owners.contested.has(key))) return null;
-  return workspaceOwnerOfKeys(owners, keys);
+  const owner = workspaceOwnerOfKeys(owners, keys);
+  if (owner?.kind !== "enterprise") return owner;
+  return keys.some((key) => key.startsWith("path:") && owners.has(key)) ? owner : null;
 }
 
 /**

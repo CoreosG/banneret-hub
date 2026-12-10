@@ -112,7 +112,7 @@ it.effect(
               id: "company",
               kind: "enterprise",
               name: "Company",
-              projectKeys: [`repo:${repositoryKey}`],
+              projectKeys: [`repo:${repositoryKey}`, `path:local:${companyRoot}`],
               relay: { origin, displayName: "Company" },
               updatedAt: "2026-10-01T00:00:00.000Z",
             },
@@ -232,6 +232,24 @@ it.effect("gives no company a project that a Solo workspace claims by folder", (
       workspaceId: relays.projectWorkspaceId(companyProject),
       thread: relays.workspaceScope(threadId),
     });
+    const nobody = {
+      pause: undefined,
+      project: undefined,
+      workspaceId: undefined,
+      thread: { origin: undefined, workspaceId: undefined },
+    };
+    // The company claims the repository, not this folder.
+    expect(yield* read).toEqual(nobody);
+
+    yield* Workspaces.put({
+      workspaces: [
+        {
+          ...company,
+          projectKeys: [...company.projectKeys, `path:local:${companyRoot}`],
+          updatedAt: "2026-10-01T12:00:00.000Z",
+        },
+      ],
+    });
     expect(yield* read).toEqual({
       pause: origin,
       project: origin,
@@ -250,12 +268,7 @@ it.effect("gives no company a project that a Solo workspace claims by folder", (
         },
       ],
     });
-    expect(yield* read).toEqual({
-      pause: undefined,
-      project: undefined,
-      workspaceId: undefined,
-      thread: { origin: undefined, workspaceId: undefined },
-    });
+    expect(yield* read).toEqual(nobody);
   }).pipe(
     Effect.provide(
       layer(

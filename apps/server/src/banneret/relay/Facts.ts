@@ -152,8 +152,8 @@ export const projectPathKey = (environmentId: string, root: string) =>
   `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
 /**
- * The one workspace a project belongs to, undefined when unclaimed, null when two workspaces claim it.
- * Every server check uses this, so a disputed project is reported to no company.
+ * The one workspace a project belongs to, undefined when unclaimed, null when two workspaces claim it
+ * or a company claims its repository but not this folder. Every server check uses this.
  */
 export const ownerOf = (
   owner: ReturnType<typeof ownersByKey>,
@@ -170,8 +170,8 @@ export const ownerOf = (
 
 /**
  * The projects of this relay's Enterprise workspace, with their `projectKey`. Claims resolve as the
- * web's `resolveWorkspaces` does (newest workspace wins a key). A project any other workspace also
- * claims, or with no hashable git remote, is left out: when in doubt, nothing is reported.
+ * web's `resolveWorkspaces` does (newest workspace wins a key). A project whose folder the workspace
+ * does not claim, one another workspace also claims, or one with no hashable git remote is left out.
  */
 export function enterpriseProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
@@ -200,7 +200,7 @@ export function enterpriseProjects(input: {
 
 /**
  * The relay of the Enterprise workspace a project belongs to, by the same claims as `enterpriseProjects`.
- * Undefined for a Solo project, or one that no workspace or more than one claims.
+ * Undefined for a Solo project, one whose folder no company claims, or one two workspaces claim.
  */
 export function enterpriseRelayOf(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;

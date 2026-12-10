@@ -106,6 +106,8 @@ interface WorldOptions {
   readonly otherClaims?: ReadonlyArray<string>;
   /** A folder that is a checkout of a repository the other workspace claims. */
   readonly otherCheckout?: string;
+  /** A folder that is a new checkout of a repository the company claims. */
+  readonly ownCheckout?: string;
 }
 
 const world = (options: WorldOptions = {}) => {
@@ -182,7 +184,9 @@ const world = (options: WorldOptions = {}) => {
         Effect.succeed(
           root === options.otherCheckout
             ? ({ canonicalKey: "github.com/example/other" } as never)
-            : null,
+            : root === options.ownCheckout
+              ? ({ canonicalKey: "github.com/example/own" } as never)
+              : null,
         ),
     }),
     Layer.mock(ManagedProjectFolders)({
@@ -231,7 +235,10 @@ const world = (options: WorldOptions = {}) => {
           name: "Company",
           kind: "enterprise",
           updatedAt: "2026-11-20T00:00:00Z",
-          projectKeys: ["path:local:/repo"],
+          projectKeys: [
+            "path:local:/repo",
+            ...(options.ownCheckout ? ["repo:github.com/example/own"] : []),
+          ],
           relay: { origin: relayOrigin, displayName: "Company" },
         },
         {
@@ -507,6 +514,24 @@ it.effect("start here: refuses a checkout of a repository another workspace clai
         yield* Effect.flip(w.take(w.input(here({ kind: "folder", path: checkout })))),
       ).toMatchObject({ reason: "refused" });
       expect(w.tracker.writes).toEqual([]);
+    }),
+  );
+});
+
+it.effect("start here: a new checkout of the company's own repository joins by its folder", () => {
+  const checkout = NodePath.join(NodeOS.tmpdir(), `take-choice-own-${process.pid}`);
+  const w = world({ ownCheckout: checkout });
+  return w.run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(checkout, { recursive: true });
+      yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(checkout, { recursive: true })));
+      const root = yield* fs.realPath(checkout);
+      expect(yield* w.take(w.input(here({ kind: "folder", path: checkout })))).toMatchObject({
+        outcome: "taken",
+        destination: { kind: "started" },
+      });
+      expect(yield* claimedClaimsOf).toContain(`path:local:${root}`);
     }),
   );
 });

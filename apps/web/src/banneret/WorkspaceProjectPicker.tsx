@@ -60,8 +60,8 @@ export function workspaceIdsOfGroup(
 /**
  * The records to save for the rows the person ticked (true) or unticked (false). A row not listed, or
  * left as it was, keeps every claim. Ticking claims each checkout's repository and folder, and other
- * workspaces give them up. Unticking releases only the folders of the checkouts this workspace holds:
- * its repository claim stays, and a released folder shows in Default.
+ * workspaces give them up. Unticking releases the folders of the checkouts this workspace holds, which
+ * then show in Default, and the repository too once it holds no other checkout of it.
  */
 export function workspaceWithProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
@@ -73,20 +73,28 @@ export function workspaceWithProjects(input: {
   const claimed: string[] = [];
   const taken: string[] = [];
   const released = new Map<string, boolean>();
+  const unticked = new Set<string>();
+  const kept = new Set<string>();
   for (const group of input.groups) {
     const ticked = input.changes.get(group.projectKey);
     const held = workspaceIdsOfGroup(group, input.workspaces).includes(input.workspace.id);
-    if (ticked === undefined || ticked === held) continue;
     for (const member of group.memberProjects) {
+      const key = workspaceProjectKey(member);
       const folder = workspaceProjectKey({ ...member, repositoryIdentity: null });
-      if (ticked) {
-        claimed.push(workspaceProjectKey(member), folder);
+      const mine = workspaceIdForProject(member, input.workspaces) === input.workspace.id;
+      if (ticked === true && !held) {
+        claimed.push(key, folder);
         taken.push(...projectIdentityKeys(member));
-      } else if (workspaceIdForProject(member, input.workspaces) === input.workspace.id) {
+        kept.add(key);
+      } else if (mine && ticked === false) {
         released.set(folder, true);
+        unticked.add(key);
+      } else if (mine) {
+        kept.add(key);
       }
     }
   }
+  for (const key of unticked) if (!kept.has(key)) released.set(key, true);
   const [workspace, ...others] = assignProjects({
     workspaces: input.workspaces,
     workspace: input.workspace,

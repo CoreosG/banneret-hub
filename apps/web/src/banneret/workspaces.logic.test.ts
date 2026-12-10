@@ -567,11 +567,34 @@ describe("a folder and its repository claimed by two workspaces", () => {
     }
   });
 
-  it("releases only the unticked workspace's folders and keeps the repository claim", () => {
+  it("releases a fully unticked row's folders and the repository with them", () => {
     expect(owners([company(), solo], save("solo", [["group", false]]))).toEqual([null, "company"]);
     const changed = save("company", [["group", false]]);
-    expect(changed.map((entry) => [entry.id, entry.projectKeys])).toEqual([["company", [repoKey]]]);
+    expect(changed.map((entry) => [entry.id, entry.projectKeys])).toEqual([["company", []]]);
     expect(owners([company(), solo], changed)).toEqual(["solo", null]);
+  });
+
+  it("keeps the repository while another checkout of it stays ticked", () => {
+    const workspaces = resolveWorkspaces([company()]);
+    const rows = [mine, theirs].map(
+      (member) => ({ projectKey: member.id, memberProjects: [member] }) as never,
+    );
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces[0]!,
+      groups: rows,
+      changes: new Map([[theirs.id, false]]),
+      now,
+    });
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[repoKey]]);
+    expect(owners([company()], changed)).toEqual(["company", null]);
+  });
+
+  it("claims the folder of a checkout added in the company that already claims its repository", () => {
+    useWorkspacesStore.setState({ local: [company()], byEnvironment: {} });
+    expect(claimNewProject("company", mine)).toBe(true);
+    expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([minePath, repoKey]);
+    useWorkspacesStore.setState({ local: [] });
   });
 
   it("keeps a checkout added in Default out of the company that claims its repository", () => {

@@ -492,15 +492,17 @@ function ProjectStep(props: {
     };
   }, [environmentId, relayOrigin, remoteKey]);
 
-  // The company's own repositories come ticked; saving puts them in its workspace.
+  // The company's own repositories come ticked unless a workspace holds them; saving claims them.
   const changes = new Map<string, boolean>([
     ...groups
-      .filter((group) =>
-        group.memberProjects.some(
-          (project) =>
-            project.repositoryIdentity != null &&
-            matched?.has(project.repositoryIdentity.locator.remoteUrl) === true,
-        ),
+      .filter(
+        (group) =>
+          workspaceIdsOfGroup(group, workspaces).length === 0 &&
+          group.memberProjects.some(
+            (project) =>
+              project.repositoryIdentity != null &&
+              matched?.has(project.repositoryIdentity.locator.remoteUrl) === true,
+          ),
       )
       .map((group) => [group.projectKey, true] as const),
     ...toggled,

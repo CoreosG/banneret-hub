@@ -501,6 +501,44 @@ describe("EnterpriseWizard", () => {
     await expect.element(page.getByRole("menuitem", { name: "Leave…" })).toBeVisible();
   });
 
+  it("leaves a company repository unticked while another workspace holds it", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    await workspacesRpc.put(LOCAL, [
+      {
+        id: "solo",
+        name: "Mine",
+        kind: "solo",
+        projectKeys: ["repo:github.com/example-org/alpha"],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+    await using _screen = await render(<Harness />);
+    await act(() => openWorkspaceDialog({ kind: "enterprise" }));
+    await userEvent.fill(page.getByLabelText("Relay address"), ORIGIN);
+    await userEvent.click(page.getByRole("button", { name: "Continue" }));
+    await userEvent.click(page.getByRole("button", { name: "Join Example Company" }));
+    await expect.element(page.getByLabelText("Confirm code")).toBeVisible();
+    server.serverWritesWorkspace();
+    await server.setView({
+      state: "configured",
+      workspaceId: WORKSPACE_ID,
+      relayOrigin: ORIGIN,
+      displayName: "Example Company",
+      machineId: "m_1",
+      label: "Ada laptop",
+    });
+    await expect
+      .element(page.getByText("Ticked: projects in Example Company's repository list."))
+      .toBeVisible();
+    await expect.element(page.getByText("Moves from Mine")).toBeVisible();
+    const alpha = page.getByRole("checkbox").first();
+    await expect.element(alpha).not.toBeChecked();
+    await userEvent.click(alpha);
+    await expect.element(alpha).toBeChecked();
+  });
+
   it.each([
     ["declined", "A founder declined this machine. Relay sign-in: Not available."],
     ["code_expired", "The code expired before it was confirmed. Join again."],

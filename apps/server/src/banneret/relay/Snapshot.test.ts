@@ -267,7 +267,10 @@ const assignProject = (workspaceId: string) =>
       workspaces: [
         {
           ...enterprise,
-          projectKeys: [`repo:${PROJECT.repositoryIdentity!.canonicalKey}`],
+          projectKeys: [
+            `repo:${PROJECT.repositoryIdentity!.canonicalKey}`,
+            Facts.projectPathKey(ENVIRONMENT, PROJECT.workspaceRoot),
+          ],
           updatedAt: "2100-01-01T00:00:00.000Z",
         },
       ],

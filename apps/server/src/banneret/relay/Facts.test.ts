@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { type FakeRelay, loadSpec } from "@t3tools/banneret-relay-fake";
 import {
   type BanneretWorkspace,
+  withWorkspaceClaims,
   workspaceOwnerOfKeys,
   EnvironmentId,
   ProjectId,
@@ -238,6 +239,12 @@ const join = (fake: FakeRelay, relay: Forwarder) =>
     return yield* waitFor(statusOf(relay.origin), (current) => current.state === "configured");
   });
 
+/** What a ticked checkout claims: its repository and its folder. */
+const checkoutKeys = (checkout: Facts.FactsProject) => [
+  `repo:${checkout.repositoryIdentity!.canonicalKey}`,
+  Facts.projectPathKey(ENVIRONMENT, checkout.workspaceRoot),
+];
+
 /** Puts the Enterprise project in the relay's workspace and the solo one in a Solo workspace. */
 const assignProjects = (workspaceId: string) =>
   Effect.gen(function* () {
@@ -257,7 +264,7 @@ const assignProjects = (workspaceId: string) =>
       workspaces: [
         {
           ...enterprise,
-          projectKeys: [`repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`],
+          projectKeys: checkoutKeys(ENTERPRISE),
           updatedAt: now,
         },
         solo,
@@ -283,7 +290,7 @@ describe("BanneretFacts heartbeat", () => {
         name: `Company ${index}`,
         kind: "enterprise",
         relay: { origin, displayName: "Example" },
-        projectKeys: [`repo:${project.repositoryIdentity!.canonicalKey}`],
+        projectKeys: checkoutKeys(project),
         updatedAt: "2026-11-26T10:00:00Z",
       };
     });
@@ -322,14 +329,14 @@ describe("BanneretFacts heartbeat", () => {
     const origin = "https://example.com";
     const moved = thread("th-moved", ENTERPRISE);
     const retained = thread("th-retained", SOLO);
-    const movedKey = `repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`;
-    const retainedKey = `repo:${SOLO.repositoryIdentity!.canonicalKey}`;
+    const movedKeys = checkoutKeys(ENTERPRISE);
+    const retainedKeys = checkoutKeys(SOLO);
     const workspace: BanneretWorkspace = {
       id: "company",
       name: "Company",
       kind: "enterprise",
       relay: { origin, displayName: "Example" },
-      projectKeys: [movedKey, retainedKey],
+      projectKeys: [...movedKeys, ...retainedKeys],
       updatedAt: "2026-11-26T10:00:00Z",
     };
     const readFailure = new Facts.FactsReadError({ cause: "fixture read unavailable" });
@@ -342,12 +349,12 @@ describe("BanneretFacts heartbeat", () => {
       expect(initial.activity.map((fact) => fact.threadId)).toEqual([moved.id, retained.id]);
 
       workspaces = [
-        { ...workspace, projectKeys: [retainedKey] },
+        { ...workspace, projectKeys: retainedKeys },
         {
           ...workspace,
           id: "another-company",
           relay: { origin: "https://another.example.com", displayName: "Another company" },
-          projectKeys: [movedKey],
+          projectKeys: movedKeys,
         },
       ];
       failThreads = true;
@@ -547,7 +554,7 @@ describe("BanneretFacts heartbeat", () => {
             workspaces: [
               {
                 ...b,
-                projectKeys: [`repo:${OTHER.repositoryIdentity!.canonicalKey}`],
+                projectKeys: checkoutKeys(OTHER),
                 updatedAt: "2100-01-01T00:00:00.000Z",
               },
             ],
@@ -754,9 +761,53 @@ describe("Facts", () => {
       updatedAt,
     }) satisfies BanneretWorkspace;
   const repoKey = `repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`;
+  const folderKey = Facts.projectPathKey(ENVIRONMENT, ENTERPRISE.workspaceRoot);
+  const input = { projects: [ENTERPRISE], relayOrigin, environmentId: ENVIRONMENT };
+  const reported = (workspaces: BanneretWorkspace[], checkout = ENTERPRISE) => ({
+    facts: Facts.enterpriseProjects({ ...input, projects: [checkout], workspaces }).size,
+    relay: Facts.enterpriseRelayOf({ workspaces, project: checkout, environmentId: ENVIRONMENT })
+      ?.origin,
+    owner: Facts.ownerOf(Facts.ownersByKey(workspaces), checkout, ENVIRONMENT),
+  });
+  const unreported = { facts: 0, relay: undefined };
+
+  it("reports a company checkout only when the company claims its folder", () => {
+    expect(reported([enterprise([repoKey, folderKey])])).toMatchObject({
+      facts: 1,
+      relay: relayOrigin,
+    });
+    // A folder added in Default before its repository was known, so nothing released it.
+    const company = [enterprise([repoKey])];
+    expect(reported(company, { ...ENTERPRISE, repositoryIdentity: null })).toEqual({
+      ...unreported,
+      owner: undefined,
+    });
+    expect(reported(company)).toEqual({ ...unreported, owner: null });
+  });
+
+  it("leaves a folder in Default once Solo unticks it, or Default adds it", () => {
+    const unticked: BanneretWorkspace = {
+      id: "solo",
+      name: "Mine",
+      kind: "solo",
+      projectKeys: [],
+      projectClaims: { [folderKey]: { updatedAt: "2026-11-26T11:00:00.000Z", removed: true } },
+      updatedAt: "2026-11-26T11:00:00.000Z",
+    };
+    expect(reported([enterprise([repoKey]), unticked])).toEqual({
+      ...unreported,
+      owner: undefined,
+    });
+    // What adding the checkout in Default writes into the company's record.
+    const released = withWorkspaceClaims(
+      enterprise([repoKey]),
+      new Map([[folderKey, true]]),
+      "2026-11-26T11:00:00.000Z",
+    );
+    expect(reported([released])).toEqual({ ...unreported, owner: undefined });
+  });
 
   it("reports no company for a project two workspaces claim, or one Solo gave up", () => {
-    const folderKey = `path:${ENVIRONMENT}:${ENTERPRISE.workspaceRoot}`;
     const solo: BanneretWorkspace = {
       id: "solo",
       name: "Mine",
@@ -764,17 +815,6 @@ describe("Facts", () => {
       projectKeys: [folderKey],
       updatedAt: "2026-11-26T11:00:00.000Z",
     };
-    const input = { projects: [ENTERPRISE], relayOrigin, environmentId: ENVIRONMENT };
-    const reported = (workspaces: BanneretWorkspace[]) => ({
-      facts: Facts.enterpriseProjects({ ...input, workspaces }).size,
-      relay: Facts.enterpriseRelayOf({
-        workspaces,
-        project: ENTERPRISE,
-        environmentId: ENVIRONMENT,
-      })?.origin,
-      owner: Facts.ownerOf(Facts.ownersByKey(workspaces), ENTERPRISE, ENVIRONMENT),
-    });
-    expect(reported([enterprise([repoKey])])).toMatchObject({ facts: 1, relay: relayOrigin });
     // Whichever claim is older, the folder's workspace shows it and no company hears of it.
     for (const company of [
       enterprise([repoKey]),
@@ -811,7 +851,7 @@ describe("Facts", () => {
         ...input,
         workspaces: [
           {
-            ...enterprise([repoKey]),
+            ...enterprise([repoKey, folderKey]),
             relay: { origin: "https://other.example", displayName: "X" },
           },
         ],
@@ -820,7 +860,7 @@ describe("Facts", () => {
     expect(
       Facts.enterpriseProjects({
         ...input,
-        workspaces: [{ ...enterprise([repoKey]), deleted: true }],
+        workspaces: [{ ...enterprise([repoKey, folderKey]), deleted: true }],
       }).size,
     ).toBe(0);
   });

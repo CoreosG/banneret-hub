@@ -34,7 +34,7 @@ import {
   type TaskHandoff,
 } from "./Orchestrator.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
-import { ownerOf, ownersByKey, projectPathKey } from "./relay/Facts.ts";
+import { ownersByKey, projectPathKey } from "./relay/Facts.ts";
 import { relayHash } from "./relay/Enrolment.ts";
 import { lastTakeChoice, rememberTakeChoice } from "./TakeChoiceStore.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -83,21 +83,16 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     if (!shell) return yield* refuse("invalid", "That project is not on this machine.");
     return yield* belongsHere(shell);
   });
-  // A folder no workspace claims yet may join this one. One whose folder or repository another
-  // workspace claims may not.
+  // A folder may join this workspace, also as a new checkout of its own repository, unless another
+  // workspace claims the folder or the repository.
   const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
-    const repositoryIdentity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(
-      root,
+    const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
+    return [
+      projectPathKey(environmentId, root),
+      ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
+    ].every(
+      (key) => !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key,
     );
-    const owner = ownerOf(
-      owners,
-      { id: ProjectId.make("take-place"), workspaceRoot: root, repositoryIdentity },
-      environmentId,
-    );
-    const repository = repositoryIdentity
-      ? owners.get(`repo:${repositoryGroupingKeyOf(repositoryIdentity)}`)
-      : undefined;
-    return owner !== null && [owner, repository].every((claim) => !claim || claim.id === scope.key);
   });
   // The folder as the disk has it: ownership is judged on this path, never on an alias of it, and the
   // folder itself may not be a link.

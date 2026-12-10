@@ -23,9 +23,9 @@ type NewProject = Pick<Project, "environmentId" | "workspaceRoot"> & {
 };
 
 /**
- * For new projects only: claims the folder for the active workspace, even over another's claim on
- * the repository. A claimed folder stays put. In Default, a checkout of a company's repository
- * releases its folder instead. Returns whether a named workspace claimed it.
+ * For new projects only: claims the folder for the active workspace, whoever claims the repository.
+ * A claimed folder stays put. In Default, a checkout of a company's repository releases its folder
+ * instead. Returns whether a named workspace claimed it.
  */
 export function claimNewProject(workspaceId: ActiveWorkspaceId, project: NewProject): boolean {
   const workspaces = currentWorkspaces();
@@ -35,20 +35,19 @@ export function claimNewProject(workspaceId: ActiveWorkspaceId, project: NewProj
   const owners = workspaceOwnersByKey(workspaces);
   const folder = workspaceProjectKey({ ...project, repositoryIdentity: null });
   if (owners.has(folder)) return false;
-  const keys = projectIdentityKeys({
-    ...project,
-    repositoryIdentity: project.repositoryIdentity ?? null,
-  });
-  if (!project.repositoryIdentity && project.remoteUrl)
-    keys.push(`repo:${normalizeGitRemoteUrl(project.remoteUrl)}`);
-  const owner = workspaceOwnerOfKeys(owners, keys);
   const now = new Date().toISOString();
   if (!workspace) {
+    const keys = projectIdentityKeys({
+      ...project,
+      repositoryIdentity: project.repositoryIdentity ?? null,
+    });
+    if (!project.repositoryIdentity && project.remoteUrl)
+      keys.push(`repo:${normalizeGitRemoteUrl(project.remoteUrl)}`);
+    const owner = workspaceOwnerOfKeys(owners, keys);
     if (owner?.kind === "enterprise")
       void saveWorkspaces([withWorkspaceClaims(owner, new Map([[folder, true]]), now)]);
     return false;
   }
-  if (owner?.id === workspace.id) return false;
   void saveWorkspaces(
     assignProjects({
       workspaces,
