@@ -21,6 +21,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
+import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 
 import {
   grantSources,
@@ -290,6 +291,10 @@ const seedLink = Effect.gen(function* () {
   )`;
   yield* sql`INSERT INTO auth_sessions (session_id, client_label, issued_at, expires_at)
     VALUES ('peer', 'T3 Code · Laptop', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+  yield* bindPeerLinkEnvironment("peer", {
+    peerLink: true,
+    redirectUri: "http://127.0.0.1/t3code-peer-link?environment=laptop",
+  });
   const grants = yield* crossWorkspaceGrants;
   yield* grants.ready;
   yield* grants.grant(remote, "peer");
@@ -305,7 +310,9 @@ it.effect(
       expect((yield* Effect.flip(agent.revokeGrant("peer", remote))).code).toBe("unavailable");
 
       const person = grantSources(yield* crossWorkspaceRpcHandlers(yes));
-      expect((yield* person.grants).map((g) => [g.linkId, g.threadId])).toEqual([["peer", remote]]);
+      expect(
+        (yield* person.grants).map(({ linkId, threadId, title }) => [linkId, threadId, title]),
+      ).toEqual([["peer", remote, null]]);
       yield* person.revokeGrant("peer", remote);
       expect(yield* person.grants).toEqual([]);
     }).pipe(Effect.provide(live)),
