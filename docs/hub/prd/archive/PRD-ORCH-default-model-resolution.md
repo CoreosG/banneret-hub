@@ -2,22 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Built.
 
-## Current behaviour
-
-- Built: one function, `resolveNewThreadModel`, picks the model for every thread the Hub's server launches, with
-  the target project's id: main orchestrator creation and new-thread hand-offs, sandbox ones included
-  [apps/web/src/banneret/newThreadModel.ts:75-99] [apps/server/src/banneret/Orchestrator.ts:91-103]. The server
-  bundles it from the web app. A saved default counts only while its provider can run; otherwise the automatic
-  pick applies.
-- Built: with no model, the server returns `reason: "no_model"` [apps/server/src/banneret/Orchestrator.ts:104-108].
-  The web shows "No model is available on this machine." with **Choose a model**
-  [apps/web/src/banneret/noModel.tsx:29-41].
-- Not built (the R1 web-parity gap): the web's new-thread screens do not call the shared function. They combine
-  the automatic pick and the usage fallback themselves, without its rule that skips a saved default whose
-  provider cannot run [apps/web/src/hooks/useHandleNewThread.ts:179-200]
-  [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862].
+Folded into: [map/orchestrators.md](../../map/orchestrators.md), "Default model for a new orchestrator thread".
 
 ## Requirements
 
@@ -48,16 +35,17 @@ Mechanism: one resolution function. Default: the automatic pick is T3's existing
 
 ## Out of scope
 
-Which model the onboarding card recommends ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md)); company model lists
-for personas ([PRD-ORCH-personas](PRD-ORCH-personas.md)).
+Which model the onboarding card recommends ([PRD-ORCH-onboarding](../PRD-ORCH-onboarding.md)); company model lists
+for personas ([PRD-ORCH-personas](../PRD-ORCH-personas.md)).
 
 ## Open points
 
 None.
 
-## Folds into
+## Agent decisions (pending approval)
 
-[map/orchestrators.md](../map/orchestrators.md), "Default model for a new orchestrator thread".
+- Agent decision, pending review: on the web's new-thread screens, with no saved default, the model carried from
+  the open thread or last picked by the person still wins over the automatic pick.
 
 ## Sources
 

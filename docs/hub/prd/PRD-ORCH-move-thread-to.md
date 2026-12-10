@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. Moving a thread, copying it, designating in Personal, replacing,
-retiring, archiving and the settlement skip are built and described in
+Approved PRD · 2026-12-01. Partly built. Moving a thread (into a new worktree when the project asks for one),
+copying it, designating in Personal, replacing, retiring, archiving and the settlement skip are built and described in
 [map/orchestrators.md](../map/orchestrators.md). The machine-grouped destination picker, including search
 and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
 its follow of a move to another machine are built (ORCH-03 in
@@ -12,9 +12,9 @@ is what is left.
 
 ## Current behaviour
 
-- A move lands in the target project's root, or in No project in the folder the thread already works in. It never
-  creates a worktree or a new folder, even when the project's settings ask for one for new threads
-  [apps/server/src/banneret/ThreadMove.ts].
+- A move lands in the target project's root, in a new worktree of it when its settings ask for one for new
+  threads, or in No project in the folder the thread already works in
+  [apps/server/src/banneret/ThreadMove.ts] [apps/server/src/banneret/moveWorktree.ts].
 - Designation is stored per machine, per workspace, in `orchestrators.json`
   [apps/server/src/banneret/OrchestratorState.ts:11-40]. Personal has no relay, so it is per machine by nature.
 - A company's relay also records which machine and thread hold each of the person's roles, so another machine
@@ -22,8 +22,6 @@ is what is left.
 
 ## Requirements
 
-- **R2 (rest).** A move makes the thread's folder a new worktree of the target project when the project's
-  settings ask for one.
 - **R3 (ORCH-03, not built yet).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
     designation over their links (a Personal role is refused a move today).
@@ -38,9 +36,18 @@ is what is left.
 ## Acceptance criteria
 
 1. A move into a project whose settings ask for a worktree for new threads makes the thread's folder a new
-   worktree of that project.
+   worktree of that project. (Built.)
 
 ## Agent decisions (pending approval)
+
+- Agent decision, pending review: the worktree on a move follows the project's own new-thread workspace setting,
+  with no separate flag; if it cannot be created, the move is refused rather than landing in the checkout.
+- Agent decision, pending review: a move's new worktree does not run the project's setup script, because running
+  project commands from a move needs its own permission rule.
+- Agent decision, pending review: a move into a project that tracks repositories of its own lands in the checkout
+  until a move can make a task folder.
+- Agent decision, pending review: an untouched worktree made by a move does not force a copy on the next move, and
+  it is left on disk.
 
 - **Recognize the server's old scratch project.** The sidebar and **Move to…** will show the saved project
   for `.t3/scratch` under the server account's home or its canonical path alongside the current scratch project

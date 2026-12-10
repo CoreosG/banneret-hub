@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   ProjectId,
@@ -52,6 +53,9 @@ import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { heldContinuations } from "./HeldContinuations.ts";
 import { selection as selectOrchestrator } from "./Orchestrator.ts";
@@ -126,6 +130,8 @@ interface Options {
   readonly running?: ReadonlyArray<string>;
   /** Fail the second command of a move, to prove the folder goes back. */
   readonly failAdopt?: boolean;
+  /** Every project asks new threads to work in a worktree. */
+  readonly worktrees?: boolean;
   readonly repositoryIdentity?: (root: string) => RepositoryIdentity | null;
 }
 
@@ -145,6 +151,7 @@ function world(options: Options = {}) {
   put("busy", company);
   const commands: Array<{ type: string; threadId?: string; [key: string]: unknown }> = [];
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
+  const worktrees = { made: [] as Array<string>, removed: [] as Array<string> };
   /** Scheduled tasks bound to a thread, and the project each points at. */
   const tasks: Array<{ threadId: string; projectId: string }> = [];
   const control = {
@@ -154,6 +161,8 @@ function world(options: Options = {}) {
     failReadback: false,
     promoted: false,
     moved: false,
+    /** What `git status` says in a worktree. */
+    worktreeStatus: "",
     /** Runs right after a thread's project changes to the one it joins. */
     afterAdopt: Effect.void,
   };
@@ -239,7 +248,41 @@ function world(options: Options = {}) {
         }),
     }),
     Layer.mock(ProviderRegistry)({}),
-    Layer.mock(ServerSettingsService)({}),
+    Layer.mock(ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultThreadEnvMode: options.worktrees ? "worktree" : "local",
+        newWorktreesStartFromOrigin: false,
+      }),
+    }),
+    Layer.mock(TaskFolders)({ plan: () => Effect.succeed(null) }),
+    Layer.mock(GitWorkflowService)({
+      currentBranch: () => Effect.succeed("main"),
+      hasCommit: () => Effect.succeed(true),
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          const path = `/wt/${worktrees.made.length + 1}`;
+          worktrees.made.push(path);
+          return { worktree: { path, refName: input.newRefName! } };
+        }),
+      removeWorktree: (input) => Effect.sync(() => void worktrees.removed.push(input.path)),
+      deleteLocalBranch: () => Effect.void,
+    }),
+    Layer.mock(GitVcsDriver)({
+      execute: ({ args }) =>
+        Effect.sync(() => {
+          const thread = [...threads.values()].find((candidate) =>
+            candidate.branch?.startsWith("banneret/move-"),
+          );
+          const stdout =
+            args[0] === "symbolic-ref"
+              ? (thread?.branch ?? "")
+              : args[0] === "status"
+                ? control.worktreeStatus
+                : "refs/heads/main";
+          return { stdout } as never;
+        }),
+    }),
     Layer.mock(ThreadLaunchService)({}),
     Layer.mock(ScheduledTaskService)({
       list: () => Effect.succeed({ tasks } as never),
@@ -342,7 +385,7 @@ function world(options: Options = {}) {
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { run, threads, commands, tasksMoved, tasks, control, patch, projects };
+  return { run, threads, commands, tasksMoved, tasks, control, patch, projects, worktrees };
 }
 
 it.effect("a thread in a project moves to another project and keeps its id", () => {
@@ -362,6 +405,78 @@ it.effect("a thread in a project moves to another project and keeps its id", () 
         "thread.project.adopt-folder",
       ]);
       expect(w.commands[0]).toMatchObject({ worktreePath: "/me/app", branch: null });
+    }),
+  );
+});
+
+it.effect("a move into a project that asks for worktrees puts the thread in a new one", () => {
+  const w = world({ worktrees: true });
+  return w.run(
+    Effect.gen(function* () {
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      const moved = w.threads.get("in-company")!;
+      expect(moved).toMatchObject({ projectId: personal, worktreePath: "/wt/1" });
+      expect(moved.branch).toMatch(/^banneret\/move-/);
+      expect(w.commands.at(-1)).toMatchObject({
+        type: "thread.project.adopt-folder",
+        folder: "/wt/1",
+      });
+
+      // Nothing was changed in it, so the thread can go back: the Undo of the move.
+      const back = { threadId: id("in-company"), projectId: company };
+      expect((yield* plan(back)).mode).toBe("move");
+      // Once it holds work, the thread is copied instead.
+      w.control.worktreeStatus = "?? notes.txt";
+      expect((yield* plan(back)).mode).toBe("copy");
+      w.control.worktreeStatus = "";
+      yield* move(back);
+      expect(w.threads.get("in-company")).toMatchObject({
+        projectId: company,
+        worktreePath: "/wt/2",
+      });
+      expect(w.worktrees.removed).toEqual([]);
+    }),
+  );
+});
+
+it.effect("a move that fails removes the worktree it made and leaves the thread", () => {
+  const w = world({ worktrees: true, failAdopt: true });
+  return w.run(
+    Effect.gen(function* () {
+      yield* move({ threadId: id("in-company"), projectId: personal }).pipe(Effect.flip);
+      expect(w.threads.get("in-company")).toMatchObject({
+        projectId: company,
+        worktreePath: null,
+        branch: liveThreadShell(id("in-company")).branch,
+      });
+      expect(w.worktrees.removed).toEqual(["/wt/1"]);
+    }),
+  );
+});
+
+it.effect("a move that stopped after making its worktree finishes in that worktree", () => {
+  const w = world({ worktrees: true });
+  return w.run(
+    Effect.gen(function* () {
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      // The folder step landed, the project step did not.
+      w.patch("in-company", { projectId: company });
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      expect(w.threads.get("in-company")).toMatchObject({
+        projectId: personal,
+        worktreePath: "/wt/1",
+      });
+      expect(w.worktrees.made).toEqual(["/wt/1"]);
+    }),
+  );
+});
+
+it.effect("a move into No project makes no worktree", () => {
+  const w = world({ worktrees: true });
+  return w.run(
+    Effect.gen(function* () {
+      yield* move({ threadId: id("in-company"), projectId: null });
+      expect(w.worktrees.made).toEqual([]);
     }),
   );
 });
