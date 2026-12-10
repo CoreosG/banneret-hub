@@ -40,7 +40,8 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
       );
       const transport = yield* getTransport;
       if (transport?.type !== "http") return { allowAuto: false, canChange: false };
-      if (!(yield* resolveWorkspacePolicy("approvals")))
+      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+      if (!(yield* resolveWorkspacePolicy("approvals", { environmentId: environment })))
         return { allowAuto: true, canChange: false };
       const canChange = yield* person;
       const fingerprint = payloadHash(transport);
@@ -49,7 +50,6 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
       if (!canChange)
         return yield* refusal("Only a confirmed device can change Auto for an MCP server.");
       if (current === allowAuto) return { allowAuto, canChange };
-      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
       const outcome = yield* makeSensitiveCompletion;
       return yield* Effect.gen(function* () {
         const approved = yield* requestSensitiveDispatch(environment, {
@@ -104,12 +104,30 @@ const decodeMessage = Schema.decodeUnknownOption(
   ),
 );
 
+const decodeResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      jsonrpc: Schema.Literal("2.0"),
+      id: rpcMessageId,
+      method: Schema.optionalKey(Schema.Never),
+      result: Schema.optionalKey(Schema.Unknown),
+      error: Schema.optionalKey(Schema.Struct({ code: Schema.Number, message: Schema.String })),
+    }).check(Schema.makeFilter((message) => "result" in message !== "error" in message)),
+  ),
+);
+
 export const gatewayAction = (body: Uint8Array | undefined) => {
   if (!body) return { kind: "read" as const };
-  const parsed = decodeMessage(new TextDecoder().decode(body));
+  const json = new TextDecoder().decode(body);
+  if (Option.isSome(decodeResponse(json))) return { kind: "read" as const };
+  const parsed = decodeMessage(json);
   if (Option.isNone(parsed)) return { kind: "invalid" as const };
   const { method, params } = parsed.value;
-  if (protocolOnly.has(method)) return { kind: "read" as const };
+  if (
+    protocolOnly.has(method) ||
+    (parsed.value.id === undefined && method.startsWith("notifications/"))
+  )
+    return { kind: "read" as const };
   if (
     method !== "tools/call" ||
     typeof params !== "object" ||
@@ -147,9 +165,6 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
   allowsAuto: Effect.Success<typeof makeUpstreamAutoLookup>,
   completion?: Effect.Effect<string | null>,
 ) {
-  const action = gatewayAction(body);
-  if (action.kind === "read") return "read" as const;
-  if (action.kind === "invalid" || body === undefined) return "refused" as const;
   if (
     !(yield* resolveWorkspacePolicy("approvals", {
       environmentId: scope.environmentId,
@@ -157,6 +172,9 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
     }))
   )
     return "auto" as const;
+  const action = gatewayAction(body);
+  if (action.kind === "read") return "read" as const;
+  if (action.kind === "invalid" || body === undefined) return "refused" as const;
   const { name, transport } = upstream;
   const fingerprint = payloadHash(transport);
   if (!action.fixed && (yield* allowsAuto(name, fingerprint))) return "auto" as const;

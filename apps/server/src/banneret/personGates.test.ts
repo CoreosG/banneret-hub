@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthSettingsWriteScope,
   BANNERET_RELAY_WS_METHODS,
   type AuthClientSession,
   type SandboxAction,
@@ -21,6 +22,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { handlers } from "./rpc.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { Features } from "./Features.ts";
 import poolFixture from "../../../../docs/banneret/relay-v1/examples/pool.json" with { type: "json" };
 
@@ -85,6 +87,36 @@ it.effect(
         "not joined the company",
       );
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("settings writers need device confirmation only in the managed workspace", () =>
+  Effect.gen(function* () {
+    const written: string[] = [];
+    const features = yield* Features;
+    const browser = { ...row("one-time-token", "browser"), scopes: [AuthSettingsWriteScope] };
+    const set = (yield* handlers(
+      { sessionId: "s1", scopes: [AuthSettingsWriteScope] } as never,
+      auth([browser]),
+    ))["server.banneretFeaturesSet"];
+    const change = { feature: "orchestrators", enabled: false } as const;
+    const store = Effect.provideService(Features, {
+      ...features,
+      set: ({ workspaceId }) =>
+        Effect.sync(() => {
+          written.push(workspaceId!);
+        }),
+    });
+    yield* set({ ...change, workspaceId: "personal" }).pipe(store);
+    expect(yield* outcome(set({ ...change, workspaceId: "company" }).pipe(store))).toMatchObject({
+      message: expect.stringContaining("Only a confirmed device"),
+    });
+    expect(written).toEqual(["personal"]);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
+      workspaceId === "company" ? { deviceConfirmation: true } : undefined,
+    ),
+  ),
 );
 
 it.effect("requires a verified person to launch or cancel a company personal sandbox", () =>

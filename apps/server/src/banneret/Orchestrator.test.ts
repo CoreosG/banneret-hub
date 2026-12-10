@@ -55,6 +55,7 @@ import {
   ref,
 } from "./lease/leaseTracker.testkit.ts";
 
+import { isForeignOrganizationTarget, orchestratorHandler } from "./agents/threadHandlers.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
@@ -267,7 +268,9 @@ function modelWorld(options: {
   const project = { id: repo, workspaceRoot: "/repo" } as OrchestrationProjectShell;
   const layer = Layer.mergeAll(
     enrolledAs(ME),
-    Layer.mock(OrchestratorV2)({}),
+    Layer.mock(OrchestratorV2)({
+      getThreadRecords: (id) => Effect.succeed({ thread: liveThreadShell(id) } as never),
+    }),
     Layer.mock(ServerEnvironment)({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
     }),
@@ -325,6 +328,53 @@ function modelWorld(options: {
     company.pipe(Effect.andThen(effect), Effect.provide(services));
   return { run, launched, sent, relayOrigin, repo, scratch, parent, replacement };
 }
+
+it.effect("lets an agent designate a project orchestrator in its own unmanaged workspace", () => {
+  const { run, parent, repo } = modelWorld({ providers: [] });
+  return run(
+    Effect.gen(function* () {
+      const designate = orchestratorHandler(parent, { action: "set", projectId: repo });
+      expect(
+        yield* Effect.flip(
+          designate.pipe(
+            Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
+              workspaceId === "company" ? { approvals: true } : undefined,
+            ),
+          ),
+        ),
+      ).toMatchObject({ message: expect.stringContaining("Raise an offer") });
+      expect(yield* designate).toMatchObject({ projects: { [repo]: parent } });
+    }),
+  );
+});
+
+it.effect("only checks past link confirmation for a move into a managed policy target", () => {
+  const { run, parent } = modelWorld({ providers: [] });
+  const shell = {
+    ...liveThreadShell(parent),
+    linkOrigin: { sessionId: "incoming", label: "Linked machine" },
+  };
+  return run(
+    Effect.gen(function* () {
+      const canMove = isForeignOrganizationTarget(parent).pipe(
+        Effect.provideService(
+          OrchestratorV2,
+          OrchestratorV2.of({
+            getThreadRecords: () => Effect.succeed({ thread: shell } as never),
+          } as never),
+        ),
+      );
+      expect(yield* canMove).toBe(false);
+      expect(
+        yield* canMove.pipe(
+          Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+            threadId === parent ? { deviceConfirmation: true } : undefined,
+          ),
+        ),
+      ).toBe(true);
+    }),
+  );
+});
 
 const twoProviders = [
   provider("codex", ["codex-default", "codex-other"]),

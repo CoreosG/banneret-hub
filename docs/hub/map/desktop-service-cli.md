@@ -301,14 +301,15 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 `banneret pair` prints a pairing link and code. Use it to pair with a seat too.
 [docs/banneret/enterprise.md:48-52]
 
-The host owner can run `banneret device list` in an interactive terminal and use the listed ID with
+When workspace policy requires device confirmation, the host owner can run `banneret device list` in an
+interactive terminal and use the listed ID with
 `banneret device confirm <id>`. Enter the six-digit code shown in **Settings → Sharing & access** on that
 device, next to the host's name. Running the command again for the same device resumes its open challenge
 and reports the time left. On a headless machine with no confirmed device, `banneret device confirm-first`
 offers a device picker and uses the same code check. [Confirmation rules](safety.md#banneret-settings)
 
-`banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a confirmed linked
-environment. Omitting `--project` moves it to No project.
+`banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a linked
+environment with sufficient access. Omitting `--project` moves it to No project.
 `banneret orchestrator set <thread> --environment <id> --project <id> [--replace keep]` designates a project
 orchestrator there. `banneret orchestrator clear <thread> --environment <id> --project <id>` clears that
 project slot when the thread holds it. These commands use the active agent’s MCP endpoint and authorization from

@@ -1,4 +1,4 @@
-import { sensitiveAction } from "../sensitiveActions.ts";
+import { knownDispatch, sensitiveAction } from "../sensitiveActions.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { Features, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
@@ -195,6 +195,8 @@ const proxy = Effect.gen(function* () {
       !company && isPluginMemoryTool(name, plugin.manifest.toolPrefix);
     const shows = (name: string) =>
       !isPersonTool(name) && (!company || offeredToThread(name, company));
+    const fixedSensitive = (name: string, args: unknown) =>
+      knownDispatch("mcp", name) && sensitiveAction({ surface: "mcp", name, args });
     if (rpc.method === "tools/list") {
       let page;
       if (gate) {
@@ -217,7 +219,7 @@ const proxy = Effect.gen(function* () {
       rememberPluginTools(
         key,
         availableTools.flatMap((tool) => {
-          const kind = sensitiveAction({ surface: "plugin", name: tool.name, args: {} })
+          const kind = fixedSensitive(tool.name, {})
             ? "sensitive"
             : classify(tool, plugin.manifest.toolPrefix);
           return shows(tool.name) && kind !== "read"
@@ -232,7 +234,7 @@ const proxy = Effect.gen(function* () {
             (tool) =>
               shows(tool.name) &&
               (showMemory || !isMemoryTool(tool.name)) &&
-              (sensitiveAction({ surface: "plugin", name: tool.name, args: {} })
+              (fixedSensitive(tool.name, {})
                 ? current === "read_write" && !readOnly
                 : allows(current, tool, plugin.manifest.toolPrefix) &&
                   (!readOnly ||
@@ -245,7 +247,7 @@ const proxy = Effect.gen(function* () {
     if (rpc.method === "tools/call") {
       const name = rpc.params?.name;
       if (typeof name !== "string") return refuse("Missing tool name.");
-      const sensitive = sensitiveAction({ surface: "plugin", name, args: rpc.params?.arguments });
+      const sensitive = fixedSensitive(name, rpc.params?.arguments);
       if (!(yield* featureAvailable(name))) return refuse(unavailableMessage);
       if (!shows(name))
         return refuse(

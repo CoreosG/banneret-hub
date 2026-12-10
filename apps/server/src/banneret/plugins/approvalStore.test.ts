@@ -50,11 +50,21 @@ test("pending survives restart and a destructive call cannot create or use an al
   store.decide(first.id, "always", "Ana", "");
   expect(store.hold({ ...call, args: "{}" }, "{}", false, true).state).toBe("running");
   const sensitive = store.hold({ ...call, sensitive: true, allowAlways: false });
+  const designation = store.hold({
+    ...call,
+    name: "banneret_orchestrator",
+    args: '{"action":"set","projectId":"project"}',
+    sensitive: true,
+    allowAlways: false,
+  });
   db.close();
   using reopened = new NodeSqlite.DatabaseSync(file);
   const recovered = approvalStore(reopened);
   expect(recovered.get(first.id).state).toBe("unknown");
   expect(recovered.get(sensitive.id).state).toBe("pending");
+  expect(recovered.get(designation.id).state).toBe("pending");
+  expect(recovered.release(designation.id)).toBe(true);
+  expect(recovered.get(designation.id).state).toBe("running");
   expect(() => recovered.decide(sensitive.id, "always", "Ana", "")).toThrow();
 });
 

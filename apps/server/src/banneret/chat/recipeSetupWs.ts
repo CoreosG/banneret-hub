@@ -1,4 +1,8 @@
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import {
+  policyTargetOf,
+  resolveWorkspacePolicy,
+  WorkspacePolicyContext,
+} from "../workspacePolicy.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
   WS_METHODS,
@@ -121,6 +125,7 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
         Effect.orElseSucceed(() => false),
       ),
     yield* localMachineLabel,
+    auth[0].sessionId,
   );
   const table = handlers as Record<string, Handler>;
   const author = person.pipe(Effect.map(inputAuthor));
@@ -158,6 +163,7 @@ export function installSensitiveWsDispatch(
     requestId: RuntimeQuestion["requestId"],
   ) => Effect.Effect<boolean> = () => Effect.succeed(false),
   machine = "this machine",
+  sessionId?: string,
 ) {
   const table = handlers as Record<string, Handler>;
   for (const [name, handle] of Object.entries(table)) {
@@ -167,10 +173,12 @@ export function installSensitiveWsDispatch(
         dispatchKind("ws", name, input) === "runtime-question"
           ? runtimeQuestionTarget(input)
           : undefined;
+      const target = { ...policyTargetOf(input), ...(sessionId && { sessionId }) };
       const authorize = Effect.gen(function* () {
         if (
           knownDispatch("ws", name) &&
-          (!(yield* resolveWorkspacePolicy("personAuthority")) || (yield* person))
+          (!(yield* resolveWorkspacePolicy("personAuthority", target)) ||
+            (yield* person.pipe(Effect.provideService(WorkspacePolicyContext, target))))
         )
           return;
         if (question && (yield* isRuntimeQuestion(question.threadId, question.requestId))) return;

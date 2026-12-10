@@ -1,4 +1,8 @@
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import {
+  policyTargetOf,
+  resolveWorkspacePolicy,
+  type WorkspacePolicyTarget,
+} from "../workspacePolicy.ts";
 import { ConfirmedMainChange } from "../OrchestratorState.ts";
 import { mainChangeAction } from "../usageGuard/toolGate.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
@@ -189,6 +193,7 @@ interface Machine {
     transport?: StoredTransport,
     roleChange?: boolean,
   ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InvalidParams>;
+  target: (id: string) => Effect.Effect<WorkspacePolicyTarget | undefined>;
   list: (threadId?: string) => Effect.Effect<Approval[], McpSchema.InvalidParams>;
   awaitOutcome: (row: Approval) => Effect.Effect<Approval, McpSchema.InvalidParams>;
   decide: (
@@ -425,11 +430,13 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
           if (!knownDispatch("peer", name)) return yield* error(sensitiveApprovalRequired);
           if (
             !(yield* resolveWorkspacePolicy("approvals", {
+              ...policyTargetOf(args),
               environmentId: scope.environmentId,
               sessionId: scope.client.sessionId,
             }))
           )
             return yield* effect;
+          if (headers[peerApprovalHeader] === undefined) return yield* error(peerApprovalNeeded);
           yield* admitPeerWrite(
             scope.environmentId,
             scope.client,
@@ -605,15 +612,16 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           const fresh =
             gated &&
             (ctx.freshApproval === true ||
-              sensitiveAction({
-                surface: row.source === toolkitSource ? "mcp" : "plugin",
-                name: row.name,
-                args,
-                remote:
-                  remote !== undefined ||
-                  ctx.caller.client !== undefined ||
-                  offHost(ctx.transport?.endpoint),
-              }));
+              ((row.source === toolkitSource || knownDispatch("mcp", row.name)) &&
+                sensitiveAction({
+                  surface: "mcp",
+                  name: row.name,
+                  args,
+                  remote:
+                    remote !== undefined ||
+                    ctx.caller.client !== undefined ||
+                    offHost(ctx.transport?.endpoint),
+                })));
           if (fresh && row.authorized !== "person") return yield* error(sensitiveApprovalRequired);
           if ((yield* destination(thread, ctx.transport?.endpoint, remote)).key !== row.destination)
             return yield* error("The tool source changed.");
@@ -912,7 +920,17 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         }
         return store.get(row.id);
       });
+      const policyTarget = (row: Approval): WorkspacePolicyTarget => ({
+        environmentId: env,
+        ...(row.source !== "banneret-background" && { threadId: row.threadId }),
+        ...internalCards.get(row.id)?.policyTarget,
+      });
       const machine: Machine = {
+        target: (id) =>
+          Effect.try({
+            try: () => policyTarget(store.get(id)),
+            catch: () => error("Call approval not found."),
+          }).pipe(Effect.orElseSucceed(() => undefined)),
         answering: (thread) =>
           activeRun(threads, thread).pipe(
             Effect.map(
@@ -993,14 +1011,19 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               !message.linkedSender &&
               !isLinkedThread(shell) &&
               !shell.delegatedFrom;
-            const fresh = sensitiveAction({
-              surface: source === toolkitSource ? "mcp" : "plugin",
-              name,
-              args,
-              remote:
-                remote !== undefined || scope.client !== undefined || offHost(transport?.endpoint),
-              roleChange: roleChange === true,
-            });
+            const fresh =
+              roleChange === true ||
+              (source !== toolkitSource && sensitive) ||
+              ((source === toolkitSource || knownDispatch("mcp", name)) &&
+                sensitiveAction({
+                  surface: "mcp",
+                  name,
+                  args,
+                  remote:
+                    remote !== undefined ||
+                    scope.client !== undefined ||
+                    offHost(transport?.endpoint),
+                }));
             const authorityRevision =
               fresh ||
               isRecipeRunThread(thread) ||
@@ -1077,15 +1100,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         ),
         list: Effect.fn(
           function* (thread) {
-            if (
-              !(yield* resolveWorkspacePolicy("approvals", {
-                environmentId: env,
-                ...(thread && { threadId: thread }),
-              }))
-            )
-              return [];
             yield* purgeGone;
-            const rows = yield* Effect.forEach(store.list(thread), (row) =>
+            const eligible = yield* Effect.filter(store.list(thread), (row) =>
+              resolveWorkspacePolicy("approvals", policyTarget(row)),
+            );
+            const rows = yield* Effect.forEach(eligible, (row) =>
               row.state === "pending" ? expire(row) : Effect.succeed(row),
             );
             return thread ? rows : rows.filter((r) => r.state === "pending");
@@ -1196,10 +1215,17 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       machines.set(env, machine);
       yield* Effect.addFinalizer(() => Effect.sync(() => machines.delete(env)));
       for (const row of store.list()) {
-        if (
-          yield* resolveWorkspacePolicy("approvals", { environmentId: env, threadId: row.threadId })
-        )
+        if (yield* resolveWorkspacePolicy("approvals", policyTarget(row))) {
+          if (
+            isOrchestratorSet(
+              row.name,
+              yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined)),
+            )
+          ) {
+            yield* endPending(row.id, "The original request is no longer available.");
+          }
           continue;
+        }
         if (!(yield* current(row).pipe(Effect.orElseSucceed(() => false)))) {
           yield* endPending(row.id, "The original turn has ended.");
           continue;
@@ -1208,4 +1234,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       }
     }),
   ).pipe(Layer.provide(mcp.layer));
-import { admitPeerWrite, peerApprovalHeader, peerPrepareTool } from "../peerApproval.ts";
+import {
+  admitPeerWrite,
+  peerApprovalHeader,
+  peerApprovalNeeded,
+  peerPrepareTool,
+} from "../peerApproval.ts";

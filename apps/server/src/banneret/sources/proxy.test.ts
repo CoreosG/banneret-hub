@@ -19,7 +19,6 @@ import { pluginSource, setLevel } from "../plugins/levels.ts";
 import { pluginsForThread } from "../plugins/session.ts";
 import { relayHash } from "../relay/Enrolment.ts";
 import {
-  approvedCompanyCall,
   environmentId,
   external,
   inThread,
@@ -224,9 +223,7 @@ describe("company sources in a thread", () => {
           ["fixture_memory_person_confirm", "for a person only"],
         ] as const)
           expect((yield* t.call(name)).text).toContain(reason);
-        expect(
-          (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
-        ).toContain("company:fixture_skills_get");
+        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
 
         // E1: the person sets a level for the source like for any other.
         expect(yield* levelHandlers["plugins.levels"]({ threadId })).toEqual([
@@ -234,8 +231,9 @@ describe("company sources in a thread", () => {
           { source: "plugin:co-fixture-gw", level: "read_write" },
         ]);
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
-        expect(yield* t.names).toEqual([]);
-        expect((yield* t.call("fixture_skills_get")).text).toContain("is set to read");
+        expect(yield* t.names).toContain("fixture_skills_get");
+        expect(yield* t.names).not.toContain("fixture_tasks_claim");
+        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
         expect((yield* t.call("fixture_tasks_claim")).text).toContain("is set to read");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "none");
         expect((yield* t.call("fixture_tasks_read")).text).toContain("is set to none");
@@ -286,12 +284,7 @@ describe("company sources in a thread", () => {
         yield* t.publish({ memory: external("fixture-gw") });
         // The switch is off, which is how every machine starts.
         expect(yield* t.names).toHaveLength(5);
-        expect(
-          (yield* approvedCompanyCall(
-            "fixture_banneret_memory_search",
-            t.call("fixture_banneret_memory_search"),
-          )).text,
-        ).toContain("company:");
+        expect((yield* t.call("fixture_banneret_memory_search")).text).toContain("company:");
       }),
     ).pipe(withCompanyPolicy);
   });
@@ -389,9 +382,7 @@ describe("company sources in a thread", () => {
           ),
         ).toBe(false);
         // The rest of the source stays usable.
-        expect(
-          (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
-        ).toContain("company:fixture_skills_get");
+        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
         company.state.tools = TOOLS;
         expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
@@ -421,9 +412,7 @@ describe("company sources in a thread", () => {
         expect((yield* t.call("fixture_changes_read")).text).toContain(
           "Example gateway does not offer fixture_changes_approvers, so its Change requests tools are off in this chat.",
         );
-        expect(
-          (yield* approvedCompanyCall("fixture_tasks_read", t.call("fixture_tasks_read"))).text,
-        ).toContain("company:fixture_tasks_read");
+        expect((yield* t.call("fixture_tasks_read")).text).toContain("company:fixture_tasks_read");
       }),
     ).pipe(withCompanyPolicy);
   });
@@ -447,7 +436,7 @@ describe("company sources in a thread", () => {
         );
         expect(yield* t.names).toContain("fixture_repoAccess_grant");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
-        expect(yield* t.names).not.toContain("fixture_repoAccess_list");
+        expect(yield* t.names).toContain("fixture_repoAccess_list");
         expect(yield* t.names).not.toContain("fixture_repoAccess_grant");
         expect((yield* t.call("fixture_repoAccess_grant")).text).toContain("is set to read");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");

@@ -19,8 +19,11 @@ import {
   payloadHash,
   sensitiveApprovalRequired,
 } from "./sensitiveActions.ts";
+import { policyTargetOf } from "./workspacePolicy.ts";
 import { requestSensitiveDispatch } from "./sensitiveCards.ts";
 
+// Only the receiving dispatch guard sends this error, before invoking the requested tool.
+export const peerApprovalNeeded = "The linked environment requires write preparation.";
 export const peerApprovalHeader = "t3-write-approval";
 export const peerPrepareTool = "banneret_peer_prepare_write";
 export const PeerApprovalPhase = Context.Reference<string | undefined>(
@@ -90,6 +93,7 @@ const preparePeerWrite = Effect.fn("PeerWriteApproval.prepare")(function* ({
     surface: "peer",
     name: tool,
     title: `Incoming link · ${tool}`,
+    policyTarget: { ...policyTargetOf(args), sessionId: client.sessionId },
     target: { linkSession: client.sessionId, arguments: args, limits: client.narrowedTo },
   }).pipe(
     Effect.mapError(

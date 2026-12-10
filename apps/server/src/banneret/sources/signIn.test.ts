@@ -25,7 +25,6 @@ import { sourceUrlAllowed, mayCarrySignIn } from "./addresses.ts";
 import { sourceGate } from "./proxyGate.ts";
 import { signInHandlers, signInRows } from "./signInHandlers.ts";
 import {
-  approvedCompanyCall,
   environmentId,
   inThread,
   makeHub,
@@ -369,9 +368,9 @@ describe("signing in to a company source", () => {
           });
           expect((yield* t.rpc("initialize")).json.result).toBeDefined();
           expect(yield* t.names).toContain("fixture_tasks_claim");
-          expect(
-            (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
-          ).toContain("company:fixture_skills_get");
+          expect((yield* t.call("fixture_skills_get")).text).toContain(
+            "company:fixture_skills_get",
+          );
 
           // A held write goes out from the Hub server with the person's sign-in.
           const approvals = yield* approvalMachine(environmentId);
@@ -678,11 +677,10 @@ describe("signing in to a company source", () => {
         yield* signIn(threadId);
         startTurn("turn-2");
         fixture.state.forbid = "call";
-        const rejected = yield* approvedCompanyCall(
-          "fixture_skills_get",
-          t.call("fixture_skills_get"),
-        );
-        expect(rejected.json).toMatchObject({ result: { isError: true } });
+        const rejected = yield* t.call("fixture_skills_get");
+        expect(rejected.json).toMatchObject({
+          error: { message: "Example gateway refused this request." },
+        });
         expect(fixture.mcp().at(-1)).toMatchObject({
           tool: "fixture_skills_get",
           authorization: "Bearer access-secret-1",

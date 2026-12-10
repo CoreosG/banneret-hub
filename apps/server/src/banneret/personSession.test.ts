@@ -58,7 +58,6 @@ import { personGatedHandlers } from "./personGates.ts";
 import { bookingControl } from "./sandbox/control.ts";
 import { rpcHandlers as watchHandlers } from "./OrchestratorWatch.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
-import { approvalHandlers } from "./plugins/approvalHandlers.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as UsageGuardService from "./usageGuard/Service.ts";
@@ -665,11 +664,6 @@ it.effect("every person-only action refuses a session that is not the person's",
     expect(
       (yield* refusal(set({ target: null, id: "banneret_task", value: "off" } as never))).message,
     ).toContain("Only a person");
-    // Plugin approval decisions.
-    const decide = approvalHandlers(Effect.succeed("Owner"), notPerson)["plugins.decide"];
-    expect(
-      (yield* refusal(decide({ id: "a", choice: "once", reason: "" } as never))).detail,
-    ).toContain("Only a confirmed device");
     // Usage guard thresholds and resume.
     const guard = UsageGuardService.rpcHandlers(notPerson);
     expect(
@@ -718,12 +712,12 @@ it.effect("every person-only action is wired to the confirmed-person check", () 
       "crossWorkspaceRpcHandlers",
       "OrchestratorWatch.rpcHandlers",
       "projectOrchestratorRpcHandlers",
-      "personGatedHandlers",
       "UsageGuardService.rpcHandlers",
       "needsResolveRpcHandlers",
       "BanneretRelayFeed.sessionRpcHandlers",
     ])
       expect(rpc).toMatch(new RegExp(`${factory.replace(".", "\\.")}\\(person\\)`));
+    expect(rpc).toMatch(/personGatedHandlers\(\s*person,/);
     expect(rpc).toContain("LeaseService.sessionHandlers(session, serverAuth, person)");
     const lease = yield* fs.readFileString(
       new URL("./lease/LeaseService.ts", import.meta.url).pathname,

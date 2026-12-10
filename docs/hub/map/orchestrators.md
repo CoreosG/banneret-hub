@@ -568,9 +568,10 @@ through MCP, not by a person in the app. A person's menu has no such limit. Agen
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
-With no workspace policy, authenticated local agents can discover eligible threads across workspaces on the
-same machine. An authenticated Full-access link can reach eligible threads by ID across workspaces,
-including their transcripts. Read-only links can reach only threads their own links started.
+With no workspace policy, authenticated local agents can list, read, and act on eligible threads in every
+local workspace on the same machine. Peer links operate within their assigned access level. An authenticated
+Full-access link can reach eligible threads by ID across workspaces, including their transcripts. Read-only links
+can reach only the threads they started.
 No device confirmation or cross-workspace grant is needed for those operations. The tool and target still
 have to fit the caller's runtime mode, and Enterprise actions that require relay membership still check it.
 

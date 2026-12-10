@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { hasWorkspacePolicy, resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
@@ -343,7 +343,7 @@ function requestChange(
 ) {
   return withGrants(flags, (_grants, links, requests, config) =>
     Effect.gen(function* () {
-      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants")))
+      if (!(yield* hasWorkspacePolicy))
         return yield* Console.log("Cross-workspace approval is disabled.");
       if (flags.cancel) {
         if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
@@ -381,6 +381,8 @@ function requestChange(
       if (Option.isSome(flags.receiptFile))
         return yield* new CrossWorkspaceError({ detail: "Use --receipt-file only with --cancel." });
       const threadId = yield* decodeThreadId(flags.thread.value);
+      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId })))
+        return yield* Console.log("Cross-workspace approval is disabled.");
       // An ended link can still hold a grant. A revoke can name it directly.
       const link =
         action === "revoke" && Option.isSome(flags.link)
@@ -415,8 +417,10 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
         const linked = grantsEnabled ? yield* grants.listLinks : [];
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
-        if (local.length + linked.length === 0)
-          yield* Console.log("No thread reaches other workspaces.");
+        if (!grantsEnabled)
+          yield* Console.log("Local agents can reach threads in every local workspace.");
+        else if (local.length + linked.length === 0)
+          yield* Console.log("No cross-workspace grants.");
         yield* Effect.forEach(local, (id) => Console.log(id), { discard: true });
         yield* Effect.forEach(
           linked,

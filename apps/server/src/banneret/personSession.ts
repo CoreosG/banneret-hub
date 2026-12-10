@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   AuthAccessWriteScope,
   type AuthSessionId,
+  type AuthEnvironmentScope,
   PersonDeviceError,
   type AuthClientSession,
   type PersonDeviceRequest,
@@ -83,7 +84,11 @@ export const countsAsPerson = (
  * Used wherever an agent answering as its person would do harm.
  */
 export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")(
-  function* (session: Pick<Caller, "sessionId">, auth: SessionAuth) {
+  function* (
+    session: Pick<Caller, "sessionId">,
+    auth: SessionAuth,
+    requiredScope: AuthEnvironmentScope = AuthAccessWriteScope,
+  ) {
     const current = (yield* auth.listClientSessions(session.sessionId)).find((row) => row.current);
     if (!current) return false;
     if (yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: session.sessionId }))
@@ -91,7 +96,7 @@ export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")
     return (
       countsAsPerson(current, new Set()) ||
       (isConfirmableDevice(current) &&
-        (current.permissions ?? current.scopes)?.includes(AuthAccessWriteScope) === true)
+        (current.permissions ?? current.scopes)?.includes(requiredScope) === true)
     );
   },
   Effect.orElseSucceed(() => false),

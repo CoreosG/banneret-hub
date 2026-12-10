@@ -20,6 +20,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import { wasConfirmedDevice } from "../personSession.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
@@ -55,6 +56,11 @@ export const isForeignOrganizationTarget = Effect.fn("BanneretAgents.foreignTarg
   return (
     !!thread.linkOrigin &&
     isLinkedThread(thread) &&
+    (yield* resolveWorkspacePolicy("deviceConfirmation", {
+      threadId: id,
+      projectId: thread.projectId,
+      sessionId: thread.linkOrigin.sessionId,
+    })) &&
     !(yield* wasConfirmedDevice(thread.linkOrigin.sessionId))
   );
 });
@@ -210,7 +216,14 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   });
   const card = yield* SensitiveCallApproval;
   const refused =
-    card?.name === "banneret_orchestrator" ? undefined : agentDesignationRefusal(input);
+    card?.name !== "banneret_orchestrator" &&
+    (yield* resolveWorkspacePolicy("approvals", {
+      workspaceId: scope.key,
+      threadId: target,
+      ...slot,
+    }))
+      ? agentDesignationRefusal(input)
+      : undefined;
   if (refused !== undefined) return yield* invalid(refused);
   if (input.action === "create") {
     yield* declined();

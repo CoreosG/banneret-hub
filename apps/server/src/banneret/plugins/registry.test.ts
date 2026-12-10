@@ -21,6 +21,7 @@ import {
   type OrchestrationProjectShell,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { approvalHandlers } from "./approvalHandlers.ts";
 import { approvalLifecycle, approvalMachine } from "./approvals.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { McpServer } from "effect/ai";
@@ -28,7 +29,10 @@ import * as Queue from "effect/Queue";
 import { Features, layer as featureLayer } from "../Features.ts";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import {
+  ServerEnvironment,
+  ServerEnvironmentIdentity,
+} from "../../environment/ServerEnvironment.ts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -89,6 +93,7 @@ const layers = Layer.mergeAll(
   layerMemory,
   Activity.layer,
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
+  Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
   Layer.mock(PeerLinks)({
     get: (environmentId) =>
       Effect.succeedSome({
@@ -452,8 +457,8 @@ it.live.each([true, false])(
         );
       yield* setLevel(threadId, pluginSource("starter"), "read");
       const readList = yield* (yield* send(server.headers.Authorization!)).text;
-      expect(readList).not.toContain("skills_get");
-      expect(readList).not.toContain("tasks_read");
+      expect(readList).toContain("skills_get");
+      if (!templateEndpoint) expect(readList).toContain("tasks_read");
       expect(readList).not.toContain("banneret_memory_search");
       expect(yield* (yield* call("banneret_memory_search")).text).toContain("memory is off");
       if (!templateEndpoint) {
@@ -466,10 +471,10 @@ it.live.each([true, false])(
       }
       expect(readList).not.toContain("delete_issue");
       if (!templateEndpoint)
-        expect(yield* (yield* call("skills_get")).text).toContain("is set to read");
+        expect(yield* (yield* call("skills_get")).json).toMatchObject({ result: { content: [] } });
       expect(yield* (yield* call("delete_issue")).text).toContain("is set to read");
       yield* park;
-      expect(yield* (yield* send(server.headers.Authorization!)).text).not.toContain("skills_get");
+      expect(yield* (yield* send(server.headers.Authorization!)).text).toContain("skills_get");
       expect(yield* (yield* call("skills_get")).text).toContain("parked between turns");
       const endTurn = yield* activity.begin(threadId);
       yield* Effect.addFinalizer(() => endTurn);
@@ -507,17 +512,10 @@ it.live.each([true, false])(
         const hinted = yield* submit({
           ...request,
           params: { name: "tasks_read", arguments: { task: "T397" } },
-        }).pipe(Effect.forkChild);
-        const hintedCard = yield* nextCard;
-        expect(hintedCard).toMatchObject({
-          name: "tasks_read",
-          sensitive: true,
-          allowAlways: false,
         });
-        expect(hintedCalls).toEqual([]);
-        yield* approvals.decide(hintedCard.id, "once", "Ana", "");
-        expect(yield* Fiber.join(hinted)).toMatchObject({ result: { content: [] } });
+        expect(hinted).toMatchObject({ result: { content: [] } });
         expect(hintedCalls).toHaveLength(1);
+        expect(yield* approvals.list()).toEqual([]);
         const token = ["gh", "p_", "Z".repeat(30)].join("");
         yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
         const refused = yield* submit({
@@ -576,7 +574,25 @@ it.live.each([true, false])(
         const approved = yield* submit(changed).pipe(Effect.forkChild);
         const second = yield* nextCard;
         expect(second.id).not.toBe(first.id);
-        yield* approvals.decide(second.id, "once", "Leo", "");
+        const decide = (confirmed: boolean) =>
+          approvalHandlers(Effect.succeed("Leo"), Effect.succeed(confirmed))["plugins.decide"]({
+            id: second.id,
+            choice: "once",
+            reason: "",
+          });
+        expect(
+          yield* Effect.flip(
+            decide(true).pipe(
+              Effect.provideService(WorkspacePolicySource, (target) =>
+                target.threadId === "other-company-thread" ? { approvals: true } : undefined,
+              ),
+            ),
+          ),
+        ).toMatchObject({ detail: "No approval is required." });
+        expect(yield* Effect.flip(decide(false))).toMatchObject({
+          detail: expect.stringContaining("Only a confirmed device"),
+        });
+        expect(yield* decide(true)).toMatchObject({ id: second.id, actor: "Leo", state: "ran" });
         expect((yield* approvals.decide(second.id, "refuse", "Ana", "Too late")).actor).toBe("Leo");
         expect(yield* Fiber.join(approved)).toMatchObject({ result: { content: [] } });
         expect(writes).toEqual([changed]);
@@ -697,8 +713,10 @@ it.live.each([true, false])(
       Effect.provide(
         Layer.merge(featureLayer.pipe(Layer.provideMerge(layers)), NodeHttpServer.layerTest),
       ),
-      Effect.provideService(WorkspacePolicySource, () =>
-        approvalPolicy ? { approvals: true, personAuthority: true } : undefined,
+      Effect.provideService(WorkspacePolicySource, (target) =>
+        approvalPolicy && (target.threadId === threadId || target.workspaceId === "solo")
+          ? { approvals: true, personAuthority: true }
+          : undefined,
       ),
     ),
 );

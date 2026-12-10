@@ -26,6 +26,7 @@ import {
   makeUpstreamAutoLookup,
 } from "./upstreamMcpApproval.ts";
 import { payloadHash, sensitiveApprovalRequired } from "./sensitiveActions.ts";
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { makeSensitiveCompletion } from "./sensitiveCards.ts";
 import { reportUpstreamReply, upstreamReplyMissing } from "./upstreamApprovalReply.ts";
 
@@ -72,9 +73,6 @@ export const layer = Layer.effect(
         );
         if (outgoing.body._tag !== "Uint8Array") return refusal;
         const body = outgoing.body.body;
-        const action = gatewayAction(body);
-        if (action.kind === "read") return yield* send;
-        if (action.kind === "invalid") return refusal;
         const incoming = Option.getOrUndefined(
           yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
         );
@@ -87,6 +85,16 @@ export const layer = Layer.effect(
         const name = url.pathname.slice(MCP_GATEWAY_PATH_PREFIX.length);
         const route = yield* gateway.upstream(scope, name);
         if (!route || outgoing.url !== route.upstream.transport.url) return refusal;
+        if (
+          !(yield* resolveWorkspacePolicy("approvals", {
+            environmentId: scope.environmentId,
+            threadId: scope.thread.threadId,
+          }))
+        )
+          return yield* send;
+        const action = gatewayAction(body);
+        if (action.kind === "read") return yield* send;
+        if (action.kind === "invalid") return refusal;
         const fingerprint = payloadHash({
           session: scope.thread.providerSessionId,
           upstream: route.upstream,

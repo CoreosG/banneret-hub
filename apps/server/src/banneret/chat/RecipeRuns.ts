@@ -995,11 +995,16 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       return;
     }
     const draft = output.result.slice(0, RECIPE_DRAFT_MAX);
+    const relayDraft = row.ask !== null && (yield* store.relayDraft(row));
     if (
-      row.ask === null &&
+      !relayDraft &&
       row.posting === "now" &&
       !output.keep &&
-      !(yield* resolveWorkspacePolicy("approvals", { threadId: thread }))
+      !(yield* resolveWorkspacePolicy("approvals", {
+        threadId: thread,
+        projectId: row.project,
+        relayOrigin: row.origin,
+      }))
     ) {
       const scanner = yield* relay.secretScanner.pipe(Effect.option);
       if (Option.isSome(scanner) && !scanner.value.has({ text: draft })) {
@@ -1009,7 +1014,6 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
         return;
       }
     }
-    const relayDraft = row.ask !== null && (yield* store.relayDraft(row));
     const destination = yield* reviewDestination(row);
     const won = yield* store.move(row, ["running"], relayDraft ? "drafting" : destination, now, {
       draft,

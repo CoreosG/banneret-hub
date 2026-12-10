@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
 // A Full-access link can reach a thread by ID. With workspace grants on, reaching a thread
 // outside the links' own threads needs a grant for the authenticated link and calling thread.
 import {
@@ -50,8 +50,16 @@ export const peerReachFields = (
  */
 export const makePeerReach = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  const grantedSender = Effect.fn("Banneret.grantedPeerSender")(function* (link: McpClientCaller) {
-    if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId: link.sessionId })))
+  const grantedSender = Effect.fn("Banneret.grantedPeerSender")(function* (
+    link: McpClientCaller,
+    target?: WorkspacePolicyTarget,
+  ) {
+    if (
+      !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", {
+        ...target,
+        sessionId: link.sessionId,
+      }))
+    )
       return undefined;
     const sender = yield* verifiedPeerSender(link);
     return sender && (yield* grants.hasLink(link.sessionId, sender.threadId)) ? sender : undefined;
@@ -72,7 +80,7 @@ export const makePeerReach = Effect.gen(function* () {
     )
       return true;
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
-    const lookup = yield* grantedSender(link).pipe(Effect.result);
+    const lookup = yield* grantedSender(link, { threadId: target.id }).pipe(Effect.result);
     if (lookup._tag === "Failure") {
       yield* Effect.logWarning("Denied cross-workspace access: the grants could not be read", {
         ...fields,
@@ -279,7 +287,8 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
     [CROSS_WORKSPACE_WS_METHODS.act]: Effect.fn("Banneret.peerGrantAct")(function* (
       input: BanneretPeerGrantAct,
     ) {
-      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants"))) return null;
+      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId: input.threadId })))
+        return null;
       if (!(yield* personSession))
         return yield* new BanneretCrossWorkspaceError({
           message: "Only a person can do this, from the Hub on their device.",

@@ -7,13 +7,17 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { WorkspacePolicyContext } from "./workspacePolicy.ts";
 import * as Features from "./Features.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
 import { personalPoolHandlers } from "./sandbox/PersonalPool.ts";
 import { controlSetting } from "./sandbox/control.ts";
 import { sandboxChatHandler } from "./sandbox/OutsideChat.ts";
 
-export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
+export const personGatedHandlers = (
+  person: Effect.Effect<boolean>,
+  settingsWriter: Effect.Effect<boolean> = person,
+) => ({
   ...Enrolment.seatRequestHandlers(person),
   ...Enrolment.personalPoolHandlers(person),
   ...personalPoolHandlers(person),
@@ -23,13 +27,20 @@ export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof Enrolment.sandboxBooking>[0]) =>
     Enrolment.sandboxBooking(input, person),
   "server.banneretFeaturesSet": (choice: BanneretFeatureChoice) =>
-    Effect.flatMap(person, (is) =>
-      is
-        ? Features.rpcHandlers["server.banneretFeaturesSet"](choice)
-        : Effect.fail(
-            new BanneretFeatureError({
-              message: "Only a confirmed device of the person can change feature settings.",
-            }),
-          ),
+    Effect.flatMap(
+      settingsWriter.pipe(
+        Effect.provideService(
+          WorkspacePolicyContext,
+          choice.workspaceId === null ? {} : { workspaceId: choice.workspaceId },
+        ),
+      ),
+      (is) =>
+        is
+          ? Features.rpcHandlers["server.banneretFeaturesSet"](choice)
+          : Effect.fail(
+              new BanneretFeatureError({
+                message: "Only a confirmed device of the person can change feature settings.",
+              }),
+            ),
     ),
 });

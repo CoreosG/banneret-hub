@@ -31,6 +31,7 @@ import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import {
@@ -100,7 +101,12 @@ export const handlers = Effect.fnUntraced(function* (
     ...ThreadSettings.rpcHandlers(person),
     ...mcpAutoHandler(person),
     ...BanneretEnrolment.rpcHandlers,
-    ...personGatedHandlers(person),
+    ...personGatedHandlers(
+      person,
+      isVerifiedPersonSession(session, serverAuth, AuthSettingsWriteScope).pipe(
+        Effect.provideContext(personContext),
+      ),
+    ),
     ...BanneretRelayFeed.rpcHandlers,
     [BANNERET_RELAY_FEED_WS_METHODS.chat]: guardLaneChat(
       person,

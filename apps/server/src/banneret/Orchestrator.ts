@@ -318,7 +318,22 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   expectedHolder?: ThreadId,
 ) {
   const projectId = input.action === "set" ? input.projectId : undefined;
+  const { relayOrigin } = input;
+  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
+    return yield* new TaskLeaseError({
+      reason: "feature_unavailable",
+      detail: "Orchestrators are off in this workspace.",
+    });
+  const scopes = yield* loadScopes();
+  const company = relayOrigin !== undefined;
+  const displayName = company
+    ? (yield* companyOrchestratorView(relayOrigin)).displayName
+    : undefined;
+  const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
+  if (!scope) return yield* unavailable("Choose a company workspace.");
   const gated = yield* resolveWorkspacePolicy("approvals", {
+    workspaceId: scope.key,
+    ...(projectId && { projectId }),
     ...(input.action === "set" && input.threadId && { threadId: input.threadId }),
   });
   if (
@@ -354,19 +369,6 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return yield* unavailable(
       "Only a confirmed device of the person can settle a replaced project orchestrator.",
     );
-  const { relayOrigin } = input;
-  if (!(yield* featureEnabled("orchestrators", relayOrigin)))
-    return yield* new TaskLeaseError({
-      reason: "feature_unavailable",
-      detail: "Orchestrators are off in this workspace.",
-    });
-  const scopes = yield* loadScopes();
-  const company = relayOrigin !== undefined;
-  const displayName = company
-    ? (yield* companyOrchestratorView(relayOrigin)).displayName
-    : undefined;
-  const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
-  if (!scope) return yield* unavailable("Choose a company workspace.");
   const threads = yield* ThreadManagementService;
   const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;

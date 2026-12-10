@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - A fresh approval has a unique, opaque card ID.
 import * as NodeCrypto from "node:crypto";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -58,6 +58,7 @@ class ApprovalWaitTimedOut extends Schema.TaggedError<ApprovalWaitTimedOut>()(
 
 export interface SensitiveCard {
   readonly key: string;
+  readonly policyTarget?: WorkspacePolicyTarget;
   readonly threadId: ThreadId;
   readonly name: string;
   readonly target: Readonly<Record<string, unknown>>;
@@ -109,6 +110,7 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
     readonly name: string;
     readonly threadId?: ThreadId;
     readonly title: string;
+    readonly policyTarget?: WorkspacePolicyTarget;
     readonly target: Readonly<Record<string, unknown>>;
     readonly completion?: Effect.Effect<string | null>;
   },
@@ -118,6 +120,7 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
     !(yield* resolveWorkspacePolicy("approvals", {
       environmentId,
       ...(action.threadId && { threadId: action.threadId }),
+      ...action.policyTarget,
     }))
   )
     return true;

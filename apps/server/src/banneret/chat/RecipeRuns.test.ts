@@ -515,6 +515,58 @@ it.effect.each([true, false])(
   },
 );
 
+it.effect("Post now answers a direct ask once without staging a draft", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      const deliveryWithAsk = delivery({}, true);
+      const person = { id: "p1", login: "person-b" };
+      const ask = {
+        ...deliveryWithAsk.message.ask!,
+        mode: "answer",
+        to: { kind: "agent", handle: "h_recipe", owner: person },
+        from: { handle: "h_other", owner: person },
+        onBehalfOf: person,
+        choices: [],
+        receipts: [],
+        depth: 1,
+        createdAt: iso(NOW),
+        expiresAt: iso(NOW + 3600000),
+      } as const;
+      const posts: Array<{ path: string; body: unknown }> = [];
+      const relay = {
+        origin,
+        secretScanner: Effect.succeed(builtInSecrets),
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            if (method === "GET") return { status: 200, body: { items: [ask], nextCursor: null } };
+            posts.push({ path, body });
+            return { status: 200, body: {} };
+          }),
+      } as unknown as RelayEnrolment;
+      yield* TestClock.setTime(NOW);
+      yield* (yield* makeRecipes).put(recipe());
+      const runs = yield* makeRuns();
+      yield* invokeWith(runs, relay, {
+        ...deliveryWithAsk,
+        message: { ...deliveryWithAsk.message, ask },
+      });
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "Export finished.", keep: false } },
+      });
+      yield* runs.reconcile(relay);
+      yield* runs.reconcile(relay);
+      expect(posts).toEqual([
+        { path: "asks/a1/answer", body: { asHandle: "h_recipe", text: "Export finished." } },
+      ]);
+      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+    }),
+  );
+});
+
 it.effect("does not redirect a result to the channel when the ask is already closed", () => {
   const f = fakes();
   return run(
@@ -529,6 +581,7 @@ it.effect("does not redirect a result to the channel when the ask is already clo
       const calls: Array<{ method: string; path: string; body: any }> = [];
       const relay = {
         origin,
+        secretScanner: Effect.succeed(builtInSecrets),
         signedChat: (method: string, path: string, body?: unknown) =>
           Effect.sync(() => {
             calls.push({ method, path, body });

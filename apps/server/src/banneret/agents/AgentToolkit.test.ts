@@ -304,7 +304,7 @@ const threadsLayer = (beforeThreadShell: Effect.Effect<void>) => {
 /** Threads whose active turn was started by a message with this origin. */
 vi.mock(import("../workspacePolicy.ts"), async (load) => {
   const policy = await load();
-  const { provideService } = await import("effect/Effect");
+  const { provideService, succeed } = await import("effect/Effect");
   const companyPolicy = provideService(policy.WorkspacePolicySource, () => ({
     approvals: true,
     personAuthority: true,
@@ -313,6 +313,7 @@ vi.mock(import("../workspacePolicy.ts"), async (load) => {
   }));
   return {
     ...policy,
+    hasWorkspacePolicy: succeed(true),
     resolveWorkspacePolicy: (...args: Parameters<typeof policy.resolveWorkspacePolicy>) =>
       policy.resolveWorkspacePolicy(...args).pipe(companyPolicy),
   };
