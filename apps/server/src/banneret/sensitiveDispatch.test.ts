@@ -191,7 +191,7 @@ it.effect("an unconfirmed operate session can read a Team person but not wake th
         false,
       ),
     ).toBe("dispatched");
-  }).pipe(Effect.provideService(WorkspacePolicySource, () => ({ personAuthority: true }))),
+  }).pipe(Effect.provideService(WorkspacePolicySource, () => ({ deviceConfirmation: true }))),
 );
 
 it.effect("ACP session management requires confirmation even when listing", () =>
