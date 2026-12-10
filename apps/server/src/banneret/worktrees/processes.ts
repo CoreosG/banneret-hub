@@ -1,11 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the OS process table, which has no Effect service.
 // Banneret Hub: is a running process inside this folder? "Inside" means its working directory, its
 // executable or an open file. Every doubt answers "unknown", and callers keep the worktree.
-// The check only reads. On Windows it answers "none": see `processInside`.
+// The check only reads. On Windows it is off unless turned on: see `processInside`.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+
+import { findWindowsProcess, listWindowsProcesses } from "./windowsProcesses.ts";
 
 export type ProcessCheck =
   | { readonly kind: "none" }
@@ -18,6 +20,9 @@ export interface ProcessProbe {
   readonly procRoot: string;
   /** macOS: `lsof` field output for this user's processes. */
   readonly lsof: () => Promise<string>;
+  readonly windowsCheck: boolean;
+  /** Windows: one tab-separated line per process. */
+  readonly windowsProcesses: () => Promise<string>;
 }
 
 const none: ProcessCheck = { kind: "none" };
@@ -43,6 +48,8 @@ const systemProbe = (platform: string): ProcessProbe => ({
   selfPid: process.pid,
   procRoot: "/proc",
   lsof: runLsof,
+  windowsCheck: process.env.BANNERET_WINDOWS_PROCESS_CHECK === "1",
+  windowsProcesses: listWindowsProcesses,
 });
 
 const contains = (folder: string, target: string, foldCase: boolean) => {
@@ -94,10 +101,17 @@ async function checkLsof(folder: string, probe: ProcessProbe): Promise<ProcessCh
   return listed ? none : unknown("lsof listed no process");
 }
 
+async function checkWindows(folder: string, probe: ProcessProbe): Promise<ProcessCheck> {
+  const found = findWindowsProcess(folder, await probe.windowsProcesses(), probe.selfPid);
+  if (found === undefined) return unknown("no process was listed");
+  return found === null ? none : { kind: "inside", detail: found };
+}
+
 /**
- * Windows gets no process check. No supported API lists another process's working directory, and
- * Restart Manager takes files, not folders. Moving the folder to see whether Windows refuses would
- * put the worktree itself at risk. Callers' thread, session and terminal checks apply instead.
+ * On Windows the check runs only with `BANNERET_WINDOWS_PROCESS_CHECK=1` in the server's
+ * environment, because it reads other processes' memory, which antivirus and anti-cheat software
+ * may object to. Without it the answer is "none", and callers' thread, session and terminal checks
+ * apply. Moving the folder to see whether Windows refuses would put the worktree itself at risk.
  */
 export async function processInside(
   folder: string,
@@ -105,11 +119,12 @@ export async function processInside(
   overrides: Partial<ProcessProbe> = {},
 ): Promise<ProcessCheck> {
   const probe = { ...systemProbe(platform), ...overrides };
-  if (probe.platform === "win32") return none;
+  if (probe.platform === "win32" && !probe.windowsCheck) return none;
   try {
     const real = await NodeFSP.realpath(folder);
     if (probe.platform === "linux") return await checkProc(real, probe);
     if (probe.platform === "darwin") return await checkLsof(real, probe);
+    if (probe.platform === "win32") return await checkWindows(real, probe);
     return unknown(`processes cannot be listed on ${probe.platform}`);
   } catch (error) {
     return unknown(error instanceof Error ? error.message.split("\n")[0]! : "the check failed");

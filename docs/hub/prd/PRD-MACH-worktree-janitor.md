@@ -10,7 +10,9 @@ Approved PRD · 2026-12-01. Partly built.
   "Worktrees").
 - Not shown yet: criterion 7 and R4 on macOS and Windows. No test reads worktree disk use there, and the macOS
   process check is tested with injected output [apps/server/src/banneret/worktrees/processes.test.ts:91-114].
-- Windows has no running-process check [apps/server/src/banneret/worktrees/processes.ts:97-108].
+- Windows has a running-process check that is off unless the server's environment has
+  `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. It has not run
+  against a whole real process list in a test.
 - `docs/user/project-settings.md` still says cleanup is off by default [docs/user/project-settings.md:38]. Citations in this section are at fork `3435387e59`.
 
 ## Requirements
@@ -67,6 +69,10 @@ changes it: dirty or unpushed work is never removed automatically.
 
 ## Open points
 
+- Agent decision, pending review: the Windows process check ships off, because it reads other processes' memory,
+  which antivirus or anti-cheat software may object to.
+- Agent decision, pending review: on Windows "inside" means working directory, executable or command line; open
+  files are not checked.
 - A squash-merged pull request whose remote branch was deleted leaves branch commits that no remote-tracking ref
   holds, so R2 keeps that worktree and R3 asks about it. Whether R5 may treat a merged pull request's commits as
   pushed is open.

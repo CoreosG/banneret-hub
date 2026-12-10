@@ -6,10 +6,13 @@ Approved PRD · 2026-12-02. Partly built.
 
 ## Current behaviour
 
-- R1 to R4 on Linux, and R7, are in the code ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Jobs").
-- Not built: R1 and R2 on macOS and Windows, R5 and R6.
+- R1 to R4 on Linux and Windows, and R7, are in the code
+  ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Jobs").
+- Not built: R1 and R2 on macOS, R5 and R6.
 - No test runs criterion 1 or 2 through a restart of a real service. A test stops an agent slice beside a running
   job instead [apps/server/src/banneret/jobs/Jobs.test.ts].
+- Criterion 6 has not been run on a real machine. The Windows tests fake Task Scheduler; one runs the job's
+  PowerShell runner for real [apps/server/src/banneret/jobs/windowsJobs.test.ts].
 
 The rest of this section describes what a restart does to processes that were not started as jobs.
 
@@ -222,8 +225,12 @@ makes a restart end jobs.
   tell a long job from a short one. A per-job command is the one mechanism that works on all three systems.
   Basis: the issue's "mechanism only, no policy".
 - **Windows through a scheduled task.** A task is independent of the service's task, so ending one does not end the
-  other. Whether `/End` of the service's task leaves it untouched needs a run on a real Windows machine; criterion 5
+  other. Whether `/End` of the service's task leaves it untouched needs a run on a real Windows machine; criterion 6
   is that run.
+- Agent decision, pending review: a Windows job runs only while its user is signed in, never elevated, so no
+  password is stored.
+- Agent decision, pending review: `job stop` on Windows kills the command's process tree; a process that left the
+  tree survives, and so do processes left behind when the command ends (no Windows job object).
 - **macOS plist kept out of `LaunchAgents`.** The job runs until it ends or the person signs out, and does not start
   at the next login. Basis: a restart-surviving job is not a login item.
 - **Jobs go in the shared agents slice on Linux.** A start never stops that slice, and it keeps the memory limit
