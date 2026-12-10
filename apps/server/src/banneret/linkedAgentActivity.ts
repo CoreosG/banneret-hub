@@ -103,7 +103,7 @@ export const linkedAgentActivityRoute = HttpRouter.add(
 
 const readPeer = Effect.fn("BanneretAgentActivity.readPeer")(function* (
   peers: PeerLinks["Service"],
-  http: HttpClient.HttpClient["Service"],
+  http: HttpClient.HttpClient,
   environmentId: EnvironmentId,
   secrets: ServerSecretStore["Service"] | undefined,
 ) {
@@ -136,7 +136,8 @@ const readPeer = Effect.fn("BanneretAgentActivity.readPeer")(function* (
   const expiry = reply.headers[LINK_EXPIRES_AT_HEADER];
   if (expiry !== undefined) {
     const renewed = DateTime.make(expiry);
-    if (renewed._tag === "Some") yield* peers.recordExpiry(environmentId, renewed.value);
+    if (renewed._tag === "Some")
+      yield* peers.recordExpiry(environmentId, DateTime.toUtc(renewed.value));
   }
   return {
     environmentId,

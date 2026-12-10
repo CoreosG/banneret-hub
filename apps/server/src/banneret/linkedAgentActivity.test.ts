@@ -45,7 +45,7 @@ it("keeps bearer-only activity scoped to the threads the link started", () => {
 
 it.effect("reads each outgoing link and still shows the healthy hosts when one refuses", () =>
   Effect.gen(function* () {
-    const hosts = ["builder", "orchestrator", "unavailable"].map(EnvironmentId.make);
+    const hosts = ["builder", "orchestrator", "unavailable"].map((id) => EnvironmentId.make(id));
     const seen: EnvironmentId[] = [];
     const peers = Layer.mock(PeerLinks)({
       enabled: Effect.succeed(true),
@@ -67,7 +67,7 @@ it.effect("reads each outgoing link and still shows the healthy hosts when one r
           },
           url,
           token: "test-link-bearer",
-          capabilities: {},
+          capabilities: { repositoryIdentity: false },
         });
       },
     });
