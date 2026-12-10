@@ -228,6 +228,16 @@ describe("keepMessageLabel", () => {
     expect(keepMessageLabel("New thread", message)).toBe("New thread");
   });
 
+  it.each([
+    ["Claude", "claude-title UITEST 1407 reply check"],
+    ["Codex", "t3code-title-dRiOAZ UITEST 1407 reply check"],
+  ])("drops the run folder %s copied, so the label is not repeated", (_provider, reply) => {
+    const message = "UITEST 1407: reply check";
+    // The wrapper only knows the thread's folder, not the one the provider ran in.
+    const stripped = stripFolderNames(reply, { message, folderNames: ["acme-app"] });
+    expect(keepMessageLabel(stripped, message)).toBe("UITEST 1407 reply check");
+  });
+
   it("keeps the label through the folder stripping", () => {
     const folderNames = [
       NEUTRAL_TITLE_FOLDER,

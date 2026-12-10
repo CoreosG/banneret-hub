@@ -220,7 +220,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     S["DecodingServices"] | Scope.Scope
   > {
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
-    const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
+    // The model sees its name and may copy it into the title, so it is a plain word.
+    const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "workspace");
     const workingDirectory =
       operation === "generateThreadTitle"
         ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(

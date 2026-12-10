@@ -13,6 +13,12 @@ import { scratchFolderName } from "./scratchFolderCleanup.ts";
 const NO_TITLE = "New thread";
 /** The basename a No project title run sees: a plain word, so there is nothing to copy. */
 export const NEUTRAL_TITLE_FOLDER = "workspace";
+/**
+ * Folders T3 and its providers run title models in. The wrapper never sees most of them, so they
+ * are matched by name.
+ */
+const INTERNAL_MARKER =
+  /claude-title|t3code-title|t3-(?:acp|antigravity|cursor)-text|t3code-muse-text/;
 
 const core = (token: string) =>
   token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
@@ -23,8 +29,8 @@ const hexIds = (text: string) =>
 
 /**
  * Drops words a title CLI copied from where it ran rather than from the conversation: the run
- * folder's name (and its parents' for a temp folder), a No project folder's date and id, temp
- * folder prefixes and hex ids. A word the person wrote is always kept.
+ * folder's name (and its parents' for a temp folder), a No project folder's date and id, internal
+ * run folder names and hex ids. A word the person wrote is always kept.
  */
 export function stripFolderNames(
   title: string,
@@ -54,7 +60,7 @@ export function stripFolderNames(
       // A short name such as "api" only matches whole, or "rapid" would go too.
       names.some((name) => word === name || (name.length >= 8 && word.includes(name))) ||
       parts.includes(word) ||
-      word.includes("t3code-title") ||
+      INTERNAL_MARKER.test(word) ||
       hexIds(word).some((id) => !message.includes(id))
     );
   };
