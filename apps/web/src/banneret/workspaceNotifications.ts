@@ -22,6 +22,21 @@ const describeNotification = (
     : "A thread in another workspace needs attention.";
 };
 
+/**
+ * Whether the thread is in the active workspace. The sidebar's project filter lists only the
+ * active workspace's projects, so it decides only for these threads.
+ */
+export const inActiveWorkspace = (thread: EnvironmentThreadShell) => {
+  const state = useWorkspacesStore.getState();
+  const workspaces = currentWorkspaces(state);
+  const project = readProject({ environmentId: thread.environmentId, projectId: thread.projectId });
+  return (
+    (project
+      ? workspaceIdForThread(thread, project, workspaces, useScratchOwners.getState().byEnvironment)
+      : null) === effectiveWorkspaceId(state.activeId, workspaces)
+  );
+};
+
 export const notificationDescription = (thread: EnvironmentThreadShell, completion: boolean) =>
   describeNotification(
     thread,

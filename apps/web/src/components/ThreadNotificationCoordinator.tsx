@@ -93,7 +93,9 @@ export function startThreadNotifications(
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+    scopedProjectKeys === null ||
+    !WorkspaceNotifications.inActiveWorkspace(thread) ||
+    scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
