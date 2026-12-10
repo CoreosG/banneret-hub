@@ -56,6 +56,27 @@ function foldersTo(folder: string): string[] {
   return parent === folder ? [folder] : [...foldersTo(parent), folder];
 }
 
+const inside = (folder: string, path: string) => {
+  const rest = NodePath.relative(folder, path);
+  return !!rest && !rest.startsWith("..") && !NodePath.isAbsolute(rest);
+};
+
+/**
+ * Whether a file, with its links followed, is still in the project it was found in (or else in its own
+ * folder). The Hub reads what it sends itself, so a repository's link must not make it send another file.
+ */
+async function staysPut(path: string, projectRoot: string | undefined) {
+  const home =
+    projectRoot && inside(projectRoot, path)
+      ? projectRoot
+      : NodePath.dirname(NodePath.resolve(path));
+  try {
+    return inside(await NodeFSP.realpath(home), await NodeFSP.realpath(path));
+  } catch {
+    return false;
+  }
+}
+
 /** The text's lines outside code blocks, with 1-based numbers. */
 function proseLines(text: string) {
   let fenced = false;
@@ -107,6 +128,8 @@ export interface ChainInput {
   readonly providerHome?: string | null | undefined;
   /** False when the chat is not in full access. Some providers read no instruction file then. */
   readonly fullAccess?: boolean;
+  /** True in a company workspace. Some providers read none there, and the Hub sends some of them. */
+  readonly company?: boolean;
   readonly platform: NodeJS.Platform;
   /** Reports whether a file that is read contains this text. */
   readonly find?: string;
@@ -357,13 +380,33 @@ export async function instructionChain(input: ChainInput) {
     });
   }
 
-  if (input.fullAccess === false && instructions.fullAccessOnly) {
+  const unread = (file: Entry, detail: string) => {
+    file.state = "notLoaded";
+    file.detail = detail;
+    delete file.loadedBytes;
+  };
+  const hubSends =
+    input.company && instructions.hubSendsInCompany
+      ? known(instructions.hubSendsInCompany)
+      : undefined;
+  if (hubSends) {
+    // The provider reads none of these itself here, whatever the chat's access.
+    for (const file of files) {
+      if (file.state === "empty") continue;
+      const sends =
+        (file.state === "loaded" || file.state === "cut") &&
+        file.level === "project" &&
+        !personal.has(fileKey(file.path)) &&
+        hubSends.includes(NodePath.basename(file.path));
+      if (!sends) unread(file, `${profile.name} does not read this file in a company workspace.`);
+      else if (await staysPut(file.path, projectRoot))
+        file.detail = "The Hub sends this file with the chat's instructions.";
+      else unread(file, "It links outside its folder, so the Hub does not send it.");
+    }
+  } else if (input.fullAccess === false && instructions.fullAccessOnly) {
     if (known(instructions.fullAccessOnly))
-      for (const file of files) {
-        file.state = "notLoaded";
-        file.detail = `${profile.name} reads this file only when the chat has full access.`;
-        delete file.loadedBytes;
-      }
+      for (const file of files)
+        unread(file, `${profile.name} reads this file only when the chat has full access.`);
   }
 
   const checks: ChatInstructionCheck[] = [];

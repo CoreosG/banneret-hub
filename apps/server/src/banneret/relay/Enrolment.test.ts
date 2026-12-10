@@ -1821,6 +1821,21 @@ describe("BanneretEnrolment", () => {
       "/relay/v1/orchestrators/main?revision=r1",
       (relay) => relay.signedChat("DELETE", "orchestrators/main?revision=r1", undefined, "roles"),
     ],
+    [
+      "the founder pool view without permission",
+      "/relay/v1/pool/founder",
+      (relay) => relay.poolFounder(),
+    ],
+    [
+      "a list for a feature the company locked off",
+      "/relay/v1/chat/conversations?limit=50",
+      (relay) => relay.signedChat("GET", "conversations?limit=50"),
+    ],
+    [
+      "a route added later",
+      "/relay/v1/not-yet-added",
+      (relay) => relay.signedGet("/relay/v1/not-yet-added"),
+    ],
   ])("stays healthy when the relay refuses %s", ([, path, call]) =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
@@ -1833,7 +1848,10 @@ describe("BanneretEnrolment", () => {
           refused++;
           return refuse("forbidden");
         };
-        expect(Exit.isFailure(yield* Effect.exit(call(enrolled)))).toBe(true);
+        // Whoever asked gets the relay's message, except that removing a machine words its own.
+        expect((yield* call(enrolled).pipe(Effect.asVoid, Effect.flip)).message).toMatch(
+          /No\.|Only the machine's owner/,
+        );
         expect(refused).toBe(1);
         // No health check came in between to repair it.
         expect((yield* status).health).toBe("healthy");
@@ -1841,26 +1859,46 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
-  it.live.each([
-    ["this machine's network identity", "/relay/v1/sources/tracker/token"],
-    ["a call that is not about one item", "/relay/v1/pool"],
-  ])("shows the connection as forbidden when the relay refuses %s", ([, path]) =>
+  it.live.each<[string, string, string, ItemCall]>([
+    [
+      "this machine's network identity on a source's token request",
+      "/relay/v1/sources/tracker/token",
+      "network_identity_mismatch",
+      (relay) => relay.signedSourceToken("tracker", "POST"),
+    ],
+    [
+      "this machine's network identity on a list",
+      "/relay/v1/pool",
+      "network_identity_mismatch",
+      (relay) => relay.signedGet("/relay/v1/pool"),
+    ],
+    [
+      "the capabilities read",
+      "/relay/v1/capabilities",
+      "forbidden",
+      (relay) => relay.signedGet("/relay/v1/capabilities"),
+    ],
+  ])("shows the connection as forbidden when the relay refuses %s", ([, path, code, call]) =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
         yield* join(fake, relay);
         const enrolment = yield* Enrolment.BanneretEnrolment;
         const enrolled = (yield* enrolment.relay(relay.origin))!;
-        relay.intercept = (request) =>
-          request.url === path
-            ? refuse(path === "/relay/v1/pool" ? "forbidden" : "network_identity_mismatch")
-            : undefined;
-        yield* (
-          path === "/relay/v1/pool"
-            ? enrolled.signedGet(path)
-            : enrolled.signedSourceToken("tracker", "POST")
-        ).pipe(Effect.flip);
+        relay.intercept = (request) => (request.url === path ? refuse(code) : undefined);
+        yield* call(enrolled).pipe(Effect.asVoid, Effect.flip);
         expect((yield* status).health).toBe("forbidden");
       }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+    ),
+  );
+
+  it.live("shows the connection as forbidden when the relay refuses the heartbeat", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/facts" ? refuse("forbidden") : undefined;
+        yield* waitFor(status, (view) => view.health === "forbidden");
+      }).pipe(onFreshHub()),
     ),
   );
 

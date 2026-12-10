@@ -2,8 +2,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { instructionChain } from "./instructionChain.ts";
+import { sentInstructions } from "./sentInstructions.ts";
 
 let base = "";
 beforeEach(async () => {
@@ -25,13 +27,20 @@ const write = async (files: Record<string, string>) => {
 const relative = (path: string) => NodePath.relative(base, path).replaceAll("\\", "/");
 
 /** The chain for a chat in `folder`, naming only files this test made. */
-async function chain(driver: string, folder = "repo", providerHome?: string, fullAccess = true) {
+async function chain(
+  driver: string,
+  folder = "repo",
+  providerHome?: string,
+  fullAccess = true,
+  company = false,
+) {
   const result = await instructionChain({
     driver,
     startFolder: NodePath.join(base, folder),
     home: NodePath.join(base, "home"),
     providerHome,
     fullAccess,
+    company,
     platform: "linux",
     find: "banneret://join",
   });
@@ -267,6 +276,100 @@ describe("Cursor, as measured with @cursor/sdk 1.5.5", () => {
       { state: "notLoaded", detail: "Cursor reads this file only when the chat has full access." },
     ]);
     expect(found).toBe(false);
+  });
+
+  const hubSent = "The Hub sends this file with the chat's instructions.";
+  const companyFiles = {
+    "repo/AGENTS.md": "Read banneret://join first.",
+    "repo/.claude/CLAUDE.md": "Claude's.",
+    "repo/CLAUDE.local.md": "Mine.",
+    "repo/.cursorrules": "Old rules.",
+    "repo/.cursor/rules/always.mdc": "---\nalwaysApply: true\n---\nShort.",
+  };
+
+  it.each([true, false])(
+    "lists only what the Hub sends in a company workspace, with full access %s",
+    async (fullAccess) => {
+      await write(companyFiles);
+      const { files, found } = await chain("cursor", "repo", undefined, fullAccess, true);
+      expect(Object.fromEntries(files.map((file) => [file.path, file.state]))).toEqual({
+        "repo/AGENTS.md": "loaded",
+        "repo/.claude/CLAUDE.md": "loaded",
+        "repo/CLAUDE.local.md": "notLoaded",
+        "repo/.cursorrules": "notLoaded",
+        "repo/.cursor/rules/always.mdc": "notLoaded",
+      });
+      for (const file of files)
+        expect(file.detail).toBe(
+          file.state === "loaded"
+            ? hubSent
+            : "Cursor does not read this file in a company workspace.",
+        );
+      expect(found).toBe(true);
+    },
+  );
+
+  it("leaves another provider's list alone in a company workspace", async () => {
+    await write({ "repo/AGENTS.md": "Rules." });
+    const { files } = await chain("codex", "repo", undefined, true, true);
+    expect(files).toEqual([
+      { path: "repo/AGENTS.md", level: "project", state: "loaded", bytes: 6 },
+    ]);
+  });
+});
+
+describe("what the Hub sends a company Cursor chat", () => {
+  const sent = () =>
+    sentInstructions({
+      driver: "cursor",
+      startFolder: NodePath.join(base, "repo"),
+      home: NodePath.join(base, "home"),
+      platform: "linux",
+    });
+
+  it("holds AGENTS.md and CLAUDE.md once each, and no rule file", async () => {
+    await write({
+      "repo/AGENTS.md": "Shared text.",
+      "repo/CLAUDE.md": "Shared text.",
+      "repo/.claude/CLAUDE.md": "Claude's own.",
+      "repo/.cursorrules": "Old rules.",
+    });
+    const text = (await sent())!;
+    expect(text.match(/Shared text\./g)).toHaveLength(1);
+    expect(text).toContain("Claude's own.");
+    expect(text).not.toContain("Old rules.");
+  });
+
+  it("cuts a file at 100 KiB and says so", async () => {
+    await write({ "repo/AGENTS.md": `${"a".repeat(102_400)}TAIL` });
+    const text = (await sent())!;
+    expect(text).toContain("a".repeat(102_400));
+    expect(text).not.toContain("TAIL");
+    expect(text).toContain("(Cut after 102400 bytes. Read the file for the rest.)");
+  });
+
+  // A link to a file needs a privilege on Windows.
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "sends a link that stays in the repository, and none that leaves it",
+    async () => {
+      await write({ "secret.txt": "SECRET", "repo/docs/rules.md": "Linked rules." });
+      await NodeFSP.symlink("docs/rules.md", NodePath.join(base, "repo", "AGENTS.md"));
+      await NodeFSP.symlink("../secret.txt", NodePath.join(base, "repo", "CLAUDE.md"));
+      const text = (await sent())!;
+      expect(text).toContain("Linked rules.");
+      expect(text).not.toContain("SECRET");
+      const { files } = await chain("cursor", "repo", undefined, true, true);
+      expect(files.find((file) => file.path === "repo/CLAUDE.md")).toMatchObject({
+        state: "notLoaded",
+        detail: "It links outside its folder, so the Hub does not send it.",
+      });
+    },
+  );
+
+  it("is nothing without such a file", async () => {
+    await write({ "repo/.cursorrules": "Old rules." });
+    // Files above the temporary folder are the machine's own, so only this test's are asserted.
+    expect((await sent()) ?? "").not.toContain("Old rules.");
   });
 });
 

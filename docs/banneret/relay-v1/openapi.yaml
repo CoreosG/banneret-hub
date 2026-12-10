@@ -8239,6 +8239,13 @@ components:
         additionalProperties: false
       - type: object
         properties:
+          tool: {type: string, minLength: 1}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [tool_used]}
+        required: [tool, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
           text: {type: string, minLength: 1}
           proof: {$ref: '#/components/schemas/PersonaProof'}
           op: {type: string, enum: [propose_memory]}

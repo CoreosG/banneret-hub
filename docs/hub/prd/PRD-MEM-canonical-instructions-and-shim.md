@@ -117,7 +117,7 @@ documentation is [Rules](https://docs.grok.com/build/agents-window/rules), where
 
 | Question                     | Answer                                                                                                            | Known by  |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------- |
-| When it reads any file       | Only with the SDK's `project` setting source, which the Hub gives in a chat with full access                      | Measured  |
+| When it reads any file       | Only with the SDK's `project` setting source ([who gets it](#cursors-project-source))                             | Measured  |
 | Personal file                | None. `~/.cursor/rules` is read only when the home folder is above the chat's folder                              | Measured  |
 | User Rules and Team Rules    | Set in the app and in the dashboard, not in files                                                                 | From docs |
 | Project files                | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.cursor/rules/**/*.mdc`, all of them, in each folder             | Measured  |
@@ -132,6 +132,28 @@ documentation is [Rules](https://docs.grok.com/build/agents-window/rules), where
 | Size cap                     | 102,400 bytes for each `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`: the rest is cut. Rule files have none seen | Measured  |
 |                              | No limit is named                                                                                                 | From docs |
 | Imports or includes          | None. An `@file` line reaches the model as text                                                                   | Measured  |
+
+### Cursor's project source
+
+The SDK has one switch for a repository's own configuration, `project`, and no option to take only the instruction
+files from it. Measured on 2026-12-10 in a throwaway home, with a repository holding one of each:
+
+| With `project`                                                    | Without it       | Known by          |
+| ----------------------------------------------------------------- | ---------------- | ----------------- |
+| Runs the hooks in `.cursor/hooks.json`                            | No hook runs     | Measured          |
+| Starts the servers in `.cursor/mcp.json`, asking nobody           | No server starts | Measured          |
+| Reads `.claude/settings.json` and `settings.local.json` for hooks | Not opened       | Measured (opened) |
+| Loads the repository's skills and subagents                       | Not opened       | Measured (opened) |
+| Reads `AGENTS.md`, `CLAUDE.md` and `.cursor/rules`                | Not opened       | Measured          |
+| `.cursor/sandbox.json` is read                                    | Read as well     | Measured          |
+
+So who gets it stays as it was:
+
+| Chat                                    | `project` | Instruction files                                          |
+| --------------------------------------- | --------- | ---------------------------------------------------------- |
+| Personal workspace, full access         | Yes       | All of the above, by the SDK                               |
+| Personal workspace, without full access | No        | None. Upstream T3 does the same (its pull request 37826)   |
+| Company workspace, any access           | No        | The Hub sends `AGENTS.md` and `CLAUDE.md`, each to 100 KiB |
 
 ## Shim spec
 
@@ -233,6 +255,12 @@ Read when the state is asked for and when a turn ends. No timer.
   says, although the SDK sends them all at the start.
 - Agent decision, pending review: a provider with no personal file (Cursor) gets no shim, and the switch notice
   names no personal file for it.
+- Agent decision, pending review: a personal Cursor chat without full access keeps reading no instruction file,
+  because upstream T3 does the same.
+- Agent decision, pending review: a company Cursor chat, whatever its access, gets `AGENTS.md` and `CLAUDE.md` from
+  the Hub; not `CLAUDE.local.md` or rule files, and not files in folders below the chat's folder.
+- Agent decision, pending review: the Hub does not send a file that links outside its repository, or outside its own
+  folder when it is not in one.
 
 ## Folds into
 

@@ -221,6 +221,55 @@ describe("persona desk against the fake relay", () => {
     ),
   );
 
+  it.live("admits a personal chat on the approved bundle and posts only what is shared", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { people, approve } = yield* company();
+        const { ada, kim } = people;
+        const chat = "persona-chat-1";
+        const reports = () =>
+          Effect.promise(() => kim.run({ kind: "reports", personaId: release }));
+        const audit = () =>
+          Effect.promise(() => kim.call("POST", "personas/" + release, { op: "audit" }));
+
+        expect(yield* ada.desk.personal.open(chat, release, model)).toMatchObject({
+          personaName: "Release guide",
+          bundle: { instructions: "Review release notes." },
+        });
+        const other = yield* Effect.flip(
+          ada.desk.personal.open(chat, release, { ...model, id: "other" }),
+        );
+        expect(other).toMatchObject({ result: { kind: "modelNotAllowed" } });
+
+        yield* ada.desk.personal.toolUsed(chat, "command_execution");
+        expect(JSON.stringify(yield* audit())).toContain("command_execution");
+        // Nothing of the chat is in the reports until the person shares it.
+        expect(yield* reports()).toMatchObject({ kind: "reports", items: [] });
+        yield* ada.desk.personal.report(chat, release, model, "The notes are ready.");
+        expect(yield* reports()).toMatchObject({
+          items: [{ text: "The notes are ready.", operator: { login: "ada" } }],
+        });
+
+        // A newly approved version is what the next turn gets.
+        yield* Effect.promise(() => approve("Review release notes and dates."));
+        expect(yield* ada.desk.personal.open(chat, release, model)).toMatchObject({
+          bundle: { instructions: "Review release notes and dates." },
+        });
+      }),
+    ),
+  );
+
+  it.live("refuses a personal chat without the use permission", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { people } = yield* company({ viewOnly: true });
+        expect(
+          yield* Effect.flip(people.ada.desk.personal.open("persona-chat-1", release, model)),
+        ).toMatchObject({ result: { kind: "forbidden" } });
+      }),
+    ),
+  );
+
   it.live("asks nothing of the relay for approvals or duty without the permissions", () =>
     Effect.scoped(
       Effect.gen(function* () {

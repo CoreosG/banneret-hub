@@ -16,7 +16,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
-import { makePersonaDesk, runPersonaHeartbeats } from "./Personas.ts";
+import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
 import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
@@ -179,6 +179,8 @@ interface RelayFeedInstance {
   readonly personas: (action: PersonaHubAction) => Effect.Effect<PersonaHubResult>;
   /** The Team person panel's controls: what one person offers this viewer, and the wake itself. */
   readonly teamPerson: (action: TeamPersonAction) => Effect.Effect<TeamPersonResult>;
+  /** The persona desk, or null while this machine has not joined. */
+  readonly personaDesk: Effect.Effect<PersonaDesk | null>;
   readonly events: Stream.Stream<BanneretFeedState>;
   /** The capabilities `mcpTools`, as last read; null until capabilities have been read. */
   readonly mcpTools: Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -236,6 +238,8 @@ interface FeedService {
     relayOrigin: string,
     action: PersonaHubAction,
   ) => Effect.Effect<PersonaHubResult>;
+  /** Server only, for personal persona chats; null for a relay not joined. */
+  readonly personaDesk: (relayOrigin: string) => Effect.Effect<PersonaDesk | null>;
   readonly events: (relayOrigin: string) => Stream.Stream<BanneretFeedState>;
   /** Server only, for the agent toolkit; null for a relay not joined or whose capabilities are unread. */
   readonly mcpTools: (relayOrigin: string) => Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -301,6 +305,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       agents: () => Effect.succeed(null),
       approvalRequests: () => Effect.succeed({ kind: "off" }),
       personas: () => Effect.succeed({ kind: "off" }),
+      personaDesk: () => Effect.succeed(null),
       chat: () => Effect.succeed(chatUnavailable),
       teamPerson: () => Effect.succeed({ kind: "controls", canWake: false }),
       today: () => Effect.succeed(NOT_JOINED),
@@ -2329,6 +2334,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         chat: service.chat,
       });
     }),
+    personaDesk: Effect.sync(() => (joined === null ? null : personaDesk)),
     today: readToday,
     needs: readNeeds,
     retrySnapshot: Effect.gen(function* () {
@@ -2496,6 +2502,8 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.personas(action) : Effect.succeed({ kind: "off" } as const),
       ),
+    personaDesk: (origin) =>
+      Effect.flatMap(feedFor(origin), (feed) => (feed ? feed.personaDesk : Effect.succeed(null))),
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
     retrySnapshot: (relayOrigin) =>

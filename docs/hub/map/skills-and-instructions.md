@@ -177,7 +177,13 @@ Read-only checks on any machine:
 
 - A provider whose profile lacks a fact gets less: its files show as `unknown`. A provider with no profile shows
   none.
-- Cursor reads instruction files only in a chat with full access; otherwise each one shows as `notLoaded`.
+- Cursor in a personal workspace reads instruction files only in a chat with full access, as upstream T3 does;
+  otherwise each one shows as `notLoaded`.
+- Cursor in a company workspace reads none itself, with full access or without: the Hub gives its SDK no `project`
+  source, which would also load the repository's hooks and MCP servers. The Hub sends the `AGENTS.md` and
+  `CLAUDE.md` files with the chat's instructions, each cut at 100 KiB, and lists those as read; rule files show as
+  `notLoaded`. A file that links outside its repository (or its folder, outside one) is not sent
+  [apps/server/src/banneret/memory/sentInstructions.ts], [apps/server/src/banneret/plugins/cursor.ts].
 - OpenCode's list follows 2.x, and does not include files its `instructions` setting names. What each provider was
   measured to do is in [PRD-MEM](../prd/PRD-MEM-canonical-instructions-and-shim.md#what-opencode-does).
 - Folders below the chat's folder are not searched. Limits are each provider's default; its settings files are

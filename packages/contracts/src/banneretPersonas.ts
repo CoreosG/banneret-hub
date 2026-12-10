@@ -186,6 +186,7 @@ export const PersonaCommand = Schema.Union([
   acting("report", { requestId: Schema.optionalKey(id), text }),
   command("reports", {}),
   command("audit", {}),
+  acting("tool_used", { tool: text }),
   acting("propose_memory", { text }),
   command("memory_proposals", {}),
   command("decide_memory", { memoryId: id, ...decisionInput }),
