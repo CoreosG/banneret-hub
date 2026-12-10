@@ -293,14 +293,15 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 ### Jobs
 
 A job is a command that keeps running when the server stops: no service restart or stop, update or uninstall
-signals it. It runs on Linux with a systemd user manager. On another system, or without a reachable manager,
-`job run` exits non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
+signals it. It runs on Linux with a systemd user manager. On another system, without a reachable manager,
+without the memory controller delegated to that manager, or when the command is not found, `job run` exits
+non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
 
-| Command                                 | Does                                                                                                                                           |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `banneret job run <name> -- <command…>` | starts the command in the caller's working folder and environment and prints the name; a name that is already running in this home is refused  |
-| `banneret job list`                     | this home's jobs, whoever started them: name, `running` or how it ended (`exited <code>`, `exited (SIG…)`, code unknown), start time, log path |
-| `banneret job stop <name>`              | stops a running job or removes an exited one; the log is kept; an unknown name exits non-zero                                                  |
+| Command                                 | Does                                                                                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret job run <name> -- <command…>` | starts the command in the caller's working folder and environment and prints the name and log path; a name that is already running in this home is refused |
+| `banneret job list`                     | this home's jobs, whoever started them: name, `running` or how it ended (`exited <code>`, `exited (SIG…)`, code unknown), start time, log path             |
+| `banneret job stop <name>`              | stops a running job or removes an exited one; the log is kept; an unknown name exits non-zero                                                              |
 
 | Item   | Value                                                                                                                                                                                                                        |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

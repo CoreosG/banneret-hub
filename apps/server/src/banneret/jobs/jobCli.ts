@@ -36,7 +36,9 @@ const run = Command.make("run", {
   ),
   Command.withHandler((flags) =>
     withHome(flags, (home) =>
-      runJob(home, flags.name, flags.command).pipe(Effect.andThen(Console.log(flags.name))),
+      runJob(home, flags.name, flags.command).pipe(
+        Effect.flatMap(({ logPath }) => Console.log(`${flags.name}\nLog: ${logPath}`)),
+      ),
     ),
   ),
 );

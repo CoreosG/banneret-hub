@@ -40,6 +40,11 @@ export const JobSlices = Context.Reference<{ readonly jobs: string; readonly par
   { defaultValue: () => ({ jobs: AGENT_SLICE, parent: AGENTS_PARENT_SLICE }) },
 );
 
+/** The cgroup filesystem. Tests point it at their own. */
+export const CgroupRoot = Context.Reference<string>("t3/banneret/jobs/CgroupRoot", {
+  defaultValue: () => "/sys/fs/cgroup",
+});
+
 export interface JobHome {
   readonly baseDir: string;
   readonly stateDir: string;
@@ -61,8 +66,10 @@ const RUNNING_STATES = new Set(["active", "activating", "reloading", "deactivati
 const EXIT_SCRIPT = ".exit.sh";
 const EXIT_SCRIPT_SOURCE = `printf '%s %s\\n' "$EXIT_CODE" "$EXIT_STATUS" >"$1"\n`;
 
-// The job keeps its own values of what systemd sets per unit; bash refuses to assign the rest.
+// What systemd sets per unit stays the job's own, ELECTRON_RUN_AS_NODE is the server's, and the
+// shell refuses to assign the rest (dash exits on an OPTIND that is not a number).
 const SKIPPED_ENVIRONMENT = new Set([
+  "ELECTRON_RUN_AS_NODE",
   "INVOCATION_ID",
   "JOURNAL_STREAM",
   "LISTEN_FDNAMES",
@@ -70,11 +77,14 @@ const SKIPPED_ENVIRONMENT = new Set([
   "LISTEN_PID",
   "MAINPID",
   "MANAGERPID",
+  "MEMORY_PRESSURE_WATCH",
+  "MEMORY_PRESSURE_WRITE",
   "NOTIFY_SOCKET",
   "SYSTEMD_EXEC_PID",
   "BASHOPTS",
   "BASH_VERSINFO",
   "EUID",
+  "OPTIND",
   "PPID",
   "SHELLOPTS",
   "UID",
@@ -194,6 +204,38 @@ const userManager = Effect.fn("banneret.jobs.userManager")(function* () {
   };
 });
 
+/** The script runs the command from the caller's folder, searching the caller's PATH. */
+const requireCommand = Effect.fnUntraced(function* (command: string) {
+  const cwd = yield* HostProcess.WorkingDirectory;
+  const target = command.includes("/") && !command.startsWith("/") ? `${cwd}/${command}` : command;
+  const found = yield* resolveCommandPath(target, { env: yield* HostProcess.Environment });
+  if (found === null) {
+    return yield* new JobError({
+      reason: `The job was not started, because the command was not found: ${command}`,
+    });
+  }
+});
+
+/**
+ * `set-property MemoryMax=` succeeds on a user manager without the memory controller, and then
+ * nothing enforces the limit.
+ */
+const requireMemoryController = Effect.fnUntraced(function* (managerCgroup: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const controllers = managerCgroup
+    ? yield* fs
+        .readFileString(path.join(yield* CgroupRoot, managerCgroup, "cgroup.controllers"))
+        .pipe(Effect.orElseSucceed(() => ""))
+    : "";
+  if (!controllers.trim().split(/\s+/).includes("memory")) {
+    return yield* new JobError({
+      reason:
+        "The job was not started, because the systemd user manager has no memory controller, so the job's memory limit would not be enforced. Delegate the memory controller to user@.service, then try again.",
+    });
+  }
+});
+
 export const runJob = Effect.fn("banneret.jobs.run")(function* (
   home: JobHome,
   name: string,
@@ -213,6 +255,9 @@ export const runJob = Effect.fn("banneret.jobs.run")(function* (
     reason: `A job named ${name} is already running. Stop it first: banneret job stop ${name}`,
   });
   if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning;
+  yield* requireCommand(command[0]!);
+  const managerCgroup = yield* manager.systemctl(["show", "--property=ControlGroup", "--value"]);
+  yield* requireMemoryController(managerCgroup.stdout.trim());
 
   // Agent scopes set these only when one starts, which may not have happened since boot.
   const slices = yield* JobSlices;
@@ -243,41 +288,42 @@ export const runJob = Effect.fn("banneret.jobs.run")(function* (
   const script = `${name}.${runId}.sh`;
   yield* fs.makeDirectory(files.directory, { recursive: true, mode: 0o700 });
   yield* fs.writeFileString(files.file(EXIT_SCRIPT), EXIT_SCRIPT_SOURCE);
-  yield* fs.writeFileString(
-    files.file(script),
-    jobScript({
-      cwd: yield* HostProcess.WorkingDirectory,
-      environment: yield* HostProcess.Environment,
-      logPath: files.logPath(name),
-      command,
-    }),
-    { mode: 0o600 },
-  );
+  const source = jobScript({
+    cwd: yield* HostProcess.WorkingDirectory,
+    environment: yield* HostProcess.Environment,
+    logPath: files.logPath(name),
+    command,
+  });
   const startedAt = DateTime.formatIso(yield* DateTime.now);
-  // systemd refuses a unit name that is loaded, so two starts of one name cannot both succeed.
-  const started = yield* manager.systemdRun([
-    "--user",
-    "--quiet",
-    "--collect",
-    `--unit=${unit}`,
-    `--slice=${slices.jobs}`,
-    `--description=Banneret job ${name}`,
-    `--working-directory=${files.directory}`,
-    `--property=ExecStopPost=/bin/sh ./${EXIT_SCRIPT} ${name}.${runId}.exit`,
-    "--",
-    "/bin/sh",
-    `./${script}`,
-  ]);
-  if (started.code !== 0) {
-    yield* files.removeRun(name, runId);
+  yield* Effect.gen(function* () {
+    yield* fs.writeFileString(files.file(script), source, { mode: 0o600 });
+    // systemd refuses a unit name that is loaded, so two starts of one name cannot both succeed.
+    const started = yield* manager.systemdRun([
+      "--user",
+      "--quiet",
+      "--collect",
+      `--unit=${unit}`,
+      `--slice=${slices.jobs}`,
+      `--description=Banneret job ${name}`,
+      `--working-directory=${files.directory}`,
+      `--property=ExecStopPost=/bin/sh ./${EXIT_SCRIPT} ${name}.${runId}.exit`,
+      "--",
+      "/bin/sh",
+      `./${script}`,
+    ]);
+    if (started.code === 0) return;
     if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning;
     return yield* new JobError({ reason: `Could not start the job: ${started.stderr.trim()}` });
-  }
+  }).pipe(
+    // The script holds the caller's environment, so a start that did not happen leaves none.
+    Effect.onError(() => Effect.ignore(files.removeRun(name, runId))),
+  );
   const previous = yield* files.record(name);
   const pending = files.file(`${name}.${runId}.pending`);
   yield* fs.writeFileString(pending, encodeRecord({ runId, startedAt }));
   yield* fs.rename(pending, files.file(`${name}.json`));
   if (previous !== undefined) yield* files.removeRun(name, previous.runId);
+  return { logPath: files.logPath(name) };
 });
 
 // `exited 7`, or `killed TERM` for a signal. Missing when the machine went down under the job.

@@ -216,8 +216,8 @@ makes a restart end jobs.
 
 ## Open points (agent decisions)
 
-- **No job without its memory limit.** When the slice's memory limit cannot be set, `job run` starts nothing.
-  Basis: R4 is a safety limit.
+- **No job without its memory limit.** When the slice's memory limit cannot be set, or the user manager has no
+  memory controller to enforce it, `job run` starts nothing. Basis: R4 is a safety limit.
 - **Command, not a setting.** Agent shells are children of a provider's CLI, which the Hub does not start and cannot
   tell a long job from a short one. A per-job command is the one mechanism that works on all three systems.
   Basis: the issue's "mechanism only, no policy".
