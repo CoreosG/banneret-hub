@@ -8,6 +8,31 @@ import { NO_WORKFLOW, readWorkflow } from "./WorkflowDocument.ts";
 const vendor = { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true };
 
 describe("readWorkflow", () => {
+  it("reads the company's lease settings, and sets none without them", () => {
+    expect(
+      readWorkflow({
+        workflow: {
+          leases: {
+            labels: { claimed: "in-progress" },
+            assigneeCountsAsHold: true,
+            maxPerPerson: 2,
+          },
+        },
+      }),
+    ).toMatchObject({
+      claimLabel: "in-progress",
+      assigneeCountsAsHold: true,
+      maxLeasesPerPerson: 2,
+    });
+    expect(
+      readWorkflow({
+        workflow: {
+          leases: { labels: { claimed: "a/b" }, assigneeCountsAsHold: "yes", maxPerPerson: 0 },
+        },
+      }),
+    ).toEqual(NO_WORKFLOW);
+  });
+
   it("reads a sandbox requirement without a Pool section", () => {
     const pool = { sandboxes: { required: "on" } };
     expect(readWorkflow({ sections: [], pool }).pool).toEqual(pool);

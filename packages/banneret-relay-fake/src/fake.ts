@@ -50,6 +50,7 @@ import {
   clockState,
   leaseClock,
   readLeaseClockPolicy,
+  LEASE_TAKEOVER_AGENT_FLAG,
   LEASE_TAKEOVER_FLAG,
   LEASE_TAKEOVER_HISTORY_FLAG,
   LEASE_TAKEOVER_PERMISSION,
@@ -370,6 +371,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     staleSeconds: number;
     expirySeconds: number;
     leaseTakeover?: LeaseClockPolicy;
+    /** Also accept takeovers of agent claims, judged with their heartbeats. */
+    leaseTakeoverAgent?: boolean;
   };
   /** Today's Stuck cutoff in seconds; unset sends none, so a client folds nothing. */
   readonly stuckFoldSeconds?: number;
@@ -4928,6 +4931,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 ...(boards.some((entry) => entry.project) ? [BANNERET_STATUS_COLUMNS_FLAG] : []),
                 ...(takeoverHistoryAvailable ? [LEASE_TAKEOVER_HISTORY_FLAG] : []),
                 ...(takeoverPolicy ? [LEASE_TAKEOVER_FLAG] : []),
+                ...(takeoverPolicy && board.leaseTakeoverAgent ? [LEASE_TAKEOVER_AGENT_FLAG] : []),
               ],
               params: board,
             },
@@ -5285,12 +5289,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (!notice?.takeoverAttestation) {
           const at = Date.now();
           const before = foldTracker(tracker, at);
+          // The card's state counts heartbeats, which the fold of tracker comments cannot see.
+          const quiet = leaseOf(task, at)?.state;
           if (
             !notice ||
             !tracker.writers.some((login) => sameText(login, person.login)) ||
             !has(person, LEASE_TAKEOVER_PERMISSION) ||
             before.takeover ||
-            (before.lease?.state !== "stale" && before.lease?.state !== "expired")
+            (before.timing?.kind === "agent" && !board.leaseTakeoverAgent) ||
+            (quiet !== "stale" && quiet !== "expired")
           )
             throw new RelayError("forbidden", "You cannot request a takeover on this claim.");
           const attested = {

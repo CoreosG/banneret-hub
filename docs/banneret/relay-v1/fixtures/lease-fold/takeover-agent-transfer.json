@@ -1,0 +1,88 @@
+{
+  "name": "takeover-agent-transfer",
+  "description": "A quiet agent claim transfers to the requester when the window ends with no comment or release.",
+  "input": {
+    "comments": [
+      {
+        "id": "1",
+        "author": "holder",
+        "createdAt": "2026-03-10T10:00:00Z",
+        "body": "claim: holder/codex-1a2b"
+      },
+      {
+        "id": "2",
+        "author": "taker",
+        "createdAt": "2026-03-10T11:00:00Z",
+        "body": "takeover: taker/person",
+        "takeoverAttestation": {
+          "commentId": "2",
+          "acceptedAt": "2026-03-10T11:00:00Z",
+          "deadline": "2026-03-11T11:00:00.000Z",
+          "policy": {
+            "agent": {
+              "heartbeatSeconds": 300,
+              "staleSeconds": 1200,
+              "expirySeconds": 7200
+            },
+            "person": {
+              "staleDays": 3,
+              "expiryDays": 7,
+              "weekdays": [1, 2, 3, 4, 5],
+              "timeZone": "UTC"
+            },
+            "objectionSeconds": 86400
+          }
+        }
+      }
+    ],
+    "assignees": ["holder"],
+    "labels": ["claimed"],
+    "founders": [],
+    "now": "2026-03-11T11:10:00Z",
+    "leaseTakeover": {
+      "agent": {
+        "heartbeatSeconds": 300,
+        "staleSeconds": 1200,
+        "expirySeconds": 7200
+      },
+      "person": {
+        "staleDays": 3,
+        "expiryDays": 7,
+        "weekdays": [1, 2, 3, 4, 5],
+        "timeZone": "UTC"
+      },
+      "objectionSeconds": 86400
+    }
+  },
+  "expected": {
+    "lease": {
+      "holder": "taker",
+      "state": "active",
+      "since": "2026-03-11T11:00:00.000Z",
+      "claimants": ["taker"]
+    },
+    "lastRelease": null,
+    "releases": [],
+    "timing": {
+      "kind": "person",
+      "agent": "person",
+      "lastSignalAt": 1773226800000,
+      "staleAt": 1773658800000,
+      "expiresAt": 1774004400000
+    },
+    "takeoverEvents": [
+      {
+        "id": "2",
+        "kind": "takeover_notice",
+        "by": "taker",
+        "at": "2026-03-10T11:00:00Z"
+      },
+      {
+        "id": "2",
+        "kind": "takeover_completed",
+        "by": "taker",
+        "at": "2026-03-11T11:00:00.000Z"
+      }
+    ]
+  }
+}

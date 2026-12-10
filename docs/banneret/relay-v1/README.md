@@ -685,8 +685,12 @@ A bare claim or the suffix `hub` also reads as a person claim. The agent tool an
 continue to identify agent claims. A suffix that could be either an old machine label or a custom
 provider has no clock until a recognized claim is written. A person clock starts at the
 claim or their latest tracker comment. Agent clocks use elapsed time and the relay's heartbeat
-facts. Heartbeat objections and eligibility for agent takeovers need a shared historical signal,
-so readers ignore attempts on agent claims for now.
+facts. A heartbeat is never an objection to a takeover.
+
+A relay that accepts takeovers of agent claims adds `lease_takeover_agent` to the board flags; the Hub offers
+them only then. Such a relay accepts a notice on an agent claim only when the claim is stale or expired by
+tracker signals and heartbeats together. Readers cannot replay heartbeats, so the fold checks an attested notice
+against the agent clock using tracker signals alone and relies on the attestation for the rest.
 
 The requester posts an unedited tracker comment on their own login. Its first line is
 `takeover: <login>/person` and its second line is `Takeover request: <uuid>`. The Hub then calls
@@ -699,8 +703,8 @@ without evaluating the requester's current grants.
 The relay resolves the task and finds the request ID among unedited notice comments by the
 enrolled caller. The login on line one must match that caller. At acceptance the relay checks
 the caller's tracker rights to comment, label and assign, plus the relay's `leases.takeover`
-grant. It accepts a request only for a consistent, stale or expired sole person claim held by
-someone else, with no pending notice. It serializes acceptance per task and stores one immutable
+grant. It accepts a request only for a consistent, stale or expired sole claim held by
+someone else, with no pending notice: a person claim, or an agent claim as described above. It serializes acceptance per task and stores one immutable
 record for the tracker comment. Retrying an accepted request returns the same record.
 
 The record contains `commentId` (the same protocol ID used for ordering), `acceptedAt`,
@@ -1351,6 +1355,9 @@ counters, permission checks and safety limits, and never a company's value. Clie
 | `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
 | `toolPolicy` | Auto, Ask or Off rules for the Hub's per-thread Banneret settings, keyed by tool id. | [Tool policy](#tool-policy) |
 | `memoryPolicy` | A default and the allowed boxes for the Hub's per-thread Memory setting, keyed by thread role. | [Memory policy](#memory-policy) |
+| `leases.labels.claimed` | The label a take puts on the issue and a release removes. Every reader of the lease protocol uses it in place of `claimed`; serve it only once they all do. | here |
+| `leases.assigneeCountsAsHold` | `true` makes the Hub refuse a take of an unclaimed task assigned to other people. | here |
+| `leases.maxPerPerson` | A whole number above zero: the most tasks one person may hold. The Hub counts them from the boards and refuses a new take at the limit. | here |
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.

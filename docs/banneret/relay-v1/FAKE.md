@@ -186,7 +186,8 @@ gives each entry `reason` `done` and `freeToContinue` false.
 The fake advertises attested history when a takeover policy is configured or a fixture seeds an attestation.
 Task readers can read seeded history even with takeovers disabled.
 On a takeover-enabled fixture board, `trackerWriters` on a seeded task lists logins that can
-comment, assign and label. The fake requires those rights and `leases.takeover` to attest a
+comment, assign and label. With `board.leaseTakeoverAgent` it also accepts takeovers of agent claims, counting
+their heartbeats. The fake requires those rights and `leases.takeover` to attest a
 notice. The fixture controls can seed a comment with its trusted `takeoverAttestation` record
 so readers can replay past acceptances.
 

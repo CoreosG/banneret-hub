@@ -9186,7 +9186,7 @@ components:
               maxItems: 32
               items: { $ref: "#/components/schemas/ReleaseReasonEntry" }
         board: { description: "`columns` and `stuck`.", type: object }
-        leases: { description: "Clocks, settle window, label names, whether an assignee counts as a hold.", type: object }
+        leases: { description: "Clocks, settle window, `labels` (`claimed`, `paused`), `assigneeCountsAsHold` and `maxPerPerson`.", type: object }
         needs: { description: "`classes`.", type: object }
         chat: { description: "`reviews`, `asks`, `handoffs` and `agents`.", type: object }
         admission: { description: "`approval`, `approver` and `approvalWait`.", type: object }

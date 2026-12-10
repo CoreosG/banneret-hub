@@ -2,7 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partial. The Hub implements person-claim takeovers behind the relay capability. Activation and agent-claim takeovers remain open.
+Approved PRD · 2026-12-01. Partial. The Hub implements takeovers of person claims, and of agent claims when the
+relay also advertises `lease_takeover_agent`. Relay activation and the relay's heartbeat rules for agent claims
+remain open.
 
 ## Current behaviour
 
@@ -82,9 +84,18 @@ Approved PRD · 2026-12-01. Partial. The Hub implements person-claim takeovers b
   deadline with the comment ID. This follows R6's requirement to preserve the requester's
   tracker login and R10's requirement that every reader reach the same result.
 
+- Agent decision, pending review: a heartbeat alone is not an objection; only a comment or a release on the
+  holder's login ends a takeover, of an agent claim as of a person's.
+- Agent decision, pending review: a relay offers takeover of agent claims with the board flag
+  `lease_takeover_agent`. It weighs heartbeats when it accepts a notice; every reader then checks the tracker
+  signals and the attestation, which all of them have.
+
 ## Open points
 
-- Whether a heartbeat alone counts as an objection remains open. Agent takeover also needs the same signal history in every reader to judge eligibility at the time of the notice. This change limits takeover to person claims.
+- The relay does not yet judge an agent claim by its heartbeats at acceptance, or advertise
+  `lease_takeover_agent`. Until it does, nobody is offered takeover of an agent claim.
+- The Hub ages an agent claim from tracker comments alone, so it can offer a takeover that a relay then refuses
+  because the agent is still sending heartbeats. The refused notice stays on the issue and counts for nothing.
 
 ## Folds into
 
