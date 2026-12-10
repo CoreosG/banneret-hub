@@ -12,33 +12,40 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { horizontalListSortingStrategy, SortableContext } from "@dnd-kit/sortable";
 import { EllipsisIcon } from "lucide-react";
-import { useEffect, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { TabOverflowButton, useTabOverflow } from "./TabOverflow";
 import { setTabsHidden } from "./tabsStore";
 import { splitTabTitle } from "./tabTitle.logic";
 
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
 
+/** A full-height text tab; the active one is underlined on the bar's edge. */
 export const tabClassName = (tab: {
   active: boolean;
   offline: boolean;
   dragging: boolean;
   preview?: boolean;
+  /** Something here waits on you or is unread, so the name stands out. */
+  marked?: boolean;
   /** False for a tab with no button at its end, which then pads both sides alike. */
   closable?: boolean;
 }) =>
   cn(
-    "group/tab relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-default select-none items-center gap-1 rounded-md border border-transparent ps-2 pe-1 text-xs [-webkit-app-region:no-drag]",
-    tab.closable === false && "pe-2",
+    "group/tab relative isolate flex h-full max-w-52 min-w-0 shrink-0 scroll-mr-12 cursor-default select-none items-center gap-1.5 ps-3 pe-2 font-medium -outline-offset-2 [-webkit-app-region:no-drag]",
+    // The hover fill, inset from the bar's edges.
+    "before:absolute before:inset-x-0.5 before:inset-y-[max(0.25rem,calc(50%-1rem))] before:-z-10 before:rounded-lg",
+    tab.closable === false && "pe-3",
     tab.active
-      ? "border-border bg-accent text-foreground"
-      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+      ? "font-semibold text-foreground after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:rounded-t-sm after:bg-foreground"
+      : "text-muted-foreground hover:text-foreground hover:before:bg-foreground/9",
+    tab.marked && "text-foreground",
     tab.preview && "italic",
     tab.offline && "opacity-50",
-    tab.dragging && "z-10",
+    tab.dragging && "z-10 before:bg-foreground/9",
   );
 
 export const TAB_BUTTON_CLASS_NAME =
@@ -134,12 +141,20 @@ export function TabStrip(props: {
   children: ReactNode;
 }) {
   const { reorder } = props;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const overflowRef = useRef<HTMLButtonElement | null>(null);
+  const overflow = useTabOverflow(listRef, overflowRef);
   return (
     <>
       <div
+        ref={listRef}
         role="tablist"
         aria-label={props.label}
-        className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+        className={cn(
+          "flex h-full min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none]",
+          overflow.fade &&
+            "[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]",
+        )}
       >
         {reorder === undefined ? (
           props.children
@@ -147,6 +162,9 @@ export function TabStrip(props: {
           <SortableTabs {...reorder}>{props.children}</SortableTabs>
         )}
       </div>
+      {overflow.overflowing ? (
+        <TabOverflowButton ref={overflowRef} strip={listRef} overflow={overflow} />
+      ) : null}
       {props.menu}
       <Menu>
         <MenuTrigger

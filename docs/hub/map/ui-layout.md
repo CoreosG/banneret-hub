@@ -286,7 +286,7 @@ workspace it was opened in; activating a page tab switches to that workspace fir
 - Live title, offline and gone are derived on render, never saved [apps/web/src/banneret/tabs/tabs.logic.ts:4].
 - Names that start alike are cut in the middle so the differing end stays: shared start ≥ 16 characters, head ≥ 8,
   tail ≥ 8 [apps/web/src/banneret/tabs/tabTitle.logic.ts:1-56].
-- The bar scrolls sideways and keeps the active tab in view [apps/web/src/banneret/tabs/tabStrip.tsx:80-90, 119].
+- The bar scrolls sideways and keeps the active tab in view [apps/web/src/banneret/tabs/tabStrip.tsx:91-102, 151].
 - Click opens, double-click keeps, middle-click closes, right-click or Shift+F10 opens the tab menu, drag reorders
   [apps/web/src/banneret/tabs/TabsBar.tsx:1-3] [docs/banneret/enterprise.md:259-272].
 
@@ -299,7 +299,7 @@ workspace in the switcher's order, named after it; long names use the middle cut
 
 - The tabs are not stored. The selected tab is the active workspace (`banneret:active-workspace`). Clicking a tab
   sets it as the switcher does. Choosing a workspace in the switcher or confirming a switch selects its tab
-  [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:56-88].
+  [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:70-107].
 - Each workspace keeps the last chat or company page (with its search) shown in it, recorded in both modes. A
   thread or draft belongs to its own workspace, including No project. Company pages,
   channels and linked threads belong to the active one only when it has a relay
@@ -331,11 +331,40 @@ workspace in the switcher's order, named after it; long names use the middle cut
   workspace's own projects, else a new draft in its first project, else a No project draft
   [apps/web/src/banneret/tabs/workspaceTabsActions.ts:141-235].
 - Tabs cannot be closed, pinned or moved. A tab leaves with its workspace. Left and right arrows move focus; Enter
-  or Space selects [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:39-45].
+  or Space selects [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:51-58].
 - Below 48 rem, or with the bar hidden, the bar is not drawn and the switcher changes the workspace.
 - While `selecting` is set the page under the bar takes no input, and is dimmed after 0.3 s, because it is still
   the old workspace's page. A navigation the click did not cause (a sidebar chat, the switcher) ends it at once
   [apps/web/src/banneret/tabs/workspaceTabsActions.ts] [apps/web/src/banneret/tabs/TabsFrame.tsx:38-39].
+
+### Tab look, marks and overflow
+
+Both modes draw full-height text tabs; the active one is underlined on the bar's edge
+[apps/web/src/banneret/tabs/tabStrip.tsx]. A tab carries at most one mark, strongest first
+[apps/web/src/banneret/tabs/tabSignals.logic.ts]:
+
+| Mark                     | On a chat tab                                         | On a workspace tab                        |
+| ------------------------ | ----------------------------------------------------- | ----------------------------------------- |
+| Amber, waiting on you    | "!" while its thread has an open approval or question | how many threads and agent questions wait |
+| Green dot, unread        | a finished run not opened since                       | any such thread                           |
+| Blue ring, agent working | its agent is working                                  | any such thread                           |
+
+- The active tab shows only the amber mark. Page and team chat tabs have no mark.
+- Marks are read from the threads' current state, so opening or answering clears them, with notifications on or
+  off [apps/web/src/banneret/tabs/useTabSignals.tsx].
+- A workspace tab counts the relay's items only for the company on screen. Following every joined company's
+  Needs you in Workspaces mode is off by default; a browser turns it on by setting
+  `banneret:workspace-tabs:follow-company-needs` to `1` in its storage and reloading. A company with Needs you
+  off is not followed, and a followed one that is not on screen shows no chat notification
+  [apps/web/src/banneret/tabs/useTabSignals.tsx] [apps/web/src/banneret/relayFeedStore.ts].
+- When the tabs don't fit, the right edge fades and a button there carries the strongest mark among the tabs out
+  of view (amber with how many wait). It scrolls to that tab [apps/web/src/banneret/tabs/TabOverflow.tsx].
+- **Agent decision, pending approval.** The marks cover agents only: guest messages, and the relay's mentions,
+  reviews, hand-offs and approval requests, are people's and mark nothing, and neither does a failed or
+  usage-limited run, or a snoozed thread. Basis: no human-activity tracking, and the amber mark means an agent is
+  waiting for an answer.
+- **Agent decision, pending approval.** The sidebar's project filter does not mute tab marks. Basis: the filter
+  lists only the active workspace's projects, so applying it would blank the other tabs.
 
 ### Company search and palette
 
