@@ -74,6 +74,28 @@ export function endSelection(selection: number) {
   if (isLatestSelection(selection)) useWorkspaceTabsStore.setState({ selecting: null });
 }
 
+/**
+ * Runs `focus` once the page takes input: it is inert while a tab click is being answered, and the
+ * chat that click opens mounts inside that wait. Returns a cancel.
+ */
+export function afterTabSelection(focus: () => void): () => void {
+  if (useWorkspaceTabsStore.getState().selecting === null) {
+    focus();
+    return () => {};
+  }
+  let frame: number | undefined;
+  const stop = useWorkspaceTabsStore.subscribe((state) => {
+    if (state.selecting !== null) return;
+    stop();
+    // A frame for React to take `inert` off.
+    frame = window.requestAnimationFrame(focus);
+  });
+  return () => {
+    stop();
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+  };
+}
+
 /** Tests only: start over from what localStorage holds now. */
 export function __reloadWorkspaceTabsForTests() {
   useWorkspaceTabsStore.setState({ ...readSaved(), selecting: null }, true);

@@ -1388,6 +1388,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
         Layer.mock(NpmRelease.NpmRelease)({}),
+        ManagedPolicy.layerTest(),
         Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
         Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
         Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),

@@ -122,8 +122,8 @@ if (testPath?.endsWith("/src/storageCleanup.test.ts")) {
       ),
       cleanUp: (git, clean) => {
         const run = actual.cleanUp(git, clean);
-        return (cwd, rules, submodules) =>
-          run(cwd, rules, submodules).pipe(
+        return (...args: Parameters<typeof run>) =>
+          run(...args).pipe(
             Effect.provideService(actual.AutomaticRemovalGuard, actual.UPSTREAM_TEST_GUARD),
           );
       },
