@@ -1,7 +1,7 @@
 import type { TabMarkKind } from "./tabSignals.logic";
 
 /** A tab's mark. `count` is how many wait on you; a single chat has none and shows "!". */
-export function TabMark({ mark, count }: { mark: TabMarkKind; count?: number }) {
+export function TabMark({ mark, count }: { mark: TabMarkKind; count?: number | undefined }) {
   if (mark === "needs") {
     return (
       <span
