@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- run ids and RAM size come from the host.
 // Banneret Hub: a job is a command that outlives the server. On Linux it is its own systemd user
-// service in the shared agents slice, which no server start or stop signals.
+// service in the shared agents slice, which no server start or stop signals. Windows has its own
+// file, windowsJobs.ts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
@@ -25,14 +26,13 @@ import {
   stateDirHash,
 } from "../../process/agentSlices.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-
-export class JobError extends Schema.TaggedError<JobError>()("JobError", {
-  reason: Schema.String,
-}) {
-  override get message(): string {
-    return this.reason;
-  }
-}
+import { alreadyRunning, commandNotFound, describeExit, JOB_NAME, JobError } from "./jobShared.ts";
+import {
+  listWindowsJobs,
+  runWindowsJob,
+  stopWindowsJob,
+  windowsListCommand,
+} from "./windowsJobs.ts";
 
 /** Where jobs run and which slices get the agents' limits. Tests point it away from live agents. */
 export const JobSlices = Context.Reference<{ readonly jobs: string; readonly parent: string }>(
@@ -59,7 +59,6 @@ export interface Job {
   readonly logPath: string;
 }
 
-const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const RUNNING_STATES = new Set(["active", "activating", "reloading", "deactivating"]);
 
 // systemd runs this as ExecStopPost, so a killed command is recorded too.
@@ -146,9 +145,18 @@ const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHome) {
       Effect.orElseSucceed(() => Option.none()),
       Effect.map(Option.getOrUndefined),
     );
+  const writeRecord = Effect.fnUntraced(function* (
+    name: string,
+    value: { readonly runId: string; readonly startedAt: string },
+  ) {
+    const pending = file(`${name}.${value.runId}.pending`);
+    yield* fs.writeFileString(pending, encodeRecord(value));
+    yield* fs.rename(pending, file(`${name}.json`));
+  });
   const removeRun = (name: string, runId: string) =>
     Effect.forEach(
-      ["sh", "exit"],
+      // `sh` is Linux's; `ps1`, `spec`, `xml` and `pid` are Windows'.
+      ["sh", "exit", "ps1", "spec", "xml", "pid"],
       (extension) => fs.remove(file(`${name}.${runId}.${extension}`), { force: true }),
       { discard: true },
     );
@@ -159,14 +167,17 @@ const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHome) {
     unit: (name: string) => `${unitPrefix}${name}.service`,
     logPath: (name: string) => file(`${name}.log`),
     record,
+    writeRecord,
     removeRun,
   };
 });
 
+export type JobFiles = Effect.Success<ReturnType<typeof jobFiles>>;
+
 /** Fails, having created nothing, unless this machine can run a job. */
 const userManager = Effect.fn("banneret.jobs.userManager")(function* () {
   if ((yield* HostProcess.Platform) !== "linux") {
-    return yield* new JobError({ reason: "Jobs are only available on Linux so far." });
+    return yield* new JobError({ reason: "Jobs are only available on Linux and Windows so far." });
   }
   const unavailable = (why: string) =>
     new JobError({ reason: `No systemd user manager is available: ${why}` });
@@ -209,11 +220,7 @@ const requireCommand = Effect.fnUntraced(function* (command: string) {
   const cwd = yield* HostProcess.WorkingDirectory;
   const target = command.includes("/") && !command.startsWith("/") ? `${cwd}/${command}` : command;
   const found = yield* resolveCommandPath(target, { env: yield* HostProcess.Environment });
-  if (found === null) {
-    return yield* new JobError({
-      reason: `The job was not started, because the command was not found: ${command}`,
-    });
-  }
+  if (found === null) return yield* commandNotFound(command);
 });
 
 /**
@@ -247,14 +254,14 @@ export const runJob = Effect.fn("banneret.jobs.run")(function* (
       reason: "Give the command after --: banneret job run <name> -- <command…>",
     });
   }
+  if ((yield* HostProcess.Platform) === "win32") {
+    return yield* runWindowsJob(home, yield* jobFiles(home), name, command);
+  }
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
   const fs = yield* FileSystem.FileSystem;
   const unit = files.unit(name);
-  const alreadyRunning = new JobError({
-    reason: `A job named ${name} is already running. Stop it first: banneret job stop ${name}`,
-  });
-  if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning;
+  if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning(name);
   yield* requireCommand(command[0]!);
   const managerCgroup = yield* manager.systemctl(["show", "--property=ControlGroup", "--value"]);
   yield* requireMemoryController(managerCgroup.stdout.trim());
@@ -312,29 +319,23 @@ export const runJob = Effect.fn("banneret.jobs.run")(function* (
       `./${script}`,
     ]);
     if (started.code === 0) return;
-    if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning;
+    if ((yield* manager.unitState(unit)).running) return yield* alreadyRunning(name);
     return yield* new JobError({ reason: `Could not start the job: ${started.stderr.trim()}` });
   }).pipe(
     // The script holds the caller's environment, so a start that did not happen leaves none.
     Effect.onError(() => Effect.ignore(files.removeRun(name, runId))),
   );
   const previous = yield* files.record(name);
-  const pending = files.file(`${name}.${runId}.pending`);
-  yield* fs.writeFileString(pending, encodeRecord({ runId, startedAt }));
-  yield* fs.rename(pending, files.file(`${name}.json`));
+  yield* files.writeRecord(name, { runId, startedAt });
   if (previous !== undefined) yield* files.removeRun(name, previous.runId);
   return { logPath: files.logPath(name) };
 });
 
-// `exited 7`, or `killed TERM` for a signal. Missing when the machine went down under the job.
-const describeExit = (recorded: string) => {
-  const [how, status] = recorded.trim().split(" ");
-  if (!status) return "exited (code unknown)";
-  return how === "exited" ? `exited ${status}` : `exited (SIG${status})`;
-};
-
 /** This home's jobs, whoever started them. */
 export const listJobs = Effect.fn("banneret.jobs.list")(function* (home: JobHome) {
+  if ((yield* HostProcess.Platform) === "win32") {
+    return yield* listWindowsJobs(home, yield* jobFiles(home));
+  }
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
   const fs = yield* FileSystem.FileSystem;
@@ -388,6 +389,9 @@ export const listJobs = Effect.fn("banneret.jobs.list")(function* (home: JobHome
 /** Stops a running job, or forgets an exited one. Its log stays. */
 export const stopJob = Effect.fn("banneret.jobs.stop")(function* (home: JobHome, name: string) {
   yield* checkName(name);
+  if ((yield* HostProcess.Platform) === "win32") {
+    return yield* stopWindowsJob(home, yield* jobFiles(home), name);
+  }
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
   const fs = yield* FileSystem.FileSystem;
@@ -419,8 +423,12 @@ export const reportRunningJobs = Effect.fn("banneret.jobs.reportRunning")(
     if (!(yield* fs.exists(files.directory))) return;
     const running = (yield* listJobs(home)).filter((job) => job.running).length;
     if (running === 0) return;
+    const list =
+      (yield* HostProcess.Platform) === "win32"
+        ? yield* windowsListCommand(home)
+        : `systemctl --user list-units '${files.unitPrefix}*'`;
     yield* Console.log(
-      `${running} ${running === 1 ? "job keeps" : "jobs keep"} running. List them with: systemctl --user list-units '${files.unitPrefix}*'`,
+      `${running} ${running === 1 ? "job keeps" : "jobs keep"} running. List them with: ${list}`,
     );
   },
   // The uninstall has already happened, so a failed count must not fail the command.
