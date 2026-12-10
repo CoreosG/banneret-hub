@@ -33,9 +33,9 @@ const COUNT_TIMEOUT = "2 seconds";
 const JOBS_TIMEOUT = "1 second";
 const TITLE_LIMIT = 10;
 
-export type RestartPath = "unit-restart" | "launcher-swap";
+type RestartPath = "unit-restart" | "launcher-swap";
 
-export interface AgentProcess {
+interface AgentProcess {
   readonly pid: number;
   readonly ppid: number;
   readonly name: string;
@@ -107,7 +107,7 @@ export function treeOtherProcesses(
 }
 
 /** `replies` and `terminalCommands` name the thread of each one. */
-export function countRestartImpact(work: {
+function countRestartImpact(work: {
   readonly replies: ReadonlyArray<string>;
   readonly terminalCommands: ReadonlyArray<string>;
   readonly otherProcesses: ReadonlyArray<Pick<AgentProcess, "threadId">>;
@@ -135,7 +135,7 @@ class ProcessesUnreadable extends Schema.TaggedError<ProcessesUnreadable>()(
   { message: Schema.String },
 ) {}
 
-export type RestartImpactHere = BanneretRestartImpactResult["here"];
+type RestartImpactHere = BanneretRestartImpactResult["here"];
 
 const makeCount = Effect.gen(function* () {
   const threads = Option.getOrUndefined(yield* Effect.serviceOption(ThreadManagementService));

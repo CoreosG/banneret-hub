@@ -348,6 +348,7 @@ One read, `server.banneretRestartImpact`, counts what a restart or update would 
 | Threads           | threads the three counts above belong to                                                           |
 | Kept jobs         | running `banneret job run` jobs                                                                    |
 
+- The dialog that will show them reads each machine over its own connection, without the linked ones.
 - The caller says `update` or `restart`. An update under the background service swaps the server, so without agent
   scopes it counts no other processes, except on Windows.
 - This machine's reply also names up to ten of those threads. No reply carries a command line.
