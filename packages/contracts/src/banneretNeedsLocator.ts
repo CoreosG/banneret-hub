@@ -100,6 +100,7 @@ export class NeedsResolveError extends Schema.TaggedError<NeedsResolveError>()(
 export const NEEDS_LOCATOR_WS_METHODS = {
   resolve: "server.banneretNeedsResolve",
   waiting: "server.banneretNeedsWaiting",
+  inWorkspace: "server.banneretNeedsInWorkspace",
 } as const;
 
 export const banneretNeedsLocatorRpcs = [
@@ -116,6 +117,12 @@ export const banneretNeedsLocatorRpcs = [
         kind: Schema.Literals(["question", "approval"]),
       }),
     ),
+    error: Schema.Union([NeedsResolveError, EnvironmentAuthorizationError]),
+  }),
+  /** Which of these threads on this machine are the workspace's, settled ones included. */
+  Rpc.make(NEEDS_LOCATOR_WS_METHODS.inWorkspace, {
+    payload: Schema.Struct({ workspaceId: Id, threadIds: Schema.Array(ThreadId) }),
+    success: Schema.Array(ThreadId),
     error: Schema.Union([NeedsResolveError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(NEEDS_LOCATOR_WS_METHODS.resolve, {

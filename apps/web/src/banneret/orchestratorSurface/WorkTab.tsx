@@ -20,6 +20,7 @@ import { Button } from "../../components/ui/button";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
 import { heldCallHash } from "../heldCallHash";
+import { workflowRowSearch } from "../workflowQuestionNeeds.logic";
 import { CompanyChatList, type useCompanyChats, type ChatTarget } from "./CompanyChat";
 import { OrchestratorIcon } from "./OrchestratorIcon";
 import { OpenItemCard } from "./OpenItemCard";
@@ -157,6 +158,9 @@ export function WorkTab(props: {
         return;
       case "link":
         window.open(source.url, "_blank", "noopener,noreferrer");
+        return;
+      case "workflow":
+        void navigate({ to: "/workflows", search: workflowRowSearch(source) });
         return;
       default:
         return;

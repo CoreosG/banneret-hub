@@ -2,6 +2,7 @@
 // feed as already held in memory, the person's own machines, the person's own needs. Machine and task
 // state only; nothing here records what a person did.
 import {
+  backgroundUserWait,
   BanneretFeature,
   banneretNeedVisible,
   type BanneretFeedNeedsItem,
@@ -203,11 +204,13 @@ export const makeLiveSources = Effect.gen(function* () {
           {
             id: shell.id,
             pending:
-              request === null
-                ? undefined
-                : request.kind === "user_input"
+              request !== null
+                ? request.kind === "user_input"
                   ? "question"
-                  : "approval",
+                  : "approval"
+                : backgroundUserWait(shell) === null
+                  ? undefined
+                  : "question",
             failed: shell.status === "failed" && shell.settledOverride !== "settled",
             failingPullRequests: (shell.pullRequests ?? [])
               .filter(

@@ -262,6 +262,17 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
             ];
       });
     }),
+    [NEEDS_LOCATOR_WS_METHODS.inWorkspace]: Effect.fn(function* (input: {
+      workspaceId: string;
+      threadIds: ReadonlyArray<ThreadId>;
+    }) {
+      if (!(yield* personSession)) return [];
+      const scoped = yield* scopedNeedsThreads(input.workspaceId, input.threadIds).pipe(
+        Effect.provideContext(services),
+        Effect.orElseSucceed(() => new Map<ThreadId, never>()),
+      );
+      return [...scoped.keys()];
+    }),
     [NEEDS_LOCATOR_WS_METHODS.resolve]: (input: {
       readonly workspaceId: string;
       readonly locator: NeedsLocator;

@@ -7,6 +7,7 @@ import { publicThread } from "../chat/recipeSetupPrivacy.ts";
 import * as NodeCrypto from "node:crypto";
 
 import {
+  backgroundUserWait,
   hasProviderIntegration,
   uncontestedWorkspaceOwnerOfKeys,
   workspaceOwnersByKey,
@@ -109,6 +110,7 @@ export type FactsThread = Pick<
   | "status"
   | "activityRunStatus"
   | "pendingRuntimeRequest"
+  | "pendingBackgroundTasks"
   | "latestRunId"
   | "latestRunStartedAt"
   | "lastErrorClass"
@@ -242,15 +244,18 @@ const LIVE_RUN = new Set(["preparing", "queued", "starting", "running", "waiting
 
 type Liveness = Pick<ActivityFact, "state" | "waiting" | "stopReason" | "processRunning">;
 
+/** An open request, else a background wait only the person can end, which reads as a question. */
+const waitingRequest = (thread: FactsThread) => {
+  const request = thread.pendingRuntimeRequest?.kind;
+  if (request !== undefined && request !== "auth_refresh") return request;
+  return backgroundUserWait(thread) === null ? undefined : "user_input";
+};
+
 /**
  * P2-6 from upstream's own thread state, as the sidebar reads it: an open approval or question is
  * "waiting for you"; a live run is working; a finished run waits for the person's next message; a
  * failed or stopped run is stopped. Null when the thread has no session to report.
  */
-const waitingRequest = (thread: FactsThread) => {
-  const request = thread.pendingRuntimeRequest?.kind;
-  return request === "auth_refresh" ? undefined : request;
-};
 
 function livenessOf(thread: FactsThread): Liveness | null {
   const request = waitingRequest(thread);
