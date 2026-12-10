@@ -1030,6 +1030,13 @@ it("reads Orchestrator, keeps the thread title in its tooltip and shows its stat
     vi.mocked(useQuietThreadShell).mockReturnValue(mainShell({ hasPendingApprovals: true }));
     await screen.rerender(sidebarWithMain(mainShell()));
     await expect.element(screen.getByTestId("orchestrator-status")).toHaveTextContent("Needs you");
+
+    // Its own run ended; its task still runs on another machine.
+    vi.mocked(useQuietThreadShell).mockReturnValue(
+      mainShell({ remoteWorking: true, archivedAt: null }),
+    );
+    await screen.rerender(sidebarWithMain(mainShell()));
+    await expect.element(screen.getByTestId("orchestrator-status")).toHaveTextContent("Working");
   } finally {
     vi.mocked(useQuietThreadShell).mockRestore();
   }

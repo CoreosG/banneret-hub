@@ -134,7 +134,7 @@ it("clears ended and disconnected host activity without reviving stale relay rec
   const connected = {
     localAgents: [local],
     directHosts: [local.environmentId],
-    liveDirectHosts: new Set([local.environmentId]),
+    connectedHosts: new Set([local.environmentId]),
     peerReports: [peer],
     peerReportsAreCurrent: true,
   };
@@ -169,10 +169,26 @@ it("clears ended and disconnected host activity without reviving stale relay rec
     collectAgentActivity({
       ...connected,
       localAgents: [],
-      liveDirectHosts: new Set(),
+      connectedHosts: new Set(),
       peerReportsAreCurrent: false,
     }),
   );
+});
+
+it("reads a connected host's threads only from its own shells, even before they are live", () => {
+  const peer = { environmentId: remote.environmentId, label: remote.label, threads: [remote] };
+  const threads = (connectedHosts: ReadonlySet<EnvironmentId>) =>
+    collectAgentActivity({
+      localAgents: [local],
+      directHosts: [local.environmentId, remote.environmentId],
+      connectedHosts,
+      peerReports: [peer],
+      peerReportsAreCurrent: true,
+    }).agents.map((agent) => agent.threadId);
+
+  // Connected and still resynchronizing: the peer's copy skips the workspace filter, so it stays out.
+  expect(threads(new Set([local.environmentId, remote.environmentId]))).toEqual([local.threadId]);
+  expect(threads(new Set([local.environmentId]))).toEqual([local.threadId, remote.threadId]);
 });
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -264,6 +280,10 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
     directActiveAgents(registry.get(shells.threadShellsAtom), environments).map(
       (agent) => `${agent.label}: ${agent.threadId}`,
     );
+  const states = () =>
+    directActiveAgents(registry.get(shells.threadShellsAtom), environments).map(
+      (agent) => `${agent.threadId}: ${agent.state}`,
+    );
   const sidebar = () =>
     registry
       .get(shells.threadShellsAtom)
@@ -286,6 +306,17 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
   show(here, [shell("orchestrator", finished), shell("ordinary", finished)]);
   expect(sidebar()).toEqual(["orchestrator", "builder"]);
   expect(today()).toEqual(["This machine: orchestrator", "Build host: builder"]);
+
+  // The task asks a question or for approval, so the thread waiting on it is not working either.
+  show(there, [
+    {
+      ...task,
+      pendingRuntimeRequest: { kind: "user_input", createdAt: now },
+    } as unknown as OrchestrationV2ThreadShell,
+  ]);
+  expect(states()).toEqual(["orchestrator: waiting", "builder: waiting"]);
+  show(there, [task]);
+  expect(states()).toEqual(["orchestrator: working", "builder: working"]);
 
   show(there, [shell("builder", finished)]);
   expect(today()).toEqual([]);

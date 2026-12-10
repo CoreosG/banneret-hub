@@ -1311,10 +1311,18 @@ it("shows the threads the sidebar shows as working when the relay has no activit
       deletedAt: null,
     },
   });
+  const delegated = (id: string, title: string, parent: string) => {
+    const child = shell("linked", id, title, "run", false, "personal");
+    const delegatedFrom = { environmentId: LOCAL, threadId: parent, title: parent };
+    return { ...child, source: { ...child.source, delegatedFrom } };
+  };
   threadShells.current = [
     // Its own run ended; its task still runs on the linked environment.
     shell(LOCAL, "orchestrator", "Plan the release", null, true),
     shell("linked", "builder", "Build the release", "run"),
+    // Delegated to the linked environment's No project, which files them under Personal.
+    delegated("tester", "Test the release", "orchestrator"),
+    delegated("shopper", "Buy supplies", "private"),
     shell(LOCAL, "idle", "Old notes", null),
     shell(LOCAL, "private", "Personal errand", "run", false, null),
     shell(LOCAL, "main", "Company orchestrator", "run", false, null),
@@ -1346,8 +1354,9 @@ it("shows the threads the sidebar shows as working when the relay has no activit
   await expect.element(rows.getByText("Plan the release")).toBeVisible();
   await expect.element(rows.getByText("Build the release")).toBeVisible();
   await expect.element(rows.getByText("Company orchestrator")).toBeVisible();
-  // The Personal thread and the idle one add no row.
-  expect(rows.element().children).toHaveLength(3);
+  await expect.element(rows.getByText("Test the release")).toBeVisible();
+  // The Personal thread, its delegated task and the idle one add no row.
+  expect(rows.element().children).toHaveLength(4);
 });
 
 forEachViewport("Today lays out its two columns", async (at) => {

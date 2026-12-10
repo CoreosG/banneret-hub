@@ -29,40 +29,87 @@ export type WorkingRowItem = Omit<RelayWorkingItem, "person"> & {
   readonly threadTitle?: string;
 };
 
-/** An active thread on a connected environment, with what the workspace filter reads. */
-export interface DirectAgent extends ActiveAgent {
+/** What the workspace filter reads from a thread. */
+export interface ScopeThread {
+  readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly source: { readonly scratchWorkspaceId?: string | null | undefined };
 }
 
+/** An active thread on a connected environment. */
+export interface DirectAgent extends ActiveAgent, ScopeThread {
+  /** The thread on another environment that delegated this one. */
+  readonly delegator?: ScopeThread;
+}
+
+/** The sidebar shows the thread as working because its task runs on another machine. */
+export const worksRemotely = (
+  thread: Pick<EnvironmentThreadShell, "remoteWorking" | "archivedAt">,
+) => thread.remoteWorking === true && thread.archivedAt === null;
+
+const shellKey = (thread: { readonly environmentId: string; readonly threadId: string }) =>
+  `${thread.environmentId}:${thread.threadId}`;
+
+const scopeThread = ({ environmentId, id, projectId, source }: EnvironmentThreadShell) => ({
+  environmentId,
+  id,
+  projectId,
+  source: { scratchWorkspaceId: source.scratchWorkspaceId },
+});
+
 /**
  * Active threads on connected environments, read from the shells the sidebar draws: a thread with
  * a live run, or one the sidebar shows as working because its task runs on another machine. The
- * shell's sync status does not matter, since the sidebar shows these rows while it resynchronizes.
+ * latter waits when that task, or an approval below it, waits. The shell's sync status does not
+ * matter, since the sidebar shows these rows while it resynchronizes.
  */
 export function directActiveAgents(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
 ): ReadonlyArray<DirectAgent> {
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
+  const byKey = new Map<string, EnvironmentThreadShell>();
+  const delegatorsWaiting = new Set<string>();
+  for (const thread of threads) {
+    byKey.set(shellKey({ environmentId: thread.environmentId, threadId: thread.id }), thread);
+    const parent = thread.source.delegatedFrom;
+    if (
+      parent &&
+      parent.environmentId !== thread.environmentId &&
+      thread.connectionPhase === "connected" &&
+      activeAgentThread(thread.source)?.state === "waiting"
+    ) {
+      delegatorsWaiting.add(shellKey(parent));
+    }
+  }
   return threads.flatMap((thread) => {
     if (thread.connectionPhase !== "connected") return [];
+    const { environmentId, id } = thread;
+    const waits =
+      thread.pendingSubagentRequest != null ||
+      delegatorsWaiting.has(shellKey({ environmentId, threadId: id }));
     const active =
       activeAgentThread(thread.source) ??
-      (thread.remoteWorking && thread.archivedAt === null
+      (worksRemotely(thread)
         ? {
-            threadId: thread.id,
+            threadId: id,
             title: thread.title,
             issues: thread.source.issues ?? [],
-            state: "working" as const,
+            state: waits ? ("waiting" as const) : ("working" as const),
           }
         : null);
     if (active === null) return [];
-    const { environmentId, id, projectId } = thread;
-    const source = { scratchWorkspaceId: thread.source.scratchWorkspaceId };
-    const label = labels.get(environmentId) ?? "";
-    return [{ ...active, environmentId, label, id, projectId, source }];
+    const from = thread.source.delegatedFrom;
+    const delegator = from ? byKey.get(shellKey(from)) : undefined;
+    return [
+      {
+        ...active,
+        ...scopeThread(thread),
+        label: labels.get(environmentId) ?? "",
+        ...(delegator && { delegator: scopeThread(delegator) }),
+      },
+    ];
   });
 }
 
@@ -78,7 +125,8 @@ export function uniqueActiveAgents(agents: ReadonlyArray<ActiveAgent>): ActiveAg
 export function collectAgentActivity(input: {
   readonly localAgents: ReadonlyArray<ActiveAgent>;
   readonly directHosts: ReadonlyArray<EnvironmentId>;
-  readonly liveDirectHosts: ReadonlySet<EnvironmentId>;
+  /** Their threads come from their own shells, so a peer's copy of one is left out. */
+  readonly connectedHosts: ReadonlySet<EnvironmentId>;
   readonly peerReports: BanneretLinkedAgentActivity;
   readonly peerReportsAreCurrent: boolean;
 }): AgentActivity {
@@ -87,7 +135,7 @@ export function collectAgentActivity(input: {
     agents: uniqueActiveAgents([
       ...input.localAgents,
       ...peers.flatMap(({ environmentId, label, threads }) =>
-        input.liveDirectHosts.has(environmentId)
+        input.connectedHosts.has(environmentId)
           ? []
           : threads.map((thread) => ({ ...thread, environmentId, label })),
       ),
