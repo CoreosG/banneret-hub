@@ -1386,6 +1386,7 @@ counters, permission checks and safety limits, and never a company's value. Clie
 |---|---|---|
 | `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
 | `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
+| `sandboxHandoff` | `{expiryNoticeSeconds?, procedure?}`: when the Hub warns that a sandbox booking ends soon, and the company's sentences for each step of a booking. | [Sandbox hand-off](#sandbox-hand-off) |
 | `toolPolicy` | Auto, Ask or Off rules for the Hub's per-thread Banneret settings, keyed by tool id. | [Tool policy](#tool-policy) |
 | `memoryPolicy` | A default and the allowed boxes for the Hub's per-thread Memory setting, keyed by thread role. | [Memory policy](#memory-policy) |
 | `leases.labels.claimed` | The label a take puts on the issue and a release removes. Every reader of the lease protocol uses it in place of `claimed`; serve it only once they all do. | here |
@@ -1394,6 +1395,21 @@ counters, permission checks and safety limits, and never a company's value. Clie
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.
+
+### Sandbox hand-off
+
+When a task's sandbox booking changes state, the Hub sends the requesting thread the booking receipt. The company's
+sentence for that step follows it, if there is one. The steps are `starting`, `startingOutside`, `running`,
+`runningOutside`, `runningOutsideLive`, `expiring` and `closed`; `task` goes into the task prompts and `join` into
+the join page. Each is plain text of at most 4000 characters.
+
+The Hub holds no sentence and no notice time of its own. A step with no sentence adds no text, and without a
+positive `expiryNoticeSeconds` there is no near-expiry notice. The
+[default template pack](../template-pack/workflow.json) sets every sentence and a notice 120 seconds before the end.
+A relay serves it, a company's own values, or nothing.
+
+A sandbox claim is released with a hand-off note and any release reason. `free to continue` follows the reason's
+default unless the caller sets it.
 
 ### Workspace feature locks
 
@@ -2854,10 +2870,9 @@ no-seat bookings are enabled. The relay publishes no mapping identities.
 | --- | --- | --- |
 | Workspace asked | Founder approves or declines | Relay keeps the request |
 | Approved | Admin creates the account and verifies limits | Relay keeps approval |
-| Ready to join | Member joins, or unused account expires after seven days | Host facts rebuild the row |
-| Active | Founder suspends, or member leaves | Host restarts the member's service |
-| Suspended | Admin resumes or removes the account | Locked account stays locked |
-| Removed | Purge home after 14 days | Host stores the purge date |
+| Ready to join | Member joins, or the host administrator removes the seat | Host facts rebuild the row |
+| Active | The host administrator removes the seat | Host restarts the member's service |
+| Removed | The host stops listing the seat, so its row goes. The home stays until the administrator purges it | Host records the removal; the locked account stays locked |
 | Sandbox waiting | Eligible host takes it, owner cancels, requester is revoked, or the effective wait limit elapses | Relay stores the queue order |
 | Offered | Host acknowledges with starting, offer expiry restores the original queue place, or wait expiry, revocation or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
 | Starting | Hub enrols and reports running, owner cancellation or revocation starts ending, or startup fails after three minutes | Starting, running, ending and cleanup_failed each occupy a local slot in freeSlots accounting |

@@ -57,7 +57,7 @@ import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
 import { threadChat } from "../chat/AgentChat.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
-import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import { sandboxHandoffOf, WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts, taskPromptText } from "./startTask.ts";
 import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -451,7 +451,11 @@ const joinResource = Layer.effectDiscard(
             relay ? yield* enrolment.relay(relay.relayOrigin) : undefined,
           ).pipe(Effect.result);
           return policy._tag === "Success"
-            ? taskPromptText(prompt.text, !!policy.success.workflow.pool)
+            ? taskPromptText(
+                prompt.text,
+                !!policy.success.workflow.pool,
+                sandboxHandoffOf(policy.success.workflow).procedure.task,
+              )
             : policy.failure.detail;
         }),
       });
@@ -537,6 +541,8 @@ const joinResource = Layer.effectDiscard(
           relay &&
             joinText({
               releaseReasons: workflowDocuments.get(relay.relayOrigin)?.releaseReasons,
+              sandboxProcedure: sandboxHandoffOf(workflowDocuments.get(relay.relayOrigin))
+                .procedure,
               agent,
               company: relay.company,
               login: relay.me.login,

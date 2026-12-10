@@ -640,6 +640,19 @@ class Bookings:
             facts["contention"]["freeSlots"][size] = max(0, slots-count) if cpu > 0 else 0
         facts["running"] = [j["id"] for j in self.jobs.values() if j["phase"]=="running"]
 
+    def end_accounts(self, logins):
+        """End the bookings of seats being removed. The next step cleans them up as any other."""
+        for job in self.jobs.values():
+            if job.get("login") not in logins or "throwaway" in job:
+                continue
+            if job["phase"] == "offer" and job["reason"] is None:
+                job["reason"] = "member_account_missing"
+            elif job["phase"] in ("starting", "running"):
+                job.update(phase="ending", reason="cancelled")
+            else:
+                continue
+            self.persist()
+
     def retire_personal_host(self):
         for key, job in list(self.jobs.items()):
             if job["phase"] == "quarantined":

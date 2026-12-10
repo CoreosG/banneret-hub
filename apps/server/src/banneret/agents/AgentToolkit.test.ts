@@ -55,6 +55,7 @@ import { describe, expect, it } from "@effect/vitest";
 import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-facts.json" with { type: "json" };
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
+import templatePack from "../../../../../docs/banneret/template-pack/workflow.json" with { type: "json" };
 import { refreshHandoffs } from "./SandboxHandoff.ts";
 import type { NeedsLocator, OrchestrationV2ThreadShell, PoolConfig } from "@t3tools/contracts";
 import {
@@ -5753,12 +5754,15 @@ describe("join file", () => {
     ]) {
       expect(text).toContain(rule);
     }
+    // The sandbox paragraph is the company's: the default template pack names the sandbox tools.
     const all = joinText({
       company: "Example Company",
       login: "member-a",
       offered: new Set(BANNERET_AGENT_TOOLS),
+      sandboxProcedure: templatePack.sandboxHandoff.procedure,
     });
     for (const tool of BANNERET_AGENT_TOOLS) expect(all).toContain(tool);
+    expect(text).not.toContain("banneret_sandbox_request");
     expect(all).not.toMatch(/—/);
   });
 
@@ -8864,28 +8868,21 @@ describe("agent lease tools against the fake relay", () => {
               expect(
                 sandboxNotices.filter((text) => text.includes("Release the sandbox claim")),
               ).toHaveLength(1);
-              const release = { taskId, sandboxId, reason: "out_of_usage" };
+              const release = { taskId, sandboxId, reason: "done" };
+              const writesBeforeRelease = [...tracker.writes];
               expect(yield* admitted("banneret_lease_release", release)).toMatchObject({
                 code: "invalid_request",
               });
-              const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
-              const writesBeforeRelease = [...tracker.writes];
-              expect(
-                yield* admitted("banneret_lease_release", {
-                  taskId,
-                  sandboxId,
-                  reason: "done",
-                  note,
-                }),
-              ).toMatchObject({ code: "invalid_request" });
               expect(tracker.writes).toEqual(writesBeforeRelease);
+              const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
               expect(
                 yield* admitted("banneret_lease_release", { ...release, sandboxId: "wrong", note }),
               ).toMatchObject({ reason: "refused" });
+              // A finished task is released as done, which leaves it not free to continue.
               expect(yield* admitted("banneret_lease_release", { ...release, note })).toMatchObject(
                 {
                   outcome: "released",
-                  status: { lastRelease: { freeToContinue: true, note } },
+                  status: { lastRelease: { freeToContinue: false, note } },
                 },
               );
 

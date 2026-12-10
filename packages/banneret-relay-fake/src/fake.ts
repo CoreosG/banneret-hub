@@ -134,7 +134,14 @@ import { createPersonas, type FakePersonaOptions } from "./personas.ts";
 import { createPool, queueSettings, withQueueDefaults } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { generateMachineKey, rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
-import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
+import {
+  loadSpec,
+  offersOwnedTool,
+  ownershipError,
+  readExample,
+  readTemplateWorkflow,
+  type SchemaName,
+} from "./spec.ts";
 import { checkStagePlan, type StagePlan } from "./stage-plan.ts";
 import { mapGraph, resolveMapStatuses, type PlanItem } from "./map-graph.ts";
 
@@ -271,7 +278,7 @@ interface HealthSource {
   };
 }
 
-/** The shipped default list of release reasons, served when a test sets no workflow document. */
+/** The default release reasons and sandbox hand-off, served when a test sets no workflow document. */
 const DEFAULT_WORKFLOW: RelayWorkflow = {
   release: {
     reasons: [
@@ -284,6 +291,7 @@ const DEFAULT_WORKFLOW: RelayWorkflow = {
       { id: "deprioritised", label: "Deprioritised", freeToContinueDefault: false },
     ],
   },
+  sandboxHandoff: readTemplateWorkflow().sandboxHandoff,
 };
 
 export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" | "pool"> {

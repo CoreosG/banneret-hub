@@ -1199,8 +1199,7 @@ const make = Effect.gen(function* () {
           if (current.sandboxAgent === "sandbox-" + relayHash(id))
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message:
-                "Save the hand-off note and release this sandbox claim with handing_over and freeToContinue true before cancelling.",
+              message: "Release this sandbox claim with a hand-off note before cancelling.",
             });
         }
         return yield* sandbox({ kind: "cancel", id });
@@ -1511,10 +1510,11 @@ const make = Effect.gen(function* () {
             freeToContinue ??
             listed.find((entry) => entry.id === reason)?.freeToContinueDefault ??
             false;
-          if (sandboxId !== undefined && (!note?.trim() || !effectiveFreeToContinue))
+          // A sandbox is thrown away, so its claim never ends without a note. Any reason will do.
+          if (sandboxId !== undefined && !note?.trim())
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message: "Save the hand-off note and leave the task free to continue.",
+              message: "Save the hand-off note before releasing a sandbox claim.",
             });
           const released = yield* releaseTask(
             {
