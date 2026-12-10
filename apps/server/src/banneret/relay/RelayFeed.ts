@@ -63,6 +63,8 @@ import {
   type BanneretTeamRead,
   type ElsewhereOwners,
   elsewhereOwners,
+  type RelayCapability,
+  isRelayCapability,
 } from "@t3tools/contracts";
 import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
 import { AGENT_ASK_ROUTING_FLAG, BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
@@ -182,10 +184,11 @@ interface RelayFeedInstance {
   readonly recipes: Effect.Effect<boolean>;
 }
 
-/** One capabilities `mcpTools` entry as the Hub keeps it: the name and optional permission for the caller. */
+/** One capabilities `mcpTools` entry as the Hub keeps it. */
 export interface RelayMcpTool {
   readonly name: string;
   readonly requires?: string;
+  readonly capability?: RelayCapability;
 }
 
 /** Every call names its relay; a relay this environment has no enrolment with answers as not joined. */
@@ -653,9 +656,12 @@ const mcpToolsOf = (body: unknown): ReadonlyArray<RelayMcpTool> =>
       const name = text(fields(entry)?.name, 64);
       const required = fields(entry)?.requires;
       const permission = text(required, 64);
+      const capability = fields(entry)?.capability;
+      // A field the Hub cannot read hides the tool rather than leaving it ungated.
+      if (capability !== undefined && !isRelayCapability(capability)) return undefined;
       return name === undefined || (required !== undefined && !permission)
         ? undefined
-        : { name, ...(permission && { requires: permission }) };
+        : { name, ...(permission && { requires: permission }), ...(capability && { capability }) };
     }),
   );
 

@@ -20,6 +20,9 @@ const summary = Schema.Struct({
   capabilities: Schema.Array(Schema.String),
   auth: Schema.String,
   endpoint: Schema.String,
+  contractVersion: Schema.optionalKey(Schema.Number),
+  /** The contract version is deprecated, or this Hub no longer accepts it and threads do not get it. */
+  warning: Schema.optionalKey(Schema.String),
 });
 const result = {
   success: Schema.Array(summary),

@@ -70,6 +70,7 @@ import {
   APPROVAL_REQUEST_NEEDS_TITLE,
   type TeamPresenceEdit,
   type TeamPresenceValues,
+  toolCapability,
 } from "@t3tools/contracts";
 import type {
   ApprovalDecisionInput,
@@ -5000,12 +5001,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           mcpTools: BANNERET_AGENT_TOOLS.filter(
             (name) =>
-              offersOwnedTool(owners, name) &&
+              offersOwnedTool(owners, { name }) &&
               chatToolOn(name) &&
               ((poolConfig?.enabled && has(caller.person, "hub.pool")) ||
                 !BANNERET_POOL_TOOLS.some((poolTool) => poolTool === name)),
           ).map((name) => ({
             name,
+            ...(toolCapability(name) && { capability: toolCapability(name) }),
             description: askToolFlags.has(name)
               ? "Work in a shared chat thread."
               : "A Banneret Hub agent tool.",

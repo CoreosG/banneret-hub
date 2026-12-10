@@ -336,7 +336,7 @@ machine that never joined, makes no relay call at all. Each tool works on the re
 workspace, so a machine that joined two companies keeps them apart.
 
 **For relay builders.** List the tool names above in `mcpTools` to switch them on, each with the lowest role
-that may call it. The Hub keeps its own descriptions and schemas. See the
+that may call it, and the `capability` it belongs to. The Hub keeps its own descriptions and schemas. See the
 [capabilities section of the spec](relay-v1/README.md#capabilities). The Hub rereads capabilities whenever a
 heartbeat answer carries a new `capabilitiesVersion`, so a change reaches new threads within one heartbeat, even
 when the Hub missed `capabilities.changed`.

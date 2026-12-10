@@ -12,6 +12,7 @@ import { skillsServer } from "./skills-server.fixture.mjs";
 import { check } from "./checks.mjs";
 
 const manifest = {
+  contractVersion: 1,
   source: "fixture",
   description: "Test fixture",
   auth: "service",
@@ -38,6 +39,15 @@ test("reference skills over stdio and HTTP, including broken resource hint", asy
     NodePath.join(import.meta.dirname, "skills-server.fixture.mjs"),
   ];
   NodeAssert.equal(JSON.parse((await run(process.execPath, stdio)).stdout).passed, true);
+  const unversioned = NodePath.join(dir, "unversioned.json");
+  await NodeFSP.writeFile(unversioned, JSON.stringify({ ...manifest, contractVersion: undefined }));
+  await NodeAssert.rejects(
+    run(process.execPath, [bundle, "--json", "--manifest", unversioned, "--", "unused"]),
+    (error) => {
+      NodeAssert.match(JSON.parse(error.stdout).checks[0].hint, /contractVersion/);
+      return error.code === 1;
+    },
+  );
   await NodeAssert.rejects(run(process.execPath, [...stdio, "broken"]), (error) => {
     NodeAssert.match(JSON.parse(error.stdout).checks.at(-1).hint, /same text\/markdown/);
     return error.code === 1;
@@ -234,6 +244,17 @@ test.each([
     NodeAssert.deepEqual([...state.reasons], [reason]);
   },
 );
+
+test("a deprecated contract version passes with a warning; one out of range fails", async () => {
+  const memory = { ...manifest, toolPrefix: "", capabilities: ["memory"] };
+  const versions = [{ version: 1, removalDate: "2027-06-30" }];
+  const report = await check(memory, fake("one", {}), { versions, today: "2027-01-01" });
+  NodeAssert.equal(report.passed, true, JSON.stringify(report));
+  NodeAssert.match(report.warnings[0], /2027-06-30/);
+  const newer = await check({ ...memory, contractVersion: 2 }, fake("one", {}));
+  NodeAssert.equal(newer.passed, false);
+  NodeAssert.match(newer.checks[0].hint, /version 2\..*1 to 1/);
+});
 
 test("company capabilities need their required tool names, not the optional ones", async () => {
   const listing = (names) => ({

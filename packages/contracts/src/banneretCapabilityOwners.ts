@@ -197,6 +197,24 @@ export const capabilityName: Record<RelayCapability, string> = {
   repoAccess: "Repository access",
 };
 
+export const isRelayCapability = (value: unknown): value is RelayCapability =>
+  typeof value === "string" && Object.hasOwn(capabilityName, value);
+
+/** A relay `mcpTools` entry's capability: its `capability` field, or its name when the relay sends none. */
+export const mcpToolCapability = (tool: {
+  readonly name: string;
+  readonly capability?: RelayCapability;
+}): RelayCapability | null => tool.capability ?? toolCapability(tool.name);
+
+/** Such a tool is hidden: the field can gate a tool, never move it out from under the owner its name has. */
+export const capabilityContradictsName = (tool: {
+  readonly name: string;
+  readonly capability?: RelayCapability;
+}) => {
+  const named = toolCapability(tool.name);
+  return tool.capability !== undefined && named !== null && tool.capability !== named;
+};
+
 /** The note shown where a user would look for a capability Banneret does not own. */
 export const ownedElsewhereNote = (
   capability: RelayCapability,

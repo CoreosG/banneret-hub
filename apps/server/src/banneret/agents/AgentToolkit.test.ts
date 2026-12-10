@@ -5303,7 +5303,7 @@ describe("agent toolkit listing", () => {
           const report = yield* Effect.promise(async () => {
             const { check } = await import(new URL(checkerPath, import.meta.url).href);
             return check(
-              { capabilities: ["skills"], toolPrefix: "banneret_" },
+              { contractVersion: 1, capabilities: ["skills"], toolPrefix: "banneret_" },
               {
                 listTools: async () => ({
                   tools: (await run(solo.tools)).map((name) => ({ name })),
@@ -5728,6 +5728,21 @@ describe("offeredTools", () => {
       "banneret_board",
       "banneret_task",
     ]);
+  });
+
+  it("gates by a tool's capability field, and never lets it contradict the tool's name", () => {
+    const offered = AgentRelays.offeredTools(
+      [
+        { name: "banneret_needs", capability: "chat" },
+        { name: "banneret_team" },
+        { name: "banneret_chat_post" },
+        { name: "banneret_chat_read", capability: "tasks" },
+        { name: "banneret_board", capability: "tasks" },
+      ],
+      [],
+      { chat: { owner: "off" } },
+    );
+    expect([...offered]).toEqual(["banneret_team", "banneret_board"]);
   });
 });
 

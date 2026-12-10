@@ -74,7 +74,10 @@ Rules for assigning owners and filtering tools
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
 - The reference relay filters `mcpTools` by capability owner [relay internal/hub/enrolment/agent_tools.go:40-96].
-- Tools are mapped to capabilities by name prefix: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts:50-57].
+- An `mcpTools` entry may name its `capability`, one of the nine. The Hub and the fake relay hide the tool when Banneret does not own that capability, when the value cannot be read, or when it contradicts the capability in the tool's name [docs/banneret/relay-v1/openapi.yaml `McpTool`; apps/server/src/banneret/relay/RelayFeed.ts].
+  Without the field, which is what the reference relay sends, the capability comes from the name: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts `toolCapability`, `mcpToolCapability`].
+  Agent decision, pending review: the name mapping stays until the reference relay sends `capability`, so its tools stay filtered.
+  Agent decision, pending review: while the mapping stays, `capability` can add a gate to a tool but never move it to another owner than its name has.
 - The capability in a tool name is lower case, so the `repoAccess` tools are `repoaccess_*`. The Hub reads the capability in a source's tool name without regard to case [apps/server/src/banneret/sources/filters.ts]; it reads the tools of its own toolkit by their lower-case names.
 - `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
 - A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:40-62].
@@ -283,14 +286,15 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 
 **Manifest** (`plugin.json`) [docs/banneret/plugins.md:44-61; packages/banneret-plugin-kit/src/index.ts:7-21]:
 
-| Field          | Rule                                                                                                                                                                                               |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`       | 1–64 of `A-Z a-z 0-9 _ -`                                                                                                                                                                          |
-| `description`  | non-empty                                                                                                                                                                                          |
-| `capabilities` | one or more of the nine capabilities; `repoAccess` keeps its capital A. All nine are valid only for a company source; a Solo install takes `tasks`, `skills`, `memory`, `chat`, `search`, `health` |
-| `auth`         | `per-user-token` or `service`                                                                                                                                                                      |
-| `toolPrefix`   | optional, `A-Z a-z 0-9 _ -`; prepended verbatim to tool names                                                                                                                                      |
-| `atomicClaim`  | required when `tasks` is listed; true only if the store guarantees one winner                                                                                                                      |
+| Field             | Rule                                                                                                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contractVersion` | required positive integer; see "Contract version" below                                                                                                                                            |
+| `source`          | 1–64 of `A-Z a-z 0-9 _ -`                                                                                                                                                                          |
+| `description`     | non-empty                                                                                                                                                                                          |
+| `capabilities`    | one or more of the nine capabilities; `repoAccess` keeps its capital A. All nine are valid only for a company source; a Solo install takes `tasks`, `skills`, `memory`, `chat`, `search`, `health` |
+| `auth`            | `per-user-token` or `service`                                                                                                                                                                      |
+| `toolPrefix`      | optional, `A-Z a-z 0-9 _ -`; prepended verbatim to tool names                                                                                                                                      |
+| `atomicClaim`     | required when `tasks` is listed; true only if the store guarantees one winner                                                                                                                      |
 
 **Tools** [docs/banneret/plugins.md:89-149; packages/banneret-plugin-kit/src/index.ts:29-62]:
 
@@ -310,7 +314,7 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 
 Rules:
 
-- **Versionless by shape.** Both sides ignore unknown fields, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md:69].
+- **Unknown fields are ignored**, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md, "Serve MCP calls"].
 - Outputs go in MCP `structuredContent`; failures are MCP tool errors [docs/banneret/plugins.md:67].
 - **`idempotencyKey`**: 1–128 characters, optional. A repeat with the same key, caller and tool is the same call. Servers remember each successful output for at least 10 minutes; the Hub reuses a key for up to 10 minutes [docs/banneret/plugins.md:105-127; apps/server/src/banneret/sources/providerLeases.ts:119].
 - A task plugin keeps the winning `idempotencyKey` in `lease.claim` and the supplied
@@ -333,9 +337,28 @@ Idempotency key states (server side):
 
 Source: [docs/banneret/plugins.md:120-127].
 
+**Contract version** [docs/banneret/plugin-contract-versions.md]. It covers the external plugin contract only; the
+relay contract and provider profiles stay single-version. There is no negotiation. The Hub and the checker each
+publish the versions they accept, today only 1 [apps/server/src/banneret/plugins/registry.ts
+`PLUGIN_CONTRACT_VERSIONS`; packages/banneret-plugin-kit/src/index.ts `contractVersions`]. A deprecated version
+carries a removal date at least 6 months ahead (no notice window is needed before public launch), is accepted with
+a warning through that date and is refused after it.
+
+| Solo plugin                         | Adding it                        | Once saved                                                   |
+| ----------------------------------- | -------------------------------- | ------------------------------------------------------------ |
+| No `contractVersion`                | Refused, naming the field        | Kept and offered to threads (saved before the field existed) |
+| Version in range                    | Accepted                         | Offered to threads                                           |
+| Version deprecated, date not passed | Accepted                         | Offered; the list result carries a warning with the date     |
+| Version outside the range           | Refused, naming it and the range | Listed with the reason and removable; threads do not get it  |
+
+Agent decision, pending review: a Solo plugin saved without `contractVersion` keeps working, so an update does not
+switch off an installed plugin. The Solo plugin list does not yet show the warning on screen, and the relay does
+not check the version of a company source.
+
 **Conformance checker.** `node banneret-plugin-check.mjs --manifest plugin.json -- <command>` or `--url <mcp url>`.
 Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. It exits 1 on failure; `--json`
-gives `{passed, checks}`. For changes, identity and repoAccess it checks only that `tools/list` has the required
+gives `{passed, checks}`, plus `warnings` for a deprecated contract version. A manifest without
+`contractVersion`, or outside the checker's range, fails. For changes, identity and repoAccess it checks only that `tools/list` has the required
 names; optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least one
 tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
 A task plugin that lists `tasks_release_delegated` also gets cases for refusal, a claim made again, and a
@@ -441,6 +464,8 @@ the thread [docs/banneret/agents.md:264-286].
 | OAuth attempt lifetime                                         | safety     | 10 min                               | Hub code           | [oauth.ts:37]                                            |
 | Refresh wait; quiet period after silence                       | safety     | 5 s; 30 s                            | Hub code           | [tokens.ts:218-219]                                      |
 | Provider claim retry key reuse                                 | mechanism  | 10 min                               | Hub code           | [providerLeases.ts:119]                                  |
+| Plugin contract versions accepted                              | mechanism  | 1 to 1                               | Hub code, kit      | [registry.ts; plugin kit index.ts]                       |
+| Deprecation notice window                                      | default    | 6 months                             | fork docs          | [plugin-contract-versions.md]                            |
 | Solo: one plugin per capability                                | mechanism  | on                                   | Hub code           | [registry.ts:137-147]                                    |
 | Solo manifest fetch                                            | safety     | 8 s, 64 KiB, no redirects            | Hub code           | [registry.ts:41-42, 127]                                 |
 | Plugin catalog size cap                                        | safety     | 4 MiB                                | Hub code           | [catalog.ts:6]                                           |
@@ -457,8 +482,8 @@ Product code and documentation use no company-specific names. Providers and host
 - The join text names no owner of changes, identity or repoAccess, and the Hub has no tool of its own for them; agents find the source's tools only in the `co-<source>` server's list. → same PRD R2.
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
-- Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
-- The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
+- The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
+- The relay checks no source's plugin contract version, and the Solo plugin list shows no deprecation warning on screen. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - Company source servers reach Claude, Codex and Cursor sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
