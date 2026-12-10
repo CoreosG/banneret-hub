@@ -246,9 +246,14 @@ See Known gaps.
   [apps/web/src/banneret/chat/Roles.tsx:50, 91] → no PRD.
 - New members get `staff`, which sees more than public things; there is no public-only Member role. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R9
-- A role template can be reset but never removed, and there is no way to switch the template pack off. →
+- The reference relay can reset a role template but not remove it, and cannot switch the template pack off. The
+  contract and fake relay do both: under `chat_policy` an admin removes an unused template, which the Hub's role
+  editor offers as **Delete role**, and `roles.templatePack: false` creates one `admin` role with every
+  permission. [relay-v1/README.md](../../banneret/relay-v1/README.md#roles)
+  [apps/web/src/banneret/chat/Roles.tsx] →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R10
-- Outside collaborator limits hang on admission, not on role permissions. →
+- On the reference relay, outside collaborator limits hang on admission, not on role permissions. The Hub's role
+  editor already takes what an outside role may hold from the relay's catalog. →
   [PRD-CHAT-neutral-chat-policy](../prd/PRD-CHAT-neutral-chat-policy.md) R11–R12
 - The Staff and Founder templates hold `dm.outsiders`, so their holders may DM an outside collaborator who shares a
   channel with them [relay contract/relay-v1/roles.go:48-52] [relay chat/access.go:179-185]. An outside

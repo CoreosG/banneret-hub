@@ -3,6 +3,8 @@ import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";
 import { memoryTools } from "./memory.ts";
 
+export * from "./setupAdapter.ts";
+
 const capability = z.enum([
   "tasks",
   "skills",

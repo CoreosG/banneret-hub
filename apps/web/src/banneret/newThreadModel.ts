@@ -67,19 +67,22 @@ function automaticModel(
   return model ? { ...picked, model } : picked;
 }
 
-/**
- * The saved default for the project or the machine, else the automatic pick; then the saved
- * fallback when that model's usage window is used up. A saved choice counts only while its
- * provider can run. Null when no provider that can run has a model.
- */
-export function resolveNewThreadModel(input: {
+interface NewThreadModelInput {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The machine's settings, before project overrides. */
   readonly settings: ServerSettings;
   readonly projectId: ProjectId;
   readonly project?: LegacyProjectSettingsFields | undefined;
   readonly now: number;
-}): ModelSelection | null {
+}
+
+/**
+ * The saved default for the project or the machine, else the automatic pick; then the saved
+ * fallback when that model's usage window is used up. A saved choice counts only while its
+ * provider can run. The selection is null when no provider that can run has a model.
+ * `defaultSelection` is the pick before the usage fallback, and `fallback` says why it was left.
+ */
+export function resolveNewThreadModelWithFallback(input: NewThreadModelInput) {
   const { projectId, now } = input;
   const { settings } = resolveProjectSettings(input.settings, projectId, input.project);
   const providers = usableProviders(input.providers, settings, projectId);
@@ -88,12 +91,21 @@ export function resolveNewThreadModel(input: {
   )
     ? settings.defaultModelSelection
     : null;
-  return resolveNewThreadModelSelection({
-    defaultSelection: saved ?? automaticModel(providers, settings, projectId),
-    fallbackSelection: settings.fallbackModelSelection,
-    providers,
-    settings,
-    projectId,
-    now,
-  }).selection;
+  const defaultSelection = saved ?? automaticModel(providers, settings, projectId);
+  return {
+    ...resolveNewThreadModelSelection({
+      defaultSelection,
+      fallbackSelection: settings.fallbackModelSelection,
+      providers,
+      settings,
+      projectId,
+      now,
+    }),
+    defaultSelection,
+  };
+}
+
+/** The model alone, for a caller that has nothing to say about a fallback. */
+export function resolveNewThreadModel(input: NewThreadModelInput): ModelSelection | null {
+  return resolveNewThreadModelWithFallback(input).selection;
 }

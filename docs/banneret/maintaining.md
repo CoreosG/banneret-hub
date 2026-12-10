@@ -141,6 +141,19 @@ Upstream `X.Y.Z` becomes `X.Y.(Z*100 + n)`: upstream `0.1.12` ships as `0.1.1200
 
 Upstream tags never enter our tag namespace: local clones fetch them into `refs/upstream-tags/` (`git config --add remote.upstream.fetch '+refs/tags/*:refs/upstream-tags/*'` and `git config remote.upstream.tagOpt --no-tags`). `scripts/banneret/UPSTREAM_TAG` records the upstream tag `main` is built on.
 
+## Prereleases
+
+Both switches are off by default.
+
+- **Releases start as prereleases** while the repository variable `BANNERET_PRERELEASE_FIRST` is `true` (`gh variable set BANNERET_PRERELEASE_FIRST --body true --repo CoreosG/banneret-hub`). It covers the daily sync and manual runs. Promote a tested release with `gh release edit v<version> --prerelease=false --latest --repo CoreosG/banneret-hub`.
+- **A machine skips prereleases** in `banneret update` and the update dialog when `BANNERET_SKIP_PRERELEASES=1` is set: in the shell for the command, and in `~/.banneret/service.env` (then `banneret service restart`) for the background service. The desktop app's own updater and the installers always skip them. `banneret update <version>` installs a prerelease either way.
+
+Set the variable on every machine before turning on prereleases, or those machines are offered them.
+
+## Update mirrors
+
+A managed policy's `limits.updates.feedUrl` moves the desktop feed, `banneret update`, the update dialog, `banneret service install` and the SSH hosts the desktop sets up to a company mirror ([managed policy](../user/managed-policy.md#updates)). The installers run before any policy exists and take `BANNERET_RELEASE_BASE_URL`, an https URL standing in for `releases/download`; they still ask GitHub for the newest version unless `BANNERET_VERSION` is set.
+
 ## Syncing
 
 `banneret-sync.yml` runs daily. It merges the newest upstream stable tag into `main`; on a clean merge (or conflicts only in brand assets and the route tree) it releases, otherwise it opens a `sync/<tag>` PR.
@@ -157,7 +170,9 @@ node scripts/banneret/generate-route-tree.mjs
 node scripts/banneret/check-identity.mjs
 node scripts/banneret/hook-budget.mjs
 vp run check:changed
-git push origin main && gh workflow run banneret-release.yml
+git push origin main && gh workflow run banneret-release.yml --repo CoreosG/banneret-hub
 ```
 
 Upstream's own workflows stay disabled in this repository; the sync job disables any new one.
+
+`gh` in workflows must pin `GH_REPO`, because the `upstream` remote changes `gh`'s default repo.

@@ -161,6 +161,8 @@ export interface LeaseFoldInput {
   readonly founders: ReadonlyArray<string>;
   readonly now: string;
   readonly leaseTakeover?: LeaseClockPolicy;
+  /** The label that marks a claimed issue; `claimed` without a company setting. */
+  readonly claimLabel?: string;
 }
 
 /** `active` and `conflict` follow the comments; the relay ages `active` into `stale` and `expired`. */
@@ -425,7 +427,11 @@ interface Claim {
 export const foldLeaseWithClaim = (
   input: LeaseFoldInput,
   onTransition?: (comment: LeaseComment, holder: string, release?: LeaseRelease) => void,
-): LeaseFoldResult & { readonly claim?: { readonly id: string; readonly agent?: string } } => {
+): LeaseFoldResult & {
+  readonly claim?: { readonly id: string; readonly agent?: string };
+  /** Logins whose claim a takeover ended. They may still be assigned on the tracker. */
+  readonly displaced: ReadonlyArray<string>;
+} => {
   const comments = input.comments
     .map((comment, index) => {
       const attestation = attestationFor(comment);
@@ -443,6 +449,7 @@ export const foldLeaseWithClaim = (
   let lastRelease: { release: LeaseRelease; holderSince: string } | null = null;
   // Logins whose claim ended by a counted release or a withdrawal: evidence the protocol was used for them.
   const ended: string[] = [];
+  const displaced: string[] = [];
 
   const policy = input.leaseTakeover;
   const clock = policy && leaseClock(policy);
@@ -457,7 +464,8 @@ export const foldLeaseWithClaim = (
     if (!pending || at < pending.deadline) return;
     const { comment, by, agent, deadline } = pending;
     const since = new Date(deadline).toISOString();
-    standing.shift();
+    const previous = standing.shift();
+    if (previous) displaced.push(previous.login);
     const duplicate = indexOf(by);
     if (duplicate >= 0) standing.splice(duplicate, 1);
     standing.unshift({ id: comment.id, login: by, agent, at: since, transferred: true });
@@ -477,6 +485,7 @@ export const foldLeaseWithClaim = (
     const edited = Date.parse(comment.updatedAt) > Date.parse(comment.createdAt);
     const holder = standing[0];
     if (line?.kind === "takeover") {
+      const held = holder ? leaseHolderKind(holder.agent) : "unknown";
       if (
         attestation &&
         !edited &&
@@ -486,8 +495,9 @@ export const foldLeaseWithClaim = (
         !same(holder.login, author) &&
         same(author, line.login) &&
         line.agent === "person" &&
-        leaseHolderKind(holder.agent) === "person" &&
-        clockState(at, leaseClock(attestation.policy)("person", signalOf(holder))) !== "active"
+        held !== "unknown" &&
+        // Tracker signals only. A relay also weighs an agent's heartbeats before it attests.
+        clockState(at, leaseClock(attestation.policy)(held, signalOf(holder))) !== "active"
       ) {
         pending = {
           comment,
@@ -565,7 +575,8 @@ export const foldLeaseWithClaim = (
   transfer(now);
   const settled = (at: string | null) => at === null || now - Date.parse(at) >= LEASE_SETTLE_MS;
   const assigned = (login: string) => input.assignees.some((name) => same(name, login));
-  const claimedLabel = input.labels.some((name) => same(name, LEASE_LABEL_CLAIMED));
+  const claimLabel = input.claimLabel ?? LEASE_LABEL_CLAIMED;
+  const claimedLabel = input.labels.some((name) => same(name, claimLabel));
 
   let lease: LeaseFoldLease | null = null;
   const first = standing[0];
@@ -634,6 +645,7 @@ export const foldLeaseWithClaim = (
             ...(lastRelease.release.note === undefined ? {} : { note: lastRelease.release.note }),
           },
     releases,
+    displaced,
     ...(timing && { timing }),
     ...(pending && {
       takeover: { by: pending.by, deadline: new Date(pending.deadline).toISOString() },
@@ -643,6 +655,6 @@ export const foldLeaseWithClaim = (
 };
 
 export const foldLease = (...args: Parameters<typeof foldLeaseWithClaim>): LeaseFoldResult => {
-  const { claim: _claim, ...result } = foldLeaseWithClaim(...args);
+  const { claim: _claim, displaced: _displaced, ...result } = foldLeaseWithClaim(...args);
   return result;
 };

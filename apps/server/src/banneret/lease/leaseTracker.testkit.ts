@@ -1,4 +1,7 @@
 // @effect-diagnostics globalDate:off globalDateInEffect:off - the fake tracker writes ISO comment times.
+// @effect-diagnostics nodeBuiltinImport:off - a snapshot file is named by its hash.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type BanneretEnrolmentView,
   type IssueComment,
@@ -435,6 +438,52 @@ export const takeoverRelay = (tracker: FakeTracker, policy: LeaseClockPolicy) =>
 /** The relay's shipped workflow document as far as take and release read it: the shipped reasons, `paused`. */
 export const SHIPPED_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: "paused" };
 
+/** Adds a board snapshot on which this person holds the tasks with these issue keys. */
+const withBoards = (
+  relay: ReturnType<typeof sandboxPolicyFixture>,
+  held: ReadonlyArray<string> | undefined,
+): ReturnType<typeof sandboxPolicyFixture> => {
+  if (!held) return relay;
+  const index = {
+    boards: [{ id: "main", title: "Main", mode: "dev", source: { kind: "filter" } }],
+  };
+  const board = {
+    columns: [],
+    cards: held.map((key) => ({
+      ...signedTask(`app-${key}`, { ...ref, key }),
+      lease: {
+        holder: { login: ME },
+        state: "active",
+        since: "2026-11-01T10:00:00Z",
+        lastSignalAt: "2026-11-01T10:00:00Z",
+        staleAt: null,
+        expiresAt: null,
+      },
+    })),
+  };
+  const files = new Map(
+    [index, board].map((body) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      return [NodeCrypto.createHash("sha256").update(bytes).digest("hex"), { body, bytes }];
+    }),
+  );
+  const [indexHash, boardHash] = [...files.keys()];
+  const head = { files: { boards: `sha256:${indexHash}`, "board.main": `sha256:${boardHash}` } };
+  return {
+    ...relay,
+    signedGet: (path, options) => {
+      if (!path.startsWith("/relay/v1/snapshot/")) return relay.signedGet(path, options);
+      const file = files.get(path.split("/").at(-1)!);
+      return Effect.succeed({
+        status: 200,
+        etag: undefined,
+        body: file?.body ?? head,
+        bytes: file?.bytes ?? new Uint8Array(),
+      });
+    },
+  };
+};
+
 /** The document every relay origin reads, or none at all. */
 const workflowLayer = (document: WorkflowDocument | null) =>
   Layer.succeed(WorkflowDocuments, { get: () => document, set: () => {} });
@@ -445,6 +494,8 @@ export const leases = (
   readBackDelay: Duration.Input = 0,
   workflow: WorkflowDocument | null = SHIPPED_WORKFLOW,
   booking?: BookingFixture,
+  /** Issue keys of the tasks the relay's boards show this person holding. */
+  held?: ReadonlyArray<string>,
 ) =>
   Effect.service(LeaseService.LeaseService).pipe(
     Effect.provide(
@@ -462,7 +513,7 @@ export const leases = (
                     workflow
                       ? ({
                           ...relay,
-                          ...sandboxPolicyFixture(workflow.pool, booking),
+                          ...withBoards(sandboxPolicyFixture(workflow.pool, booking), held),
                         } as BanneretEnrolment.RelayEnrolment)
                       : relay,
                   ),

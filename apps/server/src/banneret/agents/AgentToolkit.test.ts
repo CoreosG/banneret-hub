@@ -185,7 +185,7 @@ import { designationLock, readDesignations, saveDesignations } from "../Orchestr
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
-import { defaults } from "../skills/catalog.ts";
+import { defaults, defaultsFor } from "../skills/catalog.ts";
 import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
@@ -4518,7 +4518,7 @@ describe("agent toolkit listing", () => {
         expect(join).toBe(
           joinText({ company: "Example Company", login: ME, offered: new Set(tools) }),
         );
-        expect(yield* company.resources).toContain("skill://lease-rules/");
+        expect(yield* company.resources).toContain("skill://take-a-task/");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -4593,8 +4593,8 @@ describe("agent toolkit listing", () => {
           If a co- server named here is not among your tools, tell member-a. Do not use another tool in its place.
           "
         `);
-        expect(yield* company.resources).not.toContain("skill://lease-rules/");
-        expect((yield* company.readSkill("lease-rules")).error).toBeDefined();
+        expect(yield* company.resources).not.toContain("skill://take-a-task/");
+        expect((yield* company.readSkill("take-a-task")).error).toBeDefined();
         // Hidden is also refused: a thread that kept an old list cannot reach Banneret's copy.
         for (const name of ["banneret_memory_search", "banneret_skills_list", "banneret_kb_search"])
           expect((yield* company.call(name, { query: "release" })).error).toBeDefined();
@@ -5446,7 +5446,8 @@ describe("agent toolkit listing", () => {
               offered.length
                 ? [
                     JOIN_URI,
-                    ...defaults.map((s) => `skill://${s.name}/`),
+                    // No tasks plugin here, so the task skills stay unlisted.
+                    ...defaultsFor(new Set(["memory"])).map((s) => `skill://${s.name}/`),
                     ...(token === "solo" ? ["skill://release-test/"] : []),
                   ].sort()
                 : [],
@@ -6232,9 +6233,9 @@ describe("agent lease tools against the fake relay", () => {
 
   it.live("serves an advertised locked company skill through the enrolled machine", () => {
     const company = {
-      name: "lease-rules",
+      name: "take-a-task",
       description: "Company rules.",
-      text: "---\nname: lease-rules\ndescription: Company rules.\n---\nCheck the company board.",
+      text: "---\nname: take-a-task\ndescription: Company rules.\n---\nCheck the company board.",
       locked: true,
     };
     return withFake(

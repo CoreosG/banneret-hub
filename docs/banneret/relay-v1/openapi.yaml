@@ -2661,6 +2661,11 @@ paths:
             X-Banneret-Capabilities-Signature:
               description: Required for enrolled callers. Base64 Ed25519 signature.
               schema: { type: string, pattern: "^[A-Za-z0-9+/]{86}==$" }
+            X-Banneret-Capabilities-Key-Rotation:
+              description: |
+                Sent on enrolled answers after the relay changes its signing key. The next public key,
+                a space, then a base64 Ed25519 signature by the previous key (README, Rotating the key).
+              schema: { type: string, pattern: "^[A-Za-z0-9+/]{43}= [A-Za-z0-9+/]{86}==$" }
             Cache-Control:
               description: Required for enrolled callers.
               schema: { type: string, const: no-store }
@@ -7215,7 +7220,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -7276,6 +7281,16 @@ components:
           format: date-time
           description: If present, the Hub refuses the response at or after this UTC timestamp.
         workflow: {$ref: '#/components/schemas/Workflow'}
+        feedback:
+          description: Where the Hub's workflow review sends a draft report. Absent leaves the Hub's default.
+          type: object
+          additionalProperties: false
+          required: [url]
+          properties:
+            url:
+              type: string
+              maxLength: 2048
+              description: An https address, or empty to hide the button.
         skills:
           description: Present for enrolled callers when the company registry is enabled.
           type: object
@@ -9176,15 +9191,14 @@ components:
               maxItems: 32
               items: { $ref: "#/components/schemas/ReleaseReasonEntry" }
         board: { description: "`columns` and `stuck`.", type: object }
-        leases: { description: "Clocks, settle window, label names, whether an assignee counts as a hold.", type: object }
+        leases: { description: "Clocks, settle window, `labels` (`claimed`, `paused`), `assigneeCountsAsHold` and `maxPerPerson`.", type: object }
         needs: { description: "`classes`.", type: object }
         chat: { description: "`reviews`, `asks`, `handoffs` and `agents`.", type: object }
         admission: { description: "`approval`, `approver` and `approvalWait`.", type: object }
         branches: { description: "Per repository: integration branch and release branches.", type: object }
     BoardCard:
       description: |
-        Closed: an unknown field is a defect in the relay, not an extension. New card fields arrive with a new minor
-        version of this schema.
+        Closed: an unknown field is a defect in the relay, not an extension.
       type: object
       additionalProperties: false
       required: [task, kind, column, status, statusWhy, assignees, prs, restsOn]

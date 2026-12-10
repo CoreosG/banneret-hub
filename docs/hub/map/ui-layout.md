@@ -458,6 +458,7 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
   [apps/web/src/banneret/tabs/NarrowSwitcher.browser.test.tsx]; other screens are not checked there.
   → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
 - The Main orchestrator row is hidden by admission, not by a permission [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107]. → no PRD.
+- Planned, not built: Focus mode, one view across the workspaces a person opts in. → [Focus mode issue](https://github.com/CoreosG/banneret-hub/issues/590).
 
 ## Decisions
 

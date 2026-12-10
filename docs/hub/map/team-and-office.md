@@ -227,7 +227,6 @@ Team session rows carry the provider driver kind from the machine's activity fac
 - Sizes of the people and their position at the desk: a person seated behind the desk shows the size step mostly in
   head and shoulders. → no PRD.
 - The preset name decides default sharing, the presence reminder and machine visibility. → no PRD.
-- `docs/banneret/enterprise.md:232` and `docs/banneret/relay-v1/README.md:807` name a role as the editor of meeting links; the code checks the `relay.admin` permission.
 - The stopped-agent keep time is fixed in code (`TeamStoppedFor`) [relay internal/hub/store/relay_team.go:17].
 
 ## Decisions

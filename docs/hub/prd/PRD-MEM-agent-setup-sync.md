@@ -4,6 +4,11 @@
 
 Approved PRD · 2026-12-03. Partially built.
 
+- Reference-only machines (R1) are enforced by the server. Settings shows the mark; a control to set it is
+  not built.
+- R8 is built. R12 translates through a plugin manifest for the three built-in providers; an adapter cannot
+  add another provider, so acceptance criterion 11's "another provider" is not met.
+
 - **Folds into:** [Skills and instructions](../map/skills-and-instructions.md),
   [machines and environments](../map/machines-and-environments.md), [providers](../map/providers.md),
   [plugins and capabilities](../map/plugins-and-capabilities.md), and [safety](../map/safety.md).
@@ -307,6 +312,11 @@ Which providers are installed and the contents of their personal and project fil
   instructions**. This detects R11 differences with both scopes off without background polling.
 - Setup sync is not supported on mobile in v1. The native app has no setup review surface for
   inspecting whole-file diffs and approving executable changes.
+- Agent decision, pending review: reference only is one mark per machine, kept as a marker file and set
+  through the settings-write RPC; an unreadable marker counts as marked.
+- Agent decision, pending review: changing the batch wait counts the new length from the latest edit.
+- Agent decision, pending review: a setup adapter's manifest is its own plugin-kit shape with the single
+  capability `setupTranslation`, so it is never installed as a tool source.
 
 ## Out of scope
 

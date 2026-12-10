@@ -319,6 +319,12 @@ const defined = <T>(items: ReadonlyArray<T | undefined>): Array<T> =>
 const optional = <K extends string, V>(key: K, value: V | undefined) =>
   (value === undefined ? {} : { [key]: value }) as Partial<Record<K, V>>;
 
+// Anything but an https address hides the button: the company chose not to use the default.
+const httpsOrEmpty = (value: unknown) => {
+  const url = text(value, 2048);
+  return url && URL.canParse(url) && new URL(url).protocol === "https:" ? url : "";
+};
+
 const person = (value: unknown) => {
   const login = text(fields(value)?.login, 64);
   return login === undefined ? undefined : { login };
@@ -812,8 +818,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let since: string | null = null;
   let sections: ReadonlyArray<string> = [];
   let sectionsKnown = false;
-  let dashboardSettings: Pick<BanneretFeedState, "dashboards" | "leaseClocks" | "leaseTakeover"> =
-    {};
+  let dashboardSettings: Pick<
+    BanneretFeedState,
+    "dashboards" | "leaseClocks" | "leaseTakeover" | "feedbackUrl"
+  > = {};
   let mcpTools: ReadonlyArray<RelayMcpTool> = [];
   // Capability owners: null until read, and for a relay without `owners`. A failed reread keeps the last.
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
@@ -1242,8 +1250,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             expirySeconds > staleSeconds
               ? { staleSeconds, expirySeconds }
               : undefined;
+          const feedback = fields(body?.feedback);
           dashboardSettings = {
             dashboards,
+            ...optional("feedbackUrl", feedback && httpsOrEmpty(feedback.url)),
             ...optional("leaseClocks", clocks),
             ...(workflow.leaseTakeover && { leaseTakeover: true }),
           };

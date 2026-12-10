@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built. The Hub's join screens say "an approver" or "a company admin" and show
+the deadline the relay sends (the Hub half of R10). The relay settings are not built.
 
 ## Current behaviour
 
@@ -86,6 +87,8 @@ Approved PRD · 2026-12-01. Not built.
 ## Settled points
 
 - The key names are `admission.*`. An absent wait means "no expiry", not "expire at once".
+- Agent decision, pending review: an expired approval reads "in time" with no duration, because the Hub is not
+  sent the configured wait with that result.
 - Two-factor stays on by default as a safety limit. The rule in
   [RELAY-03](../decisions/RELAY-03-new-person-approval-is-safety.md) names it an admission setting with today's
   values only for outside collaborators.

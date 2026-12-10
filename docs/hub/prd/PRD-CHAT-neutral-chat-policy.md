@@ -3,7 +3,10 @@
 ## Status
 
 Approved PRD · 2026-12-01. Partly built. The relay contract and fake relay carry the R15 flags and R16
-template grants. The fake checks `chat.deleteOthers` for R7. See the [roles map](../map/roles-and-permissions.md#named-permissions).
+template grants. The fake checks `chat.deleteOthers` for R7. The Hub's wake selectors fall back to Only me (R4),
+its role editor offers outside roles what the relay's catalog allows (R11) and deletes unused templates under
+`chat_policy` (R10), and the contract and fake relay carry the template-pack switch (R10). See the
+[roles map](../map/roles-and-permissions.md#named-permissions).
 
 ## Current behaviour
 
@@ -171,6 +174,10 @@ value; it is enabled out of the box and a company may replace it or switch it of
 - R16 agent decision. Staff keeps `usage.seeShared` because R15 records that Staff can already see shared usage.
 - A company configuration that lets colleagues wake agents also lets colleagues' DMs and followed replies wake
   them, as R3 says.
+- Agent decision, pending review: the template-pack switch is `roles.templatePack: false`; the one role is `admin`,
+  and a later join needs a named role or `roles.default`.
+- Agent decision, pending review: R11 needs no new check in the role editor, which already takes outside-role
+  limits from the relay's permission catalog.
 
 ## Open points
 

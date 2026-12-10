@@ -3,6 +3,7 @@
 // `capabilitiesVersion`. The Hub reads the keys it uses; a key that is absent or malformed has no rule.
 import {
   isReleaseToken,
+  LEASE_TAKEOVER_AGENT_FLAG,
   LEASE_TAKEOVER_HISTORY_FLAG,
   leaseTakeoverPolicy,
   type LeaseClockPolicy,
@@ -18,7 +19,15 @@ export interface WorkflowDocument {
   readonly releaseReasons: ReadonlyArray<LeaseReasonEntry> | null;
   /** `leases.labels.paused`: the label a release puts on open draft pull requests; null puts none. */
   readonly pauseLabel: string | null;
+  /** `leases.labels.claimed`: the label a take puts on the issue; absent means `claimed`. */
+  readonly claimLabel?: string;
+  /** `leases.assigneeCountsAsHold`: an assigned task is held by its assignees, claim or not. */
+  readonly assigneeCountsAsHold?: true;
+  /** `leases.maxPerPerson`: how many tasks one person may hold at once; absent means no limit. */
+  readonly maxLeasesPerPerson?: number;
   readonly leaseTakeover?: LeaseClockPolicy;
+  /** The relay accepts takeovers of agent claims. */
+  readonly leaseTakeoverAgent?: true;
   readonly leaseTakeoverHistory?: true;
   readonly pool?: PoolRequirement;
 }
@@ -65,25 +74,38 @@ function releaseReasons(document: Readonly<Record<string, unknown>> | undefined)
   return reasons;
 }
 
+/** A label name the tracker can add and remove; null for anything else. */
+const labelName = (value: unknown): string | null => {
+  const name = plain(value, MAX_LABEL_NAME)?.trim();
+  return name && name !== "." && name !== ".." && !name.includes("/") ? name : null;
+};
+
 /** Reads the workflow document from an enrolled capabilities body. */
 export function readWorkflow(capabilities: unknown): WorkflowDocument {
   const signed = record(capabilities);
   const document = record(signed?.workflow);
   const sandboxRequired = record(record(signed?.pool)?.sandboxes)?.required === "on";
-  const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME)?.trim();
-  const pauseLabel =
-    paused && paused !== "." && paused !== ".." && !paused.includes("/") ? paused : null;
+  const leases = record(document?.leases);
+  const pauseLabel = labelName(record(leases?.labels)?.paused);
+  const claimLabel = labelName(record(leases?.labels)?.claimed);
+  const maxPerPerson = leases?.maxPerPerson;
   const leaseTakeover = leaseTakeoverPolicy(capabilities);
   const sections = signed?.sections;
   const board = Array.isArray(sections)
     ? sections.map(record).find((section) => section?.kind === "board")
     : undefined;
-  const leaseTakeoverHistory =
-    Array.isArray(board?.flags) && board.flags.includes(LEASE_TAKEOVER_HISTORY_FLAG);
+  const flags: ReadonlyArray<unknown> = Array.isArray(board?.flags) ? board.flags : [];
+  const leaseTakeoverHistory = flags.includes(LEASE_TAKEOVER_HISTORY_FLAG);
   return {
     releaseReasons: releaseReasons(document),
     pauseLabel,
+    ...(claimLabel !== null && { claimLabel }),
+    ...(leases?.assigneeCountsAsHold === true && { assigneeCountsAsHold: true }),
+    ...(typeof maxPerPerson === "number" &&
+      Number.isInteger(maxPerPerson) &&
+      maxPerPerson > 0 && { maxLeasesPerPerson: maxPerPerson }),
     ...(leaseTakeover && { leaseTakeover }),
+    ...(leaseTakeover && flags.includes(LEASE_TAKEOVER_AGENT_FLAG) && { leaseTakeoverAgent: true }),
     ...(leaseTakeoverHistory && { leaseTakeoverHistory: true }),
     ...(sandboxRequired && { pool: { sandboxes: { required: "on" } } }),
   };

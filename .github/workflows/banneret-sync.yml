@@ -34,6 +34,9 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
+    env:
+      # gh would otherwise default to the "upstream" remote added below.
+      GH_REPO: ${{ github.repository }}
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       ref: ${{ steps.merge.outputs.ref }}
@@ -118,7 +121,7 @@ jobs:
                 echo "$2"
               } > pr-body.md
               if ! gh pr create --base main --head "$branch" --title "chore: sync upstream T3 Code $TAG" --body-file pr-body.md; then
-                echo "::error title=Sync pull request not opened::Pushed $branch, but could not open its pull request. Check that SYNC_TOKEN has Pull requests read/write. Open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+                echo "::error title=Sync pull request not opened::Pushed $branch, but could not open its pull request. Open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
                 exit 1
               fi
             fi

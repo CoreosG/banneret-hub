@@ -10,10 +10,17 @@ import {
   type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
+  type PermissionKey,
   type PersonaCommand,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
+import {
+  chatPolicyTemplates,
+  everyPermissionRole,
+  namedPermissions,
+  templates,
+  type RoleWrite,
+} from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -35,14 +42,17 @@ import {
 
 import {
   CAPABILITIES_EXPIRES,
+  CAPABILITIES_KEY_ROTATION,
   CAPABILITIES_REVISION,
   CAPABILITIES_SIGNATURE,
   CAPABILITIES_TTL_SECONDS,
+  capabilitiesKeyRotationMessage,
   capabilitiesSignaturePrefix,
   banneretFeatureEnabled,
   clockState,
   leaseClock,
   readLeaseClockPolicy,
+  LEASE_TAKEOVER_AGENT_FLAG,
   LEASE_TAKEOVER_FLAG,
   LEASE_TAKEOVER_HISTORY_FLAG,
   LEASE_TAKEOVER_PERMISSION,
@@ -286,7 +296,10 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     locked: boolean;
   }>;
   readonly memory?: Pick<MemoryCopyCapability, "personalRepo" | "relayCopy">;
-  readonly roles?: { default?: string; outsideDefault?: string };
+  /** `templatePack: false` creates no role templates, only one `admin` role for the first person. */
+  readonly roles?: { default?: string; outsideDefault?: string; templatePack?: boolean };
+  /** The workflow review's address, served to enrolled callers. Omit to publish none. */
+  readonly feedback?: { url: string };
   readonly pauseResource?: boolean;
   /** Omit to keep the catalog and persona operations unavailable. */
   readonly personas?: FakePersonaOptions;
@@ -360,6 +373,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     staleSeconds: number;
     expirySeconds: number;
     leaseTakeover?: LeaseClockPolicy;
+    /** Also accept takeovers of agent claims, judged with their heartbeats. */
+    leaseTakeoverAgent?: boolean;
   };
   /** Today's Stuck cutoff in seconds; unset sends none, so a client folds nothing. */
   readonly stuckFoldSeconds?: number;
@@ -1045,6 +1060,8 @@ export interface FakeRelay {
     parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
     bytes: Uint8Array,
   ) => Record<string, string>;
+  /** Signs with a new capabilities key from now on, with a rotation record signed by the old one. */
+  readonly rotateCapabilitiesKey: () => void;
   /** Sets the feature locks and, with them, the company's Banneret tool and Memory rules. */
   readonly setFeatureLocks: (
     locks?: BanneretFeatureLocks,
@@ -1064,10 +1081,24 @@ export interface FakeRelay {
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
-  const capabilitiesKey = generateMachineKey();
+  let capabilitiesKey = generateMachineKey();
+  /** The key before the last rotation; while set, every proof carries the rotation record. */
+  let previousCapabilitiesKey: typeof capabilitiesKey | undefined;
+  const rotationRecord = (origin: string, previous: typeof capabilitiesKey) => {
+    const message = capabilitiesKeyRotationMessage({
+      origin,
+      publicKey: previous.publicKey,
+      nextPublicKey: capabilitiesKey.publicKey,
+    });
+    const signature = NodeCrypto.sign(null, Buffer.from(message, "utf8"), previous.privateKey);
+    return `${capabilitiesKey.publicKey} ${signature.toString("base64")}`;
+  };
   const signCapabilities: FakeRelay["signCapabilities"] = (parts, bytes) => ({
     etag: parts.etag,
     "cache-control": "no-store",
+    ...(previousCapabilitiesKey && {
+      [CAPABILITIES_KEY_ROTATION]: rotationRecord(parts.origin, previousCapabilitiesKey),
+    }),
     [CAPABILITIES_REVISION]: parts.revision,
     [CAPABILITIES_EXPIRES]: parts.expires,
     [CAPABILITIES_SIGNATURE]: NodeCrypto.sign(
@@ -1337,21 +1368,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const startedAt = Date.now();
   const log = options.log ?? (() => undefined);
   const autoApprove = options.autoApprove ?? true;
+  const templatePack = options.roles?.templatePack ?? true;
   const defaultPerson: PersonInput = options.defaultPerson ?? {
     login: "ada-example",
-    role: "founder",
+    ...(templatePack && { role: "founder" }),
   };
   const retryAfterMs = options.retryAfterMs ?? 2000;
   const identityHeader = options.networkIdentityHeader;
 
-  const roleTemplates = reviewPolicy ? chatPolicyTemplates() : templates;
+  const roleTemplates = !templatePack ? {} : reviewPolicy ? chatPolicyTemplates() : templates;
   const roles = new Map(Object.entries(roleTemplates));
-  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
+  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<PermissionKey> };
   const personaPermissionVisible = (permission: string) =>
     !!options.personas || !permission.startsWith("persona.");
   const roleCatalog = catalog.filter(
     ({ id }) => (reviewPolicy || id !== "agents.autoAccepted") && personaPermissionVisible(id),
   );
+  if (!templatePack) roles.set("admin", everyPermissionRole(roleCatalog));
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -1565,9 +1598,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...(input.displayName && { displayName: input.displayName }),
       role:
         input.role ??
-        (input.admission === "outside"
-          ? (options.roles?.outsideDefault ?? "outside")
-          : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
+        (!templatePack && people.size === 0
+          ? "admin"
+          : input.admission === "outside"
+            ? (options.roles?.outsideDefault ?? "outside")
+            : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
       ...(input.repoKeys && { repoKeys: input.repoKeys }),
       admission: input.admission ?? "member",
       ...(input.outsideReason && { outsideReason: input.outsideReason }),
@@ -3672,7 +3707,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     channels.set(channel.id, channel);
     return channel;
   });
-  if (!options.officeFixture) personFor({ login: "cy-example", role: "staff" });
+  if (!options.officeFixture && templatePack) personFor({ login: "cy-example", role: "staff" });
   const visible = (c: Channel, id: string) => {
     const p = people.get(id);
     return (
@@ -4796,6 +4831,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           ...(personas && { personas: personas.capability }),
           ...(options.skills && { skills: { registry: true } }),
+          ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
           me: {
             id: caller.person.id,
@@ -4913,6 +4949,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 ...(boards.some((entry) => entry.project) ? [BANNERET_STATUS_COLUMNS_FLAG] : []),
                 ...(takeoverHistoryAvailable ? [LEASE_TAKEOVER_HISTORY_FLAG] : []),
                 ...(takeoverPolicy ? [LEASE_TAKEOVER_FLAG] : []),
+                ...(takeoverPolicy && board.leaseTakeoverAgent ? [LEASE_TAKEOVER_AGENT_FLAG] : []),
               ],
               params: board,
             },
@@ -5270,12 +5307,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (!notice?.takeoverAttestation) {
           const at = Date.now();
           const before = foldTracker(tracker, at);
+          // The card's state counts heartbeats, which the fold of tracker comments cannot see.
+          const quiet = leaseOf(task, at)?.state;
           if (
             !notice ||
             !tracker.writers.some((login) => sameText(login, person.login)) ||
             !has(person, LEASE_TAKEOVER_PERMISSION) ||
             before.takeover ||
-            (before.lease?.state !== "stale" && before.lease?.state !== "expired")
+            (before.timing?.kind === "agent" && !board.leaseTakeoverAgent) ||
+            (quiet !== "stale" && quiet !== "expired")
           )
             throw new RelayError("forbidden", "You cannot request a takeover on this claim.");
           const attested = {
@@ -9657,6 +9697,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedRepositories,
     bumpCapabilities,
     signCapabilities,
+    rotateCapabilitiesKey: () => {
+      previousCapabilitiesKey = capabilitiesKey;
+      capabilitiesKey = generateMachineKey();
+    },
     setOwnership,
     setFeatureLocks,
     publishBundle,

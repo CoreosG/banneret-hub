@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. The relay contract and server-side scan have shipped.
-The Hub implementation and map update are in review for issue #230.
+Approved PRD · 2026-12-01. Built. The relay contract and server-side scan, the Hub's composer warning, and the
+Hub's use of the effective list for memory notes, ask answers, task-thread text and approval requests ship.
 
 ## Requirements
 
@@ -48,6 +48,8 @@ The Hub implementation and map update are in review for issue #230.
 ## Settled points
 
 - The composer check runs through a Hub server call, so the list is never duplicated in the web bundle.
+- Agent decision, pending review: acceptance criterion 6 covers the list behind the chat, memory and approval
+  scans; T3's own log and feedback redactors and setup sync's credential check stay separate.
 
 ## Open points
 

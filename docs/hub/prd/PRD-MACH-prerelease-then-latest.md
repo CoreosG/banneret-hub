@@ -2,25 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Built behind two switches that are off by default.
 
 ## Current behaviour
 
-- The daily sync calls the release workflow through `workflow_call` with `ref` only. The `prerelease` input exists
-  only for a manual run, so a sync release is published as Latest [.github/workflows/banneret-sync.yml:192-201;
-  .github/workflows/banneret-release.yml:20-30, 297].
-- The desktop app on the stable track skips GitHub prereleases [apps/desktop/src/updates/DesktopUpdates.ts:579-581].
-  `install.sh` uses `releases/latest`, which also skips them [scripts/banneret/make-install-scripts.mjs:18].
-- `banneret update` and the update dialog's version lookup decode only `tag_name` and `draft` from the GitHub API
-  [apps/server/src/cli/update.ts:64-69; apps/server/src/banneret/releaseLookup.ts:9-11]. Fork versions carry no
-  track suffix, so every fork release reads as stable [packages/shared/src/cliRelease.ts:88-91]. The newest
-  non-draft release wins, prerelease or not [cliRelease.ts:140-152].
-- So a published prerelease is offered to remote servers and CLI updates while desktop apps stay on Latest.
-- No workflow promotes a prerelease to Latest; promotion is a manual step on the release (GitHub's "Set as the
-  latest release", or `gh release edit --prerelease=false --latest`) [.github/workflows/banneret-release.yml;
-  .github/workflows/banneret-sync.yml].
-- An exact version (`banneret update 0.1.1308`, or a pick in the dialog) installs that version without a "latest"
-  lookup, prerelease or not [apps/server/src/cli/update.ts:383-393; apps/server/src/banneret/releaseLookup.ts:35-36].
+R1, R2 and R4 ship, off by default: see [map/updates-and-releases.md](../map/updates-and-releases.md), "Release
+states". Turning them on is the repository variable `BANNERET_PRERELEASE_FIRST` and, on each machine,
+`BANNERET_SKIP_PRERELEASES` [docs/banneret/maintaining.md].
 
 ## Requirements
 
@@ -48,6 +36,14 @@ R1 and R2 are the fork's default release practice; R4 is a mechanism.
 ## Out of scope
 
 - Who tests a prerelease and how (each company's process).
+
+## Settled points
+
+- Agent decision, pending review: prerelease-first releases are off until the repository variable `BANNERET_PRERELEASE_FIRST` is `true`, so the running machines keep updating as before.
+- Agent decision, pending review: `banneret update` and the update dialog skip prereleases only where `BANNERET_SKIP_PRERELEASES` is set.
+- Agent decision, pending review: while `BANNERET_PRERELEASE_FIRST` is on, a manual run cannot publish straight to Latest; a person promotes it.
+- Agent decision, pending review: only the stable track skips prereleases, since nightly and preview builds are GitHub prereleases.
+- Agent decision, pending review: the mobile apps' lookups get no switch yet.
 
 ## Open points
 

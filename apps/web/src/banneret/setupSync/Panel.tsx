@@ -307,7 +307,7 @@ export function SetupSyncPanel({
               <Switch
                 aria-label={project ? "Sync project agent setup" : "Sync global agent setup"}
                 checked={view.enabled}
-                disabled={disabled || busy}
+                disabled={disabled || busy || (view.referenceOnly && !view.enabled)}
                 onCheckedChange={(on) =>
                   void act(
                     on ? { kind: "preview" } : { kind: "disable" },
@@ -318,7 +318,7 @@ export function SetupSyncPanel({
             </div>
           }
         />
-        {disabled && (
+        {(disabled || view.referenceOnly) && (
           <SettingsRow
             title="Reference-only machine"
             description="Sync is unavailable on this machine."
@@ -704,7 +704,7 @@ export function SetupSyncPanel({
                     ))}
                   </DialogPanel>
                   <DialogFooter>
-                    {view.enabled && !preview && (
+                    {view.enabled && !preview && !view.referenceOnly && (
                       <Button
                         variant="ghost"
                         disabled={busy || disabled}
