@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { AuthAdministrativeClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -491,6 +492,7 @@ const composedApp = (harness: Harness) =>
             // First, so the fakes below win over the real process spawner.
             NodeServices.layer,
             NodeCrypto.layerMac,
+            NetService.layer,
             harness.dependencies,
             Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {
               resolvePrimaryLabel: Effect.succeed("This computer"),
