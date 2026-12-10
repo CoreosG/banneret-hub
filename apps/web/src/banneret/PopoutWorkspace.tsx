@@ -3,12 +3,41 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useState, type ReactNode } from "react";
 
+import type { ThreadRouteTarget } from "../threadRoutes";
+
 import { popoutWorkspaceVerdict } from "./popoutWorkspace.logic";
 import { useScratchOwners } from "./scratchOwnership";
 import { useThreadTargetProject } from "./useRouteProject";
 import { isWorkspaceScratch, type ActiveWorkspaceId } from "./workspaces.logic";
 import { useRouteWorkspaceId } from "./WorkspacesHost";
 import { BoundWorkspaceContext } from "./workspaceScope";
+
+/** Whether a window bound to `bound` may show the thread or draft, as the route guard decides it. */
+export function useThreadWorkspaceVerdict(
+  target: ThreadRouteTarget,
+  bound: ActiveWorkspaceId | undefined,
+) {
+  const routed = useThreadTargetProject(target);
+  const { loaded, workspaces, targetId } = useRouteWorkspaceId(routed);
+  const environmentId = routed?.environmentId;
+  // A No project thread's workspace is known from its machine's ownership map or its own hint.
+  const ownerKnown = useScratchOwners(
+    ({ byEnvironment, unreadable }) =>
+      environmentId !== undefined &&
+      (Object.hasOwn(byEnvironment, environmentId) || Object.hasOwn(unreadable, environmentId)),
+  );
+  const project = routed?.project;
+  return popoutWorkspaceVerdict({
+    bound,
+    workspaces,
+    loaded:
+      loaded &&
+      (workspaces.length === 0 ||
+        (!!project &&
+          (!isWorkspaceScratch(project) || ownerKnown || !!routed?.source?.scratchWorkspaceId))),
+    threadWorkspaceId: targetId,
+  });
+}
 
 export function PopoutWorkspace({
   threadRef,
@@ -21,26 +50,8 @@ export function PopoutWorkspace({
   onRefused: () => void;
   children: ReactNode;
 }) {
-  const routed = useThreadTargetProject({ kind: "server", threadRef });
-  const { loaded, workspaces, targetId } = useRouteWorkspaceId(routed);
-  // A No project thread's workspace is known from its machine's ownership map or its own hint.
-  const ownerKnown = useScratchOwners(
-    ({ byEnvironment, unreadable }) =>
-      Object.hasOwn(byEnvironment, threadRef.environmentId) ||
-      Object.hasOwn(unreadable, threadRef.environmentId),
-  );
-  const project = routed?.project;
   const [bound, setBound] = useState<ActiveWorkspaceId | undefined>(undefined);
-  const verdict = popoutWorkspaceVerdict({
-    bound,
-    workspaces,
-    loaded:
-      loaded &&
-      (workspaces.length === 0 ||
-        (!!project &&
-          (!isWorkspaceScratch(project) || ownerKnown || !!routed?.source?.scratchWorkspaceId))),
-    threadWorkspaceId: targetId,
-  });
+  const verdict = useThreadWorkspaceVerdict({ kind: "server", threadRef }, bound);
   if (bound === undefined && verdict.kind === "show") setBound(verdict.id);
 
   const refused = verdict.kind === "refuse";

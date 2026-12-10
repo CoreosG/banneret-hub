@@ -257,6 +257,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -1083,8 +1084,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
   const workspaceBinding = Banneret.useWorkspaceBinding();
-  const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
-  const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const inWorkspaceWindow = Banneret.useInWorkspaceWindow();
+  const sidebarWindow = useOwnerWindow();
+  const [persistedProjectScopeKeys, setPersistedProjectScopeKeys] =
+    Banneret.useSidebarProjectScope();
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1818,14 +1821,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const attemptSettleStable = useStableCallback(attemptSettle);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
-  useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
+  useEffect(
+    // Banneret Hub: the app has one of each; the main window's sidebar holds them.
+    () => (inWorkspaceWindow ? undefined : registerSettleAndAdvance(attemptSettleStable)),
+    [attemptSettleStable, inWorkspaceWindow],
+  );
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
       planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
-  useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
+  useEffect(
+    () => (inWorkspaceWindow ? undefined : registerAdvanceToNextThread(planNextThreadStable)),
+    [inWorkspaceWindow, planNextThreadStable],
+  );
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
     for (const threadKey of threadKeys) {
@@ -3431,11 +3441,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
-    window.addEventListener("keydown", onCaptureKeyDown, true);
-    window.addEventListener("keydown", onBubbleKeyDown);
+    sidebarWindow.addEventListener("keydown", onCaptureKeyDown, true);
+    sidebarWindow.addEventListener("keydown", onBubbleKeyDown);
     return () => {
-      window.removeEventListener("keydown", onCaptureKeyDown, true);
-      window.removeEventListener("keydown", onBubbleKeyDown);
+      sidebarWindow.removeEventListener("keydown", onCaptureKeyDown, true);
+      sidebarWindow.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
     draftIdByRowKey,
@@ -3445,6 +3455,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    sidebarWindow,
     threadByKey,
   ]);
 
@@ -3471,6 +3482,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     if (
+      // Banneret Hub: the project picker is the main window's, which may be in another workspace.
+      inWorkspaceWindow ||
       shouldCreateNewThreadInCurrentProject(
         event?.shiftKey ?? false,
         scopeGroups.length,
@@ -3485,7 +3498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started && !inWorkspaceWindow) openCommandPalette({ open: "new-thread-in" });
       });
       return;
     }
