@@ -18,7 +18,8 @@ project matches by two keys, its folder and its repository, and claim times neve
 - The web app shows a project by those two rules. The server is stricter, and gives a project no owner when
   two workspaces claim it, by folder and repository or by the same key, or when a company claims its
   repository but not its folder. Nothing about such a project is reported to any company, and its automatic
-  work is held as if the relay's pause state were unknown.
+  work is held as if the relay's pause state were unknown. A project orchestrator role stored for it stays on
+  the machine and is not published to the relay.
 - **Agent decision, pending approval.** The server's other workspace checks refuse such a project too, even
   while the web app shows it in one workspace. Hand-off, thread move, moving a No project thread into it, file
   transfer and starting a thread there from an agent are refused, agent thread lists leave its threads out, and

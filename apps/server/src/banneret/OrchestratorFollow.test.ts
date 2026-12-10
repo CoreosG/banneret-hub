@@ -1094,6 +1094,36 @@ it.effect("role reconciliation holds a new repository slot until its exact card 
   ),
 );
 
+it.effect("a project role is not published while the project has no owner", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const source = yield* hub(origin, home, false);
+      yield* source.run(
+        Effect.gen(function* () {
+          yield* Workspaces.put({
+            workspaces: [
+              {
+                id: "solo",
+                name: "Mine",
+                kind: "solo",
+                updatedAt: "2026-12-02T00:00:00Z",
+                projectKeys: [`path:${home.environmentId}:/repo`],
+              },
+            ],
+          });
+          yield* saveDesignations(COMPANY, { main: null, projects: { [repo]: old } });
+          const scope = (yield* loadScopes()).find(
+            (candidate) => candidate.relayOrigin === origin,
+          )!;
+          yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+        }),
+      );
+      expect(yield* relayHeld(home)).toEqual([]);
+    }),
+  ),
+);
+
 it.effect("a handoff without a project override uses the project in its pending request", () =>
   Effect.scoped(
     Effect.gen(function* () {

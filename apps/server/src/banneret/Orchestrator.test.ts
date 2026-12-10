@@ -43,7 +43,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { selection as selectOrchestrator, sendTask } from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
-import { saveDesignations } from "./OrchestratorState.ts";
+import { readDesignations, saveDesignations } from "./OrchestratorState.ts";
 import { readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as CommentEdits from "./lease/CommentEdits.ts";
@@ -343,6 +343,30 @@ it.effect("lets an agent designate a project orchestrator in its own unmanaged w
         ),
       ).toMatchObject({ message: expect.stringContaining("Raise an offer") });
       expect(yield* designate).toMatchObject({ projects: { [repo]: parent } });
+    }),
+  );
+});
+
+it.effect("changing Main keeps the role of a project that has no owner for now", () => {
+  const { run, parent, repo, relayOrigin } = modelWorld({ providers: [] });
+  return run(
+    Effect.gen(function* () {
+      yield* orchestratorHandler(parent, { action: "set", projectId: repo });
+      yield* Workspaces.put({
+        workspaces: [
+          {
+            id: "solo",
+            name: "Mine",
+            kind: "solo",
+            updatedAt: "2026-11-21T00:00:00Z",
+            projectKeys: ["path:local:/repo"],
+          },
+        ],
+      });
+      expect(
+        (yield* selection({ action: "choose", relayOrigin, choice: "deferred" })).projects,
+      ).toEqual({});
+      expect((yield* readDesignations).company?.projects).toEqual({ [repo]: parent });
     }),
   );
 });

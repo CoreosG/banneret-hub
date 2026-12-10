@@ -35,6 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { SensitiveCallApproval, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import {
@@ -51,6 +52,7 @@ import {
 } from "./OrchestratorState.ts";
 import { Features, featureEnabled } from "./Features.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
+import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
 import type { MoveSession } from "./workspaceThreadMove.ts";
 import { moveLocked } from "./ThreadMove.ts";
@@ -577,7 +579,19 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       );
     saved = scopedView();
   } else {
-    saved = yield* saveDesignations(scope.key, next);
+    // A role in a project that has no owner for now stays on file; a claim on its folder restores it.
+    const byKey = ownersByKey(workspaces);
+    const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const stored = (yield* readDesignations)[scope.key]?.projects ?? {};
+    const unowned = Object.entries(stored).filter(([id]) => {
+      const project = projects.find((candidate) => candidate.id === id);
+      return project !== undefined && ownerOf(byKey, project, environmentId) === null;
+    });
+    const written = yield* saveDesignations(scope.key, {
+      ...next,
+      projects: { ...Object.fromEntries(unowned), ...currentProjects },
+    });
+    saved = { ...written, projects: currentProjects };
   }
   if (company && projectId === undefined)
     yield* syncCompanyQuietly(
