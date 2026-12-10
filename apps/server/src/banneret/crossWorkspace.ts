@@ -37,6 +37,18 @@ const signedJson = Schema.fromJsonString(SignedCrossWorkspaceApproval);
 const decodeSigned = Schema.decodeUnknownOption(signedJson);
 const encodeSigned = Schema.encodeEffect(signedJson);
 
+const signedGrantFor = (raw: string | null, threadId: string, linkId: string | null) => {
+  const signed = Option.getOrUndefined(decodeSigned(raw));
+  if (
+    signed === undefined ||
+    signed.approval.action === "revoke" ||
+    signed.approval.threadId !== threadId ||
+    signed.approval.linkId !== linkId
+  )
+    return undefined;
+  return signed;
+};
+
 export const crossWorkspaceGrants = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const authority = yield* GrantAuthority;
@@ -55,38 +67,37 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     yield* sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_proofs (
       target TEXT PRIMARY KEY NOT NULL, signed TEXT NOT NULL
     )`;
-    yield* sql`CREATE TABLE IF NOT EXISTS banneret_pending_grant_revocations (target TEXT PRIMARY KEY NOT NULL, id TEXT NOT NULL)`;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_pending_grant_revocations (
+      target TEXT PRIMARY KEY NOT NULL, id TEXT NOT NULL, signed TEXT NOT NULL
+    )`;
   });
-  // If the companion is down, remove access locally now and retry the revision update before
-  // verifying or issuing another proof for this target.
+  const pendingFor = (key: string) =>
+    sql<{ readonly id: string; readonly signed: string }>`SELECT id, signed
+      FROM banneret_pending_grant_revocations WHERE target = ${key}`;
+  const retryRevoke = Effect.fnUntraced(function* (
+    target: GrantTarget,
+    pending: Effect.Success<ReturnType<typeof pendingFor>>[number],
+  ) {
+    const grant = signedGrantFor(pending.signed, target.threadId, target.linkId);
+    if (!grant) return undefined;
+    const receipt = yield* authority.revoke({ id: pending.id, grant });
+    if (receipt !== undefined) {
+      yield* sql`DELETE FROM banneret_pending_grant_revocations
+        WHERE target = ${keyOf(target.threadId, target.linkId)} AND id = ${pending.id}`;
+    }
+    return receipt;
+  });
+  // Retry with the original proof and authority before admitting a grant for this target.
   const fence = (target: GrantTarget) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const key = keyOf(target.threadId, target.linkId);
-        const [pending] = yield* sql<{
-          readonly id: string;
-        }>`SELECT id FROM banneret_pending_grant_revocations WHERE target = ${key}`;
-        if (!pending) return true;
-        if (
-          !(yield* authority.revoke({
-            threadId: target.threadId,
-            linkId: target.linkId,
-            id: pending.id,
-          }))
-        )
-          return false;
-        yield* sql`DELETE FROM banneret_pending_grant_revocations WHERE target = ${key}`;
-        return true;
+        const [pending] = yield* pendingFor(keyOf(target.threadId, target.linkId));
+        return pending === undefined || (yield* retryRevoke(target, pending)) !== undefined;
       }),
     );
   const check = (row: GrantRow) => {
-    const signed = Option.getOrUndefined(decodeSigned(row.signed));
-    if (
-      signed?.approval.action !== "grant" ||
-      signed.approval.threadId !== row.thread_id ||
-      signed.approval.linkId !== row.link_id
-    )
-      return Effect.succeed(false);
+    const signed = signedGrantFor(row.signed, row.thread_id, row.link_id);
+    if (!signed) return Effect.succeed(false);
     return Effect.flatMap(fence(signed.approval), (fenced) =>
       fenced ? authority.verify(signed) : Effect.succeed(false),
     );
@@ -132,20 +143,22 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
             },
           ],
     );
-  const has = (threadId: ThreadId, linkId: string | null) => {
+  const storedGrant = (threadId: ThreadId, linkId: string | null) => {
     const key = keyOf(threadId, linkId);
-    return (
-      linkId === null
-        ? sql<GrantRow>`SELECT g.thread_id, NULL AS link_id, NULL AS title, p.signed
+    return linkId === null
+      ? sql<GrantRow>`SELECT g.thread_id, NULL AS link_id, NULL AS title, p.signed
           FROM banneret_cross_workspace_grants g
           LEFT JOIN banneret_cross_workspace_proofs p ON p.target = ${key}
           WHERE g.thread_id = ${threadId}`
-        : sql<GrantRow>`SELECT g.thread_id, g.link_id, g.title, p.signed
+      : sql<GrantRow>`SELECT g.thread_id, g.link_id, g.title, p.signed
           FROM banneret_cross_workspace_link_grants g
           LEFT JOIN banneret_cross_workspace_proofs p ON p.target = ${key}
-          WHERE g.thread_id = ${threadId} AND g.link_id = ${linkId}`
-    ).pipe(Effect.flatMap(([row]) => (row === undefined ? Effect.succeed(false) : check(row))));
+          WHERE g.thread_id = ${threadId} AND g.link_id = ${linkId}`;
   };
+  const has = (threadId: ThreadId, linkId: string | null) =>
+    storedGrant(threadId, linkId).pipe(
+      Effect.flatMap(([row]) => (row === undefined ? Effect.succeed(false) : check(row))),
+    );
   return {
     ready,
     inspect: classify.pipe(
@@ -159,9 +172,11 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     listLinks: classify.pipe(Effect.map(linksOf)),
     has: (threadId: ThreadId) => has(threadId, null),
     hasLink: (linkId: string, threadId: ThreadId) => has(threadId, linkId),
-    challenge: (target: GrantTarget) =>
+    challenge: (target: GrantTarget, revocationId?: string) =>
       fence(target).pipe(
-        Effect.flatMap((fenced) => (fenced ? authority.challenge(target) : Effect.undefined)),
+        Effect.flatMap((fenced) =>
+          fenced ? authority.challenge(target, revocationId) : Effect.undefined,
+        ),
       ),
     approve: (signed: SignedGrant) => authority.apply(signed),
     grant: (threadId: ThreadId, linkId: string | undefined, signed: SignedGrant) =>
@@ -181,17 +196,29 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
         Effect.gen(function* () {
           const { id, threadId, linkId } = revocation;
           const key = keyOf(threadId, linkId);
-          // A successful response means a durable journal entry outside the Hub database.
-          const journaled = yield* authority.revoke(revocation);
+          const [pending] = yield* pendingFor(key);
+          const [row] = yield* storedGrant(threadId, linkId);
+          const signed = row && signedGrantFor(row.signed, threadId, linkId);
           yield* sql`DELETE FROM banneret_cross_workspace_proofs WHERE target = ${key}`;
           yield* linkId === null
             ? sql`DELETE FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`
             : sql`DELETE FROM banneret_cross_workspace_link_grants
                 WHERE link_id = ${linkId} AND thread_id = ${threadId}`;
-          yield* journaled
-            ? sql`DELETE FROM banneret_pending_grant_revocations WHERE target = ${key}`
-            : sql`INSERT OR REPLACE INTO banneret_pending_grant_revocations VALUES (${key}, ${id})`;
-          return journaled;
+          if (pending) {
+            const receipt = yield* retryRevoke(revocation, pending);
+            return {
+              id: pending.id,
+              status: receipt === undefined ? "pending" : receipt.removed ? "revoked" : "absent",
+            } as const;
+          }
+          if (!signed) return { id, status: "absent" } as const;
+          const receipt = yield* authority.revoke({ id, grant: signed });
+          if (receipt === undefined) {
+            yield* sql`INSERT INTO banneret_pending_grant_revocations (target, id, signed)
+              VALUES (${key}, ${id}, ${yield* encodeSigned(signed)})`;
+            return { id, status: "pending" } as const;
+          }
+          return { id, status: receipt.removed ? "revoked" : "absent" } as const;
         }),
       ),
     /** Keeps the title a granted thread last called with, so Settings can name it. */

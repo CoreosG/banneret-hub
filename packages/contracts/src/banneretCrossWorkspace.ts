@@ -27,7 +27,7 @@ export type GrantSignature = typeof GrantSignature.Type;
 const CrossWorkspaceApproval = Schema.Struct({
   ...ApprovalChallenge.fields,
   id: Schema.String,
-  action: Schema.Literals(["grant", "revoke"]),
+  action: Schema.Literals(["grant", "revoke", "restore"]),
   threadId: ThreadId,
   linkId: Schema.NullOr(Schema.String),
   expiresAt: Schema.Int,
@@ -84,6 +84,7 @@ export const BanneretPersonRequest = Schema.Struct({
   expiresAt: Schema.String,
   approval: Schema.optionalKey(ApprovalChallenge),
   appRevoke: Schema.optionalKey(Schema.Boolean),
+  canRestore: Schema.optionalKey(Schema.Boolean),
 });
 export type BanneretPersonRequest = typeof BanneretPersonRequest.Type;
 

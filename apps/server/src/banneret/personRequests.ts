@@ -140,21 +140,26 @@ export const personRequests = Effect.gen(function* () {
         // A request past its time no longer holds the place of a new one.
         yield* sql`UPDATE banneret_person_requests SET state = 'expired', decided_at = ${now}
           WHERE state = 'pending' AND expires_at <= ${now}`;
-        // A second revoke is a new occurrence. Its acknowledgement must name that occurrence.
-        if (action === "revoke")
+        const revoked =
+          action === "revoke"
+            ? yield* grants.revoke({ id, threadId, linkId: linkId ?? null })
+            : undefined;
+        if (revoked !== undefined) {
+          if (revoked.status === "absent" || revoked.id !== id)
+            return { id: revoked.id, receipt: null, revocation: revoked.status };
           yield* sql`UPDATE banneret_person_requests SET state = 'withdrawn', decided_at = ${now}
             WHERE state = 'pending' AND action = 'revoke' AND thread_id = ${threadId}
               AND link_id IS ${linkId ?? null}`;
+        }
         const inserted = yield* sql<{
           readonly id: string;
         }>`INSERT OR IGNORE INTO banneret_person_requests
           (id, action, thread_id, link_id, state, created_at, expires_at)
           VALUES (${id}, ${action}, ${threadId}, ${linkId ?? null}, 'pending', ${now}, ${expiresAt}) RETURNING id`;
-        if (action === "revoke") {
-          const journaled = yield* grants.revoke({ id, threadId, linkId: linkId ?? null });
+        if (revoked !== undefined) {
           if (source === "app")
             yield* sql`INSERT INTO banneret_person_request_app_revokes VALUES (${id})`;
-          return { id, receipt: null, journaled };
+          return { id, receipt: null, revocation: revoked.status };
         }
         if (inserted.length > 0) {
           yield* sql`INSERT INTO banneret_person_request_receipts (request_id, digest)
@@ -252,15 +257,18 @@ export const personRequests = Effect.gen(function* () {
         const action = restore ? "grant" : request.action;
         const refusal = yield* check({ ...request, action });
         if (refusal !== undefined) return refused(refusal);
-        const challenge = yield* grants.challenge(request);
+        const challenge = yield* grants.challenge(request, restore ? request.id : undefined);
         if (!challenge || !proof)
           return refused(
             "A confirmed device approval key is required. Access stays off until a grant is signed.",
           );
+        if (restore && !challenge.canRestore)
+          return refused("This revocation cannot restore access. Request a grant to give access.");
         const signed = {
           approval: {
-            ...challenge,
-            action,
+            authority: challenge.authority,
+            revision: challenge.revision,
+            action: restore ? ("restore" as const) : request.action,
             id: request.id,
             threadId: request.threadId,
             linkId: request.linkId,

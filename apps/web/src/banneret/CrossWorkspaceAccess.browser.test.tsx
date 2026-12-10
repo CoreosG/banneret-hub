@@ -56,7 +56,7 @@ const waitingRequest = {
   createdAt: "2026-12-06T10:00:00Z",
   expiresAt: "2026-12-07T10:00:00Z",
 };
-const revokeRequest = { ...waitingRequest, id: "r2", action: "revoke" as const };
+const revokeRequest = { ...waitingRequest, id: "r2", action: "revoke" as const, canRestore: true };
 
 /** `open` requests this session may read; `hidden` more that it may only count. */
 function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, person = true) {
@@ -135,17 +135,18 @@ it("offers no Revoke without access rights", async () => {
 });
 
 it("shows grant and revocation cards and sends a signed confirmation or restoration", async () => {
-  machine([waitingRequest, revokeRequest]);
+  machine([waitingRequest, revokeRequest, { ...revokeRequest, id: "r3", canRestore: false }]);
   mayRevoke.value = true;
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
   const rows = page.getByTestId("person-request");
   await expect.element(rows.first()).toBeVisible();
-  expect(rows.elements()).toHaveLength(2);
+  expect(rows.elements()).toHaveLength(3);
+  expect(page.getByRole("button", { name: "Restore" }).elements()).toHaveLength(1);
   await expect.element(page.getByText("Waiting for you").first()).toBeVisible();
   await expect.element(page.getByText("Revoked from the CLI · confirm or restore")).toBeVisible();
   await expect.element(page.getByText("Give cross-workspace access: Orchestrator")).toBeVisible();
   await expect
-    .element(page.getByText("Take away cross-workspace access: Orchestrator"))
+    .element(page.getByText("Take away cross-workspace access: Orchestrator").first())
     .toBeVisible();
   if (import.meta.env.VITE_LAYOUT_SHOTS)
     await page.screenshot({
@@ -169,7 +170,7 @@ it("shows grant and revocation cards and sends a signed confirmation or restorat
       },
     },
   );
-  await expect.poll(() => rows.elements().length).toBe(1);
+  await expect.poll(() => rows.elements().length).toBe(2);
   await userEvent.click(page.getByRole("button", { name: "Restore" }));
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
@@ -187,7 +188,8 @@ it("shows grant and revocation cards and sends a signed confirmation or restorat
       },
     },
   );
-  await expect.poll(() => rows.elements().length).toBe(0);
+  await expect.poll(() => rows.elements().length).toBe(1);
+  await expect.element(page.getByRole("button", { name: "Restore" })).not.toBeInTheDocument();
 });
 
 it("says a request waits, and offers no buttons, to a session that is not the person's", async () => {

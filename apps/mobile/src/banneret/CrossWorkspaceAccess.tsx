@@ -220,9 +220,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           {loaded.revocations.map((row) => (
             <View className="gap-1 px-4 py-2" key={row.id}>
               <Text className="text-sm text-foreground">
-                {row.appRevoke
-                  ? "Revoked · confirm or restore"
-                  : "Revoked from the CLI · confirm or restore"}
+                {row.appRevoke ? "Revoked" : "Revoked from the CLI"} ·{" "}
+                {row.canRestore ? "confirm or restore" : "confirm"}
               </Text>
               <Text className="text-sm text-foreground-muted">
                 {row.threadTitle ?? row.threadId} · Open Settings on the web app.

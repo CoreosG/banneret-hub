@@ -2320,6 +2320,7 @@ it.effect("only the creator's receipt or a verified person can withdraw a pendin
     const first = yield* requests.askFromCli("grant", orchestrator);
     const duplicate = yield* requests.askFromCli("grant", orchestrator);
     const other = yield* requests.askFromCli("grant", companyThread);
+    yield* grants.grant(orchestrator, undefined, seededGrant(orchestrator));
     const revoked = yield* requests.askFromCli("revoke", orchestrator);
     expect(duplicate).toEqual({ id: first.id, receipt: null });
     expect(
@@ -2348,7 +2349,9 @@ it.effect("a CLI's ask records a pending request, changes no grant, and asking t
     expect((yield* requests.pending()).map((open) => [open.action, open.threadId])).toEqual([
       ["grant", orchestrator],
     ]);
-    expect(yield* requests.ask("revoke", orchestrator)).not.toBe(first);
+    const absent = yield* requests.askFromCli("revoke", orchestrator);
+    expect(absent.revocation).toBe("absent");
+    expect(yield* requests.state(absent.id)).toBeUndefined();
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.state(first)).toBe("pending");
   }).pipe(Effect.provide(testLayer), Effect.scoped),

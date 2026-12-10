@@ -7,7 +7,13 @@ import { McpSchema, type McpServer } from "effect/ai";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { localMachineLabel } from "./deviceConfirmationRefusal.ts";
 
-const tools = new Set(["t3_thread_list", "t3_thread_read", "t3_thread_send", "t3_thread_wait"]);
+const tools = new Set([
+  "t3_thread_list",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_wait",
+  "t3_thread_interrupt",
+]);
 const encodeRefusal = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({ code: Schema.Literal("capability_denied"), message: Schema.String }),

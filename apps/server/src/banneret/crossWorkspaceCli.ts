@@ -1,6 +1,5 @@
-// Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
-// `revoke` records an immediate removal for the person to review in the app (personRequests.ts).
-// `grant` requires a confirmed device signature. No MCP tool grants.
+// Banneret Hub: `thread cross-workspace grant|revoke|list`. Grant requests require a confirmed
+// device signature. Revoke removes access immediately and reports whether the companion recorded it.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
 import { AuthAccessWriteScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -391,12 +390,16 @@ function requestChange(
           : yield* resolveLink(links, flags);
       if (action === "revoke") {
         const revoked = yield* requests.askFromCli("revoke", threadId, link?.linkId);
-        if (revoked.journaled !== true)
+        if (revoked.revocation === "pending")
           return yield* new CrossWorkspaceError({
             detail:
               "Access was removed locally. The grant authority has yet to record the revocation.",
           });
-        yield* Console.log(`Revoked ${named(threadId, link)}. Confirm or restore it in Settings.`);
+        yield* Console.log(
+          revoked.revocation === "revoked"
+            ? `Revoked ${named(threadId, link)}. Confirm or restore it in Settings.`
+            : `No active grant for ${named(threadId, link)}.`,
+        );
         return;
       }
       const receiptPath = yield* saveRequestReceipt(

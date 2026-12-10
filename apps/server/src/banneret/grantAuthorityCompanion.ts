@@ -16,17 +16,21 @@ const Target = Schema.Struct({
   linkId: Schema.NullOr(Schema.String),
 });
 const decodeRevocation = Schema.decodeUnknownSync(
-  Schema.Struct({ ...Target.fields, id: Schema.String }),
+  Schema.Struct({ id: Schema.String, grant: SignedCrossWorkspaceApproval }),
 );
-const decodeTarget = Schema.decodeUnknownSync(Target);
+const decodeChallenge = Schema.decodeUnknownSync(
+  Schema.Struct({ ...Target.fields, revocationId: Schema.optionalKey(Schema.String) }),
+);
 const decodeSigned = Schema.decodeUnknownSync(SignedCrossWorkspaceApproval);
 
 const targetKey = (target: typeof Target.Type) => JSON.stringify([target.linkId, target.threadId]);
+const receiptOf = ({ approval, proof }: SignedCrossWorkspaceApproval) =>
+  JSON.stringify([crossWorkspaceApprovalMessage(approval), proof.deviceKey, proof.signature]);
 
-function verified(operation: SignedCrossWorkspaceApproval, pins: readonly string[]): boolean {
+function verified(operation: SignedCrossWorkspaceApproval, pins: () => readonly string[]): boolean {
   const { approval, proof } = operation;
-  if (!pins.includes(proof.deviceKey)) return false;
   try {
+    if (!pins().includes(proof.deviceKey)) return false;
     const key = NodeCrypto.createPublicKey({
       key: Buffer.from(proof.deviceKey, "base64url"),
       format: "der",
@@ -63,7 +67,8 @@ function grantAuthorityCompanion(
       target TEXT PRIMARY KEY, revision INTEGER NOT NULL, approval TEXT
     );
     CREATE TABLE IF NOT EXISTS grant_revocations (
-      id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL, revision INTEGER NOT NULL
+      id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL, revision INTEGER NOT NULL,
+      removed INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS grant_revocations_target ON grant_revocations (target, revision);
   `);
@@ -76,24 +81,40 @@ function grantAuthorityCompanion(
     db.prepare(`INSERT INTO grant_revisions (target, revision, approval) VALUES (?, ?, ?)
      ON CONFLICT(target) DO UPDATE SET revision = excluded.revision, approval = excluded.approval`);
 
-  const revocation = db.prepare("SELECT target FROM grant_revocations WHERE id = ?");
+  const revocation = db.prepare(
+    "SELECT target, revision, removed FROM grant_revocations WHERE id = ?",
+  );
+  const canRestore = (id: string, key: string, revision: number) => {
+    const row = revocation.get(id);
+    return row?.target === key && row.removed === 1 && Number(row.revision) + 1 === revision;
+  };
   const latestRevoke = db.prepare(
     "SELECT MAX(revision) AS revision FROM grant_revocations WHERE target = ?",
   );
   const recordRevoke = db.prepare(
-    "INSERT INTO grant_revocations (id, target, revision) VALUES (?, ?, ?)",
+    "INSERT INTO grant_revocations (id, target, revision, removed) VALUES (?, ?, ?, ?)",
   );
-  const revoke = (id: string, key: string) => {
+  const revoke = (id: string, grant: SignedCrossWorkspaceApproval) => {
+    const { approval } = grant;
+    if (approval.authority !== authority || approval.action === "revoke") return false;
+    const key = targetKey(approval);
     db.exec("BEGIN IMMEDIATE");
     try {
       const handled = revocation.get(id);
-      if (handled === undefined) {
-        const revision = Number(read.get(key)?.revision ?? 0);
-        recordRevoke.run(id, key, revision);
-        write.run(key, revision + 1, null);
+      if (handled !== undefined) {
+        db.exec("COMMIT");
+        return handled.target === key && { authority, id, removed: handled.removed === 1 };
       }
+      const current = read.get(key);
+      const revision = Number(current?.revision ?? 0);
+      const removed =
+        current?.approval === receiptOf(grant) &&
+        revision === approval.revision + 1 &&
+        verified(grant, pins);
+      recordRevoke.run(id, key, revision, Number(removed));
+      write.run(key, revision + 1, null);
       db.exec("COMMIT");
-      return handled === undefined || handled.target === key;
+      return { authority, id, removed };
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -102,36 +123,39 @@ function grantAuthorityCompanion(
 
   return (method: string, input: unknown): unknown => {
     if (method === "/revoke") {
-      const request = decodeRevocation(input);
-      return revoke(request.id, targetKey(request));
+      const { id, grant } = decodeRevocation(input);
+      return revoke(id, grant);
     }
     if (method === "/challenge") {
-      const key = targetKey(decodeTarget(input));
-      return { authority, revision: Number(read.get(key)?.revision ?? 0) };
+      const target = decodeChallenge(input);
+      const key = targetKey(target);
+      const revision = Number(read.get(key)?.revision ?? 0);
+      return {
+        authority,
+        revision,
+        canRestore:
+          target.revocationId !== undefined && canRestore(target.revocationId, key, revision),
+      };
     }
     if (method !== "/apply" && method !== "/verify") return false;
     const signed = decodeSigned(input);
-    const { approval, proof } = signed;
-    if (approval.authority !== authority || !verified(signed, pins())) return false;
+    const { approval } = signed;
+    if (approval.authority !== authority || !verified(signed, pins)) return false;
     const key = targetKey(approval);
     const current = read.get(key);
     const revision = Number(current?.revision ?? 0);
     const revokedThrough = Number(latestRevoke.get(key)?.revision ?? -1);
-    if (approval.action === "grant" && approval.revision <= revokedThrough) return false;
-    // The receipt binds every signed field to the current revision.
-    const receipt = JSON.stringify([
-      crossWorkspaceApprovalMessage(approval),
-      proof.deviceKey,
-      proof.signature,
-    ]);
+    if (approval.action !== "revoke" && approval.revision <= revokedThrough) return false;
+    const receipt = receiptOf(signed);
     if (method === "/verify")
       return (
-        approval.action === "grant" &&
+        approval.action !== "revoke" &&
         revision === approval.revision + 1 &&
         current?.approval === receipt
       );
     if (approval.revision !== revision || approval.expiresAt <= now()) return false;
     if (approval.action === "revoke") return revocation.get(approval.id)?.target === key;
+    if (approval.action === "restore" && !canRestore(approval.id, key, revision)) return false;
     write.run(key, revision + 1, receipt);
     return true;
   };

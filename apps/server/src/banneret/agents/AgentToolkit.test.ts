@@ -92,6 +92,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -1367,7 +1368,7 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("lists, reads and sends across workspaces on the confirmed linked environment", () =>
+  it.live("handles routine cross-workspace calls on a confirmed Full-access link", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const source = descriptorOf("env-source", "Source");
@@ -1412,6 +1413,7 @@ describe("agent toolkit listing", () => {
             getRunCount: () => Effect.succeed(0),
             getTimelinePage: () =>
               Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+            interruptThread: () => Effect.succeed({ type: "no_active_run" }),
             sendToThread: ({ threadId, text }) =>
               Effect.sync(() => {
                 recordedSends.push({ threadId, text });
@@ -1535,17 +1537,28 @@ describe("agent toolkit listing", () => {
           arguments: { threadId: COMPANY_THREAD, message: "Wake the company thread" },
           success: OrchestratorMcpThreadSendResult,
         });
+        const interrupt = (limits: Parameters<typeof peer.call>[0]["limits"] = call.limits) =>
+          peer.call({
+            ...call,
+            limits,
+            tool: "t3_thread_interrupt",
+            arguments: { threadId: COMPANY_THREAD },
+            success: OrchestratorMcpThreadInterruptResult,
+          });
         const refused = yield* Effect.all([
           Effect.result(list),
           Effect.result(read),
           Effect.result(send),
+          Effect.result(interrupt()),
         ]);
         expect(
           yield* sql`SELECT environment_id FROM banneret_peer_link_sessions WHERE session_id = ${incoming.sessionId}`,
         ).toEqual([{ environment_id: null }]);
-        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: true }).pipe(
-          Effect.provide(local),
-        );
+        yield* confirm({
+          action: "confirm",
+          sessionId: incoming.sessionId,
+          confirmed: true,
+        }).pipe(Effect.provide(local));
 
         const { sender: _sender, ...outsideCall } = call;
         expect(
@@ -1571,6 +1584,15 @@ describe("agent toolkit listing", () => {
           projectId: "project-company",
         });
         expect(yield* send).toMatchObject({ threadId: COMPANY_THREAD, delivery: "queued" });
+        expect(yield* interrupt()).toMatchObject({
+          threadId: COMPANY_THREAD,
+          status: "no_active_run",
+        });
+        expect(
+          yield* Effect.flip(
+            interrupt({ runtimeMode: "approval-required", interactionMode: "default" }),
+          ),
+        ).toMatchObject({ code: "runtime_mode_escalation_denied" });
         expect(recordedSends).toEqual([
           { threadId: COMPANY_THREAD, text: "Wake the company thread" },
         ]);
@@ -1582,10 +1604,13 @@ describe("agent toolkit listing", () => {
             expect(result.failure.message).toContain("Settings → Sharing & access");
           }
         }
-        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: false }).pipe(
-          Effect.provide(local),
-        );
+        yield* confirm({
+          action: "confirm",
+          sessionId: incoming.sessionId,
+          confirmed: false,
+        }).pipe(Effect.provide(local));
         expect(yield* Effect.flip(read)).toMatchObject({ code: "capability_denied" });
+        expect(yield* Effect.flip(interrupt())).toMatchObject({ code: "capability_denied" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

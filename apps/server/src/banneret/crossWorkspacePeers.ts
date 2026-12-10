@@ -162,7 +162,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             ? undefined
             : (yield* savedTitles(row.threadId, row.linkId)).find((candidate) => candidate.title)
                 ?.title;
-        const approval = yield* grants.challenge(row);
+        const approval = yield* grants.challenge(row, row.action === "revoke" ? row.id : undefined);
         return {
           id: row.id,
           action: row.action,
@@ -180,7 +180,12 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           environmentId: session?.environmentId ?? null,
           createdAt: isoOf(row.createdAt),
           expiresAt: isoOf(row.expiresAt),
-          ...(approval === undefined ? {} : { approval }),
+          ...(approval === undefined
+            ? {}
+            : {
+                approval: { authority: approval.authority, revision: approval.revision },
+                ...(approval.canRestore ? { canRestore: true } : {}),
+              }),
           ...(row.appRevoke ? { appRevoke: true } : {}),
         } satisfies BanneretPersonRequest;
       }),
@@ -266,7 +271,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           Effect.andThen(requests.askFromCli("revoke", input.threadId, input.linkId, "app")),
           Effect.mapError(failed("Could not revoke the grant.")),
         );
-        if (request.journaled !== true)
+        if (request.revocation === "pending")
           return yield* new BanneretCrossWorkspaceError({
             message:
               "Access was removed locally. The grant authority has yet to record the revocation.",

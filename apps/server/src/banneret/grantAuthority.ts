@@ -14,15 +14,27 @@ export type SignedGrant = SignedCrossWorkspaceApproval;
 export interface GrantRevocation extends GrantTarget {
   readonly id: string;
 }
+interface AuthorityRevocation {
+  readonly id: string;
+  readonly grant: SignedGrant;
+}
+interface GrantChallenge extends ApprovalChallenge {
+  readonly canRestore: boolean;
+}
 interface GrantAuthorityService {
-  readonly challenge: (target: GrantTarget) => Effect.Effect<ApprovalChallenge | undefined>;
+  readonly challenge: (
+    target: GrantTarget,
+    revocationId?: string,
+  ) => Effect.Effect<GrantChallenge | undefined>;
   readonly verify: (grant: SignedGrant) => Effect.Effect<boolean>;
   readonly apply: (grant: SignedGrant) => Effect.Effect<boolean>;
-  readonly revoke: (target: GrantRevocation) => Effect.Effect<boolean>;
+  readonly revoke: (
+    request: AuthorityRevocation,
+  ) => Effect.Effect<{ removed: boolean } | undefined>;
 }
 
 export const connectGrantAuthority = (socketPath: string | undefined): GrantAuthorityService => {
-  function request(action: string, input: GrantTarget | SignedGrant): Effect.Effect<unknown> {
+  function request(action: string, input: object): Effect.Effect<unknown> {
     if (!socketPath) return Effect.undefined;
     const body = JSON.stringify(input);
     return Effect.callback((resume) => {
@@ -62,8 +74,8 @@ export const connectGrantAuthority = (socketPath: string | undefined): GrantAuth
     }).pipe(Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.undefined }));
   }
   return {
-    challenge: ({ threadId, linkId }) =>
-      request("challenge", { threadId, linkId }).pipe(
+    challenge: ({ threadId, linkId }, revocationId) =>
+      request("challenge", { threadId, linkId, revocationId }).pipe(
         Effect.map((value) => {
           if (
             !value ||
@@ -75,12 +87,30 @@ export const connectGrantAuthority = (socketPath: string | undefined): GrantAuth
             !Number.isSafeInteger(value.revision)
           )
             return undefined;
-          return { authority: value.authority, revision: value.revision };
+          return {
+            authority: value.authority,
+            revision: value.revision,
+            canRestore: "canRestore" in value && value.canRestore === true,
+          };
         }),
       ),
     verify: (grant) => request("verify", grant).pipe(Effect.map((value) => value === true)),
     apply: (grant) => request("apply", grant).pipe(Effect.map((value) => value === true)),
-    revoke: (target) => request("revoke", target).pipe(Effect.map((value) => value === true)),
+    revoke: (revocation) =>
+      request("revoke", revocation).pipe(
+        Effect.map((value) =>
+          value &&
+          typeof value === "object" &&
+          "authority" in value &&
+          value.authority === revocation.grant.approval.authority &&
+          "id" in value &&
+          value.id === revocation.id &&
+          "removed" in value &&
+          typeof value.removed === "boolean"
+            ? { removed: value.removed }
+            : undefined,
+        ),
+      ),
   };
 };
 

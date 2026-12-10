@@ -6,10 +6,11 @@ import { GrantAuthority } from "./grantAuthority.ts";
 export const testProof = { deviceKey: "test-device", signature: "test-signature" };
 const testChallenge = { authority: "test-authority", revision: 0 };
 export const testAuthority = Layer.succeed(GrantAuthority, {
-  challenge: () => Effect.succeed(testChallenge),
+  challenge: (_target, revocationId) =>
+    Effect.succeed({ ...testChallenge, canRestore: revocationId !== undefined }),
   verify: () => Effect.succeed(true),
   apply: () => Effect.succeed(true),
-  revoke: () => Effect.succeed(true),
+  revoke: () => Effect.succeed({ removed: true }),
 });
 export const seededGrant = (threadId: ThreadId, linkId?: string) => ({
   proof: testProof,

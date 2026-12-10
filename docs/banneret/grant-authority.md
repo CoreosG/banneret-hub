@@ -6,7 +6,8 @@ holds the public keys and current approval revisions. Keep the service, keys, st
 configuration under an OS identity that the Hub and its agents cannot write as.
 
 Routine agent work on confirmed Full-access links uses the existing device pairing and automatic
-host signatures where required. Set up this companion for explicit cross-workspace grants.
+host signatures where required. Interrupting a running turn follows that path and respects its runtime
+limits. Set up this companion for explicit cross-workspace grants.
 
 ## Prepare a Hub
 
@@ -28,14 +29,16 @@ HTTPS or loopback. Removing a public key invalidates the grants it signed. Clear
 storage creates a new key and requires enrollment again. Without a running authority, cross-workspace
 grants are unavailable. Existing unsigned grants remain visible in Settings for review.
 
-Use **Confirm** to acknowledge a revoked grant or **Restore** to sign a new grant. Restoring from a
-mobile client uses the web app. The CLI can always ask for a grant or remove an existing grant.
+Use **Confirm** to acknowledge a revoked grant. When the journal says the revoke removed an active grant,
+**Restore** signs a new approval for that revocation. Restoring from a mobile client uses the web app.
 
-The companion commits each successful revoke to its own journal before answering. It refuses
-any grant revision at or below the last journal entry for that target, including after a Hub
-database rollback. A device acknowledgement must name the exact journal entry and target.
+The companion commits each successful revoke to its own journal before answering. The saved grant proof
+binds the request and its receipt to that companion's authority ID. The companion refuses any grant revision
+at or below the last journal entry for that target, including after a Hub database rollback. A device
+acknowledgement must name the exact journal entry and target.
 
-If the authority is down, the Hub removes access locally and reports that the revoke is awaiting
-durable recording. The Hub retries it before verifying or creating a signed grant for that
-target. Durable protection starts when the companion records it. After an outage with Hub database
-tampering, reissue any revokes the companion had yet to record.
+If the companion is unavailable or the CLI points to another Hub's companion, the Hub removes access locally
+and reports that the revoke is awaiting durable recording. The retry keeps the original proof and authority ID.
+The Hub retries before verifying or creating a signed grant for that target. Durable protection starts when
+the companion records the revoke. After an outage with Hub database tampering, reissue any revokes the
+companion had yet to record.

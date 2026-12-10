@@ -278,9 +278,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-xs font-medium text-warning">
                     {request.action === "revoke"
-                      ? request.appRevoke
-                        ? "Revoked · confirm or restore"
-                        : "Revoked from the CLI · confirm or restore"
+                      ? `${request.appRevoke ? "Revoked" : "Revoked from the CLI"} · ${request.canRestore ? "confirm or restore" : "confirm"}`
                       : "Waiting for you"}
                   </p>
                   <h3 className="truncate text-sm font-medium text-foreground">
@@ -297,16 +295,18 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
                     >
                       {deciding === request.id ? "Working…" : "Confirm"}
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={deciding !== null}
-                      onClick={() =>
-                        void decide(request, request.action === "revoke" ? "restore" : "decline")
-                      }
-                    >
-                      {request.action === "revoke" ? "Restore" : "Decline"}
-                    </Button>
+                    {request.action === "grant" || request.canRestore ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={deciding !== null}
+                        onClick={() =>
+                          void decide(request, request.action === "revoke" ? "restore" : "decline")
+                        }
+                      >
+                        {request.action === "revoke" ? "Restore" : "Decline"}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

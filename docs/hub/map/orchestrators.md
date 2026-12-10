@@ -577,8 +577,8 @@ Cross-workspace thread access on this machine depends on who is calling:
   against the enrolled key and the authority's current revision. Unsigned or invalid rows show as **Unconfirmed**
   and confer no access. A signed grant covers list, read, send, wait and the other thread actions guarded by the
   workspace check. A thread does not pass its grant to children. `list` shows the active grants. No MCP tool grants.
-  `thread cross-workspace revoke <thread>` removes access immediately and shows **Revoked from the CLI · confirm
-  or restore** in Settings. Confirming acknowledges the revocation. Restoring needs a new signed grant.
+  `thread cross-workspace revoke <thread>` removes access immediately. Settings shows the revocation for
+  acknowledgement. Restore is available when the companion records that the revoke removed an active grant.
   [docs/banneret/grant-authority.md]
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
@@ -596,8 +596,9 @@ Cross-workspace thread access on this machine depends on who is calling:
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
-- **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
-  Personal and company workspaces. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
+- **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send, wait
+  and interrupt a running turn in Personal and company workspaces. Interrupts respect the target's runtime and
+  interaction mode limits. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
   confirmation of another incoming link with the same environment and signing key. Desktop and browser
   confirmations apply only to matching device proof keys. The Hub rechecks sends under the
   thread write lock and waits before returning the result. Routine work uses the confirmed pairing and automatic
@@ -605,10 +606,12 @@ Cross-workspace thread access on this machine depends on who is calling:
   Unassigned scratch and private setup threads stay hidden.
 
 **Asking a person.** A grant request stays pending for up to 24 hours. An unsigned revoke immediately
-removes access. The companion records the exact revoke and its target before the Hub reports durable
-success. It refuses older grants even after a rollback of the Hub database. If the companion is
-unavailable, the Hub records the revoke as pending and retries it before accepting a proof for that
-target. A signed acknowledgement needs a matching journal entry. A restore needs a fresh grant signature.
+removes access. The Hub uses the authority identity in the saved grant proof to verify the companion's
+receipt before it reports durable success. The companion refuses older grants even after a rollback of
+the Hub database. If it is unavailable or the socket belongs to another authority, the Hub keeps the proof
+with the pending revoke and retries before accepting another proof for that target. A signed acknowledgement
+needs a matching journal entry. A restore needs a fresh signature for a journaled revoke of an active grant.
+A revoke without a saved grant or pending revoke does not create a request.
 
 Only a confirmed device can decide a request. Another session only sees how many requests are waiting.
 The view reads the thread title and host from the server or its confirmed Full-access link, and retains the
@@ -669,8 +672,8 @@ a pending grant request using its id and a verified device bearer session. Withd
 competes with confirmation at the same pending transition, so a request that has already been answered or
 expired cannot be withdrawn.
 
-For agent list, read, send and wait outside the link's own threads, a refusal names the destination and points to
-confirmation in **Settings → Sharing & access**, or asks to pair with Full access. For other actions, a Full access
+For agent list, read, send, wait and interrupt outside the link's own threads, a refusal names the destination
+and points to confirmation in **Settings → Sharing & access**, or asks to pair with Full access. For other actions, a Full access
 link needs a grant for the incoming link and authenticated calling thread to cross this boundary. A grant that
 cannot be read grants nothing. Cross-workspace grant checks log
 `Granted cross-workspace access` or `Denied cross-workspace access` (link, caller environment and thread, target

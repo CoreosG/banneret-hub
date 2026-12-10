@@ -61,7 +61,7 @@ export async function signWorkspaceApproval(
   const message = crossWorkspaceApprovalMessage({
     ...request.approval,
     id: request.id,
-    action: decision === "restore" ? "grant" : request.action,
+    action: decision === "restore" ? "restore" : request.action,
     threadId: request.threadId,
     linkId: request.linkId,
     expiresAt: Date.parse(request.expiresAt),
