@@ -157,7 +157,7 @@ node scripts/banneret/generate-route-tree.mjs
 node scripts/banneret/check-identity.mjs
 node scripts/banneret/hook-budget.mjs
 vp run check:changed
-git push origin main && gh workflow run banneret-release.yml
+git push origin main && gh workflow run banneret-release.yml --repo CoreosG/banneret-hub
 ```
 
 Upstream's own workflows stay disabled in this repository; the sync job disables any new one.

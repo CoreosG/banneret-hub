@@ -5,7 +5,7 @@ name: Banneret release
 # remote hosts update from this repository's latest release.
 #
 # Run by banneret-sync.yml after a clean upstream merge, or by hand:
-#   gh workflow run banneret-release.yml            (next version from scripts/banneret/next-version.mjs)
+#   gh workflow run banneret-release.yml --repo CoreosG/banneret-hub    (next version from scripts/banneret/next-version.mjs)
 #
 # The per-platform builds reuse upstream's release-desktop.yml unchanged, so packaging fixes
 # arrive with each sync.
