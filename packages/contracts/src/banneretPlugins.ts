@@ -52,7 +52,7 @@ export type CallApproval = typeof CallApproval.Type;
  * it. `off` is false when the Hub could not turn it off.
  */
 export const OwnCopy = Schema.Struct({
-  settings: Schema.Literals(["Claude", "Codex", "Cursor", "OpenCode"]),
+  settings: Schema.Literals(["Claude", "Codex", "Cursor", "OpenCode", "Antigravity"]),
   off: Schema.Boolean,
 });
 export type OwnCopy = typeof OwnCopy.Type;

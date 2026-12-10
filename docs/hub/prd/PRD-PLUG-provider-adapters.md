@@ -2,13 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. Claude Code, Codex, Cursor and OpenCode are integrated;
-Antigravity is not.
+Approved PRD · 2026-12-01. Partly built. Claude Code, Codex, Cursor, OpenCode and Antigravity are
+integrated.
 
 ## Current behaviour
 
-- Claude, Codex, Cursor and OpenCode get Hub plugin and company source servers, own-copy protection,
-  answer turns and activity reporting. Cursor company sessions load company tools through the Hub proxy
+- Claude, Codex, Cursor, OpenCode and Antigravity get Hub plugin and company source servers, own-copy
+  protection, answer turns and activity reporting. Cursor company sessions load company tools through the Hub proxy
   and leave personal and project settings out of the session. Managed policy remains active.
 - Activity facts report driver kinds. Usage facts continue to report the provider account.
 - Cursor’s profile describes its native hooks. The embedded SDK has no per-session Hub hook
@@ -18,9 +18,9 @@ Antigravity is not.
 - Memory reminders and the own-copy check take provider file paths from profiles.
 - The [providers map](../map/providers.md) describes the shipped integration.
 
-Still open: the Antigravity integration (AC3, and AC4 for Antigravity); R3's notice in the thread for
-OpenCode (needs a mockup); setup sync, which still names its own provider paths (R5); and a run of
-the OpenCode integration against a real OpenCode.
+Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); setup sync,
+which still names its own provider paths (R5); unloading a copy that Antigravity loads from its own
+config (R4); and a run of the OpenCode and Antigravity integrations against the real agents.
 
 ## Agent decisions
 
@@ -31,7 +31,21 @@ the OpenCode integration against a real OpenCode.
 - Agent decision, pending review: an OpenCode chat does not start if its config cannot be read or a copy cannot be disconnected, as with Codex.
 - Agent decision, pending review: in a read-only turn OpenCode 2 asks for everything but reading, leaves saved grants out and keeps only the Hub's tool servers.
 - Agent decision, pending review: memory reminders read every instruction file the profiles name, which adds CLAUDE.local.md and AGENTS.override.md.
-- Agent decision, pending review: Antigravity is left to its own change.
+- Agent decision, pending review: Antigravity has no feature flag, because it is off until a person enables it and the new behaviour needs a Hub plugin, a company source or a company workspace.
+- Agent decision, pending review: a session cannot unload a server from Antigravity's own config, so the Hub refuses that copy's calls when agy asks and reports it as still on, instead of not starting the chat.
+- Agent decision, pending review: an Antigravity company chat does not start if mcp_config.json cannot be read.
+- Agent decision, pending review: when Antigravity's own config already uses the name co-<source>, the Hub's server is named co-<source>-hub.
+- Agent decision, pending review: memory reminders read Antigravity's instruction files, and files under ~/.gemini count as Antigravity's own.
+- Agent decision, pending review: in a company workspace Antigravity approvals are one call only, because agy would remember "Allow for this thread" into a read-only turn.
+- Agent decision, pending review: a read-only turn on Antigravity asks before anything but reading, as the other providers do, and does not deny outright.
+- Agent decision, pending review: the Antigravity profile leaves the project root, the load order and learned memory unknown, because the pages read do not say.
+
+## For the security review:
+
+- agy asking before each MCP call and each write in its default mode is taken from its docs. No real run has shown it, and the refusal of a copy's calls and the read-only turn both depend on it.
+- A copy in agy's own config is still loaded. A saved permission rule that allows it would run it without asking. Versions before 1.5.8 name no server in some requests.
+- A project's own `.agents/hooks.json` and `.agents/mcp_config.json` load in a read-only turn.
+- The Hub's server headers reach agy over ACP, like T3's own.
 
 ## Requirements
 

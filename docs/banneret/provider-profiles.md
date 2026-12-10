@@ -29,6 +29,7 @@ The package `@t3tools/banneret-plugin-kit` exports the profile code as `@t3tools
 | Codex, driver `codex`               | [codex.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/codex.json)             |
 | Cursor, driver `cursor`             | [cursor.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/cursor.json)           |
 | OpenCode, driver `opencode`         | [opencode.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/opencode.json)       |
+| Antigravity, driver `antigravity`   | [antigravity.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/antigravity.json) |
 | The profile with nothing known      | [unknown.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/unknown.json)         |
 | The hook translator                 | [hooks.ts](../../packages/banneret-plugin-kit/src/providerProfile/hooks.ts)                          |
 | The two fixed file trees            | [trees.ts](../../packages/banneret-plugin-kit/src/providerProfile/trees.ts)                          |

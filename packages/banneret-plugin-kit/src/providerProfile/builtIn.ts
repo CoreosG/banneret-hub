@@ -3,6 +3,7 @@
 //
 // This list is the profile half of the provider integration registry. The other half, what a
 // client needs to know, is in contracts/src/banneretProviderIntegration.ts. A test keeps both in step.
+import antigravity from "./profiles/antigravity.json" with { type: "json" };
 import claudeAgent from "./profiles/claudeAgent.json" with { type: "json" };
 import codex from "./profiles/codex.json" with { type: "json" };
 import cursor from "./profiles/cursor.json" with { type: "json" };
@@ -15,4 +16,5 @@ export const builtInProfileData = [
   codex,
   cursor,
   opencode,
+  antigravity,
 ] as unknown as ReadonlyArray<ProviderProfile>;

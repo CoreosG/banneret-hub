@@ -69,6 +69,14 @@ describe("hook translator", () => {
     ).toBe("allow");
   });
 
+  it("reads Antigravity's nested hook input", () => {
+    const antigravity = providerProfile("antigravity");
+    const call = (name: string, args: object) =>
+      runThroughAdapter(antigravity, readOnly, { toolCall: { name, args } }).decision;
+    expect(call("run_command", { CommandLine: "rm x" })).toBe("deny");
+    expect(call("read_file", { Path: "a.ts" })).toBe("allow");
+  });
+
   it("refuses where a guard asks and the provider cannot", () => {
     const asking = { ...readOnly, check: () => ({ decision: "ask" as const }) };
     const profile = parseProviderProfile(draft((p) => (p.hooks.ask = unknownFact)));
@@ -94,8 +102,14 @@ describe("hook translator", () => {
 });
 
 describe("registry", () => {
-  it("ships profiles for Claude Code, Codex, Cursor and OpenCode", () => {
-    expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex", "cursor", "opencode"]);
+  it("ships profiles for Claude Code, Codex, Cursor, OpenCode and Antigravity", () => {
+    expect(builtInProviderProfileIds).toEqual([
+      "claudeAgent",
+      "codex",
+      "cursor",
+      "opencode",
+      "antigravity",
+    ]);
   });
   it("has a profile for every integrated driver, and no other", () => {
     expect(integratedProviderDrivers).toEqual(builtInProviderProfileIds);

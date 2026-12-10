@@ -5,6 +5,7 @@ import { ThreadId } from "@t3tools/contracts";
 import {
   forgetLaunch,
   markCompanyEntry,
+  ownAntigravityCopies,
   ownOpenCodeCopies,
   recordLaunch,
   renamedServersOf,
@@ -135,6 +136,50 @@ describe("an OpenCode copy", () => {
         ["other", { url: "https://mcp.acme.test/other" }],
       ]),
     ).toEqual({ names: [], copies: [] });
+  });
+});
+
+describe("an Antigravity copy", () => {
+  const find = (
+    declared: ReadonlyArray<readonly [string, unknown]>,
+    loaded: ReadonlyArray<readonly [string, unknown]>,
+  ) => ownAntigravityCopies({ "co-acme": hub() }, declared, loaded);
+
+  it("leaves out one from T3's settings", () => {
+    expect(find([["mine", { type: "http", url: COMPANY }]], [])).toMatchObject({
+      leaveOut: ["mine"],
+      refuse: [],
+      copies: [{ sourceId: "acme", off: true }],
+    });
+  });
+
+  it("says one in agy's own config is still on", () => {
+    expect(
+      find(
+        [],
+        [
+          ["direct", { serverUrl: COMPANY }],
+          ["bridge", { command: "npx", args: ["mcp-remote", COMPANY] }],
+          ["other", { serverUrl: "https://mcp.acme.test/other" }],
+        ],
+      ),
+    ).toMatchObject({
+      leaveOut: [],
+      refuse: ["direct", "bridge"],
+      copies: [{ sourceId: "acme", off: false }],
+    });
+  });
+
+  it("gives the Hub's server a free name beside one called the same", () => {
+    const plan = find(
+      [],
+      [
+        ["co-acme", { command: "other" }],
+        ["co-acme-hub", { command: "other" }],
+      ],
+    );
+    expect(Object.keys(plan.servers)).toEqual(["co-acme-hub-2"]);
+    expect([...plan.renamed]).toEqual([["acme", "co-acme-hub-2"]]);
   });
 });
 

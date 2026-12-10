@@ -7945,7 +7945,7 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/Repository" } }
         nextCursor: { type: [string, "null"] }
     ProviderDriverKind:
-      description: Open set of provider driver kinds. Known values are claudeAgent, codex, cursor, and opencode.
+      description: Open set of provider driver kinds. Known values are claudeAgent, codex, cursor, opencode, and antigravity.
       type: string
       pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
     PersonaModel:

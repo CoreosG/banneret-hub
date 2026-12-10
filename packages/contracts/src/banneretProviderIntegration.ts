@@ -7,6 +7,7 @@ const integrations = {
   codex: { nativeToolApprovals: false },
   cursor: { nativeToolApprovals: true },
   opencode: { nativeToolApprovals: false },
+  antigravity: { nativeToolApprovals: false },
 } as const;
 
 export const integratedProviderDrivers: ReadonlyArray<string> = Object.keys(integrations);
