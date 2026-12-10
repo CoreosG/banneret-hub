@@ -50,7 +50,11 @@ Skills for contributors are in `.agents/skills/`.
 ## Long jobs
 
 Background processes an agent starts from a thread (`tmux`, `nohup`, `&`) end when the service restarts. A job that
-must survive runs as its own user unit (Linux: `systemd-run --user --unit=<name> …`; macOS: a launchd job).
+must survive runs as its own job:
+
+- Linux: `banneret job run <name> -- <command…>`, then `banneret job list` and `banneret job stop <name>`. Keep the
+  command in the foreground, because the job ends when the command does.
+- macOS: a launchd job.
 
 ## Product principles
 

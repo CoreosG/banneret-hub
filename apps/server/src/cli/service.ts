@@ -10,6 +10,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { reportRunningJobs } from "../banneret/jobs/Jobs.ts";
 import { serviceControlCommands } from "../banneret/service/serviceControl.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
@@ -343,6 +344,7 @@ const serviceUninstallCommand = Command.make("uninstall", projectLocationFlags).
         yield* Console.log(
           removed ? "Removed the T3 Code service." : "T3 Code service is not installed.",
         );
+        yield* reportRunningJobs(yield* ServerConfig.ServerConfig);
       }),
     ),
   ),
