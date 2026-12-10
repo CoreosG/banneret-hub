@@ -10,18 +10,23 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { effectiveWorkspaceId } from "../workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "../workspacesStore";
+import { TabMark } from "./TabMark";
+import { markWords, NO_SIGNALS, shownMark, type TabSignals } from "./tabSignals.logic";
 import { moveTabFocus, tabClassName, TabStrip, TabTitle, useKeepTabInView } from "./tabStrip";
+import { CompanyNeedsWatchers, useWorkspaceTabSignals } from "./useTabSignals";
 import { workspaceTabs, type WorkspaceTab } from "./workspaceTabs.logic";
 import { selectWorkspaceTab } from "./workspaceTabsActions";
 
 function WorkspaceTabItem(props: {
   tab: WorkspaceTab;
   active: boolean;
+  signals: TabSignals;
   /** The names of the other tabs in the bar. */
   otherTitles: ReadonlyArray<string>;
   onSelect: () => void;
 }) {
-  const { tab, active } = props;
+  const { tab, active, signals } = props;
+  const mark = shownMark(signals.mark, active);
   const itemRef = useRef<HTMLDivElement | null>(null);
   useKeepTabInView(itemRef, active);
   return (
@@ -33,8 +38,16 @@ function WorkspaceTabItem(props: {
             role="tab"
             tabIndex={active ? 0 : -1}
             aria-selected={active}
-            aria-label={tab.name}
-            className={tabClassName({ active, offline: false, dragging: false, closable: false })}
+            aria-label={tab.name + markWords(mark, signals.needs)}
+            data-tab-mark={mark ?? undefined}
+            data-tab-needs={mark === "needs" ? signals.needs : undefined}
+            className={tabClassName({
+              active,
+              offline: false,
+              dragging: false,
+              closable: false,
+              marked: mark === "needs" || mark === "unread",
+            })}
             onClick={props.onSelect}
             onKeyDown={(event) => {
               moveTabFocus(event);
@@ -47,6 +60,7 @@ function WorkspaceTabItem(props: {
         }
       >
         <TabTitle title={tab.name} titles={props.otherTitles} />
+        {mark !== null ? <TabMark mark={mark} count={signals.needs} /> : null}
       </TooltipTrigger>
       <TooltipPopup side="bottom">{tab.name}</TooltipPopup>
     </Tooltip>
@@ -64,25 +78,30 @@ export function WorkspaceTabsBar() {
   const connected = useConnectedEnvironmentIds();
   const tabs = workspaceTabs(workspaces);
   const titles = tabs.map((tab) => tab.name);
+  const signals = useWorkspaceTabSignals();
 
   return (
-    <TabStrip label="Workspace tabs">
-      {tabs.map((tab, position) => (
-        <WorkspaceTabItem
-          key={tab.key}
-          tab={tab}
-          active={tab.id === activeId}
-          otherTitles={titles.toSpliced(position, 1)}
-          onSelect={() =>
-            void selectWorkspaceTab(router, tab.id, { primary, connected }).catch(
-              (error: unknown) => {
-                console.error("Could not open a workspace tab", error);
-                toastManager.add({ type: "error", title: `Could not open ${tab.name}.` });
-              },
-            )
-          }
-        />
-      ))}
-    </TabStrip>
+    <>
+      <CompanyNeedsWatchers />
+      <TabStrip label="Workspace tabs">
+        {tabs.map((tab, position) => (
+          <WorkspaceTabItem
+            key={tab.key}
+            tab={tab}
+            active={tab.id === activeId}
+            signals={signals.get(tab.key) ?? NO_SIGNALS}
+            otherTitles={titles.toSpliced(position, 1)}
+            onSelect={() =>
+              void selectWorkspaceTab(router, tab.id, { primary, connected }).catch(
+                (error: unknown) => {
+                  console.error("Could not open a workspace tab", error);
+                  toastManager.add({ type: "error", title: `Could not open ${tab.name}.` });
+                },
+              )
+            }
+          />
+        ))}
+      </TabStrip>
+    </>
   );
 }

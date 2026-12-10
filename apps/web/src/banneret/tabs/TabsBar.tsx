@@ -17,6 +17,7 @@ import { useFeaturePages } from "../featuresStore";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { useWorkspaces } from "../workspacesStore";
 import { activateTab, closeTab, toScopedRef } from "./tabActions";
+import { TabMark } from "./TabMark";
 import { TabMenu, type TabMenuState } from "./TabMenu";
 import {
   moveTabFocus,
@@ -27,7 +28,9 @@ import {
   useKeepTabInView,
 } from "./tabStrip";
 import type { Tab } from "./tabs.logic";
+import { markWords } from "./tabSignals.logic";
 import { close, keep, move, pin, retitle, useTabsStore } from "./tabsStore";
+import { useChatTabMark } from "./useTabSignals";
 import { useThreadGone } from "./useThreadGone";
 
 /** A page's tab also says which workspace the page belongs to. */
@@ -96,6 +99,7 @@ function TabItem(props: {
     ? readEnvironment(EnvironmentId.make(tab.threadRef.environmentId))?.label
     : undefined;
   const offlineNote = `On ${machine ?? "a machine"}, not connected`;
+  const mark = useChatTabMark(shell, active);
   const itemRef = useRef<HTMLDivElement | null>(null);
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
   useKeepTabInView(itemRef, active);
@@ -115,8 +119,10 @@ function TabItem(props: {
             role="tab"
             tabIndex={active ? 0 : -1}
             aria-selected={active}
-            aria-label={title}
+            aria-label={title + markWords(mark)}
             data-tab-id={tab.id}
+            data-tab-mark={mark ?? undefined}
+            data-tab-needs={mark === "needs" ? 1 : undefined}
             data-preview={tab.kept ? undefined : ""}
             data-pinned={tab.pinned ? "" : undefined}
             data-offline={props.offline ? "" : undefined}
@@ -127,6 +133,7 @@ function TabItem(props: {
               preview: !tab.kept,
               offline: props.offline,
               dragging: isDragging,
+              marked: mark === "needs" || mark === "unread",
             })}
             {...listeners}
             onClick={() => void activateTab(router, tab)}
@@ -164,6 +171,7 @@ function TabItem(props: {
           <SendKeeper key={tab.id} tabId={tab.id} sentAt={sentAt} />
         ) : null}
         <TabTitle title={title} titles={props.otherTitles} />
+        {mark !== null ? <TabMark mark={mark} /> : null}
         {/* Nothing may appear on hover: a tab that grows pushes its close button out of reach. */}
         {tab.pinned ? (
           <button

@@ -453,6 +453,8 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
   if (
     state.joined &&
     state.chatNotice &&
+    // A background watch only counts what waits; it never shows another workspace's chat.
+    (watchers.get(relayKey(target))?.onScreen ?? 0) > 0 &&
     readRelayFeature(target.environmentId, target.relayOrigin, "teamChat") &&
     typeof window !== "undefined" &&
     window.desktopBridge &&
@@ -533,19 +535,26 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
   }
 }
 
-const watchers = new Map<string, { count: number; stop: () => void }>();
+/** `onScreen` counts the watchers that show the feed, not those that only count what waits. */
+const watchers = new Map<string, { count: number; onScreen: number; stop: () => void }>();
 
 /**
  * Follows one environment's feed while anything shows it. The first watcher subscribes and reads
- * Today and Needs you; the last one to leave unsubscribes.
+ * Today and Needs you; the last one to leave unsubscribes. A `background` watcher is a workspace
+ * tab's count: the feed is read, but nothing of it is on screen.
  */
-export function watchFeed(target: RelayTarget): () => void {
-  const existing = watchers.get(relayKey(target));
-  if (existing !== undefined) {
-    existing.count += 1;
-  } else {
-    const stop = feedRpc.subscribe(target, (state) => applyState(target, state));
-    watchers.set(relayKey(target), { count: 1, stop });
+export function watchFeed(target: RelayTarget, { background = false } = {}): () => void {
+  const key = relayKey(target);
+  const existing = watchers.get(key);
+  const entry = existing ?? { count: 0, onScreen: 0, stop: () => {} };
+  entry.count += 1;
+  if (!background) entry.onScreen += 1;
+  if (existing === undefined) {
+    watchers.set(key, entry);
+    entry.stop = feedRpc.subscribe(target, (state) => applyState(target, state));
+  }
+  // Read again when it first comes on screen, as when nothing followed it in the background.
+  if (existing === undefined || (!background && entry.onScreen === 1)) {
     void refreshToday(target);
     void refreshNeeds(target);
   }
@@ -553,12 +562,10 @@ export function watchFeed(target: RelayTarget): () => void {
   return () => {
     if (released) return;
     released = true;
-    const entry = watchers.get(relayKey(target));
-    if (entry === undefined) return;
     entry.count -= 1;
-    if (entry.count === 0) {
-      watchers.delete(relayKey(target));
-      seenRevisions.delete(relayKey(target));
+    if (!background) entry.onScreen -= 1;
+    // Older pages and approval receipts belong to the screen that loaded them.
+    if (!background && entry.onScreen === 0) {
       update(target, {
         approvalReceiptItems: undefined,
         activityOlder: null,
@@ -566,6 +573,10 @@ export function watchFeed(target: RelayTarget): () => void {
         graveyardOlder: null,
         graveyardOlderProblem: null,
       });
+    }
+    if (entry.count === 0) {
+      watchers.delete(key);
+      seenRevisions.delete(key);
       entry.stop();
     }
   };
