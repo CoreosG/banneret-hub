@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 import type { SetupSyncView } from "@t3tools/contracts";
 
 import {
+  readSetupTranslation,
   setupAdapterContract,
-  setupAdapterManifestSchema,
 } from "../../../../../packages/banneret-plugin-kit/src/setupAdapter.ts";
 import { safeText } from "./adapters.ts";
 import { nativeFiles } from "./files.ts";
@@ -44,9 +44,9 @@ export function localAdapters(
       return {
         refusal: `The local adapter declares contract ${declared ?? "invalid"}. This machine accepts ${lowest}–${highest}.`,
       };
-    const parsed = setupAdapterManifestSchema.safeParse(manifest);
-    if (!parsed.success) return { refusal: "The local adapter registration is invalid." };
-    const { provider, providerVersions, items, port } = parsed.data.setupTranslation;
+    const translation = readSetupTranslation(manifest);
+    if (!translation) return { refusal: "The local adapter registration is invalid." };
+    const { provider, providerVersions, items, port } = translation;
     if (provider !== skip.provider)
       return {
         refusal: "The local adapter has no setup translation capability for this provider.",
