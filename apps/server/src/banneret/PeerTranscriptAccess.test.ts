@@ -149,7 +149,7 @@ const codes = (
   Effect.forEach(routes, (route) =>
     Effect.scoped(
       Effect.flatMap(HttpClient.HttpClient, (client) =>
-        client
+        HttpClient.withScope(client)
           .get(
             `${url}${route}?${new URLSearchParams({ thread, cursor: "cursor", item: itemId })}`,
             {
