@@ -91,10 +91,16 @@ function withNewThreadLabel(group: SidebarProjectSnapshot) {
 }
 
 /** The palette offers one No project entry per machine, so every scratch root counts as one. */
-export const buildPaletteProjectSnapshots = (input: Parameters<typeof buildUpstreamSnapshots>[0]) =>
-  buildUpstreamSnapshots({
-    ...input,
-    projects: input.projects.map((project) =>
-      isWorkspaceScratch(project) ? { ...project, isScratch: true as const } : project,
-    ),
-  }).map(withNewThreadLabel);
+export const buildPaletteProjectSnapshots = (
+  input: Parameters<typeof buildUpstreamSnapshots>[0],
+  ...rest: Parameters<typeof buildUpstreamSnapshots> extends [unknown, ...infer R] ? R : []
+) =>
+  buildUpstreamSnapshots(
+    {
+      ...input,
+      projects: input.projects.map((project) =>
+        isWorkspaceScratch(project) ? { ...project, isScratch: true as const } : project,
+      ),
+    },
+    ...rest,
+  ).map(withNewThreadLabel);

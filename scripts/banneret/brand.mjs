@@ -92,6 +92,8 @@ const CLI_RULES = [
   [/\bresolveCommandPath\("t3"\)/g, `resolveCommandPath("${CLI_NAME}")`],
   [/(path\.join\((?:installBinDir|directory \|\| cwd), )"t3"\)/g, `$1"${CLI_NAME}")`],
   // The Windows launcher shim, looked up on PATH, in the install bin dir and in the recorded shims.
+  // The POSIX launcher beside the Windows shim, as uninstall looks for them.
+  [/("t3\.cmd" : )"t3"\)/g, `$1"${CLI_NAME}")`],
   [/"t3\.cmd"/g, `"${CLI_NAME}.cmd"`],
   // The installer records the launchers it writes; the Hub's is named after the CLI.
   [/(path\.basename\(launcher\) === )"t3"/g, `$1"${CLI_NAME}"`],
