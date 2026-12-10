@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Settings · Workspace policy</title>
+    <title>Settings · Safeguards</title>
     <!--
       Mockup for docs/hub/prd/PRD-SAFE-workspace-policy-per-role.md.
-      Settings → Accounts → Workspace policy, beside Roles. Tokens and chrome copied from
+      Settings → Accounts → Safeguards, next to Roles. Tokens and chrome copied from
       ../banneret-features/index.html (default dark tokens from apps/web/src/index.css).
       The strip above the window is a mockup control only; it is not part of the screen.
     -->
@@ -305,6 +305,71 @@
         min-width: 110px;
         height: 28px;
       }
+      .block {
+        padding: 10px 13px 12px;
+      }
+      .tool-list {
+        margin-top: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .tool-list:empty {
+        display: none;
+      }
+      .tool {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+        padding: 6px 10px;
+      }
+      .tool + .tool {
+        border-top: 1px solid var(--border);
+      }
+      .tool .what {
+        min-width: 0;
+        margin-right: auto;
+      }
+      .tool .kind {
+        display: block;
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .tool.child .what {
+        padding-left: 16px;
+      }
+      .tool select {
+        height: 28px;
+        min-width: 150px;
+      }
+      .remove {
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted-foreground);
+        cursor: pointer;
+      }
+      .add-row {
+        margin-top: 10px;
+      }
+      .add-row select {
+        width: min(100%, 320px);
+      }
+      .none {
+        margin-top: 10px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .block + .sub,
+      .block + .row,
+      .sub + .row {
+        border-top: 1px solid var(--border);
+      }
+      .sub {
+        padding-top: 10px;
+      }
       .label {
         font-weight: 500;
       }
@@ -456,8 +521,8 @@
     <div class="demo" role="group" aria-label="Mockup state">
       Mockup state:
       <button type="button" data-preset="off">1 · Default, all off</button>
-      <button type="button" data-preset="approvals">2 · Approval cards for one role</button>
-      <button type="button" data-preset="devices">3 · Confirm new devices</button>
+      <button type="button" data-preset="approvals">2 · Tools that ask first, one role</button>
+      <button type="button" data-preset="devices">3 · Device confirmation</button>
       <button type="button" data-preset="grants">4 · Reach across workspaces</button>
       <button type="button" data-preset="personal">5 · Personal workspace</button>
       <button type="button" data-preset="member">6 · Member view</button>
@@ -520,12 +585,12 @@
               </div>
 
               <div class="section-title">
-                <h2>Workspace policy</h2>
+                <h2>Safeguards</h2>
                 <span class="hint">Only workspace admins see this.</span>
               </div>
               <p class="lede">
-                Extra checks for this workspace, set per role. Everything is off unless you turn it
-                on. Personal and Solo workspaces are never affected.
+                Extra checks for this company workspace, set per role. Everything runs as usual
+                until you change it. Personal and Solo workspaces are never affected.
               </p>
               <div class="policy">
                 <nav class="rail" id="rail" aria-label="Roles"></nav>
@@ -538,15 +603,18 @@
                     <span class="hint" id="role-count"></span>
                   </div>
 
-                  <div class="row">
-                    <div>
-                      <div class="label">Approval cards</div>
-                      <div class="hint">
-                        Agents wait for their person to approve each change they make through the
-                        Hub, such as posting, moving threads or calling company tools.
-                      </div>
+                  <div class="block">
+                    <div class="label">Approvals</div>
+                    <div class="hint">
+                      Tools and MCP servers listed as Asks first wait for their person to approve each
+                      call. Anything not listed runs on its own, including tools added later.
                     </div>
-                    <button class="switch" type="button" role="switch" data-key="approvals" aria-label="Approval cards"></button>
+                    <div class="tool-list" id="tool-list"></div>
+                    <div class="add-row">
+                      <select id="add-tool" aria-label="Add a tool or MCP server">
+                        <option value="">Add a tool or MCP server…</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="sub" id="expiry-row" hidden>
                     <label
@@ -563,21 +631,14 @@
 
                   <div class="row">
                     <div>
-                      <div class="label">Confirm new devices</div>
+                      <div class="label">Device confirmation</div>
                       <div class="hint">
-                        A phone, browser or linked machine gets a six-digit code to confirm from a
-                        device the person already uses.
+                        A new phone, browser or linked machine needs a six-digit code before it opens this
+                        workspace's threads, and sensitive settings here can be changed only from a
+                        confirmed device. Personal and Solo use never asks.
                       </div>
                     </div>
-                    <button class="switch" type="button" role="switch" data-key="deviceConfirmation" aria-label="Confirm new devices"></button>
-                  </div>
-                  <div class="sub" id="authority-row">
-                    <div>
-                      <div class="label">Person-only changes</div>
-                      <div class="hint">Sensitive settings can be changed only from a confirmed device, never by an agent.</div>
-                      <span class="reason" id="authority-reason"></span>
-                    </div>
-                    <button class="switch" type="button" role="switch" data-key="personAuthority" aria-label="Person-only changes"></button>
+                    <button class="switch" type="button" role="switch" data-key="deviceConfirmation" aria-label="Device confirmation"></button>
                   </div>
 
                   <div class="row">
@@ -600,8 +661,8 @@
             <div id="personal-sections" hidden>
               <div class="section-title"><h2>Provider accounts</h2></div>
               <div class="empty">
-                Personal has no workspace policy. It works like a stock install: no approval cards,
-                no device codes, no grant requests.
+                Personal has no safeguards. It works like a stock install: no approval cards, no
+                device codes, no grant requests.
               </div>
             </div>
           </div>
@@ -618,8 +679,14 @@
               </label>
             </div>
             <div class="member-line">
-              Your company turned on: Approval cards (10 min), Confirm new devices.
+              Your company turned on: 3 tools ask first (5 min), Device confirmation.
               <span class="hint">Set by a workspace admin for your role. Your Personal workspace is not affected.</span>
+            </div>
+            <div class="section-title"><h2>On a newly paired phone</h2></div>
+            <div class="member-line">
+              Confirm this device to open Example company
+              <span class="hint">Enter 482 913 on a device you already use: Settings → Sharing &amp; access.
+                Your Personal workspace works on this phone without a code.</span>
             </div>
             <p class="footnote">
               The rest of the Banneret page (features, tools, memory) is unchanged and not drawn here.
@@ -668,13 +735,20 @@
         ["contractor", "Contractor", 3],
         ["outside", "Outside collaborator", 1],
       ];
-      const labels = {
-        approvals: "Approval cards",
-        deviceConfirmation: "Confirm new devices",
-        personAuthority: "Person-only changes",
-        crossWorkspaceGrants: "Reach across workspaces",
-      };
-      const blank = () => ({ approvals: false, expiry: 10, deviceConfirmation: false, personAuthority: false, crossWorkspaceGrants: false });
+      // Offered in the Add menu: the Hub's built-in write tools and the MCP servers the Hub knows.
+      const catalog = [
+        ["banneret_thread_move", "Move a thread", "Built-in tool"],
+        ["banneret_chat_post", "Post in chat", "Built-in tool"],
+        ["banneret_recipe_approval", "Publish a recipe", "Built-in tool"],
+        ["banneret_lease_take", "Take a task", "Built-in tool"],
+        ["mcp:tracker", "Tracker", "MCP server · every tool"],
+        ["mcp:tracker/create_issue", "Tracker · create issue", "One tool of an MCP server"],
+        ["mcp:tracker/search_issues", "Tracker · search issues", "One tool of an MCP server"],
+        ["mcp:docs", "Docs", "MCP server · every tool"],
+      ];
+      const nameOf = (key) => (catalog.find(([k]) => k === key) || [key, key])[1];
+      const kindOf = (key) => (catalog.find(([k]) => k === key) || [, , "MCP server"])[2];
+      const blank = () => ({ expiry: 10, tools: {}, deviceConfirmation: false, crossWorkspaceGrants: false });
       let policy = {};
       let current = "staff";
 
@@ -682,29 +756,79 @@
       const roleSelect = document.querySelector("#role-select");
       const expiry = document.querySelector("#expiry");
       const saved = document.querySelector("#saved");
+      const list = document.querySelector("#tool-list");
+      const add = document.querySelector("#add-tool");
 
+      const asking = (p) => Object.values(p.tools).filter((v) => v === "ask").length;
       function summary(p) {
-        const on = Object.keys(labels).filter((k) => p[k]);
-        return on.length ? on.length + " on" : "All off";
+        const parts = [];
+        if (asking(p)) parts.push(asking(p) + " ask first");
+        if (p.deviceConfirmation) parts.push("devices");
+        if (p.crossWorkspaceGrants) parts.push("reach");
+        return parts.length ? parts.join(" · ") : "Nothing on";
       }
 
       function seesText(p, name) {
         const items = [];
-        if (p.approvals)
+        if (asking(p))
           items.push(
-            "A Review card in the composer and in Needs you before each Hub change their agents make. Cards expire after " +
-              p.expiry +
-              " minutes.",
+            "A Review card in the composer and in Needs you when their agent calls " +
+              Object.keys(p.tools).filter((k) => p.tools[k] === "ask").map(nameOf).join(", ") +
+              ". Cards expire after " + p.expiry + " minutes. Everything else runs on its own.",
           );
         if (p.deviceConfirmation)
-          items.push("A six-digit code when they pair a new phone, browser or linked machine.");
-        if (p.deviceConfirmation && p.personAuthority)
-          items.push("Agents and the command line cannot change sensitive settings; the person does it from a confirmed device.");
+          items.push("A six-digit code the first time a new phone, browser or linked machine opens this workspace. Personal use needs no code.");
         if (p.crossWorkspaceGrants)
           items.push("A Confirm request in Settings → Environments when an agent asks to reach another workspace.");
         if (!items.length)
           return '<span class="quiet">Members of ' + name + " see nothing new. Their Hub works like a stock install.</span>";
         return "What members of " + name + " see:<ul><li>" + items.join("</li><li>") + "</li></ul>";
+      }
+
+      function renderTools(p) {
+        list.innerHTML = "";
+        const keys = Object.keys(p.tools).sort();
+        for (const key of keys) {
+          const row = document.createElement("div");
+          row.className = "tool" + (key.includes("/") ? " child" : "");
+          row.innerHTML =
+            '<span class="what">' + nameOf(key) + '<span class="kind">' + kindOf(key) + "</span></span>";
+          const sel = document.createElement("select");
+          sel.setAttribute("aria-label", nameOf(key));
+          sel.add(new Option("Runs on its own", "auto"));
+          sel.add(new Option("Asks first", "ask"));
+          sel.value = p.tools[key];
+          sel.onchange = () => {
+            p.tools[key] = sel.value;
+            render();
+            confirmSaved(nameOf(key) + (sel.value === "ask" ? " now asks first." : " now runs on its own."));
+          };
+          const rm = document.createElement("button");
+          rm.className = "remove";
+          rm.type = "button";
+          rm.setAttribute("aria-label", "Remove " + nameOf(key));
+          rm.textContent = "×";
+          rm.onclick = () => {
+            delete p.tools[key];
+            render();
+            confirmSaved(nameOf(key) + " removed; it runs on its own.");
+          };
+          row.append(sel, rm);
+          list.append(row);
+        }
+        let none = document.querySelector("#none");
+        if (!none) {
+          none = document.createElement("div");
+          none.id = "none";
+          none.className = "none";
+          list.after(none);
+        }
+        none.textContent = keys.length ? "" : "Every tool runs on its own. Add one to make it ask first.";
+        none.hidden = keys.length > 0;
+        add.length = 1;
+        for (const [key, label, kind] of catalog)
+          if (!(key in p.tools)) add.add(new Option(label + " — " + kind, key));
+        add.add(new Option("Another MCP server or tool, by name…", "__typed"));
       }
 
       function render() {
@@ -716,7 +840,7 @@
           b.type = "button";
           b.setAttribute("aria-current", String(id === current));
           b.innerHTML =
-            '<span class="name">' + name + '</span><span class="sum' + (summary(p) === "All off" ? "" : " on") + '">' + summary(p) + "</span>";
+            '<span class="name">' + name + '</span><span class="sum' + (summary(p) === "Nothing on" ? "" : " on") + '">' + summary(p) + "</span>";
           b.onclick = () => {
             current = id;
             saved.textContent = "";
@@ -729,14 +853,10 @@
         const p = policy[current];
         document.querySelector("#role-name").textContent = name;
         document.querySelector("#role-count").textContent = count + (count === 1 ? " member" : " members");
-        for (const sw of document.querySelectorAll("#pane .switch")) {
-          const key = sw.dataset.key;
-          const locked = key === "personAuthority" && !p.deviceConfirmation;
-          sw.setAttribute("aria-checked", String(!locked && p[key]));
-          sw.setAttribute("aria-disabled", String(locked));
-        }
-        document.querySelector("#authority-reason").textContent = p.deviceConfirmation ? "" : "Requires Confirm new devices.";
-        document.querySelector("#expiry-row").hidden = !p.approvals;
+        for (const sw of document.querySelectorAll("#pane .switch"))
+          sw.setAttribute("aria-checked", String(p[sw.dataset.key]));
+        renderTools(p);
+        document.querySelector("#expiry-row").hidden = !asking(p);
         expiry.value = String(p.expiry);
         document.querySelector("#sees").innerHTML = seesText(p, name);
       }
@@ -745,15 +865,24 @@
         saved.textContent = text + " Members' Hubs pick this up on their next refresh.";
       }
 
+      add.addEventListener("change", () => {
+        let key = add.value;
+        if (key === "__typed") {
+          const typed = (prompt("MCP server name, or server/tool") || "").trim();
+          key = typed ? "mcp:" + typed : "";
+        }
+        if (!key) return (add.value = "");
+        policy[current].tools[key] = "ask";
+        render();
+        confirmSaved(nameOf(key) + " now asks first.");
+      });
       document.querySelectorAll("#pane .switch").forEach((sw) =>
         sw.addEventListener("click", () => {
-          if (sw.getAttribute("aria-disabled") === "true") return;
           const key = sw.dataset.key;
           const p = policy[current];
           p[key] = !p[key];
-          if (key === "deviceConfirmation" && !p[key]) p.personAuthority = false;
           render();
-          confirmSaved(labels[key] + (p[key] ? " turned on" : " turned off") + " for " + roles.find(([id]) => id === current)[1] + ".");
+          confirmSaved(sw.getAttribute("aria-label") + (p[key] ? " turned on" : " turned off") + " for " + roles.find(([id]) => id === current)[1] + ".");
         }),
       );
       expiry.addEventListener("change", () => {
@@ -776,36 +905,35 @@
         current = "staff";
         saved.textContent = "";
         const ws = document.querySelector("#workspace");
-        ws.value = "company";
         const member = name === "member";
         document.querySelector("#admin-view").hidden = member;
         document.querySelector("#member-view").hidden = !member;
         document.querySelector("#nav-accounts").toggleAttribute("aria-current", !member);
         document.querySelector("#nav-banneret").toggleAttribute("aria-current", member);
-        if (member) document.querySelector("#nav-banneret").setAttribute("aria-current", "page");
-        else document.querySelector("#nav-accounts").setAttribute("aria-current", "page");
+        document.querySelector(member ? "#nav-banneret" : "#nav-accounts").setAttribute("aria-current", "page");
         document.querySelector("#crumb").textContent = member ? "Banneret" : "Accounts";
+        const contractorList = () =>
+          Object.assign(policy.contractor, {
+            expiry: 5,
+            tools: { banneret_thread_move: "ask", "mcp:tracker": "ask", "mcp:tracker/search_issues": "auto", banneret_chat_post: "ask" },
+          });
         if (name === "approvals") {
           current = "contractor";
-          Object.assign(policy.contractor, { approvals: true, expiry: 5 });
-          confirmSaved("Approval cards turned on for Contractor.");
+          contractorList();
         }
         if (name === "devices") {
-          Object.assign(policy.staff, { deviceConfirmation: true, personAuthority: true });
-          Object.assign(policy.contractor, { approvals: true, expiry: 5 });
+          contractorList();
+          policy.staff.deviceConfirmation = true;
         }
         if (name === "grants") {
           current = "contractor";
-          Object.assign(policy.contractor, { approvals: true, expiry: 5, crossWorkspaceGrants: true });
-          Object.assign(policy.staff, { deviceConfirmation: true, personAuthority: true });
+          contractorList();
+          Object.assign(policy.contractor, { deviceConfirmation: true, crossWorkspaceGrants: true });
+          policy.staff.deviceConfirmation = true;
         }
         render();
-        if (name === "personal") {
-          ws.value = "personal";
-          ws.dispatchEvent(new Event("change"));
-        } else {
-          ws.dispatchEvent(new Event("change"));
-        }
+        ws.value = name === "personal" ? "personal" : "company";
+        ws.dispatchEvent(new Event("change"));
         document.querySelectorAll(".demo button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.preset === name)));
       }
       document.querySelectorAll(".demo button").forEach((b) => b.addEventListener("click", () => preset(b.dataset.preset)));

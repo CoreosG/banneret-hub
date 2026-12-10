@@ -1,9 +1,9 @@
-# PRD-SAFE: Company workspace policy, set per role
+# PRD-SAFE: Safeguards, set per role
 
 ## Status
 
-Pending approval. Not built. Design: [mockup](../mockups/workspace-policy-groups/index.html).
-Every choice below is an agent decision, pending approval, unless it cites an approved decision.
+Approved PRD · 2026-12-10, approved by the approver in PR #568. Not built. Build order: the relay part first,
+then the Hub. Design: [mockup](../mockups/workspace-policy-groups/index.html).
 
 ## Current behaviour
 
@@ -12,134 +12,207 @@ Every choice below is an agent decision, pending approval, unless it cites an ap
   asks it ([safety](../map/safety.md)).
 - `WorkspacePolicySource` has no provider outside tests, so every mechanism resolves off on every machine. A
   Hub behaves like T3 Code: no approval cards, no held calls, no device codes, no grant requests.
-- Held calls wait at most ten minutes or until their turn ends; the ten minutes is a constant.
+- With `approvals` on, every Hub write and every gateway tool would wait for a card, sensitive tools always ask,
+  and a company could set rows through `workflow.toolPolicy`. Held calls wait at most ten minutes (a constant)
+  or until their turn ends.
 - `hasWorkspacePolicy` is true whenever any provider is installed, whatever it returns.
 
 ## The rule this PRD keeps
 
 Security mechanisms are off by default. A personal machine, a Personal or Solo workspace, and a company
-workspace whose company turned nothing on behave exactly like T3 Code. A company may turn mechanisms on,
-per role. Nobody does anything new on their own machine unless their company turned something on for them.
+workspace whose company turned nothing on behave exactly like T3 Code. A company turns safeguards on per role.
+Nobody does anything new on their own machine unless their company turned something on for their role.
 
-## Requirements
+## The model
 
-### Data model
+- **Groups are roles.** A group is an existing relay role
+  ([CHAT-02](../decisions/CHAT-02-roles-named-permissions.md)). Each person has exactly one role, so two groups
+  never disagree about one person. There is one setting per role: no per-project, per-person or per-workspace
+  override.
+- **Three safeguards per role:**
+  1. **Approvals:** a list of tools and MCP servers, each **Runs on its own** or **Asks first**, plus the card
+     expiry. Everything not listed runs on its own.
+  2. **Device confirmation:** a device must be confirmed before it reaches this company workspace's threads.
+     This also makes sensitive changes in the workspace person-only.
+  3. **Reach across workspaces:** an agent in this workspace needs its person's OK before it reaches threads in
+     another workspace on the same machine.
+- **Approval list keys.** One key per entry:
 
-1. **R1. Groups are roles.** A group is an existing relay role ([CHAT-02](../decisions/CHAT-02-roles-named-permissions.md)).
-   Each person has exactly one role, so no two groups ever disagree about one person. No new group entity, no
-   person list, no per-person override.
-2. **R2. Where it lives.** The relay. Each role definition gains one optional object, `workspacePolicy`, beside
-   `permissions`. It is not a permission key: permissions let the holder do something, these mechanisms hold
-   the holder's agents back. The role definition is already a JSON value in the relay store, so the field
-   needs no table, column or schema version change. Not `hub.json`: it is read strictly and needs a restart.
-3. **R3. Shape.** Every key is optional. Absent means off.
+  | Key | Matches | Example |
+  | --- | --- | --- |
+  | a built-in tool name | that Hub tool, as an agent calls it | `banneret_thread_move` |
+  | `mcp:<server>` | every tool of that MCP server | `mcp:tracker` |
+  | `mcp:<server>/<tool>` | one tool of that MCP server | `mcp:tracker/create_issue` |
 
-   ```json
-   "workspacePolicy": {
-     "approvals": { "on": true, "expiryMinutes": 10 },
-     "deviceConfirmation": { "on": true },
-     "crossWorkspaceGrants": { "on": true },
-     "personAuthority": { "on": true }
-   }
-   ```
+  `<server>` is the server's name as the Hub lists it (a plugin source or an upstream gateway server). The most
+  specific key wins: `mcp:<server>/<tool>`, then `mcp:<server>`, then nothing. A tool that matches no key runs on
+  its own, so a new or unknown tool runs on its own until an admin lists it.
+- **Gates mapped onto the list.**
 
-   `expiryMinutes` is one of 2, 5, 10, 30, absent means 10. The other held-call bounds stay fixed rules: a
-   held call also ends when its turn ends, and a thread holds at most 20 waiting calls.
-4. **R4. What each mechanism covers.** One switch per mechanism; the existing gates map as follows.
+  | Existing gate | After this PRD |
+  | --- | --- |
+  | Exact-call hold of built-in Hub writes (`holdWrite`) | Held only when the tool's key resolves to Asks first |
+  | Plugin proxy and upstream MCP gateway tools | Held only when `mcp:<server>` or `mcp:<server>/<tool>` resolves to Asks first |
+  | "Sensitive tools always ask" | Replaced by the list. A sensitive tool runs on its own unless listed |
+  | Gateway **Allow Auto for this server** (member toggle) | Removed. The admin's `mcp:<server>` entry decides |
+  | `workflow.toolPolicy` Auto and Ask values | Replaced by the list. `off` stays as the company way to refuse a tool |
+  | Linked-write proofs | The receiving Hub resolves the tool against its owner's role; Asks first issues the proof only after its person approves |
+  | Thread move, hand-off import, recipe publish by an agent | Their tool names (`banneret_thread_move` and so on) on the list |
+  | Held call bounds | Expiry from the role (2, 5, 10 or 30 minutes, default 10), or the turn's end if sooner; at most 20 waiting per thread (fixed rule) |
+  | Person's own Banneret settings rows | A person may make a tool ask in their own threads; never make an Asks first tool run. Always allow never applies to a listed Asks first tool |
+  | Person authority | Folded into device confirmation |
 
-   | Mechanism (screen label) | Gates it turns on |
-   | --- | --- |
-   | `approvals` (Approval cards) | exact-call holds for Hub writes, Banneret settings rows and company tool policy, gateway tool approvals and **Allow Auto for this server**, linked-write proofs, recipe publishing, thread moves and hand-off imports |
-   | `deviceConfirmation` (Confirm new devices) | confirmation codes for paired devices and links, owner confirmation of linked machines, `banneret device` commands |
-   | `crossWorkspaceGrants` (Reach across workspaces) | agents need a person's grant to reach threads in another workspace on the same machine |
-   | `personAuthority` (Person-only changes) | sensitive app actions need a confirmed person's session, not an agent's or the CLI's |
+## Wire shapes
 
-5. **R5. Shipped defaults.** The template pack's four role templates carry no `workspacePolicy`. A new relay,
-   including one started from the shipped configuration, has every mechanism off for everyone.
+**Role definition** (`GET /roles`, `PUT /roles/{id}`). One optional field beside `permissions`:
 
-### Delivery and resolution
+```json
+{
+  "id": "contractor",
+  "name": "Contractor",
+  "forOutside": false,
+  "permissions": { "channels.seePublic": true },
+  "safeguards": {
+    "approvals": {
+      "expiryMinutes": 5,
+      "tools": {
+        "banneret_thread_move": "ask",
+        "mcp:tracker": "ask",
+        "mcp:tracker/search_issues": "auto"
+      }
+    },
+    "deviceConfirmation": true,
+    "crossWorkspaceGrants": false
+  }
+}
+```
 
-6. **R6. Served to each member, signed.** The relay resolves the caller's role and serves only that member's
-   effective object as `workflow.workspacePolicy` in the enrolled capabilities response. It rides the existing
-   machinery: signing and pinning, the last valid policy, `capabilitiesVersion`, the `ETag`, and
-   `capabilities.changed`. A Hub never sees another role's settings.
-7. **R7. A change reaches each Hub** through the events that exist: a role edit already sends `roles.changed`,
-   and a role assignment sends it too; each enrolled Hub then refetches capabilities. A Hub that was offline
-   reads the change on its next capabilities read.
-8. **R8. Additive only.** The relay sends `workflow.workspacePolicy` only once it supports it. A Hub ignores the
-   key while it does not know it, and a relay that never sent it resolves off. No migration, no compatibility
-   path.
-9. **R9. Unreadable policy.** A relay that never advertised the key: off. A malformed object after support is
-   known: the last valid object for that enrolment and member stays in force, as for feature locks. It never
-   turns a mechanism on that was not on before, and a Personal or Solo workspace never fails closed.
-10. **R10. Hub provider.** The Hub installs one `WorkspacePolicySource`. For a target it finds the workspace
-    (the workspace id, or the thread's or project's workspace from its repository identity, as the Banneret
-    settings resolver does), then that workspace's relay, then the kept object. Default, Personal and Solo
-    workspaces, and a target whose workspace has no relay, resolve off.
-11. **R11. Machine-wide checks.** Some checks have no workspace: pairing a device, the device CLI, the first
-    device, and listing grants. A paired device and a local agent reach every workspace on the machine. These
-    checks resolve on when any company workspace this machine has joined turns the mechanism on for its owner.
-    See Open points 1.
-12. **R12. `hasWorkspacePolicy`** means "some joined company workspace turns at least one mechanism on for this
-    owner", not "a provider is installed". A machine with no such workspace shows no approval stream and no
-    Cross-workspace access section, as today.
-13. **R13. Expiry.** The held-call deadline is `created + expiryMinutes` of the call's workspace, or the end of
-    its turn, whichever is first. An expired card says why and offers **Dismiss**, as today. Held calls never
-    stall work: an unanswered call fails back to the agent as a refusal.
+- Every key is optional. Absent `safeguards`, absent `approvals`, an empty `tools` and absent booleans all mean
+  off. `expiryMinutes` is one of `2`, `5`, `10`, `30`; absent means `10`.
+- `tools` values are `"ask"` (Asks first) or `"auto"` (Runs on its own). `"auto"` is only needed to exempt one
+  tool of a server listed `"ask"`.
+- Keys: `^banneret_[a-z0-9_]{1,64}$`, `^mcp:[a-z0-9][a-z0-9_-]{0,63}$` or
+  `^mcp:[a-z0-9][a-z0-9_-]{0,63}/[A-Za-z0-9_.-]{1,128}$`. At most 256 entries.
 
-### Who changes it
+**Member's resolved safeguards** (enrolled `GET /capabilities`, inside `workflow`). Always fully filled in by a
+relay that supports it, for the caller's own role only:
 
-14. **R14. Only `relay.admin`.** The same people who edit roles. The calls are the existing `PUT /roles/{id}`
-    (the body gains the optional object) and `POST /roles/{id}/reset`. No agent tool can change it.
-15. **R15. Where.** Settings → Accounts, a **Workspace policy** section beside **Roles**, shown only in a company
-    workspace and only to a holder of `relay.admin`. Others see nothing. See the mockup.
-16. **R16. Turning off.** Turning a mechanism off applies on the next capabilities read. Calls already held
-    finish as the map describes; saved grants and confirmed devices are kept, dormant.
+```json
+{
+  "workflow": {
+    "safeguards": {
+      "approvals": {
+        "expiryMinutes": 5,
+        "tools": {
+          "banneret_thread_move": "ask",
+          "mcp:tracker": "ask",
+          "mcp:tracker/search_issues": "auto"
+        }
+      },
+      "deviceConfirmation": true,
+      "crossWorkspaceGrants": false
+    }
+  }
+}
+```
 
-### What a member sees
+A member whose role sets nothing gets
+`{"approvals": {"expiryMinutes": 10, "tools": {}}, "deviceConfirmation": false, "crossWorkspaceGrants": false}`.
 
-17. **R17. Nothing, until something is on for their role.** Then only the mechanism that is on:
-    - Approval cards: a **Review** banner in the composer and rows in **Needs you** for calls waiting on them;
-      each card shows when it expires.
-    - Confirm new devices: a six-digit code on a newly paired phone or browser, confirmed from a device they
-      already use.
-    - Reach across workspaces: an agent asking for another workspace waits for **Confirm** in Settings →
-      Environments → Cross-workspace access.
-    - Person-only changes: sensitive settings refuse agents and the CLI with a plain reason.
-18. **R18. Each member sees what is on for them** in Settings → Banneret, one quiet line under the workspace
-    name: `Your company turned on: Approval cards (10 min), Confirm new devices.` No line when nothing is on.
-19. **R19. No tracking.** Cards are answered by the agent's owner on their own Hub. Decisions stay on that
-    machine; the relay gets no record of who approved what or when
-    ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
+## Requirements: Relay
+
+Built and testable against the relay API alone, before any Hub change.
+
+1. **RL1. Store.** `PUT /roles/{id}` accepts the optional `safeguards` object and stores it in the role's existing
+   JSON definition. No table, column or schema version changes.
+2. **RL2. Validate.** A body whose `safeguards` breaks the shape above (unknown key, bad tool key, value other
+   than `ask`/`auto`, expiry outside the four values, more than 256 entries) is refused with
+   `400 invalid_safeguards` and nothing is stored.
+3. **RL3. Read back.** `GET /roles` returns each role's `safeguards` as stored. `POST /roles/{id}/reset` restores
+   the built-in definition, which has none.
+4. **RL4. Who.** Only a holder of `relay.admin` can write it, through the existing role calls.
+5. **RL5. Serve.** Every enrolled capabilities response carries `workflow.safeguards`, resolved for the caller's
+   role and fully filled in, and never another role's values. It is signed and pinned like the rest of the
+   response.
+6. **RL6. Notify.** A role edit, a reset or a role assignment that changes a member's resolved safeguards changes
+   `capabilitiesVersion` and the `ETag`, and sends `roles.changed` to enrolled clients.
+7. **RL7. Templates.** The four role templates in the shipped template pack carry no `safeguards`.
+8. **RL8. Contract.** `relay-v1/README.md` (Workflow document, Roles) and `openapi.yaml` describe both shapes;
+   the conformance suite checks RL1 to RL6.
+
+## Requirements: Hub
+
+Testable against a relay fake that serves `workflow.safeguards`.
+
+1. **H1. Support.** A relay that has never sent `workflow.safeguards` resolves every safeguard off. Once sent, a
+   malformed value keeps the last valid one for that join and member, as feature locks do. A malformed value
+   never turns on something that was off.
+2. **H2. Provider.** The Hub installs one `WorkspacePolicySource`. For a target it finds the workspace (the
+   workspace id, or the thread's or project's workspace from its repository identity, as the Banneret settings
+   resolver does), then that workspace's relay, then the kept safeguards. Default, Personal and Solo workspaces,
+   and a target with no relay, resolve off.
+3. **H3. Approvals.** A tool call is held for a card only when its key resolves to `ask` (most specific key
+   first). A call that resolves to `auto`, or matches no key, runs at once with no card. The gates in the table
+   above follow this. Secret-scan rules are separate safety limits and still apply (Open points 2).
+4. **H4. Expiry.** A held call ends at `created + expiryMinutes` of its workspace, or its turn's end if sooner.
+   The agent gets a refusal and carries on; the card shows when it expires and, once expired, says why and
+   offers **Dismiss**.
+5. **H5. Device confirmation is per company workspace.** An unconfirmed device works with no code in Default,
+   Personal and Solo workspaces. A code is asked only when the device first opens, reads or acts on a thread or
+   view of a company workspace whose safeguards turn device confirmation on. Pairing itself never asks. The
+   same rule covers linked machines' calls into that workspace and the `banneret device` commands.
+6. **H6. Person-only changes.** With device confirmation on for a company workspace, sensitive changes to that
+   workspace (the actions `personSession.ts` guards) need a confirmed person's session. Agents and the CLI get a
+   plain refusal. There is no separate switch.
+7. **H7. Reach across workspaces.** With it on for the caller's workspace, an agent needs a person's grant to
+   reach threads in another workspace, as the grant mechanism describes today. Off: no grants are asked.
+8. **H8. `hasWorkspacePolicy`** means "some joined company workspace turns at least one safeguard on for this
+   owner". A machine with none shows no approval stream and no Cross-workspace access section, as today.
+9. **H9. Admin screen.** Settings → Accounts, a **Safeguards** section next to **Roles**, shown only in a company
+   workspace and only to a holder of `relay.admin`. A role rail (role name, member count, a short summary); per
+   role the approval list, the expiry (shown once any entry asks first), and two switches. The approval list
+   offers the Hub's built-in write tools and the MCP servers the Hub knows, and an **Add** action for a server or
+   `server/tool` typed by name. Each change saves through `PUT /roles/{id}` at once. See the mockup.
+10. **H10. Member view.** A member whose role turns something on sees one line in Settings → Banneret under the
+    company workspace, for example `Your company turned on: 3 tools ask first (5 min), Device confirmation.` With
+    nothing on, the line is absent. When on:
+    - Approvals: a **Review** card in the composer and in **Needs you** for listed tools, with its expiry.
+    - Device confirmation: opening company work from a new phone, browser or linked machine shows a six-digit
+      code to confirm from a device the person already uses.
+    - Reach across workspaces: an agent's request waits for **Confirm** in Settings → Environments →
+      Cross-workspace access.
+11. **H11. No tracking.** Cards are answered by the agent's owner on their own Hub. Decisions stay on that machine;
+    the relay gets no record of who approved what or when ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
+12. **H12. Turning off.** A safeguard turned off applies on the next capabilities read. Calls already held finish
+    as the map describes; saved grants and confirmed devices are kept, dormant.
 
 ## Acceptance criteria
 
-1. A machine that has joined no company runs a thread with a write tool: no card, no held call, no device code,
-   no grant request, and Settings shows no Workspace policy section.
-2. A company workspace whose relay serves no `workspacePolicy`: same as 1.
-3. An admin turns Approval cards on for one role with 5 minutes. A member of that role sees a card on their next
-   write within one capabilities refetch; a member of another role sees none. An unanswered card expires after
-   5 minutes and the agent gets a refusal.
-4. The same member's thread in their Personal workspace runs the same write with no card.
-5. Moving the member to another role turns their cards off on the next capabilities read, with no restart.
-6. A person without `relay.admin` gets 403 on a role write that changes `workspacePolicy`, and sees no section.
-7. A malformed `workspacePolicy` after a valid one keeps the valid one; a relay that never sent one stays off.
-8. Confirm new devices on for the owner's role: pairing a new phone to that machine asks for a code. Off: no code.
+1. Relay: an admin `PUT`s a role with the example `safeguards`; `GET /roles` returns it; a non-admin gets 403; an
+   invalid key gets `400 invalid_safeguards`.
+2. Relay: a member of that role reads capabilities and gets exactly the example `workflow.safeguards`; a member of
+   another role gets the all-off object; editing or reassigning the role changes `capabilitiesVersion`.
+3. Hub, no company joined: a write tool and an MCP tool both run with no card; pairing a phone shows no code;
+   Settings shows no Safeguards section.
+4. Hub, role with the example list: `banneret_thread_move` and `mcp:tracker/create_issue` show a card;
+   `mcp:tracker/search_issues` and any unlisted tool run at once. An unanswered card ends after 5 minutes and
+   the agent gets a refusal.
+5. Hub, same member, a thread in their Personal workspace: the same calls run with no card.
+6. Hub, device confirmation on: a newly paired phone uses the Personal workspace with no code, and is asked for
+   a code when it opens the company workspace. An agent changing a guarded company setting is refused.
+7. Hub: a relay that never sent `workflow.safeguards` resolves off; a malformed value after a valid one keeps the
+   valid one.
 
 ## Map pages this folds into
 
 [safety](../map/safety.md), [roles and permissions](../map/roles-and-permissions.md),
 [machines and environments](../map/machines-and-environments.md), [orchestrators](../map/orchestrators.md),
-[relay data and configuration](../map/relay-data-and-config.md); relay contract `relay-v1/README.md`
-(Workflow document, Roles).
+[relay data and configuration](../map/relay-data-and-config.md), [glossary](../glossary.md) (**safeguards**);
+relay contract `relay-v1/README.md` (Workflow document, Roles).
 
 ## Open points
 
 | # | Question | Agent's default |
 | - | --- | --- |
-| 1 | Machine-wide checks (R11): joining a company that turns on device confirmation also asks for codes for devices that only use the owner's Personal workspace on that machine. Acceptable, or scope pairing per workspace? | Accept: a paired device can reach every workspace on the machine, so the code protects the company's threads too. |
-| 2 | Should `personAuthority` be its own switch, or always follow Confirm new devices? It only means something once devices are confirmed. | Own switch, shown under device confirmation, disabled while that is off. |
-| 3 | Is a role-wide setting enough, or does a company need one value per workspace project? | Role-wide; nothing per project until a company asks. |
-| 4 | Should an admin see how many members each setting affects? Member counts already show on Roles. | Show the role's member count only; no per-person list. |
-| 5 | "Workspace policy" is the term in code; the screen could say **Safeguards** instead. | Keep "Workspace policy"; add it to the glossary when this ships. |
-| 6 | The relay half (role field, serving the key) lives in the relay code; who builds it and in what order relative to the Hub provider. | Relay first; the Hub provider is a no-op until a relay serves the key. |
+| 1 | An MCP server is matched by the name the Hub lists it under; two members may name the same server differently. | Match by name. Company servers served through the relay's gateway have one name for everyone. |
+| 2 | A call whose arguments held a masked secret asks today whatever the rows say. | Keep that as a safety limit outside the list. |
