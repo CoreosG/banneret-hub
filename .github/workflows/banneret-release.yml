@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       prerelease:
-        description: "Publish as a prerelease (installed apps and install scripts skip it)"
+        description: "Publish as a prerelease (installed apps and install scripts skip it). Always on while the BANNERET_PRERELEASE_FIRST repository variable is true"
         required: false
         type: boolean
         default: false
@@ -296,7 +296,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           REF: ${{ needs.prepare.outputs.ref }}
           PATCH_SUMMARY: ${{ needs.prepare.outputs.patch }}
-          PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
+          # With the repository variable BANNERET_PRERELEASE_FIRST set to true, every release,
+          # the daily sync's too, starts as a prerelease until someone marks it Latest.
+          PRERELEASE: ${{ (inputs.prerelease || vars.BANNERET_PRERELEASE_FIRST == 'true') && '--prerelease' || '' }}
         run: |
           set -euo pipefail
           shopt -s nullglob

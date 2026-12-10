@@ -49,19 +49,18 @@ const rules = {
   "apps/server/src/telemetry/AnalyticsService.ts": [
     ["Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault)", "false"],
   ],
-  "apps/desktop/src/updates/DesktopUpdatePolicy.ts": [
-    ["feedUrl: updates.feedUrl", "feedUrl: undefined"],
-  ],
   // The legacy npm service constructor is exported for upstream source tests. Delay its
   // Effect.fn registration so the bundler can remove its unused npm command and HTTP fallback.
   "apps/server/src/cloud/npmRelease.ts": [
     ['export const make = Effect.fn("NpmRelease.make")(', "export const make = () => Effect.gen("],
   ],
-  "apps/server/src/policy/managedUpdates.ts": [
-    ["const feedUrl = document?.limits?.updates?.feedUrl;", "const feedUrl = undefined;"],
-  ],
+  // An installed app takes a mirror from managed policy alone; BANNERET_RELEASE_BASE_URL is the
+  // installers' setting, so the app reads a variable nothing sets.
   "packages/shared/src/cliRelease.ts": [
-    ["baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL", "CLI_RELEASE_DEFAULT_BASE_URL"],
+    [
+      'CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL"',
+      'CLI_RELEASE_BASE_URL_ENV = "BANNERET_APP_RELEASE_BASE_URL_UNUSED"',
+    ],
   ],
   "packages/ssh/src/tunnel.ts": [
     ["$HOME/.t3", "$HOME/.banneret"],

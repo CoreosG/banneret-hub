@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { makeInstallReleaseBaseUrl } from "../banneret/releaseSource.ts";
 import * as Banneret from "../banneret/service/bootServiceHooks.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -825,9 +826,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const arch = yield* HostProcess.Architecture;
   const uid = yield* HostProcess.UserId;
   const httpClient = yield* HttpClient.HttpClient;
-  const releaseBaseUrl = Option.getOrUndefined(
-    yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
-  );
+  const installReleaseBaseUrl = yield* makeInstallReleaseBaseUrl({
+    baseDir: input.baseDir,
+    version: input.cliVersion,
+    fallback: Option.getOrUndefined(
+      yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
+    ),
+  });
   const homeDir = yield* Config.String(platform === "win32" ? "USERPROFILE" : "HOME").pipe(
     Config.withDefault(""),
   );
@@ -1345,6 +1350,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
+    const releaseBaseUrl = yield* installReleaseBaseUrl.pipe(
+      Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+    );
     yield* ensurePinnedRuntimeInstalled({
       baseDir: input.baseDir,
       version: input.cliVersion,

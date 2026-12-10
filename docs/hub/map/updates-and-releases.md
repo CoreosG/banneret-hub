@@ -27,6 +27,7 @@ and release sources, and CI scans every build for upstream destinations.
 | Desktop updater                      | `apps/desktop/src/updates/DesktopUpdates.ts` (electron-updater)                                                         |
 | Server and CLI update                | `apps/server/src/cli/update.ts`, the service launcher, `docs/internals/07_server-updates.md`                            |
 | Version lookup for the update dialog | `apps/server/src/banneret/releaseLookup.ts` (RPC `serverGetNpmRelease`, [apps/server/src/ws.ts:2818])                   |
+| Release source and prerelease switch | `apps/server/src/banneret/releaseSource.ts`                                                                             |
 | Update dialog                        | `apps/web/src/banneret/UpdateHubVersion.tsx`, `updateSelection.ts`                                                      |
 
 ## Behaviour
@@ -48,13 +49,15 @@ Versions always increase, so every updater sees each release as newer [maintaini
 
 ### Release states
 
-| State      | How it is reached                                                                                              | Who sees it as an update                                                                                                                                                                                                                                                                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Prerelease | `banneret-release.yml` run by hand with `prerelease: true` [.github/workflows/banneret-release.yml:20-24, 297] | desktop app on the stable track skips it (`allowPrerelease` false) [apps/desktop/src/updates/DesktopUpdates.ts:579-581]; `install.sh` uses `releases/latest`, which skips it [make-install-scripts.mjs:18]; `banneret update` and the update dialog do not skip it (Known gap) [packages/shared/src/cliRelease.ts:140-152; apps/server/src/banneret/releaseLookup.ts:32-37] |
-| Latest     | release without `--prerelease`, or a prerelease promoted on GitHub by a person                                 | everyone                                                                                                                                                                                                                                                                                                                                                                    |
+| State      | How it is reached                                                                                                                                                                  | Who sees it as an update                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Prerelease | `banneret-release.yml` run by hand with `prerelease: true`, or any run, the daily sync's too, while the repository variable `BANNERET_PRERELEASE_FIRST` is `true` (off by default) | the desktop app on the stable track skips it (`allowPrerelease` false) [apps/desktop/src/updates/DesktopUpdates.ts]; `install.sh` uses `releases/latest`, which skips it [make-install-scripts.mjs]; `banneret update` and the update dialog skip it only where `BANNERET_SKIP_PRERELEASES` is `1` or `true` (off by default), and otherwise offer it [apps/server/src/banneret/releaseSource.ts; packages/shared/src/cliRelease.ts] |
+| Latest     | release without `--prerelease`, or a prerelease promoted on GitHub by a person                                                                                                     | everyone                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Promotion from prerelease to Latest is a manual GitHub step; no workflow does it. Drafts are skipped by every
-lookup [packages/shared/src/cliRelease.ts:140-152].
+lookup [packages/shared/src/cliRelease.ts]. `banneret update <version>` and an exact pick in the dialog
+install a prerelease with either switch on. The prerelease skip covers the stable track only. The mobile apps do
+not read the machine's switch.
 
 Each release lists the patch-layer size and its change since the previous release, and states that builds are
 unsigned and unofficial [banneret-release.yml:77-96, 302-310].
@@ -85,7 +88,7 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 | `check-identity.mjs` [sync.yml:162-166]                                                                         | PR "upstream added official T3 Code identity…" |
 | `hook-budget.mjs` reports changed upstream lines [sync.yml:168]                                                 | Warning, then sync continues                   |
 | Push `main`, disable any upstream workflow that is not `banneret-*` or `release-desktop.yml` [sync.yml:175-190] |                                                |
-| Call `banneret-release.yml` with only `ref` [sync.yml:192-201]                                                  |                                                |
+| Call `banneret-release.yml` with only `ref`; `BANNERET_PRERELEASE_FIRST` decides the state [sync.yml:192-201]   |                                                |
 
 The sync needs a `SYNC_TOKEN` with Contents, Pull requests and Workflows write [sync.yml:9-10]. Upstream's own
 workflows stay disabled [maintaining.md:136].
@@ -137,17 +140,31 @@ Both run on every PR to `main` [banneret-egress.yml:24-27]. `bundles.mjs` also r
 
 By default every update path reads the fork's releases on GitHub (`CoreosG/banneret-hub`):
 
-| Path                          | Source of versions                                                   | Source of files                | Source                                                                                            |
-| ----------------------------- | -------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- |
-| Desktop app                   | `latest*.yml` feeds on the GitHub release                            | GitHub release assets          | [scripts/banneret/desktopIdentity.ts:62-67; apps/desktop/src/updates/DesktopUpdates.ts:1344-1356] |
-| `banneret update`             | `api.github.com/repos/CoreosG/banneret-hub/releases`, up to 10 pages | `releases/download/v<version>` | [apps/server/src/cli/update.ts:75-108; cliRelease.ts:6, 45, 135-137]                              |
-| Update dialog, remote servers | same API, cached 1 minute, 15 s timeout                              | same                           | [apps/server/src/banneret/releaseLookup.ts:14-44]                                                 |
-| Installers                    | `releases/latest/download`                                           | same                           | [make-install-scripts.mjs:18, 37-46]                                                              |
+| Path                          | Source of versions                                                   | Source of files                | With a managed update mirror                                       | Source                                                                            |
+| ----------------------------- | -------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Desktop app                   | `latest*.yml` feeds on the GitHub release                            | GitHub release assets          | feed and installers from the mirror's root                         | [scripts/banneret/desktopIdentity.ts; apps/desktop/src/updates/DesktopUpdates.ts] |
+| `banneret update`             | `api.github.com/repos/CoreosG/banneret-hub/releases`, up to 10 pages | `releases/download/v<version>` | the platform's feed file; files under `v<version>/`                | [apps/server/src/cli/update.ts]                                                   |
+| Update dialog, remote servers | same API, cached 1 minute, 15 s timeout                              | same                           | a track from the feed file; an exact version from its `SHA256SUMS` | [apps/server/src/banneret/releaseLookup.ts]                                       |
+| `banneret service install`    | its own version                                                      | `releases/download/v<version>` | `v<version>/` on the mirror, when the runtime is not already there | [apps/server/src/banneret/releaseSource.ts; apps/server/src/cloud/bootService.ts] |
+| SSH hosts the desktop sets up | the desktop's version                                                | `releases/download/v<version>` | `v<version>/` on the mirror                                        | [apps/desktop/src/main.ts; packages/ssh/src/tunnel.ts]                            |
+| Installers                    | `releases/latest`                                                    | `releases/download/v<version>` | `BANNERET_RELEASE_BASE_URL` for files; versions still from GitHub  | [make-install-scripts.mjs]                                                        |
+
+**Update mirror.** A managed policy's `limits.updates.feedUrl`, an https URL, names it; without a policy there is
+none. It follows GitHub's release layout: `latest*.yml` and installers at the root, `t3-*` archives and
+`SHA256SUMS` under `v<version>/` [docs/user/managed-policy.md]. It has no preview builds. Rules:
+
+- A downloaded archive is installed only when its SHA-256 matches `SHA256SUMS` from the same source; the desktop
+  updater checks the SHA-512 in the feed file. A GitHub token is never sent to a mirror.
+- Error text names the organization or the file, never the mirror URL, which can hold a token.
+- A policy that cannot be read turns desktop updates off and fails `banneret update` and a download by
+  `banneret service install`.
+- An installed app ignores `BANNERET_RELEASE_BASE_URL`; only the installers read it, and they refuse a URL
+  that is not https [scripts/banneret/egress/brand.mjs; make-install-scripts.mjs].
 
 Upstream's managed-policy refusals still work: `updates.mode: "off"` and `allowNightly: false`
 [apps/server/src/policy/managedUpdates.ts:24-35].
 
-The app checks GitHub, which reveals the machine's IP address to GitHub [docs/banneret/privacy.md:21-22].
+Without a mirror the app checks GitHub, which reveals the machine's IP address to GitHub [docs/banneret/privacy.md:21-22].
 
 ### How a server applies an update
 
@@ -190,29 +207,34 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 ## Interactions
 
 - Sync → release: `workflow_call` with `ref` only [sync.yml:192-201].
-- Update dialog → own server RPC `serverGetNpmRelease` → GitHub API [ws.ts:2818; releaseLookup.ts].
+- Update dialog → own server RPC `serverGetNpmRelease` → GitHub API or the update mirror [ws.ts:2818; releaseLookup.ts].
 - The Hub holds the canonical relay contract. A one-off import from a relay checkout requires its contract
   folder and full commit SHA [FAKE.md:175-187].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule        | Kind                 | Shipped value                                       | Where it is set          | Source                    |
-| ---------------------- | -------------------- | --------------------------------------------------- | ------------------------ | ------------------------- |
-| Sync schedule          | default              | daily 06:17 UTC                                     | `banneret-sync.yml` cron | [sync.yml:13-14]          |
-| Product analytics      | fixed rule (privacy) | off, not switchable in releases                     | build rewrite            | [egress/brand.mjs:48-50]  |
-| T3 Connect             | fixed rule (privacy) | off in releases; opt-in only in a source build      | build env                | [mobile.md:7]             |
-| Update source          | default              | the fork's GitHub releases (`CoreosG/banneret-hub`) | build rewrite            | [egress/brand.mjs:51-67]  |
-| Desktop update poll    | mechanism            | every 4 hours                                       | code                     | [DesktopUpdates.ts:66]    |
-| Release lookup cache   | mechanism            | 1 min, 32 entries, 15 s timeout                     | code                     | [releaseLookup.ts:16-24]  |
-| Managed update refusal | mechanism            | none unless a managed policy sets it                | managed policy           | [managedUpdates.ts:24-35] |
+| Setting or rule               | Kind                 | Shipped value                                       | Where it is set                                 | Source                    |
+| ----------------------------- | -------------------- | --------------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| Sync schedule                 | default              | daily 06:17 UTC                                     | `banneret-sync.yml` cron                        | [sync.yml:13-14]          |
+| Product analytics             | fixed rule (privacy) | off, not switchable in releases                     | build rewrite                                   | [egress/brand.mjs:48-50]  |
+| T3 Connect                    | fixed rule (privacy) | off in releases; opt-in only in a source build      | build env                                       | [mobile.md:7]             |
+| Update source                 | default              | the fork's GitHub releases (`CoreosG/banneret-hub`) | managed policy `limits.updates.feedUrl`         | [managedUpdates.ts]       |
+| Releases start as prereleases | default              | off                                                 | repository variable `BANNERET_PRERELEASE_FIRST` | [banneret-release.yml]    |
+| Lookups skip prereleases      | default              | off                                                 | `BANNERET_SKIP_PRERELEASES` on the machine      | [releaseSource.ts]        |
+| Mirror files verified         | fixed rule (safety)  | always                                              | code                                            | [pinnedRuntime.ts]        |
+| Desktop update poll           | mechanism            | every 4 hours                                       | code                                            | [DesktopUpdates.ts:66]    |
+| Release lookup cache          | mechanism            | 1 min, 32 entries, 15 s timeout                     | code                                            | [releaseLookup.ts:16-24]  |
+| Managed update refusal        | mechanism            | none unless a managed policy sets it                | managed policy                                  | [managedUpdates.ts:24-35] |
 
 ## Known gaps
 
-- The daily sync publishes Latest, and `banneret update` and the update dialog treat a GitHub prerelease as
-  Latest: [PRD-MACH-prerelease-then-latest](../prd/PRD-MACH-prerelease-then-latest.md).
-- Upstream's three mirror settings (CLI release base URL, managed-policy `limits.updates.feedUrl`, desktop feed URL)
-  are removed at build time [egress/brand.mjs:51-64; make-install-scripts.mjs:37-46, 77-86], and the version list
-  reads GitHub only: [PRD-MACH-update-mirror](../prd/PRD-MACH-update-mirror.md).
+- The installers ask GitHub for the newest version even with `BANNERET_RELEASE_BASE_URL` set:
+  [PRD-MACH-update-mirror](../prd/PRD-MACH-update-mirror.md).
+- A mirror URL with a query string does not work for the installers or for SSH hosts, which append the version
+  path to it [packages/ssh/src/tunnel.ts].
+- Releases do not start as prereleases, and lookups do not skip them, until their switches are turned on; the
+  mobile apps' version lookups have no switch:
+  [PRD-MACH-prerelease-then-latest](../prd/PRD-MACH-prerelease-then-latest.md).
 - `docs/user/telemetry.md`, `updating.md` and `docs/operations/03_release.md` describe upstream's telemetry,
   tracks and release process, not the fork's.
 

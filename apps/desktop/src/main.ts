@@ -113,10 +113,11 @@ const layerDesktopSshEnvironment = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const env = yield* HostProcess.Environment;
+    const { feedUrl } = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
     return DesktopSshEnvironment.layer({
       // Per connect: the login shell's environment is installed after this layer is built.
       resolveCliRunner: Effect.sync(() =>
-        DesktopSshEnvironment.resolveDesktopSshCliRunner(environment, env),
+        DesktopSshEnvironment.resolveDesktopSshCliRunner(environment, env, feedUrl),
       ),
       resolveLauncherId: yield* Effect.cached(
         DesktopSshEnvironment.readOrCreateLauncherId(
@@ -129,6 +130,10 @@ const layerDesktopSshEnvironment = Layer.unwrap(
       ),
     });
   }),
+).pipe(
+  Layer.provide(DesktopUpdatePolicy.layer),
+  // The same layer as the foundation's, so the policy is still read once.
+  Layer.provide(DesktopManagedPolicy.layer),
 );
 
 const layerElectron = Layer.mergeAll(
