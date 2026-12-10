@@ -60,24 +60,45 @@ export const BanneretSafeguards = Schema.Struct({
 });
 export type BanneretSafeguards = typeof BanneretSafeguards.Type;
 
-/** A tool as an agent calls it. `server` is set for an MCP server's tool. */
-export interface SafeguardedTool {
-  readonly server?: string | undefined;
-  readonly tool: string;
+/**
+ * How an MCP server's call reaches the Hub. `upstream`: one of the member's own servers, through T3's
+ * MCP gateway. `plugin`: through the Hub's plugin proxy, a company's server or a plugin.
+ */
+export type SafeguardServerSurface = "upstream" | "plugin";
+
+/**
+ * A tool as an agent calls it: one of the Hub's own, or an MCP server's. `server` and `tool` are the
+ * server's configured name and the bare MCP tool name, never a provider's prefixed form.
+ */
+export type SafeguardedTool =
+  | { readonly tool: string; readonly server?: undefined }
+  | { readonly tool: string; readonly server: string; readonly surface: SafeguardServerSurface };
+
+/**
+ * The names the list may know a server by. The `co-` prefix is the company's: its server runs as
+ * `co-<id>` behind the plugin proxy and is listed as `mcp:<id>`. A member's own server called
+ * `co-<id>` is not that one, though at its address it still asks.
+ */
+export function safeguardServerNames(
+  server: string,
+  surface: SafeguardServerSurface,
+): ReadonlyArray<string> {
+  const name = server.toLowerCase();
+  return surface === "plugin" && name.startsWith("co-") ? [name.slice(3), name] : [name];
 }
 
 /**
- * The names the list may know a server by. A company's server runs as `co-<id>` in a thread and is
- * listed as `mcp:<id>`.
+ * The list key of an MCP server, or of one of its tools, as every gate matches a call. Null when it
+ * cannot be one: a tool whose name holds a `/` is covered only by its server's key.
  */
-export function safeguardServerNames(server: string): ReadonlyArray<string> {
-  const name = server.toLowerCase();
-  return name.startsWith("co-") ? [name.slice(3), name] : [name];
+export function safeguardMcpKey(server: string, tool?: string): string | null {
+  const key = `mcp:${server.toLowerCase()}${tool === undefined ? "" : `/${tool}`}`;
+  return banneretSafeguardToolKey.test(key) ? key : null;
 }
 
-const toolValue = (tools: BanneretSafeguardTools, keys: ReadonlyArray<string>) => {
-  const key = keys.find((candidate) => Object.hasOwn(tools, candidate));
-  return key === undefined ? undefined : tools[key];
+const toolValue = (tools: BanneretSafeguardTools, keys: ReadonlyArray<string | null>) => {
+  const key = keys.find((candidate) => candidate !== null && Object.hasOwn(tools, candidate));
+  return key == null ? undefined : tools[key];
 };
 
 /**
@@ -87,12 +108,13 @@ const toolValue = (tools: BanneretSafeguardTools, keys: ReadonlyArray<string>) =
  */
 export function safeguardAsksFirst(
   tools: BanneretSafeguardTools,
-  { server, tool }: SafeguardedTool,
+  called: SafeguardedTool,
   otherNames: ReadonlyArray<string> = [],
 ): boolean {
-  if (server === undefined) return toolValue(tools, [tool]) === "ask";
-  return [...safeguardServerNames(server), ...otherNames].some(
-    (name) => toolValue(tools, [`mcp:${name}/${tool}`, `mcp:${name}`]) === "ask",
+  const { tool } = called;
+  if (called.server === undefined) return toolValue(tools, [tool]) === "ask";
+  return [...safeguardServerNames(called.server, called.surface), ...otherNames].some(
+    (name) => toolValue(tools, [safeguardMcpKey(name, tool), safeguardMcpKey(name)]) === "ask",
   );
 }
 
