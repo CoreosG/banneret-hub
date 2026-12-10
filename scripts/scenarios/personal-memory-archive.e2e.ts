@@ -7,7 +7,7 @@ import { expect } from "e2e";
 import { T3_HOME } from "../e2e.config.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
-const TITLE = "Personal orchestrator";
+const TITLE = "Release orchestrator";
 const NOTE = "Keep the release checklist short.";
 const EDITED_NOTE = "Use a numbered release checklist.";
 const ACP_AGENT = String.raw`
@@ -136,7 +136,7 @@ test(
       await setup.tap();
       await screen.getByRole("button", /Use an existing thread/).tap();
       await screen.getByRole("list", "Active threads").getByRole("button", TITLE).tap();
-      await screen.getByRole("button", "Make my main orchestrator for Personal").tap();
+      await screen.getByRole("button", "Make my main orchestrator for Default").tap();
 
       const gear = screen.getByRole("button", { name: "Settings", exact: true });
       const settingsDialog = screen.getByRole("dialog", "Settings");
@@ -216,7 +216,7 @@ test(
       await expect(screen.getByRole("tab", "New thread")).toBeVisible();
       await expect.poll(() => browser.evaluate(() => document.title)).toContain("New thread");
 
-      await screen.getByRole("list", "Personal").getByRole("button", TITLE).tap();
+      await screen.getByRole("list", "Default").getByRole("button", TITLE).tap();
       await expect(titleMenu).toBeVisible();
       await expect.poll(() => browser.evaluate(() => document.title)).toContain(TITLE);
       await titleMenu.tap();
