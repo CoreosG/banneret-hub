@@ -11,7 +11,9 @@ import {
   SECRET_PATTERNS_UNAVAILABLE,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
@@ -24,7 +26,7 @@ const MAX_SECRET_PATTERN_BYTES = 128 * 1024;
 
 /**
  * Any relay call that did not answer 2xx (or 304). `status` 0 means no HTTP answer at all; `code`
- * is the relay's error code, or `network`, `redirect`, `too_large_response`, `bad_response`.
+ * is the relay's error code, or `network`, `timeout`, `redirect`, `too_large_response`, `bad_response`.
  */
 export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayCallError", {
   status: Schema.Number,
@@ -164,10 +166,13 @@ export async function readCapped(response: Response, max: number): Promise<Uint8
   return Buffer.concat(chunks);
 }
 
-const retryAfterMs = (header: string | null): number | undefined => {
-  if (header === null) return undefined;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+const retryAfterMs = (header: string | null, nowMs: number): number | undefined => {
+  const value = header?.trim();
+  if (!value) return undefined;
+  const delay = Number(value) * 1000;
+  if (Number.isFinite(delay)) return delay >= 0 ? delay : undefined;
+  const at = DateTime.make(value);
+  return Option.isSome(at) ? Math.max(0, DateTime.toEpochMillis(at.value) - nowMs) : undefined;
 };
 
 const parseJson = (bytes: Uint8Array): unknown => {
@@ -252,6 +257,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     request.target === "/relay/v1/chat/secret-patterns"
       ? MAX_SECRET_PATTERN_BYTES
       : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
       if (scanBody) {
@@ -270,15 +276,24 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
         // A relay that redirects is refused, never followed: the next hop would get the token.
         redirect: "manual",
         ...(request.target === CAPABILITIES_PATH && { cache: "no-store" }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+        signal: AbortSignal.any([signal, timeout]),
       });
       return {
         response,
         bytes: await readCapped(response, maxBytes),
       };
     },
-    catch: (error) =>
-      isRelayCallError(error) ? error : network("The relay could not be reached."),
+    catch: (error) => {
+      if (isRelayCallError(error)) return error;
+      return timeout.aborted
+        ? new RelayCallError({
+            status: 0,
+            code: "timeout",
+            message: "The relay did not reply in time.",
+            retryable: true,
+          })
+        : network("The relay could not be reached.");
+    },
   });
 
   if (response.status >= 300 && response.status < 400 && response.status !== 304) {
@@ -351,7 +366,10 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
   if (status === 400 && fields.code === SECRET_DETECTED) return yield* secretRefusal();
   // Unknown codes are handled by their HTTP status alone.
   const retryable = status === 429 || status >= 500;
-  const retryAfter = retryAfterMs(response.headers.get("retry-after"));
+  const retryAfter = retryAfterMs(
+    response.headers.get("retry-after"),
+    yield* Clock.currentTimeMillis,
+  );
   const message = fields.message ?? `The relay answered ${status}.`;
   const details = fields.details;
   const login =

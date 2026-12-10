@@ -214,6 +214,19 @@ export const BanneretFeedNeedsPage = Schema.Struct({
 });
 export type BanneretFeedNeedsPage = typeof BanneretFeedNeedsPage.Type;
 
+export const BanneretFeedProblem = Schema.Struct({
+  message: Schema.String,
+  since: Schema.String,
+  retryAt: Schema.optional(Schema.Number),
+});
+export type BanneretFeedProblem = typeof BanneretFeedProblem.Type;
+
+export const BanneretSnapshotRetryResult = Schema.Struct({
+  refreshed: Schema.Boolean,
+  retryAt: Schema.optional(Schema.Number),
+});
+export type BanneretSnapshotRetryResult = typeof BanneretSnapshotRetryResult.Type;
+
 /**
  * A read: the answer, or the last good one when the relay could not answer (`problem` says why).
  * `joined` false means this machine has not joined a company and nothing was asked of a relay.
@@ -224,7 +237,7 @@ const read = <S extends Schema.Top>(value: S) =>
     value: Schema.NullOr(value),
     fetchedAt: Schema.NullOr(Schema.String),
     code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
-    problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
+    problem: Schema.optional(BanneretFeedProblem),
   });
 
 export const BanneretFeedTodayRead = read(BanneretFeedToday);
@@ -425,7 +438,7 @@ export const BanneretFeedBoardRead = Schema.Struct({
   atWork: Schema.Array(Schema.String),
   leases: Schema.Boolean,
   checked: Schema.Boolean,
-  problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
+  problem: Schema.optional(BanneretFeedProblem),
 });
 export type BanneretFeedBoardRead = typeof BanneretFeedBoardRead.Type;
 
@@ -546,7 +559,7 @@ export const BanneretFeedMapRead = Schema.Struct({
   atWork: Schema.Array(Schema.String),
   restsOn: Schema.Boolean,
   checked: Schema.Boolean,
-  problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
+  problem: Schema.optional(BanneretFeedProblem),
 });
 export type BanneretFeedMapRead = typeof BanneretFeedMapRead.Type;
 
@@ -674,7 +687,7 @@ const snapshotRead = <S extends Schema.Top>(value: S) =>
   Schema.Struct({
     value: Schema.NullOr(value),
     fetchedAt: Schema.NullOr(Schema.String),
-    problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
+    problem: Schema.optional(BanneretFeedProblem),
   });
 
 export const BanneretFeedEntriesRead = snapshotRead(BanneretFeedEntryPage);
@@ -724,7 +737,7 @@ export const BanneretTaskRead = Schema.Struct({
   fetchedAt: Schema.NullOr(Schema.String),
   notFound: Schema.optional(Schema.Boolean),
   code: Schema.optionalKey(Schema.Literal("feature_unavailable")),
-  problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
+  problem: Schema.optional(BanneretFeedProblem),
 });
 export type BanneretTaskRead = typeof BanneretTaskRead.Type;
 
@@ -785,6 +798,7 @@ export const BanneretFeedState = Schema.Struct({
   chatNotice: Schema.optional(ChatNotice),
   chatRevision: Schema.optional(Schema.Number),
   revision: Schema.Number,
+  snapshotRetryAt: Schema.optional(Schema.Number),
   /** Null while the relay advertises no board section, or before it was looked at. */
   board: Schema.NullOr(BanneretFeedBoardRead),
   /** Null while the relay advertises no map section, or before it was looked at. */
@@ -874,7 +888,7 @@ export const BANNERET_RELAY_FEED_RPCS = [
   WsBanneretRelayFeedRpc,
   Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.retrySnapshot, {
     payload: Schema.Struct({ relayOrigin: Schema.String }),
-    success: Schema.Void,
+    success: BanneretSnapshotRetryResult,
     error: EnvironmentAuthorizationError,
   }),
   WsBanneretRelayFeedPageRpc,

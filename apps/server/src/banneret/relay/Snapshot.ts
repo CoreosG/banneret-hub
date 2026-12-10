@@ -157,8 +157,9 @@ export function makeSnapshotReader(get: SnapshotGet) {
   const read = Effect.fn("BanneretSnapshot.read")(function* (
     wanted: SnapshotWanted,
     allowPartial = false,
+    refreshHead = false,
   ) {
-    yield* readHead(true);
+    yield* readHead(!refreshHead);
     const { files, errors } = yield* readWanted(wanted, true, allowPartial).pipe(
       // A 404 file has aged out of retention: the head moved on. Read it again, once.
       Effect.catchIf(
@@ -195,10 +196,15 @@ const notMeasured = (value: unknown): BanneretFeedNotMeasured | undefined => {
   const sourceName = text(source?.source, 64);
   const reason = text(source?.reason, 64);
   const since = text(source?.since, 64);
-  const detail = text(source?.detail, 240);
   return sourceName === undefined || reason === undefined || since === undefined
     ? undefined
-    : { source: sourceName, reason, since, ...(detail === undefined ? {} : { detail }) };
+    : {
+        source: sourceName,
+        reason,
+        since,
+        ...optional("label", text(source?.label, 80)),
+        ...optional("detail", text(source?.detail, 240)),
+      };
 };
 
 const lease = (value: unknown): BanneretBoardLease | undefined => {

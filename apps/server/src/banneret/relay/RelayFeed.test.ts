@@ -13,6 +13,7 @@ import {
   type BanneretFeedTodayRead,
   EnvironmentId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -788,6 +789,83 @@ describe("BanneretRelayFeed", () => {
           }),
         ),
       ),
+  );
+
+  it.live("reports a timeout when the relay accepts the Today request without replying", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const service = yield* feed;
+          const response = Promise.withResolvers<{ status: number }>();
+          relay.intercept = (request) =>
+            request.url === "/relay/v1/today" ? response.promise : undefined;
+          const failed = yield* service
+            .today()
+            .pipe(Effect.ensuring(Effect.sync(() => response.resolve({ status: 503 }))));
+          expect(failed.problem?.message).toBe("Example Company did not reply in time.");
+          expect(failed.problem?.retryAt).toBeUndefined();
+        }),
+      ),
+    ),
+  );
+
+  it.live("reports HTTP 429 and carries the retry deadline through the feed", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const service = yield* feed;
+          const client = yield* subscribe;
+          yield* client.next(isLive, "live relay feed");
+          relay.intercept = (request) =>
+            request.url === "/relay/v1/today" || request.url === "/relay/v1/snapshot/head"
+              ? { status: 429, headers: { "Retry-After": "7" } }
+              : undefined;
+          const failed = yield* service.today();
+          expect(failed.problem?.message).toBe(
+            "Example Company is limiting requests. Try again shortly.",
+          );
+          expect(failed.problem?.retryAt).toBe(
+            DateTime.toEpochMillis(DateTime.makeUnsafe(failed.problem!.since)) + 7000,
+          );
+          const relayFeed = yield* RelayFeed.BanneretRelayFeed;
+          const retry = yield* relayFeed.retrySnapshot(relay.origin);
+          expect(retry.refreshed).toBe(false);
+          const state = yield* client.next(
+            (event) => event.snapshotRetryAt === retry.retryAt && retry.retryAt !== undefined,
+            "snapshot retry deadline",
+          );
+          expect(state.snapshotRetryAt).toBe(retry.retryAt);
+          expect(retry.retryAt).toBeGreaterThanOrEqual(failed.problem!.retryAt!);
+        }),
+      ),
+    ),
+  );
+
+  it.live("fetches the head on explicit Retry in a Today-only workspace", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          relay.rewriteSignedCapabilities = (body) =>
+            JSON.stringify({
+              ...JSON.parse(body),
+              sections: [{ id: "today", kind: "today", version: 1, flags: [] }],
+            });
+          const client = yield* subscribe;
+          yield* join(fake, relay);
+          const ready = yield* client.next(isLive, "live Today-only feed");
+          expect(ready.sections).toEqual(["today"]);
+          const headRequests = () =>
+            relay.requests.filter(({ url }) => url === "/relay/v1/snapshot/head");
+          expect(headRequests()).toHaveLength(0);
+          const relayFeed = yield* RelayFeed.BanneretRelayFeed;
+          expect(yield* relayFeed.retrySnapshot(relay.origin)).toEqual({ refreshed: true });
+          expect(headRequests()).toHaveLength(1);
+          expect(headRequests()[0]?.headers["if-none-match"]).toBeUndefined();
+        }),
+      ),
+    ),
   );
 
   it.live("keeps the last good answer, with its age, while the relay is away", () =>
