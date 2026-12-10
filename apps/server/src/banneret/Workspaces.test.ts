@@ -11,7 +11,7 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { type ProjectRow, ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { backfillCompanyFolderClaims } from "./companyFolderBackfill.ts";
-import { enterpriseProjects } from "./relay/Facts.ts";
+import { enterpriseProjects, ownersByKey } from "./relay/Facts.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-workspaces-test-" }).pipe(
@@ -72,9 +72,9 @@ describe("BanneretWorkspaces", () => {
   );
 });
 
-const FIRST_START = "2026-12-10T00:00:00.000Z";
+/** Either side of v0.1.1409, which first required a folder claim. */
 const BEFORE = "2026-12-01T00:00:00.000Z";
-const AFTER = "2026-12-11T00:00:00.000Z";
+const AFTER = "2026-12-10T11:51:00.000Z";
 const RELAY = "https://relay.example";
 
 const projectRow = (name: string, createdAt = BEFORE) =>
@@ -95,14 +95,11 @@ const identityOf = (workspaceRoot: string) => {
 const repo = (name: string) => `repo:github.com/acme/${name}`;
 const folder = (name: string) => `path:env-1:/src/${name}`;
 
-const claims = (entries: Record<string, boolean>) =>
-  Object.fromEntries(
-    Object.entries(entries).map(([key, removed]) => [key, { updatedAt: BEFORE, removed }]),
-  );
 const claiming = (
   id: string,
   kind: BanneretWorkspace["kind"],
   entries: Record<string, boolean>,
+  claimedAt: Record<string, string> = {},
 ): BanneretWorkspace => ({
   id,
   name: id,
@@ -110,17 +107,24 @@ const claiming = (
   projectKeys: Object.keys(entries)
     .filter((key) => !entries[key])
     .sort(),
-  projectClaims: claims(entries),
+  projectClaims: Object.fromEntries(
+    Object.entries(entries).map(([key, removed]) => [
+      key,
+      { updatedAt: claimedAt[key] ?? BEFORE, removed },
+    ]),
+  ),
   updatedAt: BEFORE,
   ...(kind === "enterprise" && { relay: { origin: RELAY, displayName: "Company" } }),
 });
 
-const backfillLayer = (rows: ReadonlyArray<ProjectRow>) =>
+/** `unreadable` names the folders whose repository cannot be read, until it is emptied. */
+const backfillLayer = (rows: ReadonlyArray<ProjectRow>, unreadable = new Set<string>()) =>
   Layer.mergeAll(
     layer,
     Layer.mock(ProjectStoreV2)({ list: () => Effect.sync(() => rows) }),
     Layer.mock(ProjectEnrichmentService)({
-      readRepositoryIdentity: (root) => Effect.succeed(identityOf(root)),
+      readRepositoryIdentity: (root) =>
+        Effect.sync(() => (unreadable.has(root) ? null : identityOf(root))),
     }),
     Layer.mock(ServerEnvironmentIdentity)({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
@@ -141,40 +145,46 @@ const reported = (rows: ReadonlyArray<ProjectRow>) =>
     }).keys(),
   ]);
 
-describe("company folder claim backfill", () => {
-  const rows = ["kept", "released", "solo", "contested", "later"].map((name) =>
-    projectRow(name, name === "later" ? AFTER : BEFORE),
+const markerPath = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join(
+    path.dirname(yield* Workspaces.workspacesFilePath),
+    "company-folder-backfill.json",
   );
-  const company = claiming("company", "enterprise", {
-    [repo("kept")]: false,
-    [repo("released")]: false,
-    [folder("released")]: true,
-    [repo("solo")]: false,
-    [repo("contested")]: false,
-    [repo("later")]: false,
-  });
-  const solo = claiming("mine", "solo", { [folder("solo")]: false, [repo("contested")]: false });
+});
 
-  it.effect("claims only the folders of existing, undisputed company projects, once", () =>
+describe("company folder claim backfill", () => {
+  const names = ["kept", "released", "solo", "deleted", "contested", "newproject", "newclaim"];
+  const rows = names.map((name) => projectRow(name, name === "newproject" ? AFTER : BEFORE));
+  const company = claiming(
+    "company",
+    "enterprise",
+    {
+      ...Object.fromEntries(names.map((name) => [repo(name), false])),
+      [folder("released")]: true,
+    },
+    { [repo("newclaim")]: AFTER },
+  );
+  const solo = claiming("mine", "solo", { [folder("solo")]: false, [repo("contested")]: false });
+  const gone = { ...claiming("gone", "solo", { [folder("deleted")]: true }), deleted: true };
+
+  it.effect("claims only what a company already had before the folder claim was required", () =>
     Effect.gen(function* () {
-      yield* Workspaces.put({ workspaces: [company, solo] });
+      yield* Workspaces.put({ workspaces: [company, solo, gone] });
       expect(yield* reported(rows)).toEqual([]);
 
-      yield* backfillCompanyFolderClaims(FIRST_START);
+      yield* backfillCompanyFolderClaims();
       const after = (yield* Workspaces.list()).workspaces;
       const stored = after.find((entry) => entry.id === "company")!;
       expect(stored.projectKeys).toEqual([...company.projectKeys, folder("kept")].sort());
       expect(stored.updatedAt).toBe(BEFORE);
-      expect(after.find((entry) => entry.id === "mine")).toEqual(solo);
+      expect(after.filter((entry) => entry.id !== "company")).toEqual([gone, solo]);
       expect(yield* reported(rows)).toEqual(["kept"]);
 
-      // A client's older copy does not undo it.
+      // A client's older copy does not undo it, and a second start changes nothing.
       yield* Workspaces.put({ workspaces: [company] });
-      expect(yield* reported(rows)).toEqual(["kept"]);
-
-      // A second start changes nothing, though "later" now predates it.
       const settled = (yield* Workspaces.list()).workspaces;
-      yield* backfillCompanyFolderClaims("2026-12-12T00:00:00.000Z");
+      yield* backfillCompanyFolderClaims();
       expect((yield* Workspaces.list()).workspaces).toEqual(settled);
 
       // A release the person made wins over the backfilled claim.
@@ -185,18 +195,64 @@ describe("company folder claim backfill", () => {
     }).pipe(Effect.provide(backfillLayer(rows))),
   );
 
-  it.effect("retries an unfinished run with the first start's cutoff", () =>
+  it.effect("leaves a folder another workspace claims afterwards contested and unreported", () =>
+    Effect.gen(function* () {
+      yield* Workspaces.put({ workspaces: [company] });
+      yield* backfillCompanyFolderClaims();
+      expect(yield* reported([rows[0]!])).toEqual(["kept"]);
+
+      yield* Workspaces.put({
+        workspaces: [claiming("other", "solo", { [folder("kept")]: false })],
+      });
+      const owners = ownersByKey((yield* Workspaces.list()).workspaces);
+      expect(owners.contested.has(folder("kept"))).toBe(true);
+      expect(yield* reported([rows[0]!])).toEqual([]);
+    }).pipe(Effect.provide(backfillLayer([rows[0]!]))),
+  );
+
+  const slow = ["found", "taken", "late"].map((name) => projectRow(name));
+  const unreadable = new Set(slow.map((row) => row.workspaceRoot));
+
+  it.effect("tries an unreadable repository again until it is read or a person decides", () =>
+    Effect.gen(function* () {
+      const held = claiming(
+        "company",
+        "enterprise",
+        { [repo("found")]: false, [repo("taken")]: false, [repo("late")]: false },
+        { [repo("late")]: AFTER },
+      );
+      yield* Workspaces.put({ workspaces: [held] });
+      yield* backfillCompanyFolderClaims();
+      yield* backfillCompanyFolderClaims();
+      expect(yield* reported(slow)).toEqual([]);
+
+      yield* Workspaces.put({
+        workspaces: [claiming("mine", "solo", { [folder("taken")]: true })],
+      });
+      unreadable.clear();
+      yield* backfillCompanyFolderClaims();
+      expect(yield* reported(slow)).toEqual(["found"]);
+      const fs = yield* FileSystem.FileSystem;
+      expect(yield* fs.readFileString(yield* markerPath)).toBe('{"retry":[]}');
+    }).pipe(Effect.provide(backfillLayer(slow, unreadable))),
+  );
+
+  it.effect("replaces a damaged marker, and writes none while workspaces are unreadable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const file = yield* Workspaces.workspacesFilePath;
-      yield* Workspaces.put({ workspaces: [company, solo] });
+      const marker = yield* markerPath;
+      yield* Workspaces.put({ workspaces: [company] });
       yield* fs.writeFileString(file, "{not json");
-      expect((yield* Effect.exit(backfillCompanyFolderClaims(FIRST_START)))._tag).toBe("Failure");
+      expect((yield* Effect.exit(backfillCompanyFolderClaims()))._tag).toBe("Failure");
+      expect(yield* fs.exists(marker)).toBe(false);
 
       yield* fs.remove(file);
-      yield* Workspaces.put({ workspaces: [company, solo] });
-      yield* backfillCompanyFolderClaims("2026-12-12T00:00:00.000Z");
-      expect(yield* reported(rows)).toEqual(["kept"]);
-    }).pipe(Effect.provide(backfillLayer(rows))),
+      yield* Workspaces.put({ workspaces: [company] });
+      yield* fs.writeFileString(marker, "{not json");
+      yield* backfillCompanyFolderClaims();
+      expect(yield* reported([rows[0]!])).toEqual(["kept"]);
+      expect(yield* fs.readFileString(marker)).toBe('{"retry":[]}');
+    }).pipe(Effect.provide(backfillLayer([rows[0]!]))),
   );
 });

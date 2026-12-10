@@ -68,9 +68,13 @@ export const put = Effect.fn("BanneretWorkspaces.put")(function* (input: Bannere
   );
 });
 
-/** `put` for a change decided from the stored copy. An unreadable file fails and is left alone. */
-export const update = Effect.fn("BanneretWorkspaces.update")(function* (
+/**
+ * `put` for a change decided from the stored copy; `afterWrite` runs under the same lock. An
+ * unreadable file fails and is left alone.
+ */
+export const update = Effect.fn("BanneretWorkspaces.update")(function* <E, R>(
   change: (stored: BanneretWorkspaceList["workspaces"]) => BanneretWorkspaceList["workspaces"],
+  afterWrite: Effect.Effect<void, E, R>,
 ) {
   const file = yield* workspacesFilePath;
   yield* fileLock.withPermits(1)(
@@ -78,6 +82,7 @@ export const update = Effect.fn("BanneretWorkspaces.update")(function* (
       const stored = yield* readFile(file);
       const changed = change(stored);
       if (changed.length > 0) yield* writeFile(file, mergeBanneretWorkspaces(stored, changed));
+      yield* afterWrite;
     }),
   );
 });
