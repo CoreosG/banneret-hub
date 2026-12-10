@@ -724,6 +724,254 @@
         line-height: 1.45;
         color: #d4d4d4;
       }
+      .sheet-head .rec.off {
+        background: transparent;
+        color: var(--muted-foreground);
+        border: 1px solid rgb(255 255 255 / 18%);
+      }
+
+      /* ---------- sidebar: collapsible company group ---------- */
+      .sb-frames {
+        display: flex;
+        gap: 16px;
+        padding: 0 20px;
+      }
+      .sb-frames > div {
+        width: 456px;
+      }
+      .sb-frames .label,
+      .sb-lower .label {
+        padding: 0;
+      }
+      .sb-frames .app {
+        height: 508px;
+        border: 1px solid #333;
+        border-radius: 6px;
+      }
+      .sb-frames .header {
+        padding: 0 14px;
+        gap: 8px;
+        overflow: hidden;
+      }
+      .sb-side {
+        width: 256px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      /* Sizes of SidebarGroup, SidebarMenu and SidebarMenuButton. */
+      .sb-group {
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .sb-row {
+        height: 32px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 10px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 500;
+        color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+        white-space: nowrap;
+      }
+      .sb-row .end {
+        margin-left: auto;
+        display: flex;
+      }
+      .sb-row.new {
+        color: var(--foreground);
+      }
+      .sb-row.new .text {
+        font-weight: 700;
+      }
+      .sb-orch {
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 4px;
+      }
+      .sb-orch .sb-row {
+        background: color-mix(in srgb, var(--primary) 9%, transparent);
+        color: var(--foreground);
+      }
+      .sb-orch svg {
+        color: var(--primary);
+      }
+      .sb-orch small {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--muted-foreground);
+      }
+      .sb-orch small::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--muted-foreground);
+      }
+      /* CollapsibleSectionHeader, plus a hover fill. */
+      .sb-head {
+        height: 32px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted-foreground);
+        position: relative;
+      }
+      .sb-head .rule {
+        height: 1px;
+        flex: 1;
+        background: rgb(255 255 255 / 5%);
+      }
+      .sb-head .rule.hidden {
+        visibility: hidden;
+      }
+      .sb-head > svg.closed {
+        transform: rotate(-90deg);
+      }
+      .sb-head.hover {
+        background: rgb(255 255 255 / 8%);
+        color: var(--foreground);
+      }
+      .sb-head.focus {
+        box-shadow: inset 0 0 0 2px var(--primary);
+      }
+      .sb-head .cursor {
+        right: 70px;
+        top: 55%;
+      }
+      .sb-side .side-top {
+        flex-shrink: 0;
+      }
+      .sb-threads {
+        padding: 0 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-height: 0;
+        overflow: hidden;
+      }
+      .sb-threads > * {
+        flex-shrink: 0;
+      }
+      .sb-lower {
+        display: flex;
+        gap: 16px;
+        padding: 6px 20px 0;
+      }
+      .sb-lower > div {
+        width: 692px;
+      }
+      .sb-specimens {
+        display: flex;
+        gap: 8px;
+      }
+      .sb-specimens > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .sb-specimens .box {
+        background: #000;
+        border: 1px solid #333;
+        border-radius: 6px;
+        padding: 18px 6px;
+      }
+      .sb-specimens p {
+        font-size: 12px;
+        font-weight: 600;
+        margin-top: 6px;
+      }
+      .sb-specimens small {
+        display: block;
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--muted-foreground);
+        margin-top: 1px;
+      }
+      .settings {
+        background: #000;
+        border: 1px solid #333;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .setting {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        padding: 9px 16px;
+      }
+      .setting + .setting {
+        border-top: 1px solid var(--border);
+      }
+      .setting > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .setting h3 {
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .setting p {
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--muted-foreground);
+        margin-top: 2px;
+      }
+      .setting.added {
+        background: rgb(255 255 255 / 5%);
+      }
+      .setting .tag {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        border: 1px solid rgb(255 255 255 / 25%);
+        border-radius: 4px;
+        padding: 0 4px;
+        margin-left: 6px;
+        vertical-align: 1px;
+      }
+      .select {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        border: 1px solid rgb(255 255 255 / 14%);
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      .switch {
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        background: var(--primary);
+        position: relative;
+        flex-shrink: 0;
+      }
+      .switch::after {
+        content: "";
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        top: 2px;
+        right: 2px;
+      }
     </style>
   </head>
   <body>
@@ -744,6 +992,19 @@
           '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
         panelBottom: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 15h18"/>',
         panelRight: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+        sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+        inbox:
+          '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+        board:
+          '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>',
+        map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+        activity:
+          '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+        users:
+          '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+        messages:
+          '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+        hash: '<path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/>',
       };
       const icon = (name, size = 14, cls = "") =>
         `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
@@ -905,7 +1166,7 @@
           title: "Option A · Underline tabs",
           summary:
             "Full-height text tabs on the existing black bar. The active tab has a white underline on the bar's edge.",
-          recommended: true,
+          chosen: true,
           notes: [
             [
               "Look",
@@ -989,7 +1250,7 @@
           { name: "Side projects" },
         ];
         return `<section class="sheet" id="${key}">
-    <div class="sheet-head"><h1>${o.title}</h1><p>${o.summary}</p>${o.recommended ? '<span class="rec">Recommended</span>' : ""}</div>
+    <div class="sheet-head"><h1>${o.title}</h1><p>${o.summary}</p><span class="rec${o.chosen ? "" : " off"}">${o.chosen ? "Chosen" : "Not chosen"}</span></div>
     <div class="label">Desktop app, real size · header line below the tabs is unchanged</div>
     ${app(260, bar(key, MAIN))}
     <div class="label">Overflow · ten workspaces, long names cut in the middle</div>
@@ -1008,9 +1269,135 @@
   </section>`;
       }
 
+      // `needs` is a count, `unread` a flag: the same two marks the tabs use.
+      const NAV = [
+        { icon: "sun", name: "Today" },
+        { icon: "inbox", name: "Needs you", needs: 2 },
+        { icon: "board", name: "Board" },
+        { icon: "map", name: "Map" },
+        { icon: "activity", name: "Feed" },
+        { icon: "users", name: "Team" },
+        { icon: "messages", name: "All chats", unread: true },
+        { icon: "hash", name: "general", unread: true, pinned: true },
+      ];
+      const mark = (row) =>
+        row.needs ? countBadge(row.needs) : row.unread ? '<span class="dot"></span>' : "";
+      const navRow = (row) =>
+        `<div class="sb-row${row.unread ? " new" : ""}">${icon(row.icon, 16)}<span class="text">${row.name}</span><span class="end">${mark(row)}</span></div>`;
+      const groupHead = ({ open = false, signal = "", state = "" } = {}) =>
+        `<div class="sb-head ${state}" role="button" aria-expanded="${open}"><span>Company</span><span class="rule${signal ? " hidden" : ""}"></span>${signal}${icon("chevronDown", 12, open ? "" : "closed")}${state === "hover" ? cursor : ""}</div>`;
+
+      function companySidebar(view) {
+        const rows =
+          view === "expanded"
+            ? NAV
+            : view === "popout"
+              ? NAV.filter((row) => row.needs || row.pinned)
+              : [];
+        const head = groupHead({
+          open: view === "expanded",
+          signal: view === "collapsed" ? countBadge(2) : "",
+        });
+        const threads = [
+          "Tidy the release notes",
+          "Fix the flaky upload test",
+          "Compare two chart libraries",
+          "Draft the onboarding email",
+          "Speed up the nightly build",
+          "Review the sign-in flow",
+        ];
+        return `<div class="sb-side">
+  <div class="side-top">
+    <span class="lights"><i></i><i></i><i></i></span>
+    <span class="switcher"><b>T3</b> Acme ${icon("chevronsUpDown", 12)}</span>
+    <span class="nav" style="margin-left:auto">${icon("left")}</span><span class="nav">${icon("right")}</span>
+  </div>
+  <div class="sb-group">
+    <div class="sb-orch"><div class="sb-row">${icon("workflow", 16)}<span>Orchestrator</span><small>Waiting</small></div></div>
+    ${head}${rows.map(navRow).join("")}
+  </div>
+  <div class="sb-threads">
+    <div class="side-row">${icon("folder")} website</div>
+    ${threads.map((t, i) => `<div class="side-row thread${i === 0 ? " on" : ""}">${t}</div>`).join("")}
+    <div class="side-row">${icon("folder")} mobile app</div>
+    <div class="side-row thread">Check the crash report</div>
+  </div>
+</div>`;
+      }
+
+      const companyFrame = (caption, view) => `<div><div class="label">${caption}</div>
+  <div class="app">${companySidebar(view)}<div class="main">${bar("a", [{ name: "Default" }, { name: "Acme", active: true, needs: 2 }])}${header()}</div></div>
+</div>`;
+
+      const SPECIMENS = [
+        ["Open", "Chevron points down. Rows carry their own marks.", { open: true }],
+        [
+          "Hover",
+          "The whole line is the button: click, Enter or Space.",
+          { open: true, state: "hover" },
+        ],
+        ["Closed, needs you", "Amber count, chevron points right.", { signal: countBadge(2) }],
+        [
+          "Closed, unread only",
+          "Green dot when nothing needs you.",
+          { signal: '<span class="dot"></span>' },
+        ],
+      ];
+
+      const SIDEBAR_NOTES = [
+        [
+          "In the group",
+          "Today to Team, All chats and pinned chats. Pool, Offer a machine and Personas too, when shown. Orchestrator stays above it.",
+        ],
+        [
+          "Signals",
+          "Needs you count (mentions are in it), else a dot for unread chat. Muted chats get no dot. The count turns amber, and chat number pills become the dot.",
+        ],
+        [
+          "Items kept visible",
+          "Rows with a mark stay listed, so the header shows none. All chats appears only for unread outside pinned chats. The page you are on always stays listed.",
+        ],
+        [
+          "Remembered",
+          "Open or closed is saved per workspace on this device. The group starts open, and the setting starts off.",
+        ],
+      ];
+
+      function sidebarSheet() {
+        return `<section class="sheet" id="sidebar">
+    <div class="sheet-head"><h1>Sidebar · Collapsible company group</h1><p>The company links fold under one header, with the same marks as the tabs: amber count, then green dot.</p></div>
+    <div class="sb-frames">
+      ${companyFrame("1 · Collapsed", "collapsed")}
+      ${companyFrame("2 · Collapsed, new items kept visible", "popout")}
+      ${companyFrame("3 · Expanded", "expanded")}
+    </div>
+    <div class="sb-lower">
+      <div><div class="label">Group header</div>
+        <div class="sb-specimens">${SPECIMENS.map(
+          ([cap, sub, props]) =>
+            `<div><div class="box">${groupHead(props)}</div><p>${cap}</p><small>${sub}</small></div>`,
+        ).join("")}</div>
+      </div>
+      <div><div class="label">Settings → General → Sidebar</div>
+        <div class="settings">
+          <div class="setting"><div><h3>Navigation entries</h3><p>Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.</p></div><span class="select">3 of 3 on ${icon("chevronDown", 12)}</span></div>
+          <div class="setting added"><div><h3>Keep new items visible when collapsed<span class="tag">New</span></h3><p>A collapsed sidebar group still lists what needs you or is unread. Saved on this device.</p></div><span class="switch" role="switch" aria-checked="true" aria-label="Keep new items visible when collapsed"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">${SIDEBAR_NOTES.map(([h, p]) => `<div><h2>${h}</h2><p>${p}</p></div>`).join("")}</div>
+  </section>`;
+      }
+
+      const VIEWS = {
+        a: () => sheet("a"),
+        sidebar: sidebarSheet,
+        b: () => sheet("b"),
+        c: () => sheet("c"),
+      };
       const only = new URLSearchParams(location.search).get("option");
-      document.getElementById("root").innerHTML = (OPTIONS[only] ? [only] : Object.keys(OPTIONS))
-        .map(sheet)
+      document.getElementById("root").innerHTML = (VIEWS[only] ? [only] : Object.keys(VIEWS))
+        .map((key) => VIEWS[key]())
         .join("");
     </script>
   </body>
