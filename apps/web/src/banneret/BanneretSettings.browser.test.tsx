@@ -229,8 +229,8 @@ const companyWorld = (): World => ({
   company: {
     name: "Example Company",
     rules: {
-      banneret_task: { value: "ask", locked: true },
-      banneret_chat_post: { value: "auto", locked: false },
+      banneret_task: { value: "off", locked: true },
+      banneret_chat_post: { value: "off", locked: false },
     },
   },
   thread: {},
@@ -254,28 +254,28 @@ it("sits after the model picker and names only what this thread changed", async 
   await expect.element(page.getByRole("button", { name: /^Permissions:/ })).not.toBeInTheDocument();
 
   await userEvent.click(chip());
-  const allow = page.getByRole("radio", { name: /^Allow/ });
+  const askFirst = page.getByRole("radio", { name: /^Ask first/ });
   await expect
-    .element(page.getByRole("radio", { name: /^Ask first/ }))
+    .element(page.getByRole("radio", { name: /^Allow/ }))
     .toHaveAttribute("aria-checked", "true");
   await expect
     .element(page.getByText("Ask before an agent writes to the company relay."))
     .toBeVisible();
   await expect.element(page.getByText("Agents write to the relay without asking.")).toBeVisible();
   await expect.element(page.getByText("Built-in default")).toBeVisible();
-  await userEvent.click(allow);
-  expect(saved).toEqual([{ thread: true, id: "relay", value: "auto" }]);
-  await expect.element(chip()).toHaveAccessibleName("Banneret settings, Allow");
-  await expect.element(page.getByRole("button", { name: "Reset to Ask first" })).toBeVisible();
+  await userEvent.click(askFirst);
+  expect(saved).toEqual([{ thread: true, id: "relay", value: "ask" }]);
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
+  await expect.element(page.getByRole("button", { name: "Reset to Allow" })).toBeVisible();
 
-  // A second change turns the suffix into a count; the lock and the company default do not count.
+  // A second change adds to the count; the lock and the company default do not count.
   await userEvent.click(page.getByRole("button", { name: "Tools" }));
   const reply = page.getByRole("radiogroup", { name: "Reply in a channel thread" });
   await userEvent.click(reply.getByRole("radio", { name: "Off" }));
   await expect.element(chip()).toHaveAccessibleName("Banneret settings, 2 changes");
-  expect(row("banneret_chat_reply")?.textContent).toContain("Reset to Auto");
-  await userEvent.click(page.getByRole("button", { name: "Reset to Auto" }));
-  await expect.element(chip()).toHaveAccessibleName("Banneret settings, Allow");
+  expect(row("banneret_chat_reply")?.textContent).toContain("Reset to Ask");
+  await userEvent.click(page.getByRole("button", { name: "Reset to Ask" }));
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
 });
 
 it("switches sections from the rail, with a dot on a section this thread changed", async () => {
@@ -464,6 +464,8 @@ forEachViewport("Banneret chip after the code chip", async (at) => {
   useComposerDraftStore.getState().setRuntimeMode(ref, "auto-accept-edits");
   resources.defer(() => useComposerDraftStore.getState().setRuntimeMode(ref, null));
   const world = companyWorld();
+  // Allow shows on the chip where it changes the person's own Ask first.
+  world.personal.relay = "ask";
   world.thread.relay = "auto";
   const { app } = await start(resources, world);
   await using _app = app;
