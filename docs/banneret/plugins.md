@@ -76,6 +76,36 @@ directory operations.
 
 Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
 
+## Setup translation
+
+A setup translation adapter helps Agent setup sync carry an item that has no built-in mapping. It is a process
+on the person's machine, not an MCP server, and its manifest declares that one capability:
+
+```json
+{
+  "source": "example-adapter",
+  "description": "Example setup adapter",
+  "capabilities": ["setupTranslation"],
+  "contractVersion": 1,
+  "setupTranslation": {
+    "provider": "codex",
+    "providerVersions": ["1.2.3"],
+    "items": ["prompt", "skill"],
+    "port": 4123
+  }
+}
+```
+
+`provider` is the target: `claudeCode`, `codex` or `cursor`. `items` lists what you map, from `skill`,
+`prompt`, `server` and `hook`. This machine accepts `contractVersion` 1. The person saves the manifest as
+`<stateDir>/banneret/setup-adapters/<provider>.json` and chooses **Try local adapter** on an item.
+
+The Hub calls `POST /translate` on `127.0.0.1` with `{contractVersion, provider, providerVersion, scope, item,
+source}`. `source` is already stripped of secrets and no file path is sent. Answer within 3 seconds, under
+64 KiB, with `{"proposal": {...}}` or `{"refusal": "reason"}`. A proposal is `{text}` for a prompt or skill,
+`{event, command}` for a hook, `{url}` or `{command, args}` for a server. The person reviews it before
+anything is written. The adapter gets no file access.
+
 ## Serve MCP calls
 
 Advertise every tool for each capability you provide through `tools/list`. Names below are literal. A gateway can prepend the manifest's optional `toolPrefix` verbatim, including any desired separator. For example, the tracker above exposes `tracker_tasks_read`. Prefixes apply only to tool names.

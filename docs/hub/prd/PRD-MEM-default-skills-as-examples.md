@@ -2,7 +2,10 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partially built.
+
+- Built: R1–R5, R8 (when `take-a-task` is replaced), R9, R10. Replacing a default by name works.
+- Not built: R6's removal setting and R7's serving and switching over the relay. Both need the relay.
 
 ## Current behaviour
 
@@ -54,6 +57,12 @@ The template pack's contents (PRD-PLUG-neutral-1-provider-seams, [providers](../
 ## Open points
 
 None.
+
+## Agent decisions
+
+- Agent decision, pending review: the join page drops the take rules only when a skill replaces `take-a-task`; with the default it reads as before, so no running agent loses a rule.
+- Agent decision, pending review: `ask-a-human`, `how-to-write-a-skill` and `using-banneret-hub` need nothing; `write-a-hand-off` needs tasks; no default needs chat or pool.
+- Agent decision, pending review: a Solo workspace offers tasks only through a tasks plugin.
 
 ## Folds into
 

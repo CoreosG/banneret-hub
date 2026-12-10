@@ -134,10 +134,17 @@ const layer = Layer.effect(
           else watching.closeUnsafe();
           return view;
         },
-        catch: (error) =>
-          new SetupSyncError({
-            reason: (error as Error | undefined)?.message === "stale" ? "stale" : "failed",
-          }),
+        catch: (error) => {
+          const message = (error as Error | undefined)?.message;
+          return new SetupSyncError({
+            reason:
+              message === "stale"
+                ? "stale"
+                : message === "referenceOnly"
+                  ? "unavailable"
+                  : "failed",
+          });
+        },
       });
     });
     return { run };
