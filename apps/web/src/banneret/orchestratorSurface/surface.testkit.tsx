@@ -10,7 +10,7 @@ import { forgetOpenItems, setOpenItemsClient, type OpenItem } from "./openItems"
 import { useOrchestratorRole } from "./role";
 import { useSurfaceState } from "./surfaceState";
 
-export const held = { calls: [] as unknown[] };
+const held = { calls: [] as unknown[] };
 /** Where each thread is for the workspace under test; a thread not listed is the workspace's own. */
 export const places = new Map<string, "here" | "other" | "absent">();
 export const placeOf = (_environmentId: string, threadId: string) => places.get(threadId) ?? "here";
