@@ -17,6 +17,7 @@ import {
 import { BANNERET_RELAY_RPCS } from "./banneretRelay.ts";
 import { pauseRpcs } from "./banneretPause.ts";
 import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
+import { banneretRestartImpactRpc } from "./banneretRestartImpact.ts";
 import { crossWorkspaceRpcs } from "./banneretCrossWorkspace.ts";
 import { banneretLaneRpcs } from "./banneretLane.ts";
 import { banneretRecipeRpcs } from "./banneretRecipes.ts";
@@ -38,6 +39,7 @@ import { memoryChipRpcs } from "./banneretMemoryChip.ts";
 import { mcpAutoRpc, mcpAutoStatusRpc } from "./banneretMcpApprovals.ts";
 
 export const banneretRpcs = [
+  banneretRestartImpactRpc,
   setupSyncRpc,
   servedSkillsRpc,
   WsWorkspaceFilesMoveRpc,

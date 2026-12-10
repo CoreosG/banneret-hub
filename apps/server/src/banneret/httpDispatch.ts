@@ -26,6 +26,7 @@ import { HttpDispatchSession, reuseAuthenticatedRequest } from "./httpDispatchSe
 import { deviceRevocationRoute } from "./deviceRevocationHttp.ts";
 import { ownerConfirmationsRoute } from "./ownerConfirmations.ts";
 import { linkedAgentActivityRoute } from "./linkedAgentActivity.ts";
+import { linkedRestartImpactRoute } from "./linkedRestartImpact.ts";
 import { OwnerGossip } from "./ownerDecisionGossip.ts";
 import { admitPeerPairing, peerPairingApprovalRoute } from "./peerPairingDispatch.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
@@ -187,6 +188,7 @@ export const httpDispatchLayer = Layer.mergeAll(
   peerPairingApprovalRoute,
   ownerConfirmationsRoute,
   linkedAgentActivityRoute,
+  linkedRestartImpactRoute,
   deviceRevocationRoute,
 ).pipe(
   Layer.provideMerge(dispatchRouter),

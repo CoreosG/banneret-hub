@@ -1,5 +1,6 @@
 export const ownerConfirmationsPath = "/api/links/owner-confirmations";
 export const linkedAgentActivityPath = "/api/links/agent-activity";
+export const linkedRestartImpactPath = "/api/links/restart-impact";
 export const peerPairingPath = "/api/peer-link/client-pairing";
 export const peerPairingApprovalPath = `${peerPairingPath}/approval`;
 export const peerPairingDispatch = `POST ${peerPairingPath}`;
@@ -24,6 +25,7 @@ export const httpRead = [
   "GET /api/guest/session",
   "GET /api/guest/stream",
   `GET ${linkedAgentActivityPath}`,
+  `GET ${linkedRestartImpactPath}`,
   "GET /api/links/thread/history",
   "GET /api/links/thread/item",
   "GET /api/links/thread/stream",

@@ -51,6 +51,8 @@ import {
   linkedAgentActivityHandlers,
   makeLinkedAgentActivity,
 } from "./linkedAgentActivity.ts";
+import { restartImpactHandlers } from "./linkedRestartImpact.ts";
+import { makeRestartImpact, RestartImpact } from "./restartImpact.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -133,6 +135,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...LeaseService.sessionHandlers(session, serverAuth, person),
     ...(yield* crossWorkspaceRpcHandlers(person)),
     ...(yield* linkedAgentActivityHandlers(person)),
+    ...(yield* restartImpactHandlers(person)),
     ...OrchestratorWatch.rpcHandlers(person),
     [FIRST_DEVICE_CHANGES_WS_METHOD]: () =>
       firstDeviceChanges(session, serverAuth).pipe(
@@ -184,6 +187,7 @@ export const sessionServices = Effect.gen(function* () {
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
   const linkedAgentActivity = yield* makeLinkedAgentActivity;
+  const restartImpact = yield* makeRestartImpact;
   // Without it the Banneret menu lists every write tool, not the ones the thread's agent is offered.
   const offeredBuiltins = yield* ThreadSettings.OfferedBuiltins;
   const gossip = yield* Effect.serviceOption(OwnerGossip);
@@ -199,6 +203,7 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
     Layer.succeed(DirectoryProjects, directoryProjects),
     Layer.succeed(LinkedAgentActivity, linkedAgentActivity),
+    Layer.succeed(RestartImpact, restartImpact),
     Layer.succeed(SetupSync, setupSync),
     Layer.succeed(ThreadSettings.OfferedBuiltins, offeredBuiltins),
     Option.isSome(gossip) ? Layer.succeed(OwnerGossip, gossip.value) : Layer.empty,

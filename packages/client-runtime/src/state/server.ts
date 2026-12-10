@@ -31,6 +31,7 @@ import {
   type UsageSummaryInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
+  BANNERET_RESTART_IMPACT_WS_METHOD,
 } from "@t3tools/contracts";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -2111,6 +2112,13 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetNpmRelease,
       staleTimeMs: 60_000,
       refreshIntervalMs: 5 * 60_000,
+    }),
+    /** What a restart or update would stop. Never cached, because the counts go stale in seconds. */
+    restartImpact: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:restart-impact",
+      tag: BANNERET_RESTART_IMPACT_WS_METHOD,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
     }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
