@@ -640,6 +640,62 @@
         white-space: nowrap;
       }
 
+      /* ---------- chats mode: A with each tab's own buttons ---------- */
+      .bar.a.chats .tab {
+        padding: 0 8px 0 12px;
+        gap: 6px;
+      }
+      .bar.a.chats .tab.active::after {
+        right: 8px;
+      }
+      .bar.a.chats .tab.preview .name {
+        font-style: italic;
+      }
+      .tabbtn {
+        width: 16px;
+        height: 16px;
+        display: grid;
+        place-items: center;
+        border-radius: 4px;
+        color: var(--muted-foreground);
+        flex-shrink: 0;
+      }
+      .tabbtn.over {
+        background: rgb(255 255 255 / 14%);
+        color: var(--foreground);
+      }
+      .tabbtn .filled {
+        fill: currentColor;
+      }
+      .bar.t.chats .tab {
+        gap: 4px;
+        padding: 0 4px 0 8px;
+      }
+      .popup.tabmenu {
+        width: 184px;
+      }
+      .popup.tabmenu .item {
+        min-width: 0;
+        justify-content: flex-start;
+      }
+      .popup.tabmenu .item:first-child {
+        background: transparent;
+      }
+      .popup.tabmenu .item.off {
+        color: var(--secondary-label);
+      }
+      .popup.tabmenu hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+        margin: 4px 0;
+      }
+      #chats .state .demo .bar {
+        zoom: 1.25;
+      }
+      #chats .state .demo .cursor {
+        top: 66%;
+      }
+
       /* ---------- lower rows ---------- */
       .pair {
         display: flex;
@@ -1005,6 +1061,8 @@
         messages:
           '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
         hash: '<path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/>',
+        x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
       };
       const icon = (name, size = 14, cls = "") =>
         `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
@@ -1269,6 +1327,137 @@
   </section>`;
       }
 
+      // One chat tab. The same three marks as a workspace tab; a single chat has no count, so its
+      // amber mark is a "!". The pin and close buttons are always shown, as today.
+      function chatTab(t) {
+        const signal = t.needs
+          ? "needs"
+          : t.active
+            ? ""
+            : t.unread
+              ? "unread"
+              : t.working
+                ? "working"
+                : "";
+        const cls = [
+          "tab",
+          t.active && "active",
+          t.hover && "hover",
+          t.preview && "preview",
+          signal,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const said = {
+          needs: ", waiting on you",
+          unread: ", unread",
+          working: ", agent working",
+          "": "",
+        }[signal];
+        const mark = {
+          needs: '<span class="count" aria-hidden="true">!</span>',
+          unread: '<span class="dot"></span>',
+          working: '<span class="ring"></span>',
+          "": "",
+        }[signal];
+        const pin = t.pinned ? `<span class="tabbtn">${icon("pin", 12, "filled")}</span>` : "";
+        const close = `<span class="tabbtn${t.hover ? " over" : ""}">${icon("x", 12)}</span>`;
+        return `<div class="${cls}" role="tab" aria-selected="${!!t.active}" aria-label="${t.name}${said}"${t.menu ? " data-menu-tab" : ""}><span class="name">${t.name}</span>${mark}${pin}${close}${t.hover ? cursor : ""}</div>`;
+      }
+
+      function chatBar(
+        tabs,
+        { web = false, look = "a", more = "", popup = "", fade = false } = {},
+      ) {
+        return `<div class="bar ${look} chats${web ? " web" : ""}">
+    <div class="strip${fade ? " fade" : ""}" role="tablist" aria-label="Open tabs">${tabs.map(chatTab).join("")}</div>
+    ${more}<span class="iconbtn">${icon("ellipsis", 16)}</span>${popup}
+  </div>`;
+      }
+
+      const CHATS = [
+        { name: "Tidy the release notes", active: true, pinned: true },
+        { name: "Fix the upload test", needs: true },
+        { name: "Compare chart libraries", unread: true },
+        { name: "Update pricing page", working: true },
+        { name: "Onboarding email", unread: true, hover: true, menu: true },
+        { name: "Board · Acme", preview: true },
+      ];
+
+      const OPEN_CHATS = CHATS.map((t) => ({ ...t, hover: false, menu: false }));
+      // A long title is cut at the tab's widest size.
+      const MANY_CHATS = [
+        ...OPEN_CHATS.slice(0, 2),
+        { name: "Investigate why the nightly build takes forty minutes", working: true },
+        ...OPEN_CHATS.slice(2),
+        { name: "Review the sign-in flow" },
+        { name: "Check the crash report", needs: true },
+      ];
+
+      const TAB_MENU = `<div class="popup tabmenu" data-menu style="top:42px">
+  <div class="item">Close</div><div class="item">Close others</div><div class="item">Close to the right</div>
+  <hr><div class="item">Pin</div><div class="item off">Keep</div>
+  <hr><div class="item">Copy link</div>
+</div>`;
+
+      const CHAT_STATES = [
+        ["Idle", "Nothing new", { name: "Pricing page" }],
+        ["Hover", "Close under the pointer", { name: "Pricing page", hover: true }],
+        ["Active", "The chat you are in", { name: "Pricing page", active: true }],
+        ["Waiting on you", "Question or approval", { name: "Pricing page", needs: true }],
+        ["Unread", "A new agent reply", { name: "Pricing page", unread: true }],
+        ["Agent working", "Quietest signal", { name: "Pricing page", working: true }],
+        ["Active + waiting", "The mark stays", { name: "Pricing page", active: true, needs: true }],
+      ];
+
+      const CHAT_NOTES = [
+        [
+          "Look",
+          "The same underline tabs as workspace mode: 13 px labels, full-height click targets, rounded hover fill, a white underline on the active tab.",
+        ],
+        [
+          "Signals",
+          "Waiting on you: amber mark. Unread: green dot. Working: blue open ring. One per tab, strongest first. The active tab shows only the amber one.",
+        ],
+        [
+          "Unchanged",
+          "Close and pin buttons, italic preview tabs, the right-click menu, middle-click to close and drag to reorder work as today.",
+        ],
+        [
+          "Overflow",
+          "Scrolls sideways with a faded edge. The edge button counts the chats waiting out of view and scrolls to the next one.",
+        ],
+      ];
+
+      function chatsSheet() {
+        const states = CHAT_STATES.map(
+          ([cap, sub, t]) => `<div class="state">
+    <div class="demo"><div class="bar a chats"><div class="strip">${chatTab(t)}</div></div></div>
+    <div class="cap">${cap}</div><div class="sub">${sub}</div>
+  </div>`,
+        ).join("");
+        const plain = CHATS.map(({ name, active, pinned, preview }) => ({
+          name,
+          active,
+          pinned,
+          preview,
+        }));
+        return `<section class="sheet" id="chats">
+    <div class="sheet-head"><h1>Option A · Chats mode</h1><p>“Tabs show: Chats”. Every open chat or screen is a tab, in the same underline style with the same marks.</p></div>
+    <div class="label">Desktop app, real size · pointer on a tab, with its right-click menu open</div>
+    ${app(286, chatBar(CHATS, { popup: TAB_MENU }))}
+    <div class="label">Overflow · nine tabs open, one waiting on you out of view</div>
+    ${app(130, chatBar(MANY_CHATS, { fade: true, more: `<span class="more" aria-label="More tabs to the right, 1 waiting on you">${countBadge(1)}${icon("chevronRight")}</span>`, popup: `<div class="popup tip" style="top:46px;right:40px">Check the crash report waits on you · scroll to it</div>` }), false)}
+    <div class="pair">
+      <div><div class="label">In a browser (36 px bar)</div><div class="frame">${chatBar(CHATS.slice(0, 3), { web: true })}</div></div>
+      <div><div class="label">For comparison: today</div><div class="frame">${chatBar(plain.slice(0, 3), { web: true, look: "t" })}</div></div>
+    </div>
+    <div class="label">Tab states, enlarged</div>
+    <div class="states">${states}</div>
+    <div class="notes">${CHAT_NOTES.map(([h, p]) => `<div><h2>${h}</h2><p>${p}</p></div>`).join("")}</div>
+  </section>`;
+      }
+
       // `needs` is a count, `unread` a flag: the same two marks the tabs use.
       const NAV = [
         { icon: "sun", name: "Today" },
@@ -1391,6 +1580,7 @@
 
       const VIEWS = {
         a: () => sheet("a"),
+        chats: chatsSheet,
         sidebar: sidebarSheet,
         b: () => sheet("b"),
         c: () => sheet("c"),
@@ -1399,6 +1589,12 @@
       document.getElementById("root").innerHTML = (VIEWS[only] ? [only] : Object.keys(VIEWS))
         .map((key) => VIEWS[key]())
         .join("");
+      // The tab menu opens under the pointer, wherever the fonts put that tab.
+      for (const popup of document.querySelectorAll("[data-menu]")) {
+        const bar = popup.parentElement.getBoundingClientRect();
+        const target = popup.parentElement.querySelector("[data-menu-tab]").getBoundingClientRect();
+        popup.style.left = `${target.right - bar.left - 20}px`;
+      }
     </script>
   </body>
 </html>
