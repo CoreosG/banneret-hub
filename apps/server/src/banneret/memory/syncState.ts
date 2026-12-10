@@ -5,6 +5,8 @@ export const syncTables = `
 create table if not exists repo_settings(singleton integer primary key check(singleton=1),url text,projects integer,status text);
 create table if not exists repo_base(url text, folder text, key text, local text, remote text, primary key(url,folder,key));
 create table if not exists repo_conflicts(key text primary key,alternative text);
+create table if not exists repo_confirmed(url text primary key);
+create table if not exists repo_encryption(singleton integer primary key check(singleton=1),salt text not null);
 create trigger if not exists clear_repo_conflict after delete on notes begin delete from repo_conflicts where key=old.key; end;
 create trigger if not exists resolve_repo_conflict after update of confirmedAt on notes when new.confirmedAt is not null begin delete from repo_conflicts where key=new.key; end;`;
 
@@ -18,11 +20,32 @@ export function syncState(db: NodeSqlite.DatabaseSync) {
         status: String(row?.status ?? ""),
       };
     },
+    /**
+     * A confirmation belongs to one address. Encryption stays required when the address changes and
+     * ends only when the copy is turned off, so a new address never gets plaintext by accident.
+     */
     configure(url: string, projects: boolean) {
       db.prepare("insert or replace into repo_settings values(1,?,?,'')").run(
         url,
         Number(projects),
       );
+      db.prepare("delete from repo_confirmed where url<>?").run(url);
+      if (!url) db.exec("delete from repo_encryption");
+    },
+    /** The person said this non-GitHub repository is private. */
+    confirmPrivate(url: string) {
+      db.prepare("insert or replace into repo_confirmed values(?)").run(url);
+    },
+    confirmedPrivate(url: string) {
+      return Boolean(db.prepare("select 1 from repo_confirmed where url=?").get(url));
+    },
+    /** The salt of the key this store's copy must be encrypted with; undefined for a plaintext copy. */
+    encryption() {
+      const row = db.prepare("select salt from repo_encryption where singleton=1").get();
+      return row ? String(row.salt) : undefined;
+    },
+    encrypt(salt: string) {
+      db.prepare("insert or replace into repo_encryption values(1,?)").run(salt);
     },
     status(url: string, message: string) {
       db.prepare("update repo_settings set status=? where singleton=1 and url=?").run(message, url);

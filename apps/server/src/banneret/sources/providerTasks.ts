@@ -16,8 +16,9 @@ const ProviderCard = Schema.Struct({
   task: Schema.Struct({ id: Schema.String, title: Schema.String, ref: BanneretBoardTaskRef }),
   lease: Schema.optional(
     Schema.Struct({
-      holder: Person,
+      holder: Schema.Struct({ id: Schema.optional(Schema.String), login: Schema.String }),
       claim: Schema.optional(Schema.String),
+      releaseAllowed: Schema.optional(Schema.Boolean),
       machineLabel: Schema.optional(Schema.String),
       state: Schema.String,
       since: Schema.optional(Schema.String),

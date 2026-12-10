@@ -71,7 +71,7 @@ function WakeDefault({
         <select
           aria-label="Who can wake new agents"
           disabled={!canEdit}
-          value={settings?.agentWakeDefault ?? "everyone"}
+          value={settings?.agentWakeDefault ?? "owner"}
           onChange={(e) =>
             settings &&
             void save({
@@ -289,7 +289,7 @@ function AutoHandoffs({
   );
 }
 export function wakeValue(value: FormDataEntryValue | null) {
-  return value === "owner" || value === "nobody" ? value : "everyone";
+  return value === "everyone" || value === "nobody" ? value : "owner";
 }
 const wakeLabels = { everyone: "Everyone", owner: "Only me", nobody: "Nobody" } as const;
 export function WakeOptions() {
@@ -383,7 +383,7 @@ export function ThreadWakeSettings({
         <select
           aria-label="Who can wake this agent"
           name="wake"
-          defaultValue={h?.wake ?? defaults.value ?? "everyone"}
+          defaultValue={h?.wake ?? defaults.value ?? "owner"}
         >
           <WakeOptions />
         </select>

@@ -169,6 +169,11 @@ needed**.
 | `bearer_per_person` | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
 | `none`              | Nothing. The server knows your machine by your company network                               |
 
+A company can say that a `none` server needs a supervised shell, because an agent in Full access could call it
+directly, around the Hub. Threads in that company's workspace then run at most in **Auto-accept edits**. A turn in
+Full access or Auto does not start, and the thread says `<company> limits threads to Auto-accept edits. Switch
+this thread's mode to continue.` Threads in your other workspaces are not limited.
+
 For `oauth`, the Hub is its own MCP OAuth client. It reads the server's protected-resource and
 authorization-server metadata, registers itself, and uses PKCE. The browser comes back to
 `http://127.0.0.1:<port>/banneret/sources/oauth/callback` on the Hub. If your browser is on another device, that
@@ -234,8 +239,9 @@ assignee or label, and its lease clocks do not apply.
 - **Only a task the source shows you.** Before every write the Hub reads the task with your sign-in and
   compares its reference with the board's. If the source does not show it to you, nothing is written. The Hub
   tries the board's task id first, then looks through your boards at the source.
-- **The holder can release.** Release for plugin-owned claims is available to the holder. Delegated
-  release requires a capability in the plugin contract.
+- **The holder can release.** Someone else can release the claim only where the source offers
+  [delegated release](plugins.md#release-someone-elses-claim), allows it for that person, and the relay
+  grants them `leases.releaseOthers`. Agents cannot. The Hub's screens have no button for it yet.
 - **Take sends work to your orchestrator.** Choose **Just claim it** to keep the claim without sending.
   Hand-off offers, Finish and Withdraw are for built-in claims.
 - **Other relays.** If a relay names a company source for tasks without `leases: provider`, the Hub offers no
@@ -545,8 +551,10 @@ It skips existing keys and refuses suspected credentials. Imported notes are pro
 Review them individually or explicitly confirm an import batch in the command card.
 
 For a Git backup, open **Import or sync memory** in the environment's Memory settings,
-choose an orchestrator, and save the HTTPS URL of a private GitHub repository you own.
-Hub uses that machine's GitHub login. Copies are unencrypted. The workspace syncs after
+choose an orchestrator, and save the address of a private Git repository. For GitHub, use the
+HTTPS URL of a private repository you own; Hub checks it with that machine's GitHub login.
+For another host, use an HTTPS or SSH address. Hub cannot check who can read it, so it asks
+you to confirm that it is private first. Copies are unencrypted. The workspace syncs after
 note changes, and **Sync now** in the `/memory` card also checks for remote changes.
 Enterprise workspaces copy personal notes by default. You can include project notes if
 your company allows Git copies. Review conflicting edits in the card before syncing
@@ -590,5 +598,25 @@ everyone go through review in the project or company repository.
 | Proposed                      | Owner dismisses it                   | Proposal is removed.                                                |
 | Proposed                      | Owner confirms or edits and confirms | The reviewed version replaces the previous version in that scope.   |
 | Confirmed                     | Owner removes it                     | The next eligible layer supplies the procedure.                     |
+
+### Default skills
+
+Banneret Hub ships these as examples. Each is listed only where what it needs is offered.
+
+| Name                   | Purpose                                          | Needs   | To change it    |
+| ---------------------- | ------------------------------------------------ | ------- | --------------- |
+| `ask-a-human`          | Ask the right person when a decision blocks work | nothing | replace by name |
+| `how-to-write-a-skill` | Write or revise a procedure for owner approval   | nothing | replace by name |
+| `move-a-task`          | Move work on a task to another machine           | tasks   | replace by name |
+| `release-a-task`       | Release a claim when finishing or stopping       | tasks   | replace by name |
+| `save-memory`          | Propose a fact or preference for the person      | memory  | replace by name |
+| `start-a-task`         | Start a task in this thread, or route it         | tasks   | replace by name |
+| `take-a-task`          | Check ownership before changing work on a task   | tasks   | replace by name |
+| `using-banneret-hub`   | Find the right project, thread and tools         | nothing | replace by name |
+| `write-a-hand-off`     | Leave enough context for the next worker         | tasks   | replace by name |
+
+To replace one, add a skill of the same name in the company registry, the checkout's `skills/` folder, or your
+own skills. Replacing `take-a-task` also removes its rules from the join page, which then tells agents to read
+your skill.
 
 The effective catalog is resolved for the calling thread. Reading the catalog in chat does not count as a use.

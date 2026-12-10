@@ -1405,9 +1405,12 @@ const make = Effect.gen(function* () {
     banneret_lease_check: McpToolAccess.readsAsCaller(({ taskId }) =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
-        return yield* checkTask(yield* leaseRef(relay, taskId)).pipe(
+        const status = yield* checkTask(yield* leaseRef(relay, taskId)).pipe(
           Effect.provideContext(threadContext),
         );
+        // Releasing someone else's claim is a person's button, so an agent is not offered it.
+        const { delegatedRelease: _, ...actions } = status.actions;
+        return { ...status, actions };
       }),
     ),
     banneret_lease_take: McpToolAccess.actsAsCaller(({ taskId, sandboxId, retryProjectStatus }) =>

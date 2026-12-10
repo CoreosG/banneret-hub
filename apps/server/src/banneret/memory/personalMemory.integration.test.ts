@@ -22,6 +22,7 @@ import { FetchHttpClient, HttpRouter } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -69,6 +70,11 @@ import { setupCapture } from "./capture.ts";
 import { verifiedWorkDatabase } from "../workAuthority.testkit.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { setupMemoryMode } from "./mode.ts";
+import { agentAccess } from "./agentAccess.ts";
+import { layeredIndex } from "./layers.ts";
+import { installMemoryModelAccess, setMemoryModels } from "./memoryModels.ts";
+import { digestOf } from "./providerFiles.ts";
+import { filesFor, judgeFileMatches, loadedFiles, setupProviderMatching } from "./providerMatch.ts";
 import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
 import { put } from "../Workspaces.ts";
 
@@ -655,9 +661,155 @@ const memoryModeProfile = Effect.gen(function* () {
     instanceId,
     providers,
     healthy,
+    root: home,
     options: { env: { CLAUDE_CONFIG_DIR: home } },
   };
 });
+
+it.effect(
+  "links imported rules to their file and leaves them out for the provider that has them",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { profile, root } = yield* memoryModeProfile;
+      const claudeFile = path.join(root, "CLAUDE.md");
+      const content =
+        "# Rules\n\n- Use a numbered release checklist.\n- Keep pull requests small.\n";
+      const rewritten = content.replace(noteText, editedNoteText);
+      yield* fs.writeFileString(claudeFile, content);
+      const files = rpcHandlers["memory.providerFiles"];
+      yield* Effect.gen(function* () {
+        yield* enableMemory;
+        yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+        yield* saveThreadMemory(threadId, ["project", "workspace", "personal"]);
+        yield* setupProviderMatching;
+        const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+        const sent = Effect.fnUntraced(function* (driver: string) {
+          const access = yield* agentAccess(threadId, environment);
+          const index = yield* layeredIndex(access, { thread: threadId, driver });
+          return index.parts.join("\n");
+        });
+        const notes = rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
+
+        const before = yield* files({ kind: "read", threadId });
+        expect(before).toMatchObject({
+          matching: false,
+          links: [],
+          sources: [{ provider: "Claude", file: "CLAUDE.md", personal: false }],
+        });
+        const source = before.sources[0]!.id;
+        const { preview } = yield* files({ kind: "preview", threadId, source });
+        expect(preview!.entries).toEqual([
+          { line: 3, text: noteText, linked: false },
+          { line: 4, text: "Keep pull requests small.", linked: false },
+        ]);
+        expect(yield* notes).toEqual([]);
+        const confirm = { kind: "import", threadId, source, lines: [3, 4] } as const;
+        yield* fs.writeFileString(claudeFile, rewritten);
+        expect(yield* Effect.flip(files({ ...confirm, digest: preview!.digest }))).toMatchObject({
+          detail: expect.stringContaining("changed since you saw it"),
+        });
+        expect(yield* notes).toEqual([]);
+        yield* fs.writeFileString(claudeFile, content);
+        expect((yield* files({ ...confirm, digest: preview!.digest })).imported).toEqual({
+          proposed: 2,
+          skipped: 0,
+        });
+        for (const note of yield* notes)
+          yield* rpcHandlers["memory.review"]({
+            threadId,
+            key: note.key,
+            version: note.version,
+            action: { kind: "confirm" },
+          });
+
+        // Off by default: every provider gets every note.
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        const on = yield* files({ kind: "setMatching", threadId, enabled: true });
+        const match = on.matches.find(({ alsoIn }) => alsoIn[0]!.line === 3)!;
+        expect(match).toMatchObject({
+          alsoIn: [{ provider: "Claude", file: "CLAUDE.md", line: 3, sendAnyway: false }],
+          sentTo: ["Codex"],
+        });
+        expect(yield* sent("claudeAgent")).not.toContain(noteText);
+        expect(yield* sent("codex")).toContain(noteText);
+
+        const note = { threadId, layer: match.layer, key: match.key } as const;
+        const anyway = { ...note, kind: "sendAnyway", provider: "Claude" } as const;
+        yield* files({ ...anyway, on: true });
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        yield* files({ ...anyway, on: false });
+
+        // The file changes: the note is sent again, and keeps its words until the person takes the new ones.
+        yield* fs.writeFileString(claudeFile, rewritten);
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        const link = (yield* files({ kind: "read", threadId })).links.find(
+          ({ key }) => key === note.key,
+        )!;
+        expect(link).toMatchObject({ state: "changed", change: { line: 3, text: editedNoteText } });
+        expect((yield* notes).map(({ text }) => text)).toContain(noteText);
+        const updated = yield* files({
+          ...note,
+          kind: "update",
+          version: link.version,
+          digest: link.change!.digest,
+          line: link.change!.line,
+        });
+        expect(updated.links.find(({ key }) => key === note.key)).toMatchObject({
+          state: "current",
+        });
+        expect((yield* notes).map(({ text }) => text)).toContain(editedNoteText);
+        expect((yield* files({ ...note, kind: "unlink" })).links).toHaveLength(1);
+        expect(yield* fs.readFileString(claudeFile)).toBe(rewritten);
+
+        // A reworded rule is held back once a memory model says it is the same.
+        const reworded = "- Keep every pull request small.\n";
+        yield* fs.writeFileString(claudeFile, reworded);
+        yield* installMemoryModelAccess({
+          info: () => Effect.succeed({ driver: "claudeAgent", local: false, unavailable: null }),
+          own: () => Effect.succeed({ instanceId: "claude", driver: "claudeAgent" }),
+          ask: (_entry, { schema }) =>
+            Schema.decodeUnknownEffect(schema)({ same: [0] }).pipe(Effect.orDie),
+        });
+        yield* setMemoryModels({
+          entries: [{ instanceId: ProviderInstanceId.make("claude"), model: "small" }],
+          sameProviderOnly: true,
+        });
+        const access = yield* agentAccess(threadId, environment);
+        const claudeFiles = yield* filesFor("claudeAgent", "claudeAgent", root);
+        const loaded = yield* Effect.promise(() => loadedFiles(claudeFiles, true));
+        expect(loaded.map(({ digest }) => digest)).toEqual([digestOf(reworded)]);
+        yield* judgeFileMatches(access, threadId, loaded, [
+          {
+            key: (yield* notes).find(({ text }) => text.includes("small"))!.key,
+            layer: "workspace",
+            text: "Keep pull requests small.",
+          },
+        ]);
+        expect(yield* sent("claudeAgent")).not.toContain("Keep pull requests small.");
+
+        yield* fs.writeFileString(claudeFile, "- Use npm test.\n\n-----BEGIN PRIVATE KEY-----\n");
+        expect(yield* Effect.flip(files({ kind: "preview", threadId, source }))).toMatchObject({
+          detail: expect.stringContaining("Refused"),
+        });
+      }).pipe(
+        Effect.scoped,
+        // A real project, so the Project box is offered.
+        Effect.provide(
+          Layer.merge(
+            profile,
+            Layer.mock(ManagedProjectFolders)({
+              namedProjectsRoot: root,
+              isScratchProject: () => Effect.succeed(false),
+            }),
+          ),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, path.join(root, "home")),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
 
 it.effect("persists modes by workspace and falls back when automatic built-in memory is off", () =>
   Effect.gen(function* () {

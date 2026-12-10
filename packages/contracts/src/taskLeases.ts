@@ -84,6 +84,15 @@ export const PendingProjectStatus = Schema.Struct({
 });
 export type PendingProjectStatus = typeof PendingProjectStatus.Type;
 
+/** A task source's optional tool for releasing a claim someone else holds. */
+export const DELEGATED_RELEASE_TOOL = "tasks_release_delegated";
+/** One claim and its holder, as the task source names them. A newer claim has a new identity. */
+export const TaskLeaseDelegatedRelease = Schema.Struct({
+  claim: Schema.NonEmptyString,
+  holderId: Schema.NonEmptyString,
+});
+export type TaskLeaseDelegatedRelease = typeof TaskLeaseDelegatedRelease.Type;
+
 export const TaskLeaseStatus = Schema.Struct({
   availability: TaskLeaseAvailability,
   /** One plain sentence when take and release are unavailable. */
@@ -98,6 +107,8 @@ export const TaskLeaseStatus = Schema.Struct({
     take: Schema.Boolean,
     takeover: Schema.optional(Schema.Boolean),
     release: Schema.Boolean,
+    /** The viewer may release this claim for its holder. Send it back with the release. */
+    delegatedRelease: Schema.optional(TaskLeaseDelegatedRelease),
     finish: Schema.Boolean,
     withdraw: Schema.Boolean,
   }),
@@ -262,6 +273,8 @@ export const TaskLeaseReleaseInput = Schema.Struct({
   note: Schema.optional(Schema.String),
   /** Issue keys of follow-up work, such as `#51`. */
   followUps: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+  /** Releases exactly this claim of someone else's. Only a company task source supports it. */
+  delegatedRelease: Schema.optional(TaskLeaseDelegatedRelease),
 });
 export type TaskLeaseReleaseInput = typeof TaskLeaseReleaseInput.Type;
 

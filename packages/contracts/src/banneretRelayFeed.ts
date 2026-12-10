@@ -833,6 +833,8 @@ export const BanneretFeedState = Schema.Struct({
     ),
   ),
   leaseTakeover: Schema.optional(Schema.Boolean),
+  /** The relay's `feedback.url`. Absent keeps the Hub's default; empty hides the button. */
+  feedbackUrl: Schema.optional(Schema.String),
   leaseClocks: Schema.optional(
     Schema.Struct({ staleSeconds: Schema.Number, expirySeconds: Schema.Number }),
   ),

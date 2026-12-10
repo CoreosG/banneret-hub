@@ -5652,7 +5652,9 @@ describe("chat contract", () => {
   const enrolAskParticipant = (participant?: AskParticipant) =>
     participant && "create" in participant ? participant.create() : enrol(participant);
 
-  async function sharedAskThread(options: { asker?: AskParticipant; answerer?: AskParticipant } = {}) {
+  async function sharedAskThread(
+    options: { asker?: AskParticipant; answerer?: AskParticipant } = {},
+  ) {
     const asker = await enrolAskParticipant(options.asker),
       answerer = await enrolAskParticipant(options.answerer),
       chat = "/relay/v1/chat/";
@@ -12792,6 +12794,45 @@ describe.skipIf(external)("chat secret scan and approval requests", () => {
         409,
         "approval_head_changed",
       );
+    });
+  });
+});
+
+describe.skipIf(external)("role templates", () => {
+  const roleIds = async (admin: Enrolled) => {
+    const { body } = await call(admin, "GET", "/relay/v1/roles");
+    expectSchema("Roles", body);
+    return (body as { items: { id: string }[] }).items.map(({ id }) => id);
+  };
+
+  it("lets an admin remove an unused template under chat_policy", async () => {
+    await onOwnFake({ chat: { reviewPolicy: { severities: [] } } }, async () => {
+      const admin = await enrol();
+      expect(await roleIds(admin)).toContain("contractor");
+      const removed = await call(admin, "DELETE", "/relay/v1/roles/contractor");
+      expect(removed.status).toBe(204);
+      expect(await roleIds(admin)).not.toContain("contractor");
+    });
+  });
+
+  it("creates one role with every permission when the template pack is off", async () => {
+    await onOwnFake({ roles: { templatePack: false }, feedback: { url: "" } }, async (relay) => {
+      // The first person names no role.
+      const started = await startPairing();
+      await confirm(started, { login: newLogin() });
+      const { token } = await poll(started);
+      expect(token).toBeDefined();
+      const admin = await enrol({ role: "admin" });
+      expect(await roleIds(admin)).toEqual(["admin"]);
+      const { body } = await call(admin, "GET", "/relay/v1/capabilities");
+      expectSchema("Capabilities", body);
+      expect(body).toMatchObject({
+        me: { role: { id: "admin" }, permissions: expect.arrayContaining(["relay.admin"]) },
+        feedback: { url: "" },
+      });
+      // A later person without a named role gets none: no default role exists.
+      const late = await startPairing();
+      expect(() => relay.approve(late.confirmCode, { login: newLogin() })).toThrow();
     });
   });
 });

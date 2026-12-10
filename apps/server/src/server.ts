@@ -210,7 +210,13 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
-import { LinkThreadHttp, PeerMcpClient, ThreadHandoff, WorkflowForge } from "./banneret/routes.ts";
+import {
+  LinkThreadHttp,
+  PeerMcpClient,
+  ThreadHandoff,
+  WorkflowForge,
+  withTransferServices,
+} from "./banneret/routes.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
@@ -949,7 +955,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
-    ServerHttp.layerAssetRoute,
+    ServerHttp.layerAssetRoute.pipe(withTransferServices),
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

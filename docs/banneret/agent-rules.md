@@ -52,9 +52,8 @@ Skills for contributors are in `.agents/skills/`.
 Background processes an agent starts from a thread (`tmux`, `nohup`, `&`) end when the service restarts. A job that
 must survive runs as its own job:
 
-- Linux: `banneret job run <name> -- <command…>`, then `banneret job list` and `banneret job stop <name>`. Keep the
-  command in the foreground, because the job ends when the command does.
-- macOS: a launchd job.
+- Linux, macOS and Windows: `banneret job run <name> -- <command…>`, then `banneret job list` and
+  `banneret job stop <name>`. Keep the command in the foreground, because the job ends when the command does.
 
 ## Product principles
 

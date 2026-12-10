@@ -1,4 +1,5 @@
 import * as Hub from "../banneret/sandbox/OutsideThread.ts";
+import { supervisedShellLimit } from "../banneret/sources/shellReach.ts";
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
@@ -91,24 +92,29 @@ export function providerRuntimeMode(
     : "approval-required";
 }
 
-const refuseAboveCeiling = (
+const managedCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],
-  thread: OrchestrationV2AppThread,
 ) => {
   const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
-  return managedPolicy !== undefined &&
-    maxRuntimeMode !== undefined &&
-    isRuntimeModeAbove(thread.runtimeMode, maxRuntimeMode)
+  return managedPolicy === undefined || maxRuntimeMode === undefined
+    ? undefined
+    : { organization: managedPolicy.organization, maxRuntimeMode };
+};
+
+const refuseAboveCeiling = (
+  ceiling: { readonly organization: string; readonly maxRuntimeMode: RuntimeMode } | undefined,
+  thread: OrchestrationV2AppThread,
+) =>
+  ceiling !== undefined && isRuntimeModeAbove(thread.runtimeMode, ceiling.maxRuntimeMode)
     ? Effect.fail(
         new RuntimePolicyAboveCeilingError({
           threadId: thread.id,
           runtimeMode: thread.runtimeMode,
-          maxRuntimeMode,
-          organization: managedPolicy.organization,
+          maxRuntimeMode: ceiling.maxRuntimeMode,
+          organization: ceiling.organization,
         }),
       )
     : Effect.void;
-};
 
 /** Lays the policy's ceiling over another runtime policy, as `layerFromProjectStore` does. */
 export const layerEnforcingCeiling: Layer.Layer<
@@ -122,7 +128,7 @@ export const layerEnforcingCeiling: Layer.Layer<
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolveWithinCeiling")(function* (input) {
-        yield* refuseAboveCeiling(managedPolicy, input.thread);
+        yield* refuseAboveCeiling(managedCeiling(managedPolicy), input.thread);
         return yield* base.resolve(input);
       }),
     });
@@ -145,12 +151,22 @@ export const layerFromProjectStore: Layer.Layer<
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
-    const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const machineCeiling = managedCeiling(managedPolicy);
+    // A company's own limit, which changes with what its relay publishes.
+    const companyLimit = yield* supervisedShellLimit;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
-        yield* refuseAboveCeiling(managedPolicy, input.thread);
+        yield* refuseAboveCeiling(machineCeiling, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         if (Hub.isOutsideThread(input.thread.id)) return yield* policy(input, instance?.driverKind);
+        const companyCeiling = yield* companyLimit(input.thread);
+        yield* refuseAboveCeiling(companyCeiling, input.thread);
+        // The stricter of the two.
+        const maxRuntimeMode =
+          companyCeiling &&
+          !isRuntimeModeAbove(companyCeiling.maxRuntimeMode, machineCeiling?.maxRuntimeMode)
+            ? companyCeiling.maxRuntimeMode
+            : machineCeiling?.maxRuntimeMode;
         const supportedRuntimeModes =
           instance === undefined
             ? undefined

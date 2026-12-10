@@ -642,7 +642,7 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
               Layer.succeed(HttpClient.HttpClient, raw),
               Layer.mock(ServerEnvironment)({
                 getEnvironmentId: Effect.succeed(here),
-                getDescriptor: Effect.succeed(descriptorOf(here, "This Hub")),
+                getDescriptor: Effect.succeed(descriptorOf(here, "Here")),
               }),
               Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
               Layer.mock(ThreadManagementService)({}),

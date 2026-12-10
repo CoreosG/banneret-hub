@@ -350,15 +350,15 @@ The move is also a service method with three WS calls and one agent tool (`banne
 
 `plan` decides, and `move` and `copy` act on what `plan` decides [apps/server/src/banneret/ThreadMove.ts:141-172]:
 
-| Thread is…                                                                             | `plan` says | Reason or effect                                                                                                                          |
-| -------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| archived                                                                               | refused     | Restore this thread before moving it.                                                                                                     |
-| already in the target, and nothing of an earlier move is left                          | refused     | This thread is already there.                                                                                                             |
-| already in the target, but its scheduled tasks or a role did not follow                | move        | Asking again finishes the move: the tasks move, the roles end                                                                             |
-| in its old project, with the target's folder already its own (an earlier move stopped) | move        | Asking again skips the folder step and finishes. The target's folder is the project's root, or the No project folder made for this thread |
-| in a worktree, or in a No project folder that holds files, and the target is a project | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count. Only files count, not a running process  |
-| in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                             |
-| in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                         |
+| Thread is…                                                                             | `plan` says | Reason or effect                                                                                                                      |
+| -------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| archived                                                                               | refused     | Restore this thread before moving it.                                                                                                 |
+| already in the target, and nothing of an earlier move is left                          | refused     | This thread is already there.                                                                                                         |
+| already in the target, but its scheduled tasks or a role did not follow                | move        | Asking again finishes the move: the tasks move, the roles end                                                                         |
+| in its old project, with the target's folder already its own (an earlier move stopped) | move        | Asking again skips the folder step and finishes. That folder is the root, the move's worktree, or the No project folder made for it   |
+| in a worktree, or in a No project folder that holds files, and the target is a project | copy        | A move would leave its own folder behind. An untouched worktree a move made does not count, nor `node_modules` in a No project folder |
+| in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                         |
+| in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                     |
 
 **An agent moving its own thread.** An agent's `banneret_thread_move` runs without an approval card and adds no
 **Needs you** item; there is no company lock for moves. It keeps every rule on this page, and an agent moves
@@ -378,6 +378,16 @@ work refuses at once, as does every move of another thread that is working
 The copy rule looks at the thread's **own** folder only. Uncommitted changes in a project's shared root belong to
 every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
 
+**A move into a project that asks for worktrees makes one.** When the project's new-thread workspace is
+**New worktree** (its own setting, the machine's, else its `t3.json`), the move creates a worktree of it on a new
+branch `banneret/move-<thread>-<project>-<random>`, from the branch the project's checkout is on (from the remote's
+copy when new worktrees start from origin). The thread works there. The project's checkout is used instead when its
+folder is not a Git repository on a branch with a commit, or the project tracks repositories of its own. The setup
+script is not run. If the worktree cannot be created, the move is refused and nothing changes. A later move of
+that thread is still a move while the worktree is untouched (on its branch, no changed or new file, every commit
+also on another branch), so **Undo** works; the worktree stays on disk
+[apps/server/src/banneret/moveWorktree.ts] [apps/server/src/banneret/moveWorktree.test.ts].
+
 `plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
 that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The picker names
 each ended role on the highlighted row: "This thread stops being your main orchestrator for `<workspace>`." or "This
@@ -391,21 +401,20 @@ survives. Only the project and the workspace owner change, and no No project fol
 A **move** changes the thread's folder, then its project, then its scheduled tasks, under the designation lock
 [ThreadMove.ts]. Every state below is one that the same move, asked again, continues from:
 
-| State                                  | Event                                                                                           | Next state                                                                                               |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| A: old project, old folder             | folder command (`thread.metadata.update`: folder = target root, no branch); none for No project | B; live provider sessions end and the next turn continues from a summary of the conversation             |
-| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                                 | C: target project; the thread's folder is the project root, or for No project the folder it already had  |
-| A                                      | project command fails                                                                           | A: the old folder and branch are written back, and the error is shown                                    |
-| B (a move that stopped here)           | project command fails                                                                           | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
-| B                                      | the server stops before the project command                                                     | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
-| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                        | D: done                                                                                                  |
-| C                                      | the task move fails, or the server stops before it                                              | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
+| State                                  | Event                                                                                        | Next state                                                                                               |
+| -------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| A: old project, old folder             | folder command (`thread.metadata.update`: the target's root, or its new worktree and branch) | B; live provider sessions end and the next turn continues from a summary of the conversation             |
+| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                              | C: target project; the thread works in the root or the new worktree, or for No project where it did      |
+| A                                      | project command fails                                                                        | A: the old folder and branch are written back, and the error is shown                                    |
+| B (a move that stopped here)           | project command fails                                                                        | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
+| B                                      | the server stops before the project command                                                  | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
+| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                     | D: done                                                                                                  |
+| C                                      | the task move fails, or the server stops before it                                           | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
 
-A thread in a worktree never takes this path. A **copy** forks the thread from its latest stable run (the original
+A thread with work in its own worktree never takes this path. A **copy** forks the thread from its latest stable run (the original
 shows a "Conversation fork" divider that opens the copy), then moves the fork with the same steps; a fork that
 cannot be placed is deleted. The copy starts a turn from the portable hand-off of the original's context
-[docs/user/portable-handoffs.md]. The original stays where it is. A move lands in the project's root; a project's
-own setting for new worktrees is not applied.
+[docs/user/portable-handoffs.md]. The original stays where it is.
 
 When a designation needs a thread from outside its workspace, `set` with `moveIn` runs the same move into No
 project, under the lock it already holds, and refuses when `plan` says copy or refused
@@ -829,8 +838,8 @@ Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
 | created by / source | `user` / `web`                                                           |
 
 One function picks the model, for the project the thread is launched in
-[apps/web/src/banneret/newThreadModel.ts:75-99]. The server bundles it from the web app, and it uses the web's own
-rule for the automatic pick, so nothing there may need a browser. In order:
+[apps/web/src/banneret/newThreadModel.ts]. The web's new-thread screens call it and the server bundles it from
+the web app, so nothing there may need a browser. In order:
 
 1. The saved default: the project's own, else the machine's. A project default whose provider is off in that
    project, or whose model is hidden, does not count [packages/shared/src/projectSettings.ts:139-165].
@@ -842,15 +851,18 @@ rule for the automatic pick, so nothing there may need a browser. In order:
 
 A saved default counts only while its provider can run. One whose provider is off, gone, signed out, not
 installed or in an error state gives way to the automatic pick. One whose provider has not been checked yet is
-kept [apps/web/src/banneret/newThreadModel.ts:86-92] [apps/web/src/banneret/newThreadModel.test.ts:125-194]. Settings still
+kept [apps/web/src/banneret/newThreadModel.ts] [apps/web/src/banneret/newThreadModel.test.ts]. Settings still
 shows such a saved default, with a note on the Model row
 [apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts:19-57].
 
 If steps 1 and 2 find no model on a provider that can run, the launch fails with `no_model`.
 
-The web's own new-thread screens do not use this function; see Known gaps. A web test checks that this
-function's automatic pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts:55-113]. It does
-not run the web's new-thread screens.
+The composer's new thread and a draft moved to another project or machine take their model from it
+[apps/web/src/hooks/useHandleNewThread.ts] [apps/web/src/lib/seedDraftModelSelection.ts]. An open draft's
+screen uses it only to apply the usage fallback [apps/web/src/components/ChatView.tsx]: a model that changed
+when the provider list arrived would cancel a send waiting for it. There a person's own choices come first: with no saved default, the model
+carried from the open thread or the last one they picked stays. A web test checks that this function's automatic
+pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts].
 
 "Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
 model [apps/server/src/banneret/memory/workflowModel.ts:82-115].
@@ -964,24 +976,19 @@ Besides "Moving a thread", what ships:
 | Delivery of the task message            | mechanism      | queued behind the running turn                                                                                       | code                       | [Orchestrator.ts:255]                                                                                              |
 | New orchestrator thread title           | default        | `<company> orchestrator`, `Default orchestrator` in Default                                                          | code                       | [Orchestrator.ts:173]                                                                                              |
 | Setup card values                       | default        | the default model, who can wake it: only me, Banneret tools: read and write, memory: as the machine has it           | the card                   | [apps/web/src/banneret/OrchestratorSetup.tsx]                                                                      |
-| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts:75-99]                                                                    |
+| Model for a new orchestrator thread     | default        | saved default for the project or machine, else the automatic pick; then the saved fallback on a used-up usage window | Settings → Threads → Model | [apps/web/src/banneret/newThreadModel.ts]                                                                          |
 | Sidebar row for outside collaborators   | policy in code | hidden                                                                                                               | code                       | [EnterpriseSidebarRows.tsx:107], gap                                                                               |
 
 ## Known gaps
 
-- The web's new-thread screens do not use the function the server uses. They combine the same automatic pick
-  and usage fallback themselves, without its rule that skips a saved default whose provider cannot run
-  [apps/web/src/hooks/useHandleNewThread.ts:179-200]
-  [apps/web/src/lib/seedDraftModelSelection.ts:23-37] [apps/web/src/components/ChatView.tsx:852-862] →
-  [PRD-ORCH-default-model-resolution](../prd/PRD-ORCH-default-model-resolution.md) R1.
 - A hand-off that is accepted by rule takes the task in the background. With no orchestrator the task stays claimed
   and the Hub only logs it; the person sees the **Set up orchestrator** notice from **Take now** on the hand-off card
   and from a sandbox request, not from the background take → no PRD.
 - Default designation is per machine: a person with three machines can have three Default mains, and a Default
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
   that nobody took over from each other, set before the relay held them, are both left alone.
-- A move lands in the project's root even when the project's settings ask for a worktree for new threads
-  → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R2.
+- A move into a project that tracks repositories of its own lands in the project's checkout, not in a task
+  folder, and a move's new worktree does not run the project's setup script → no PRD.
 - Mobile has no orchestrator, setup card or Move to… item.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or

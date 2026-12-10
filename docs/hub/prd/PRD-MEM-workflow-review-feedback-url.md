@@ -2,12 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built in the Hub, the relay contract and the fake relay. The reference relay does not
+publish `feedback.url` yet.
 
 ## Current behaviour
 
-The draft's "open as issue" button always opens the fork's own GitHub issues page and cannot be hidden
-[apps/web/src/banneret/WorkflowReview.tsx:180-190].
+The draft's "open as issue" button opens the relay's `feedback.url`, or the fork's own GitHub issues page when
+the relay publishes none [apps/web/src/banneret/workflowFeedback.logic.ts].
 
 ## Requirements
 
@@ -31,6 +32,11 @@ Finding the company channel by id instead of the name `feedback` (not approved; 
 ## Settled points
 
 The setting is per relay, read from capabilities.
+
+- Agent decision, pending review: the capabilities field is `feedback: {url}`, and a value that is not `https`
+  hides the button.
+- Agent decision, pending review: the button stays hidden until a company's capabilities are read, and reads
+  "Open draft as an issue" for a company address.
 
 ## Open points
 

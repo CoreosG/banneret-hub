@@ -37,6 +37,8 @@ const PersonRef = z.object({
 const BoardLease = z.object({
   claim: z.string().min(1).max(128).optional(),
   machineLabel: z.string().min(1).max(80).optional(),
+  /** On `tasks_read`: this caller may release the claim for its holder (`tasks_release_delegated`). */
+  releaseAllowed: z.boolean().optional(),
   holder: PersonRef,
   state: OpenToken,
   since: Timestamp,

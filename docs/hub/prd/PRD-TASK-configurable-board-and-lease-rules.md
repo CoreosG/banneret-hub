@@ -2,8 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. In the Hub, R6, the release label of R7, and R12 for reasons, presets and
-the release label are built: they come from the relay's workflow document. The claim label is still `claimed`.
+Approved PRD · 2026-12-01. Partly built. In the Hub, R6, R7, R9, R12 and R13 are built: they come from the
+relay's workflow document, and without a key the Hub behaves as before (claim label `claimed`, no assignee hold,
+no task limit). The relay serves none of the `leases` keys yet, and its own fold still reads `claimed`.
 
 ## Current behaviour
 
@@ -64,6 +65,28 @@ company created for its own use.
 - R12. The Hub reads release reasons, presets and labels from the relay, never from its own constants, and the
   plugin contract accepts any configured reason id.
 
+### Per-person task limit
+
+- R13. **Task limit.** An optional setting `leases.maxPerPerson`, a whole number above zero: the most tasks one
+  person may lead at once, across all their machines. Empty by default, which means no limit. At the limit, a new
+  Take or takeover request is refused before anything is written, by button, agent tool and hand-off alike.
+  Releasing, finishing and withdrawing are never refused, and neither is a task the person already holds.
+
+How the Hub builds it:
+
+1. Count the tasks the relay's boards show the person holding, or about to take over.
+2. Add the claims this machine wrote in the last 10 minutes, which the boards may not show yet.
+3. Refuse when that count has reached the limit. If the boards cannot be read, refuse and say so.
+
+The limit is a work rule the Hub applies, not a lock. A comment written on the tracker by hand, or two machines
+taking at the same moment, can pass it, and a task on no board is not counted.
+
+- Agent decision, pending review: "task lead" means a task the person holds a claim on, whether they or one of
+  their agents took it.
+- Agent decision, pending review: the setting is company configuration, `leases.maxPerPerson` in the workflow
+  document, with one value for everyone.
+- Agent decision, pending review: while a limit is set and the boards cannot be read, new takes are refused.
+
 ## Acceptance criteria
 
 1. A relay with default configuration shows the same boards, columns, statuses and Stuck items as release 0.1.1307,
@@ -81,6 +104,9 @@ company created for its own use.
 8. With `assigneeCountsAsHold` on, an assigned task with no claim refuses Take with the assignee named.
 9. No code path compares a release author's role name.
 10. With the default template, a pull request that links a task only by the `delivery:` keyword does not link it.
+11. With `leases.maxPerPerson` at 2, a person holding two tasks is refused a third before any tracker write; one
+    holding one task takes it.
+12. With no `leases.maxPerPerson`, a take reads no board and is never refused for a count.
 
 ## Mechanism vs default
 
@@ -95,6 +121,13 @@ company created for its own use.
 - A workflow builder UI, story points or a separate task database (deliberately outside the product).
 - The workflow document's transport and schema (PRD-PLUG-neutral-1-provider-seams).
 - Lease clocks and takeover ([PRD-TASK-lease-clocks-and-takeover](PRD-TASK-lease-clocks-and-takeover.md)).
+
+## Settled points
+
+- Agent decision, pending review: with `assigneeCountsAsHold` on, an assignee can still take their own task, and a
+  holder removed by a takeover holds nothing by staying assigned.
+- Agent decision, pending review: the Take button stays on a task held by assignment, and pressing it gives the
+  refusal that names them.
 
 ## Open points
 

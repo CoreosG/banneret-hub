@@ -2,7 +2,30 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. The signed document is not built. Key rotation is designed (below) and built for the
+relay's own capabilities key, which this policy does not use. One narrow company limit on permission modes is
+built (below).
+
+## Built: supervised shell for network-trusting sources
+
+A company source with auth `none` accepts any process on a member's machine, so a Full access shell reaches it
+around the Hub's tool levels and approvals. A relay may set `auth.supervisedShell: true` on that source; the Hub
+then refuses to run that company's threads above Auto-accept edits
+([safety](../map/safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). It only ever restricts,
+so it needs no admin signature. Not built: the reference relay does not publish the field yet, and the composer
+does not grey out the refused modes (needs a mockup).
+
+- Agent decision, pending review: the Hub-side fix is a permission-mode limit, because the Hub cannot stop a
+  Full access shell from reaching a server on its own network any other way.
+- Agent decision, pending review: the switch is per source (`auth.supervisedShell`, only with `none`), off when
+  absent, so it lifts by itself once the server asks each person to sign in.
+- Agent decision, pending review: the limit is Auto-accept edits, not Auto, because Auto lets the provider
+  approve a command without the person.
+- Agent decision, pending review: it limits only that company's threads, so Personal work stays like T3 Code even
+  though it shares the machine's network.
+- Agent decision, pending review: a thread whose workspace cannot be told takes the limit.
+- Agent decision, pending review: a turn above the limit is refused with the managed-policy message; the Hub does
+  not lower the thread's mode on its own.
 
 ## Current behaviour
 
@@ -47,9 +70,23 @@ Approved PRD · 2026-12-01. Not built.
 - Sandbox isolation and the queue: [pool-and-shared-machines.md](../map/pool-and-shared-machines.md).
 - What a company puts in its policy.
 
-## Open points
+## Key rotation
 
-- How an admin's key is rotated, and how machines learn the new public half (needs a design).
+Agent decision, pending review: the admin rotates with a record signed by the key each machine stores,
+carrying the next public key; a machine stores the next key once a policy signed with it verifies.
+
+- The record signs its own first line (`relay/v1/machine-policy/key-rotation`), the relay origin, the stored
+  key and the next key, so it cannot be replayed from another relay or from the capabilities key.
+- The relay only carries the record. It cannot make one, so R2 holds.
+- A lost admin key, or a machine that missed two rotations, needs a new join.
+
+Agent decision, pending review: the relay's capabilities key rotates the same way, without a flag, because a
+record acts only on a pinned join and only when the pinned key signed it
+([Rotating the key](../../banneret/relay-v1/README.md#rotating-the-key)).
+
+Agent decision, pending review: turning company features off after a failed capabilities verification is a
+per-machine flag, `BANNERET_CAPABILITIES_FAIL_CLOSED=1`, off by default; verification itself still starts only
+when a relay offers a key at enrolment.
 
 ## Folds into
 

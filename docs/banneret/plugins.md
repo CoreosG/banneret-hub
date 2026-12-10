@@ -6,6 +6,8 @@ To describe a coding agent rather than add tools, see [provider profiles](provid
 
 Start with the [Banneret plugin template](https://github.com/CoreosG/banneret-plugin-template) for a runnable TypeScript server with task, skills and memory providers and a conformance check.
 
+Plugins that others publish are in the [community plugin list](plugins/community.md). The same page says how to add yours.
+
 ## Try a plugin in Solo
 
 Open **Manage workspaces**, select your Solo workspace and enter the MCP endpoint under **Solo plugins**. The Hub reads `plugin.json` next to the endpoint. For a manifest distributed separately, enter its raw URL in **Manifest URL**. To try the unmodified starter, run it locally, enter `http://127.0.0.1:8787/mcp`, use the [starter manifest](https://raw.githubusercontent.com/CoreosG/banneret-plugin-template/main/plugin.json) and enter `demo-alice` as the access token. Click **Add a plugin by URL**.
@@ -76,6 +78,36 @@ directory operations.
 
 Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
 
+## Setup translation
+
+A setup translation adapter helps Agent setup sync carry an item that has no built-in mapping. It is a process
+on the person's machine, not an MCP server, and its manifest declares that one capability:
+
+```json
+{
+  "source": "example-adapter",
+  "description": "Example setup adapter",
+  "capabilities": ["setupTranslation"],
+  "contractVersion": 1,
+  "setupTranslation": {
+    "provider": "codex",
+    "providerVersions": ["1.2.3"],
+    "items": ["prompt", "skill"],
+    "port": 4123
+  }
+}
+```
+
+`provider` is the target: `claudeCode`, `codex` or `cursor`. `items` lists what you map, from `skill`,
+`prompt`, `server` and `hook`. This machine accepts `contractVersion` 1. The person saves the manifest as
+`<stateDir>/banneret/setup-adapters/<provider>.json` and chooses **Try local adapter** on an item.
+
+The Hub calls `POST /translate` on `127.0.0.1` with `{contractVersion, provider, providerVersion, scope, item,
+source}`. `source` is already stripped of secrets and no file path is sent. Answer within 3 seconds, under
+64 KiB, with `{"proposal": {...}}` or `{"refusal": "reason"}`. A proposal is `{text}` for a prompt or skill,
+`{event, command}` for a hook, `{url}` or `{command, args}` for a server. The person reviews it before
+anything is written. The adapter gets no file access.
+
 ## Serve MCP calls
 
 Advertise every tool for each capability you provide through `tools/list`. Names below are literal. A gateway can prepend the manifest's optional `toolPrefix` verbatim, including any desired separator. For example, the tracker above exposes `tracker_tasks_read`. Prefixes apply only to tool names.
@@ -97,7 +129,11 @@ your server. See [what a person sees](agents.md#signing-in-to-a-company-server).
   token. The Hub cannot yet use a client ID that you register for it in advance.
 - **`bearer_per_person`** takes a token the person creates. Say where in `auth.help`. The Hub checks it with one
   `initialize` request, which must answer 401 or 403 for a bad token.
-- **`none`** means your network already knows who is calling.
+- **`none`** means your network already knows who is calling. An agent's shell is on that network too, so in
+  Full access it can call your server without the Hub's tool levels and approvals. If those must hold, use
+  `oauth` or `bearer_per_person`: the Hub keeps the token and never gives it to an agent. Until then the
+  company can set [`auth.supervisedShell`](relay-v1/README.md#capability-owners-and-plugin-sources), which
+  keeps its threads out of Full access.
 
 Answer 401 when a token no longer works. The Hub then asks the person to sign in again. It does not retry. The
 Hub never asks for the `memory.person` scope for a thread's calls.
@@ -112,6 +148,8 @@ Hub never asks for the `memory.person` scope for a thread's calls.
 | `tasks_claim`       | `{taskId, idempotencyKey?, machineLabel?}`                 | `{status: "claimed" \| "conflict"}`    |
 | `tasks_release`     | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: "released" \| "not_holder"}` |
 
+`tasks_release_delegated` is optional: see [Release someone else's claim](#release-someone-elses-claim).
+
 Keep task IDs stable across boards. Map tracker records to the relay's board card fields and return the card directly on read, with optional preview and sign-off. A task's `ref` always carries its `host`, even for a tracker with one fixed address. The kit validates both shapes. See the [annotated schemas](relay-v1/openapi.yaml) and [worked task read](relay-v1/examples/task.json).
 
 The Hub also calls `tasks_claim` and `tasks_release` when a person presses Take or Release. An `other` release then also carries `reasonText`, and the same words start the `note`. To match a task to the relay's board, `tasks_read` and `tasks_list_tasks` must return the same `ref` the board shows.
@@ -123,11 +161,31 @@ the holder may answer `claimed`, but keeps the original claim identity and machi
 holder gets a conflict. The Hub dispatches only after it verifies that the current claim matches its
 winning operation. A release or reassignment ends that identity.
 
-The Hub offers Release only to the holder of a plugin-owned claim. Delegated release requires a
-documented plugin capability. Release of another person's built-in tracker lease follows the relay's
-existing permission rules.
+`tasks_release` is the holder's own release. Release of another person's built-in tracker lease follows
+the relay's existing permission rules.
 
-The reason is a token: a lower-case letter, then up to 31 lower-case letters, digits or `_`. Accept any token, because the company's list lives in the relay's workflow document (`release.reasons`) and can change; the Hub sends only a listed reason or `other`. Without a company list the Hub's reasons are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. To check your server with a company's list, pass its workflow document to the checker with `--workflow FILE`. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
+The reason is a token: a lower-case letter, then up to 31 lower-case letters, digits or `_`. Accept any token, because the company's list lives in the relay's workflow document (`release.reasons`) and can change; the Hub sends only a listed reason or `other`. Without a company list the Hub's reasons are `done`, `blocked`, `handing_over`, `out_of_usage`, `wrong_approach`, `duplicate` and `deprioritised`. To check your server with a company's list, pass its workflow document to the checker with `--workflow FILE`. The file may also be a saved capabilities response, which carries the document as `workflow`. For example, release with `{"taskId":"T42","reason":"handing_over","freeToContinue":true,"note":"Tests pass. Next: review the diff."}`.
+
+### Release someone else's claim
+
+Offer this only if your server can decide who may do it. Without it, only the holder can release.
+
+| Tool                      | Arguments                                                                   | Successful output                                      |
+| ------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `tasks_release_delegated` | `{taskId, claim, holderId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: "released" \| "claim_changed" \| "refused"}` |
+
+- **Advertise it.** List the tool, and return `lease.releaseAllowed: true` on `tasks_read` to a caller who
+  may release that claim. Such a lease needs `lease.claim` and `lease.holder.id`.
+- **Name one claim.** `claim` and `holderId` are the values the caller read. Release only if both match the
+  current lease, in one step with the release itself. Otherwise answer `claim_changed` and change nothing.
+  Each new claim needs a new `claim` value, also when the same person claims again.
+- **Authorize the caller.** The call carries the acting person's own sign-in. Check on every call that this
+  person may release the claim, whatever you answered on `tasks_read`, and answer `refused` if not.
+- **Repeats.** A repeated `idempotencyKey` returns its first result and ends no newer claim.
+- Record the acting person as `lastRelease.by`.
+
+The Hub offers the action only when your server lists the tool, answers `releaseAllowed: true`, and the
+relay grants the person `leases.releaseOthers`. It is a person's action: agents never see the tool.
 
 ### Repeated claims and releases
 
@@ -265,6 +323,8 @@ node banneret-plugin-check.mjs --manifest plugin.json --url https://example.org/
 Use a disposable workspace. For skills, seed at least one entry. The checker compares discovery, tool output, resource text and SKILL.md metadata. For memory it creates a unique project proposal, searches and uses it twice in the same chat, then flags it. The disputed test note remains for inspection.
 
 For tasks, seed an unclaimed task visible to two distinct actors and pass its ID with `--task-id T42`. Set `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN` to their credentials. HTTP uses bearer authentication. For stdio the checker starts one process per actor with its credential in `PLUGIN_TOKEN`. Both processes must share the same test store. If your server needs additional environment configuration, launch it through a wrapper. The checker exercises discovery, reads, tool errors, holder retries, repeated idempotency keys and release permissions. It repeats keys one call after another, so test a repeat that arrives during the first call yourself. It sends concurrent claims when the manifest declares atomic claims.
+
+If your server lists `tasks_release_delegated`, the first actor (`BANNERET_CHECK_TOKEN`) must be allowed to release the second actor's claim. The checker tries a wrong claim and holder, an earlier claim after the holder claimed again, and a repeated key after a newer claim. If the second actor may not release the first one's claim, it checks that refusal too.
 
 For changes, identity and repository access the checker looks only for the required tool names in `tools/list`; it has no behaviour cases for them yet, so each shows as skipped. Optional tools may be absent.
 

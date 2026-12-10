@@ -224,11 +224,9 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-MEM-memory-parity](prd/PRD-MEM-memory-parity.md)                                             | Memory parity with provider memory                                                      |
 | [PRD-MEM-skills-served-with-drift-report](prd/PRD-MEM-skills-served-with-drift-report.md)         | Skills and instructions served over the relay, with automatic updates and drift reports |
 | [PRD-MEM-workflow-review-feedback-url](prd/PRD-MEM-workflow-review-feedback-url.md)               | Configurable target for workflow-review drafts                                          |
-| [PRD-ORCH-default-model-resolution](prd/PRD-ORCH-default-model-resolution.md)                     | a new orchestrator thread uses the model the person sees                                |
 | [PRD-ORCH-move-thread-to](prd/PRD-ORCH-move-thread-to.md)                                         | move a thread, and designate, replace, retire and archive orchestrators                 |
 | [PRD-ORCH-onboarding](prd/PRD-ORCH-onboarding.md)                                                 | first-time main orchestrator setup                                                      |
 | [PRD-ORCH-personas](prd/PRD-ORCH-personas.md)                                                     | company personas                                                                        |
-| [PRD-PLUG-community-plugin-listing](prd/PRD-PLUG-community-plugin-listing.md)                     | Community plugin listing                                                                |
 | [PRD-PLUG-neutral-1-provider-seams](prd/PRD-PLUG-neutral-1-provider-seams.md)                     | Provider seams, company workflow document and named permissions                         |
 | [PRD-PLUG-plugin-contract-versioning](prd/PRD-PLUG-plugin-contract-versioning.md)                 | Plugin contract version and deprecation policy                                          |
 | [PRD-PLUG-provider-adapters](prd/PRD-PLUG-provider-adapters.md)                                   | Integrations for the most popular agent providers                                       |

@@ -554,6 +554,10 @@ export {
   type MemoryProviderImport,
   type MemoryRelayCopyInput,
   type MemoryRelayCopyView,
+  MEMORY_REMOTE_UNCONFIRMED,
+  type MemoryGitKeyInput,
+  type MemoryGitKeyView,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";
 export * from "./banneretMemoryCopy.ts";
+export * from "./banneretMemoryFiles.ts";

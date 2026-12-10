@@ -22,6 +22,7 @@ import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAcce
 import { setupChatMemory } from "./chatSummary.ts";
 import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
+import { heldByProvider, setupProviderMatching } from "./providerMatch.ts";
 import { personalMessage } from "./corrections.ts";
 import { effectiveWorkAuthor } from "../workAuthority.ts";
 import {
@@ -250,6 +251,7 @@ export const setupWatcher = Effect.gen(function* () {
       ),
     );
   yield* setupMemoryModels;
+  yield* setupProviderMatching;
   const chat = yield* setupChatMemory;
   const index = yield* setupIndexHook(chat);
   yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote(chat), index), hook), index);
@@ -318,6 +320,13 @@ export const setupWatcher = Effect.gen(function* () {
             );
         }
       }
+      // A path note the provider already has in its own files is not sent to it again.
+      const held = scoped.length
+        ? yield* agentAccess(event.threadId, environment).pipe(
+            Effect.flatMap((current) => heldByProvider(current, event.threadId, driver)),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
       const notes = yield* check(
         event.threadId,
         run,
@@ -327,13 +336,15 @@ export const setupWatcher = Effect.gen(function* () {
         true,
       );
       for (const note of [
-        ...scoped.map((note) => ({
-          key: note.key,
-          text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
-          summary: "Memory for this path",
-          scoped: true,
-          layer: note.layer,
-        })),
+        ...scoped
+          .filter((note) => !held?.[note.layer].has(note.key))
+          .map((note) => ({
+            key: note.key,
+            text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
+            summary: "Memory for this path",
+            scoped: true,
+            layer: note.layer,
+          })),
         ...notes.map((note) => ({ ...note, scoped: false, layer: "workspace" as const })),
       ]) {
         const id = note.scoped
