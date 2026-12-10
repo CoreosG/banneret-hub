@@ -9198,6 +9198,31 @@ components:
               type: array
               maxItems: 32
               items: { $ref: "#/components/schemas/ReleaseReasonEntry" }
+        sandboxHandoff:
+          description: |
+            What the Hub adds around a sandbox booking. An absent part has no rule: no sentence, no near-expiry
+            notice. The default template pack sets both.
+          type: object
+          properties:
+            expiryNoticeSeconds:
+              description: How long before a booking ends the Hub sends the near-expiry notice. 0 or absent sends none.
+              type: integer
+              minimum: 0
+            procedure:
+              description: |
+                The company's sentences. A step that is left out adds no text, so without them the Hub sends the
+                booking receipt alone.
+              type: object
+              properties:
+                task: {type: string, maxLength: 4000}
+                join: {type: string, maxLength: 4000}
+                starting: {type: string, maxLength: 4000}
+                startingOutside: {type: string, maxLength: 4000}
+                running: {type: string, maxLength: 4000}
+                runningOutside: {type: string, maxLength: 4000}
+                runningOutsideLive: {type: string, maxLength: 4000}
+                expiring: {type: string, maxLength: 4000}
+                closed: {type: string, maxLength: 4000}
         board: { description: "`columns` and `stuck`.", type: object }
         leases: { description: "Clocks, settle window, `labels` (`claimed`, `paused`), `assigneeCountsAsHold` and `maxPerPerson`.", type: object }
         needs: { description: "`classes`.", type: object }

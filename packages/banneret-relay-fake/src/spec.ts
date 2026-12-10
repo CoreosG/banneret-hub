@@ -14,6 +14,12 @@ export const specDirectory = NodeURL.fileURLToPath(
   new URL("../../../docs/banneret/relay-v1/", import.meta.url),
 );
 
+/** The default company template pack's workflow document, beside the contract. */
+export const readTemplateWorkflow = (): { readonly sandboxHandoff?: unknown } =>
+  JSON.parse(NodeFS.readFileSync(`${specDirectory}../template-pack/workflow.json`, "utf8")) as {
+    readonly sandboxHandoff?: unknown;
+  };
+
 const specUrl = "https://relay-v1.invalid/openapi.json";
 
 export type SchemaName =

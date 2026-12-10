@@ -316,7 +316,7 @@ const LeaseReleaseTool = writes(
       sandboxId: Schema.optional(
         Schema.NonEmptyString.annotate({
           description:
-            "Booking ID when handing over a sandbox claim. Protects later claims on the same task.",
+            "Booking ID when releasing a sandbox claim, which also needs a note. Protects later claims on the same task.",
         }),
       ),
       reason: Schema.String.check(Schema.isPattern(RELEASE_TOKEN)).annotate({
@@ -765,7 +765,7 @@ export const AgentToolkit = Toolkit.make(
       parameters: Schema.Struct({ id: sandboxId }),
       success: SandboxReceipt,
       description:
-        "Cancel your person's sandbox. First save the hand-off outside the sandbox and release its task with handing_over and freeToContinue true.",
+        "Cancel your person's sandbox. First save the hand-off outside the sandbox and release its task claim with that note.",
     }),
   ),
   writes(ThreadMoveTool),

@@ -373,8 +373,10 @@ task and hand-off note and confirms the lease before editing.
 The originating orchestrator keeps the Goal, Done and Next note outside the sandbox
 and follows the booking. A queued booking has no claim. When the booking runs, the
 destination thread passes its booking ID as `sandboxId` to `banneret_lease_take`.
-Before cancellation or expiry, push work and release with the saved note,
-`handing_over` or `out_of_usage`, and `freeToContinue: true`.
+Before cancellation or expiry, push work and release with the saved note. Any release
+reason works, including `done`. For unfinished work the default template pack's procedure
+uses `handing_over` or `out_of_usage` with `freeToContinue: true`. A company can
+[replace those sentences or leave them out](relay-v1/README.md#sandbox-hand-off).
 
 ### Move a thread and set orchestrators
 

@@ -2,7 +2,11 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built, not yet run on a real host. The behaviour is in [map/pool-and-shared-machines.md](../map/pool-and-shared-machines.md), "Seats".
+
+- Agent decision, pending review: no seat suspension or expiry timers ship, because their periods were never approved.
+- Agent decision, pending review: the host revokes the seat's machine by signing its own Leave with the credential in the seat's home; if that fails the seat stays locked, the command exits with an error and `--purge` waits.
+- Agent decision, pending review: a removed seat's account is locked and kept, so its login and UID are never reused; the same person gets a new seat under a new login.
 
 ## Current behaviour
 

@@ -2,7 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built. The behaviour is in [map/pool-and-shared-machines.md](../map/pool-and-shared-machines.md), "Interactions".
+
+- Agent decision, pending review: a sandbox claim is released with a note and any release reason, and "free to continue" follows the reason's default or the caller's choice, because the shipped `done` reason defaults it off.
+- Agent decision, pending review: the template is the workflow key `sandboxHandoff {expiryNoticeSeconds, procedure}`, with one sentence per booking step; the default template pack's `workflow.json` sets it.
+
+The external relay has to serve `workflow.sandboxHandoff`. Until it does, its companies get booking receipts with no procedure text and no near-expiry notice.
 
 ## Current behaviour
 

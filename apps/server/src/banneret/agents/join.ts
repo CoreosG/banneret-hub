@@ -8,6 +8,7 @@ import {
   type LeaseReasonEntry,
   offeredReleaseReasons,
 } from "@t3tools/contracts";
+import type { SandboxHandoff } from "../relay/WorkflowDocument.ts";
 
 export const JOIN_URI = "banneret://join";
 
@@ -46,6 +47,8 @@ interface JoinInput {
   readonly renamed?: ReadonlyMap<string, string> | undefined;
   /** The company's release reasons (workflow document); absent means the shipped list. */
   readonly releaseReasons?: ReadonlyArray<LeaseReasonEntry> | null | undefined;
+  /** The company's sandbox sentences (workflow document); absent adds no sandbox paragraph. */
+  readonly sandboxProcedure?: SandboxHandoff["procedure"] | undefined;
 }
 
 const serverName = (input: JoinInput, source: string) =>
@@ -254,7 +257,7 @@ export const joinText = (input: JoinInput): string => {
         leaseRules(input),
         BANNERET_POOL_TOOLS.every((tool) => input.offered.has(tool)) &&
           input.offered.has("banneret_lease_release") &&
-          `For a new sandbox, inspect banneret_pool_status, use banneret_sandbox_request with taskId and report the place in line. Monitor banneret_sandbox_status from the originating Hub. Claim only from the running sandbox Hub with taskId and sandboxId. Save Goal, Done and Next outside the sandbox. Before banneret_sandbox_cancel or expiry, release its claim with handing_over or out_of_usage and freeToContinue true. The originating orchestrator completes the release if the sandbox ends unexpectedly.`,
+          input.sandboxProcedure?.join,
         ...shared,
         ...owners,
       ];

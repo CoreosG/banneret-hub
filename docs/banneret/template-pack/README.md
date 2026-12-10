@@ -23,6 +23,10 @@ omit those IDs from the payload. The corresponding switches must also be on in t
 Use [pool-runner-sign-ins.json](pool-runner-sign-ins.json) as the sandbox runner's default
 `sign_ins` map when configuring the host.
 
+`sandboxHandoff` in the workflow file holds the sentences the Hub sends with each step of a sandbox booking,
+and warns of the end 120 seconds ahead. Replace the sentences with your own, or leave the section out to send the
+booking receipt alone. See [Sandbox hand-off](../relay-v1/README.md#sandbox-hand-off).
+
 The Hub's existing [shipped skills](../../../apps/server/src/banneret/skills/defaults) and
 [agent instructions](../../../apps/server/src/banneret/agents/join.ts) stay in their runtime sources. The
 [role templates](../../../packages/banneret-relay-fake/src/roles.ts) show the four built-in roles and their grants.
