@@ -32,7 +32,7 @@ import { personRequests, type PersonRequest } from "./personRequests.ts";
 const UNCHECKED = "This could not be checked now. Try again, or decline this request.";
 
 /** What a linked peer did with a thread it named by ID. */
-export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
+export type PeerReachOp = "read" | "send" | "wait" | "wait-result" | "interrupt" | "command";
 
 /** The fields every cross-workspace decision logs. */
 export const peerReachFields = (
@@ -74,6 +74,7 @@ export const makePeerReach = Effect.gen(function* () {
     target: ThreadShell,
     op: PeerReachOp,
     targetWorkspace: Effect.Effect<string | null>,
+    release = op === "wait-result",
   ) {
     if (target.linkOrigin?.sessionId === link.sessionId) return true;
     if (link.access !== "full-access") return false;
@@ -84,6 +85,13 @@ export const makePeerReach = Effect.gen(function* () {
       }))
     )
       return true;
+    if (release) {
+      // Release paths must finish with the grant check, without refreshing the display title.
+      return yield* grantedSender(link, { threadId: target.id }).pipe(
+        Effect.map(Boolean),
+        Effect.orElseSucceed(() => false),
+      );
+    }
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
     const lookup = yield* grantedSender(link, { threadId: target.id }).pipe(Effect.result);
     if (lookup._tag === "Failure") {

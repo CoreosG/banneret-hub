@@ -584,7 +584,8 @@ saved grants in Settings while grant enforcement is off.
 
 The following grant and confirmed-link paths are dormant until workspace policy enables them. With those
 mechanisms enabled, a Full-access link can reach a named thread beyond its own link's threads only with the
-applicable owner confirmation or an authenticated calling-thread grant.
+applicable owner confirmation and a signed agent-thread request from its host, or an authenticated
+calling-thread grant.
 [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
 Cross-workspace thread access with the grant mechanism enabled depends on who is calling:
@@ -614,10 +615,13 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
-  Default and company workspaces. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
+  Default and company workspaces. The sending Hub signs the request and its thread assertion with the host
+  key recorded at pairing. The receiver checks the signature and confirms the incoming link. Reciprocal,
+  confirmed Full-access links can share
   confirmation of another incoming link with the same environment and signing key. Desktop and browser
   confirmations apply only to matching device proof keys. The Hub rechecks sends under the
-  thread write lock and waits before returning the result. Unassigned scratch and private setup threads stay hidden.
+  thread write lock. A linked wait checks its grant immediately before releasing the result. Unassigned scratch
+  and private setup threads stay hidden.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
 the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each

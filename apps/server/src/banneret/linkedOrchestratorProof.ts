@@ -175,6 +175,20 @@ export const signOwnerConfirmation = Effect.fn("BanneretOwnerConfirmation.sign")
 export const verifyOwnerConfirmation = (payload: string, signature: string, key: string) =>
   verifyHostPayload(ownerConfirmationPayload(payload), signature, key);
 
+const agentSenderPayload = (payload: string) => `banneret-linked-agent-sender-v1\n${payload}`;
+
+export const signLinkedAgentSender = Effect.fn("BanneretLinkedAgentSender.sign")(function* (
+  payload: string,
+) {
+  const seed = yield* signingSeed(yield* ServerSecretStore);
+  return NodeCrypto.sign(null, Buffer.from(agentSenderPayload(payload)), privateKey(seed)).toString(
+    "base64url",
+  );
+});
+
+export const verifyLinkedAgentSender = (payload: string, signature: string, key: string) =>
+  verifyHostPayload(agentSenderPayload(payload), signature, key);
+
 /** A proof goes from unused to consumed before dispatch, including across simultaneous requests and restarts. */
 export const consumeLinkedOrganization = Effect.fn("BanneretLinkedOrganization.consume")(function* (
   claims: Pick<ProofClaims, "nonce" | "expiresAt">,

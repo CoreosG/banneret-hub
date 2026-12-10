@@ -96,15 +96,21 @@ const admitLink = Effect.gen(function* () {
   const ownership = yield* Effect.context<Effect.Services<typeof unassignedScratchIds>>();
   const unassigned = unassignedScratchIds.pipe(Effect.provideContext(ownership));
   const allowed = Effect.fnUntraced(
-    function* (access: McpClientSession["access"]) {
+    function* (access: McpClientSession["access"], release: boolean) {
       const shell = yield* threads.getThreadShell(threadId);
       if (!shell || shell.deletedAt !== null || (yield* unassigned).has(threadId)) return false;
-      return yield* reach({ ...authenticated, access }, shell, "read", Effect.succeed(null));
+      return yield* reach(
+        { ...authenticated, access },
+        shell,
+        "read",
+        Effect.succeed(null),
+        release,
+      );
     },
     Effect.provideService(HttpServerRequest.HttpServerRequest, request),
     Effect.orElseSucceed(() => false),
   );
-  if (!(yield* allowed(link.access))) return missing;
+  if (!(yield* allowed(link.access, false))) return missing;
 
   const canRead = Effect.gen(function* () {
     const current = yield* verify;
@@ -114,7 +120,7 @@ const admitLink = Effect.gen(function* () {
       current.value.sessionId === link.sessionId &&
       current.value.access === link.access &&
       (yield* linksEnabled) &&
-      (yield* allowed(current.value.access))
+      (yield* allowed(current.value.access, true))
     );
   });
   return { threadId, params, canRead, linkExpiresAt: client.value.linkExpiresAt };
