@@ -175,6 +175,8 @@ Read when the state is asked for and when a turn ends. No timer.
   sends the agent to the join page.
 - Agent decision, pending review: under **Same provider only**, a provider's own folders are its home folder and
   the folders holding its personal agent and MCP files.
+- Agent decision, pending review: Memory matches notes against at most the first 64 KiB of an instruction file,
+  also where the provider's profile sets no limit.
 
 ## Folds into
 

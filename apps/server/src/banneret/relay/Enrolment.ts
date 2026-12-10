@@ -405,6 +405,13 @@ const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
 
 /** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
+/**
+ * A 403 to ending one source's token is about that sign-in, and its card says so
+ * (sources/tokens.ts). It says nothing about this machine's connection.
+ */
+const isRefusedSignOut = (method: string, target: string, status: number) =>
+  status === 403 && method === "DELETE" && /^\/relay\/v1\/sources\/[^/]+\/token$/.test(target);
+
 const proofOf = (from: Enrolled): CapabilitiesProof => {
   const trust = from.state === "configured" ? from.pin?.trust : from.capabilitiesTrust;
   return trust === undefined
@@ -1369,6 +1376,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
+      !isRefusedSignOut(method, target, error.status) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).

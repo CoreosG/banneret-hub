@@ -5,6 +5,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+// By path: the server executable cannot load the validator the package's index brings.
+import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 
 export type FileDriver = "claudeAgent" | "codex";
 export const fileDrivers: readonly FileDriver[] = ["claudeAgent", "codex"];
@@ -30,9 +32,22 @@ export interface ProviderFile {
 }
 
 const readLimit = 65536;
-const instructions = { bytes: readLimit };
-// Codex stops at its project-doc limit; Claude loads the first 200 lines of its memory index.
-const codexDocs = { bytes: 32768 };
+
+/**
+ * What a provider loads of an instruction file: up to its profile's size limit for that level, and
+ * never more than the Hub reads.
+ */
+function instructionsAtStart(driver: FileDriver, level: "user" | "project") {
+  const profile = builtInProfileData.find(({ id }) => id === driver)!;
+  const { limit } = profile.instructions.sizeCaps[level];
+  const cap =
+    "value" in limit
+      ? limit.value?.amounts.find(({ unit, when }) => unit === "bytes" && !when)
+      : undefined;
+  return { bytes: Math.min(cap?.amount ?? readLimit, readLimit) };
+}
+
+// Claude loads the first 200 lines of its memory index.
 const claudeIndex = { bytes: 25000, lines: 200 };
 const codexSummary = { bytes: 20000 };
 
@@ -113,7 +128,7 @@ export async function providerFiles(input: {
         label: name,
         where: "project",
         learned: false,
-        atStart: instructions,
+        atStart: instructionsAtStart("claudeAgent", "project"),
       });
     // In one folder Codex reads the override instead of AGENTS.md.
     for (const name of ["AGENTS.override.md", "AGENTS.md"])
@@ -124,7 +139,7 @@ export async function providerFiles(input: {
           label: name,
           where: "project",
           learned: false,
-          atStart: codexDocs,
+          atStart: instructionsAtStart("codex", "project"),
         })
       )
         break;
@@ -136,7 +151,7 @@ export async function providerFiles(input: {
       label: "~/.claude/CLAUDE.md",
       where: "home",
       learned: false,
-      atStart: instructions,
+      atStart: instructionsAtStart("claudeAgent", "user"),
     });
     if (root) {
       const memory = NodePath.join(
@@ -171,7 +186,7 @@ export async function providerFiles(input: {
           label: `~/.codex/${name}`,
           where: "home",
           learned: false,
-          atStart: codexDocs,
+          atStart: instructionsAtStart("codex", "user"),
         })
       )
         break;

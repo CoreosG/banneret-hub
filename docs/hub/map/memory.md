@@ -237,6 +237,9 @@ still find it [apps/server/src/banneret/memory/providerMatch.ts].
 | Codex `memories/memory_summary.md`                                                        |        | reads | only in a session launched Layered |
 | Claude memory topic files; Codex `memories/MEMORY.md` (read on demand)                    | reads  | reads | never; they can be imported        |
 
+An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
+or personal file, and never more than the first 64 KiB.
+
 A provider account with its own home folder reads that folder. A home the Hub cannot resolve is not read, and any
 failure sends the note.
 
