@@ -55,7 +55,7 @@ vi.mock("./inWorkspace", async () => ({
 vi.mock("../threadMenu", () => ({
   scopeOf: (environmentId: EnvironmentId, relayOrigin: string) => ({
     workspaceId: relayOrigin === "" ? null : "company",
-    name: relayOrigin === "" ? "Personal" : "Company workspace",
+    name: relayOrigin === "" ? "Default" : "Company workspace",
     target: { environmentId, relayOrigin },
   }),
 }));
@@ -94,7 +94,7 @@ function Frame() {
   );
 }
 
-/** The tab as a company's orchestrator reads it, or as the Personal one does. */
+/** The tab as a company's orchestrator reads it, or as the Default one does. */
 async function checkSetupTab(at: AtViewport, personal: boolean) {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
@@ -131,9 +131,7 @@ async function checkSetupTab(at: AtViewport, personal: boolean) {
   });
   await using screen = await render(<RouterProvider router={router as never} />);
   const surface = screen.getByTestId("orchestrator-surface");
-  await expect
-    .element(surface.getByText(personal ? "Personal" : "Company workspace"))
-    .toBeVisible();
+  await expect.element(surface.getByText(personal ? "Default" : "Company workspace")).toBeVisible();
   const panel = surface.element();
   await page.getByRole("tab", { name: "Setup" }).click();
   await expect.element(screen.getByTestId("orchestrator-setup")).toBeVisible();
@@ -162,4 +160,4 @@ async function checkSetupTab(at: AtViewport, personal: boolean) {
 }
 
 forEachViewport("Orchestrator surface Setup tab", (at) => checkSetupTab(at, false));
-forEachViewport("Orchestrator surface Setup tab, Personal", (at) => checkSetupTab(at, true));
+forEachViewport("Orchestrator surface Setup tab, Default", (at) => checkSetupTab(at, true));

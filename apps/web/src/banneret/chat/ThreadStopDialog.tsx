@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import { useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { changePause, pauseKey, usePause } from "../Pause";
@@ -55,7 +56,7 @@ export function ThreadStopDialog({
             <option value="choose" disabled>
               Choose a workspace
             </option>
-            <option value="">Personal</option>
+            <option value="">{DEFAULT_WORKSPACE_LABEL}</option>
             {joined.map(({ relayOrigin, displayName }) => (
               <option key={relayOrigin} value={relayOrigin}>
                 {displayName ?? relayOrigin}

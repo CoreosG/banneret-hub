@@ -343,7 +343,7 @@ export function SetupLists(props: {
           ) : null}
           {personal && !tab.rules.some((rule) => rule.source === "Company") ? (
             <p className="px-1 py-1 text-muted-foreground text-xs">
-              No company rules apply in Personal.
+              No company rules apply in the Default workspace.
             </p>
           ) : null}
           {instructions.length > 0 ? (

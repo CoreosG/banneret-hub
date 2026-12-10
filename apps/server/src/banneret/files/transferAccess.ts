@@ -45,7 +45,7 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
         failure: "feature_unavailable",
         message: owner
           ? `Workspace file transfer is off or unavailable in '${owner.name}'.`
-          : "Workspace file transfer is off or unavailable in Personal.",
+          : "Workspace file transfer is off or unavailable in the Default workspace.",
       });
     return owner?.id ?? null;
   });

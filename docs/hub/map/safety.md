@@ -197,7 +197,7 @@ that applies wins:
 - A sensitive tool is Ask at every layer, unless the company locks it Off.
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
-  directly as a workspace transfer reads it. In Personal there is no company layer.
+  directly as a workspace transfer reads it. In Default there is no company layer.
 - An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
   the company locks them, the screens show a warning, and no change is saved over the file.
 - **Company rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities: a map from tool id,
@@ -448,7 +448,7 @@ other companies drain. The Hub retries a nonempty held queue every 30 seconds.
 
 The thread header, Automatic work settings and command palette use the machine's pause RPCs. The title menu
 offers **Pause all my agents**. It pauses automatic work across the person's machines joined to that company,
-or on the current machine in Personal and Solo. The client keys pause state by machine and, for a company
+or on the current machine in Default and named Solo workspaces. The client keys pause state by machine and, for a company
 workspace, by relay origin. The **Your agents are paused** chip replaces Resume on the notice for that
 machine and scope. Escape or a click outside dismisses the paused notice for that pause. Focus returns
 to the control that opened it when that control is still present. The pause and its chip stay in place.
@@ -599,7 +599,7 @@ linked organization tool verifies its own signed proof from a confirmed peer and
 source person's approval for writes. A peer calling without the required proof is refused. Issuing
 a pairing credential over a link requires the receiving Hub's approval proof for the exact pairing
 request. A background operation without a local thread places its card in the verified person's
-Personal Needs you list. A recovered handoff cannot import through a link until the destination
+Default workspace’s Needs you list. A recovered handoff cannot import through a link until the destination
 and import payload are approved. A changed project repository
 cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
 snapshot. Editing the draft requires another approval.

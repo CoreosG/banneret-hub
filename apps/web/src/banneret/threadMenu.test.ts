@@ -91,7 +91,7 @@ describe("the thread menu's Banneret items", () => {
     const menu = banneretThreadMenu(ref("in-mine"))!;
     expect(labels(menu.items)).toEqual(["Move to…", "Orchestrator"]);
     expect(labels(roles(menu))).toEqual([
-      "Make my main orchestrator for Personal",
+      "Make my main orchestrator for Default",
       "Make my main orchestrator for Company",
       "Use as this project's orchestrator",
     ]);
@@ -117,8 +117,8 @@ describe("the thread menu's Banneret items", () => {
       },
     });
     const menu = banneretThreadMenu(ref("in-mine"))!;
-    expect(labels(roles(menu))).toContain("Retire as main orchestrator for Personal");
-    expect(labels(roles(menu))).not.toContain("Make my main orchestrator for Personal");
+    expect(labels(roles(menu))).toContain("Retire as main orchestrator for Default");
+    expect(labels(roles(menu))).not.toContain("Make my main orchestrator for Default");
     const setup = find(roles(menu), "Orchestrator setup…")!;
     const thread = ref("in-mine");
     await menu.run(setup.id as `banneret-${string}`);
@@ -128,7 +128,7 @@ describe("the thread menu's Banneret items", () => {
     expect(useSurfaceState.getState().byPerson[personKey(PERSONAL_ORIGIN, undefined)]?.tab).toBe(
       "setup",
     );
-    const replace = find(roles(menu), "Replace main orchestrator for Personal…")!;
+    const replace = find(roles(menu), "Replace main orchestrator for Default…")!;
     expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad", "Old pad"]);
     const decorated = menu.decorate([{ id: "archive", label: "Archive" }]);
     expect(decorated[0]?.label).toBe("Archive orchestrator");
@@ -186,7 +186,7 @@ describe("the thread menu's Banneret items", () => {
       },
     });
     const menu = banneretThreadMenu(ref("in-mine"))!;
-    const make = find(roles(menu), "Make my main orchestrator for Personal")!;
+    const make = find(roles(menu), "Make my main orchestrator for Default")!;
     await menu.run(make.id as `banneret-${string}`);
     const { question } = useQuestion.getState();
     expect(question?.title).toBe("Settle the current orchestrator Other notes?");
@@ -204,7 +204,7 @@ describe("the thread menu's Banneret items", () => {
     );
     const menu = banneretThreadMenu(ref("in-mine"))!;
     await menu.run(
-      find(roles(menu), "Make my main orchestrator for Personal")!.id as `banneret-${string}`,
+      find(roles(menu), "Make my main orchestrator for Default")!.id as `banneret-${string}`,
     );
     expect(useQuestion.getState().question).toBeNull();
     expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({

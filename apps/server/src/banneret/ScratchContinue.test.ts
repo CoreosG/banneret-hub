@@ -26,7 +26,7 @@ const thread = ThreadId.make("thread:import:held");
 const other = ThreadId.make("thread:import:other");
 const listing = Effect.succeed({
   threads: [thread, other].map((threadId) => ({ threadId, title: `Title of ${threadId}` })),
-  targets: [{ id: "personal", name: "Personal" }],
+  targets: [{ id: "personal", name: "Default" }],
 });
 const entry = {
   prompt: "Pick up the retry work where it stopped.",

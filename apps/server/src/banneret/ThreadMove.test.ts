@@ -122,7 +122,7 @@ interface Options {
   readonly repositoryIdentity?: (root: string) => RepositoryIdentity | null;
 }
 
-/** A company with one project, a Personal project, and No project; threads change as commands run. */
+/** A company with one project, a Default project, and No project; threads change as commands run. */
 function world(options: Options = {}) {
   const threads = new Map<string, OrchestrationV2ThreadShell>();
   const put = (
@@ -628,7 +628,7 @@ it.effect("a copy is a new thread in the project and leaves the original in plac
   );
 });
 
-it.effect("a transfer copy to Personal No project ignores the source's stale company owner", () => {
+it.effect("a transfer copy to Default No project ignores the source's stale company owner", () => {
   const w = world();
   return w.run(
     Effect.gen(function* () {
@@ -653,7 +653,7 @@ it.effect("a copy that cannot be placed is removed, not left as a stray", () => 
 });
 
 it.effect(
-  "Personal designates a main orchestrator, and a designated thread is never auto-settled",
+  "Default designates a main orchestrator, and a designated thread is never auto-settled",
   () => {
     const w = world();
     return w.run(
@@ -938,7 +938,7 @@ it.effect("an agent works in its own workspace and No project only", () => {
     Effect.gen(function* () {
       const into = (caller: string, projectId: ProjectId | null, threadId = caller) =>
         moveHandler(id(caller), { action: "move", projectId, threadId: id(threadId) });
-      // A company thread: another project of the company, and No project, but not Personal.
+      // A company thread: another project of the company, and No project, but not Default.
       yield* into("in-company", other);
       expect(w.threads.get("in-company")?.projectId).toBe(other);
       const refused = yield* Effect.flip(into("in-other", personal));
@@ -956,11 +956,11 @@ it.effect("an agent works in its own workspace and No project only", () => {
         moveHandler(id("in-company"), { action: "copy", projectId: personal }),
       );
       expect(copied.message).toContain("own workspace (Company)");
-      // A No project thread that is nobody's main orchestrator works in Personal.
+      // A No project thread that is nobody's main orchestrator works in Default.
       yield* into("in-scratch", personal);
       expect(w.threads.get("in-scratch")?.projectId).toBe(personal);
       const outside = yield* Effect.flip(into("in-personal", company));
-      expect(outside.message).toContain("own workspace (Personal)");
+      expect(outside.message).toContain("own workspace (Default)");
       const crossWorkspace = yield* Effect.flip(into("in-personal", null, "in-company"));
       const missing = yield* Effect.flip(into("in-personal", null, "unknown"));
       expect(crossWorkspace).toEqual(missing);
@@ -1128,7 +1128,7 @@ it.effect(
 );
 
 it.effect(
-  "a company No project thread is never in Personal, not even while it joins the shared home",
+  "a company No project thread is never in Default, not even while it joins the shared home",
   () => {
     const w = world();
     return w.run(
@@ -1140,7 +1140,7 @@ it.effect(
           check(projects, LOCAL, w.threads.get(caller), [w.threads.get(threadId)!]).pipe(
             Effect.map((found) => found.length === 1),
           );
-        // A Personal thread and a Studio thread share the one home; each is visible only to its own.
+        // A Default thread and a Studio thread share the one home; each is visible only to its own.
         w.patch("in-other", { projectId: ProjectId.make("studio-app") });
         w.projects.push(shellOf(ProjectId.make("studio-app"), "/studio/app"));
         let seenInPersonalAfterJoin = true;
@@ -1177,7 +1177,7 @@ it.effect("retags No project on the same machine and updates workspace visibilit
       const visible = (caller: string) =>
         check(projects, LOCAL, w.threads.get(caller), [w.threads.get("in-scratch")!]);
       const input = destination("in-scratch");
-      const roles = [{ role: "main", workspace: "Personal" }];
+      const roles = [{ role: "main", workspace: "Default" }];
       expect(yield* visible("in-personal")).toHaveLength(1);
       expect(yield* plan(input, moveSession)).toMatchObject({
         mode: "refused",
@@ -1539,7 +1539,7 @@ it.effect("a held company lease blocks the move until release", () => {
   );
 });
 
-it.effect("scratch promotion cannot move a named workspace's thread into Personal", () => {
+it.effect("scratch promotion cannot move a named workspace's thread into Default", () => {
   const w = world();
   return w.run(
     Effect.gen(function* () {
@@ -1822,12 +1822,12 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
-  it.effect("takes a Personal project's thread from any linked machine", () => {
+  it.effect("takes a Default project's thread from any linked machine", () => {
     const w = world();
     return w.run(land("/me/app", EnvironmentId.make("stranger"), []));
   });
 
-  it.effect("refuses a company's thread into Personal or another company's project", () => {
+  it.effect("refuses a company's thread into Default or another company's project", () => {
     const w = world();
     return w.run(
       Effect.gen(function* () {
@@ -1845,11 +1845,11 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
-  it.effect("refuses a Personal claim from a machine a company lists or cannot be named", () => {
+  it.effect("refuses a Default claim from a machine a company lists or cannot be named", () => {
     const w = world();
     return w.run(
       Effect.gen(function* () {
-        // A company's own machine claiming Personal: refused, into Personal or into the company.
+        // A company's own machine claiming Default: refused, into Default or into the company.
         for (const root of ["/me/app", "/company/app"]) {
           const claimed = yield* Effect.flip(land(root, SENDER, [SENDER]));
           expect(claimed.code).toBe("capability_denied");
@@ -1921,7 +1921,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           expect(imported).toHaveLength(1);
           // A company's own thread continues as before.
           expect(imported[0]).toMatchObject({ continuationPrompt: "Carry on." });
-          // The receiver refuses a company's thread into a Personal project on its own, in plain words, and
+          // The receiver refuses a company's thread into a Default project on its own, in plain words, and
           // imports nothing: the sender's word that it checked is not taken.
           const intoPersonal = yield* Effect.flip(importFrom(SENDER, companyWorkspaceId, personal));
           expect(intoPersonal).toMatchObject({
@@ -1929,7 +1929,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
             message: "This thread belongs to a company workspace and cannot land in this project.",
           });
           expect(imported).toHaveLength(1);
-          // The same machine claiming Personal is refused: the company lists it.
+          // The same machine claiming Default is refused: the company lists it.
           const personalClaim = yield* Effect.flip(importFrom(SENDER, null));
           expect(personalClaim).toMatchObject({ code: "capability_denied" });
           expect(imported).toHaveLength(1);
@@ -2028,7 +2028,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     return { landedId, received, seenAtImport, connect };
   };
 
-  it.effect("a Personal claim from a company's machine lands in No project, unassigned", () => {
+  it.effect("a Default claim from a company's machine lands in No project, unassigned", () => {
     const w = world();
     const rig = quarantineRig(w, [{ fail: true }]);
     return w.run(
@@ -2037,7 +2037,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           const importInto = yield* rig.connect;
           const { landedId } = rig;
 
-          // Into a Personal project: still refused.
+          // Into a Default project: still refused.
           const refusal = yield* Effect.flip(importInto(personal));
           expect(refusal).toMatchObject({ code: "capability_denied" });
           expect(refusal.message).toContain("Move it into No project instead");
@@ -2084,7 +2084,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
               Effect.succeed({
                 threads: [{ threadId: landedId, title: "Moved thread" }],
                 targets: [
-                  { id: "personal", name: "Personal" },
+                  { id: "personal", name: "Default" },
                   { id: companyWorkspaceId, name: "Company" },
                 ],
               }),

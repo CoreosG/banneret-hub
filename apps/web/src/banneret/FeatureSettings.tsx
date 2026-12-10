@@ -6,6 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
+  DEFAULT_WORKSPACE_LABEL,
   banneretFeatureDependencies,
   banneretTaskFeatures,
   banneretFeatureEnabled,
@@ -156,7 +157,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
       }
       case "memory":
         return workspace === undefined && !enabled("orchestrators")
-          ? "Requires Orchestrators in Personal."
+          ? "Requires Orchestrators in the Default workspace."
           : null;
       case "companySearch":
         return !origin ? "Available in a company workspace." : null;
@@ -224,7 +225,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
             value={workspaceId ?? ""}
             onChange={(event) => setPicked(event.target.value || null)}
           >
-            <option value="">Personal</option>
+            <option value="">{DEFAULT_WORKSPACE_LABEL}</option>
             {workspaces.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.name}

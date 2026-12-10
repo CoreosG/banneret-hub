@@ -93,7 +93,7 @@ vi.mock("../state/environments", async (original) => ({
 
 const personal: Scope = {
   workspaceId: null,
-  name: "Personal",
+  name: "Default",
   target: { environmentId: env, relayOrigin: PERSONAL_ORIGIN },
 };
 const company = (name: string): Scope => ({
@@ -245,7 +245,7 @@ function joinedCompany(projectEnvironment = env) {
   return scope;
 }
 
-/** Three active threads of Personal and No project. */
+/** Three active threads of Default and No project. */
 function someThreads() {
   const shell = (id: string, title: string) => ({
     environmentId: env,
@@ -255,7 +255,7 @@ function someThreads() {
     archivedAt: null,
     settledAt: null,
     settledOverride: null,
-    // Personal, so the thread waits for no workspace list from its machine.
+    // Default, so the thread waits for no workspace list from its machine.
     source: { scratchWorkspaceId: null },
   });
   vi.mocked(readThreadShells).mockReturnValue([
@@ -428,7 +428,7 @@ it("a Create that finds a main already set says so and does nothing else", async
   const server = machine();
   server.state.fail = new TaskLeaseError({
     reason: "unavailable",
-    detail: "You already have a main orchestrator for Personal.",
+    detail: "You already have a main orchestrator for Default.",
   });
   const { router, view } = app();
   await using _screen = await render(view);
@@ -439,7 +439,7 @@ it("a Create that finds a main already set says so and does nothing else", async
 
   await vi.waitFor(() =>
     expect(page.getByRole("alert").element().textContent).toContain(
-      "Could not create the main orchestrator. You already have a main orchestrator for Personal.",
+      "Could not create the main orchestrator. You already have a main orchestrator for Default.",
     ),
   );
   await expect.element(card()).toBeVisible();
@@ -574,7 +574,7 @@ it("Use an existing thread offers one Back, and an empty list one action", async
   await expect.element(page.getByRole("button", { name: "Create one instead" })).toBeVisible();
   expect(page.getByRole("button", { name: "Back" }).elements()).toHaveLength(1);
   await expect
-    .element(page.getByRole("button", { name: "Make my main orchestrator for Personal" }))
+    .element(page.getByRole("button", { name: "Make my main orchestrator for Default" }))
     .not.toBeInTheDocument();
   await page.getByRole("button", { name: "Back" }).click();
   await expect.element(page.getByRole("button", { name: "Not now" })).toBeVisible();
@@ -714,7 +714,7 @@ forEachViewport(
 );
 
 it.each(["archive", "delete", "remount"] as const)(
-  "shows the Personal main's status after %s",
+  "shows the Default main's status after %s",
   async (event) => {
     using _storage = keepBrowserStorage();
     using _clean = cleanUp();
@@ -881,10 +881,10 @@ forEachViewport("the thread picker with threads to pick", async (at) => {
   await page.getByRole("button", { name: /Use an existing thread/ }).click();
   await page.getByRole("button", { name: "Loose ideas" }).click();
   await expect
-    .element(page.getByRole("button", { name: "Make my main orchestrator for Personal" }))
+    .element(page.getByRole("button", { name: "Make my main orchestrator for Default" }))
     .toBeEnabled();
 
-  expectCardFits(["Back", "Make my main orchestrator for Personal"]);
+  expectCardFits(["Back", "Make my main orchestrator for Default"]);
   await at.screenshot();
 });
 
@@ -981,7 +981,7 @@ function sidebarWithMain(shell: Shell | null, withRow = true, framed = false) {
   const other = { ...mainShell(), id: ThreadId.make("other"), title: "Loose ideas" } as Shell;
   const group = (
     <SidebarGroup>
-      <SidebarMenu aria-label="Personal">
+      <SidebarMenu aria-label="Default">
         {withRow && <MainOrchestratorRow target={personal.target} />}
       </SidebarMenu>
       <Listed threads={[...(shell ? [shell] : []), other]} />

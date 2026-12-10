@@ -209,7 +209,7 @@ See Known gaps.
   [apps/web/src/banneret/chat/PermissionControls.tsx:58-68, 69-121, 131-142]
 - Actions: New role, Duplicate, Save role, Reset to template (templates) or Delete role (custom), Assign role.
   [apps/web/src/banneret/chat/Roles.tsx:165-172, 329-400]
-- In a workspace without a company (Personal, or a workspace that is not a company), with this machine joined
+- In a workspace without a company (Default, or a workspace that is not a company), with this machine joined
   to a company, the section says **Switch to <workspace name> to manage roles** for each company where the
   person holds `relay.admin`, one line per company. **Switch** switches workspace and opens that company's role
   list. [apps/web/src/banneret/chat/Roles.tsx:68-113]

@@ -17,8 +17,9 @@ command palette follow the active workspace [docs/banneret/enterprise.md:10-13].
 
 There are two kinds [packages/contracts/src/banneretWorkspaces.ts:16]:
 
-- **Solo**: plain T3 Code. It never contacts a relay. **Personal** is the default Solo workspace. It is implicit:
-  it holds every project that no other workspace claims [apps/web/src/banneret/workspaces.logic.ts:1-2, 14].
+- **Solo**: plain T3 Code. It never contacts a relay. **Default** is the default Solo workspace. It is implicit:
+  it holds every project that no other workspace claims and has no workspace record. The local CLI selects it
+  with `--workspace personal`. [apps/web/src/banneret/workspaces.logic.ts] [apps/server/src/banneret/localThreadCli.ts]
 - **Enterprise**: the workspace of one company **relay** this machine has joined. It adds the team screens the
   relay advertises [docs/banneret/enterprise.md:15-16, 95-99].
 
@@ -52,7 +53,7 @@ The relay as a server is in [relay.md](relay.md). Its stored tables and `hub.jso
 
 The local service stores [workspace feature switches](ui-layout.md#workspace-feature-switches)
 in `banneret/features.json` in its state directory. A choice names a workspace, feature and boolean
-value. Company choices use the member ID from that machine's enrolment. Personal choices have no
+value. Company choices use the member ID from that machine's enrolment. Default choices have no
 workspace or member ID and require no relay. Named Solo choices use the workspace ID with no member ID.
 
 Switches default to on where supported. [Agent setup sync](skills-and-instructions.md#agent-setup-sync) has independent machine and project opt-ins. Turning a switch off keeps the underlying data and
@@ -63,7 +64,7 @@ access. The setting is local to the service on the selected machine.
 For a company workspace, the service reads feature locks from the enrolled relay's capabilities
 and resolves the lock before the saved choice and default. An on lock still requires the feature's
 scope, prerequisites, relay support and permissions. A write to a locked switch is refused and the
-saved choice stays in `features.json`. Personal and other workspaces use their own choices and policy.
+saved choice stays in `features.json`. Default and other workspaces use their own choices and policy.
 
 The enrolment state file holds the last valid policy for its relay, machine and member. An unreadable
 or expired refresh, a failed connection, or an omitted lock section leaves that policy in force,
@@ -107,23 +108,23 @@ Rules:
 - A project belongs to at most one workspace. Assigning projects removes them from every other workspace
   [workspaces.logic.ts:135-157]. When two claims for a key disagree, the newest claim keeps the project
   [workspaces.logic.ts:38-57].
-- Deleting a workspace leaves a tombstone; its projects go back to Personal [workspaces.logic.ts:159-162].
+- Deleting a workspace leaves a tombstone; its projects go back to Default [workspaces.logic.ts:159-162].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any
   unambiguous main orchestrator designation for an existing thread. A thread with no entry, or whose
-  workspace has been deleted, belongs to Personal; a thread whose owner was lost belongs to no workspace. Ownership leaves the thread and its folder in place.
+  workspace has been deleted, belongs to Default; a thread whose owner was lost belongs to no workspace. Ownership leaves the thread and its folder in place.
   An unreadable file blocks No project create and move until a person repairs it, from the switcher's
   warning. `t3 thread scratch-owners repair` only says to use the app, and shows nothing: a shell is not a person, and the preview names workspaces and thread titles. The repair previews
   what it recovers, backs the old file up beside it (mode 0600) and, after a confirm, keeps the entries
-  that name Personal or a known workspace and the owners that main designations name. A thread nothing
-  durable names an owner for is not put in Personal: it is recorded as unassigned, hidden from agents,
-  peers, Personal lists and callers that reach every workspace until a person chooses its owner,
+  that name Default or a known workspace and the owners that main designations name. A thread nothing
+  durable names an owner for is not put in Default: it is recorded as unassigned, hidden from agents,
+  peers, Default lists and callers that reach every workspace until a person chooses its owner,
   per thread, in the same dialog. The person's own devices still list it. Nothing repairs
   the file or assigns a thread automatically.
   [apps/server/src/banneret/ScratchOwnership.ts] [packages/contracts/src/banneretWorkspaces.ts]
 - The active workspace is this device's choice, kept in browser storage under `banneret:active-workspace`. An
-  id that no longer names a live workspace falls back to Personal [workspacesStore.ts:61-69, 106-114;
+  id that no longer names a live workspace falls back to Default [workspacesStore.ts:61-69, 106-114;
   workspaces.logic.ts:71-77].
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
   the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
@@ -131,13 +132,13 @@ Rules:
   An Enterprise destination also requires a configured join on that machine. The server stores ownership before
   publishing the creation. An existing thread keeps
   its ownership. A local agent's new scratch thread inherits the workspace of its creator or source thread.
-  Unreadable ownership files are quarantined. Threads fall back to Personal until ownership can be recorded
+  Unreadable ownership files are quarantined. Threads fall back to Default until ownership can be recorded
   again [apps/server/src/banneret/scratchCreation.ts] [apps/server/src/banneret/ScratchOwnership.ts].
 - Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
   matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
   WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the
   hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 287-290].
-  Copies choose their destination before creating the thread. An explicit Personal destination prevents any
+  Copies choose their destination before creating the thread. An explicit Default destination prevents any
   previous company ownership on the source from being inherited.
 
 ### Joining: the relay's pairing record

@@ -91,7 +91,7 @@ export const personalPoolHandlers = (person: Effect.Effect<boolean>) => ({
         if (action.workspaceId !== null)
           return yield* new BanneretRelayError({
             code: "workspace_mismatch",
-            message: "Open the Personal workspace to change this host's registration.",
+            message: "Open the Default workspace to change this host's registration.",
           });
         return yield* run("enable", action.enabled, decodeStatus);
       case "network":

@@ -1,6 +1,10 @@
 // Banneret Hub: the one-step Move to… picker. One searchable list of every place on the thread's own
 // machine; Enter moves (or copies, for a thread with a folder of its own) and the toast offers Undo.
-import type { ScopedThreadRef, ThreadMovePlan } from "@t3tools/contracts";
+import {
+  DEFAULT_WORKSPACE_LABEL,
+  type ScopedThreadRef,
+  type ThreadMovePlan,
+} from "@t3tools/contracts";
 import {
   CheckIcon,
   FolderIcon,
@@ -182,7 +186,8 @@ function MovePickerPopup({
           }),
           label: back
             ? `${back.group.name} · ${back.row.label}`
-            : (groups.find((group) => group.id === source.sourceWorkspace)?.name ?? "Personal"),
+            : (groups.find((group) => group.id === source.sourceWorkspace)?.name ??
+              DEFAULT_WORKSPACE_LABEL),
         },
       },
     );

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_WORKSPACE_LABEL,
   type AuthSessionId,
   type BanneretWorkspace,
   CAPABILITIES_PATH,
@@ -22,7 +23,9 @@ import { BanneretEnrolment } from "./relay/Enrolment.ts";
 export const threadWorkspaceFlag = GlobalFlag.Setting("banneret-thread-workspace")({
   flag: Flag.String("workspace").pipe(
     Flag.withSchema(TrimmedNonEmptyString),
-    Flag.withDescription("Limit local thread reads and sends to a workspace id or personal."),
+    Flag.withDescription(
+      `Limit local thread reads and sends to a workspace id, or use personal for the ${DEFAULT_WORKSPACE_LABEL} workspace.`,
+    ),
     Flag.optional,
   ),
 });

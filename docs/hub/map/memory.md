@@ -81,19 +81,19 @@ project [apps/server/src/banneret/memory/store.ts:18, 299].
 
 ### Personal
 
-A Personal thread has no workspace owner. Its store uses `[null, null]` as the workspace and login
+A thread in the Default workspace has no workspace owner. Its store uses `[null, null]` as the workspace and login
 pair. On a default install it lives under `~/.banneret/userdata/banneret/memory/` on the machine
 running the thread. Its notes and review state survive a restart.
 [apps/server/src/banneret/memory/access.ts], [apps/server/src/os-jank.ts].
 
-With the machine's memory switch on, the Personal main orchestrator can propose and use notes through
+With the machine's memory switch on, the Default workspace's main orchestrator can propose and use notes through
 the memory tools. The person opens **Memory** from the thread title menu to see counts and review
-notes. Eligible Personal threads receive confirmed notes through the per-turn context hook. When Personal
-Orchestrators is on, the designated threads also appear in
+notes. Eligible threads in Default receive confirmed notes through the per-turn context hook. When
+Orchestrators is on in Default, the designated threads also appear in
 **Manage memory and workflow reviews** in Chat settings.
 [apps/server/src/banneret/agents/mcp.ts], [apps/server/src/banneret/lease/LeaseService.ts].
 
-A Personal main orchestrator can run a workflow review and enable rule reminders. Note storage and
+The Default workspace’s main orchestrator can run a workflow review and enable rule reminders. Note storage and
 evidence counts are local and work without a relay or relay login. A configured text
 generator judges reminders. The thread's model can suggest changes in a workflow review when the
 provider is available. Copies are optional.
@@ -102,7 +102,7 @@ provider is available. Copies are optional.
 
 ### Workspace memory mode
 
-Each workspace and Personal have a machine-local mode in `<stateDir>/banneret/memory-modes.json`.
+Default and each named workspace have a machine-local mode in `<stateDir>/banneret/memory-modes.json`.
 No saved setting means Layered. A change to either mode records its UTC time. It applies the next time
 the Hub opens a provider session, including after a Hub restart. Saving a mode never changes a running
 session. Returning to Layered passes the provider's own settings to future sessions. Sessions opened

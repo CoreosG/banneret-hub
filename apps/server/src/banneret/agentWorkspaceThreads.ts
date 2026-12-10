@@ -1,5 +1,6 @@
 import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
+  DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
   OrchestrationV2ForceStopThreadError,
   type BanneretWorkspace,
@@ -162,7 +163,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       }
       if (matches) {
         visible.push(thread);
-        call.listWorkspaceNames?.set(thread.id, workspace?.name ?? "Personal");
+        call.listWorkspaceNames?.set(thread.id, workspace?.name ?? DEFAULT_WORKSPACE_LABEL);
       } else {
         yield* Ref.set(call.outsideWorkspace, true);
       }

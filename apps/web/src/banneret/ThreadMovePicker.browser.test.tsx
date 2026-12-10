@@ -188,10 +188,10 @@ it("opens from the thread menu, lists this machine's places and leaves the archi
   await using _screen = await render(<ThreadMovePicker />);
   await banneretThreadMenu(ref)!.run("banneret-move");
   await expect.element(search()).toHaveFocus();
-  const personal = page.getByRole("group", { name: "Personal" });
+  const personal = page.getByRole("group", { name: "Default" });
   await expect.element(personal.getByText("Website")).toBeVisible();
   await expect.element(personal.getByText("Current")).toBeVisible();
-  await expect.element(option("No project", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("No project", "Default")).toHaveAttribute("data-highlighted");
   await expect.element(page.getByText("Old journal")).not.toBeInTheDocument();
   await expect.element(page.getByText("Elsewhere")).not.toBeInTheDocument();
   await expect.element(option("Billing", "Company workspace")).toBeVisible();
@@ -237,13 +237,13 @@ it("filters on place and workspace, underlines the match and says when nothing m
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
   await userEvent.keyboard("doc");
-  await expect.element(option("Docs site", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("Docs site", "Default")).toHaveAttribute("data-highlighted");
   await expect.element(option("Docs", "Company workspace")).toBeVisible();
   await expect.element(page.getByText("Notes")).not.toBeInTheDocument();
   await expect.element(page.getByText("Doc", { exact: true }).first()).toHaveClass(/underline/);
   await search().fill("company");
   await expect.element(option("Billing", "Company workspace")).toBeVisible();
-  await expect.element(page.getByRole("group", { name: "Personal" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("group", { name: "Default" })).not.toBeInTheDocument();
   await search().fill("no-such-place");
   await expect.element(page.getByText("No matching destinations.")).toBeVisible();
 });
@@ -252,7 +252,7 @@ it("skips the current place with the arrows, moves on Enter, and Undo moves it b
   using _world = setup();
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
-  await expect.element(option("No project", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("No project", "Default")).toHaveAttribute("data-highlighted");
   // Docs site, Notes, then past Website (current) to Company workspace's No project.
   await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
   await expect
@@ -270,7 +270,7 @@ it("skips the current place with the arrows, moves on Enter, and Undo moves it b
   });
   expect(toast()?.actionProps?.children).toBe("Undo");
   (toast()!.actionProps as { onClick: () => void }).onClick();
-  await vi.waitFor(() => expect(toast(1)).toMatchObject({ title: "Moved to Personal · Website" }));
+  await vi.waitFor(() => expect(toast(1)).toMatchObject({ title: "Moved to Default · Website" }));
   expect(moves[1]).toEqual({ threadId: "t1", projectId: "website" });
 });
 
@@ -288,7 +288,7 @@ it("shows a whole-workspace refusal once on the group label and skips its rows",
     .element(page.getByRole("option", { name: "Billing" }))
     .toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("{End}");
-  await expect.element(option("Notes", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("Notes", "Default")).toHaveAttribute("data-highlighted");
 });
 
 it("scopes a refusal of one workspace's No project to its row, not the whole workspace", async () => {
@@ -317,7 +317,7 @@ it("Enter waits for a plan that is still pending and never makes a copy unseen",
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
   await userEvent.keyboard("{ArrowDown}");
-  await expect.element(option("Docs site", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("Docs site", "Default")).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
   expect(moves).toEqual([]);
   expect(copies).toEqual([]);
@@ -356,25 +356,25 @@ it("notes a copy or a lost role on the highlighted row, and the footer reads Cop
     input.projectId === "notes"
       ? { mode: "copy", endedRoles: [] }
       : input.projectId === "docs-site"
-        ? { mode: "move", endedRoles: [{ role: "main", workspace: "Personal" }] }
+        ? { mode: "move", endedRoles: [{ role: "main", workspace: "Default" }] }
         : { mode: "move", endedRoles: [] };
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
   await userEvent.keyboard("{ArrowDown}");
   await expect
     .element(
-      option("Docs site", "Personal").getByText(
-        "This thread stops being your main orchestrator for Personal.",
+      option("Docs site", "Default").getByText(
+        "This thread stops being your main orchestrator for Default.",
       ),
     )
     .toBeVisible();
   await userEvent.keyboard("{ArrowDown}");
   await expect
-    .element(option("Notes", "Personal").getByText("Makes a copy: this thread has its own folder"))
+    .element(option("Notes", "Default").getByText("Makes a copy: this thread has its own folder"))
     .toBeVisible();
   await expect.element(dialog().getByText("Copy here")).toBeVisible();
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(toast()).toMatchObject({ title: "Copied into Personal · Notes" }));
+  await vi.waitFor(() => expect(toast()).toMatchObject({ title: "Copied into Default · Notes" }));
 });
 
 it("names the parent folder only on projects whose names collide", async () => {
@@ -483,7 +483,7 @@ it("puts Continue on another machine… last: End reaches it, Enter opens the di
   handoff.options = [linked()];
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
-  await expect.element(option("No project", "Personal")).toHaveAttribute("data-highlighted");
+  await expect.element(option("No project", "Default")).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{End}");
   await expect.element(continueRow()).toHaveAttribute("data-highlighted");
   await expect.element(dialog().getByText("Continue", { exact: true })).toBeVisible();

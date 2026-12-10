@@ -110,7 +110,7 @@ Open it from the workspace switcher in an Enterprise workspace: **Machines…** 
   **Still measuring — large worktrees take a while**. The client checks for the result every two seconds
   after the machine reports measurement is in progress
   [apps/web/src/banneret/WorktreeDiskLine.tsx] [apps/web/src/banneret/MachinesDialog.tsx:115].
-- **Settings → Worktrees → Disk use** shows the same line for every connected machine, also in a Personal
+- **Settings → Worktrees → Disk use** shows the same line for every connected machine, also in a Default
   workspace, which has no Machines dialog. A connected machine whose disk read fails shows
   **Couldn't read disk use**. The settings search finds this section as "Worktrees on each machine"
   [apps/web/src/banneret/WorktreeDiskSettings.tsx] [apps/web/src/banneret/settingsSearch.ts].
@@ -119,7 +119,7 @@ Open it from the workspace switcher in an Enterprise workspace: **Machines…** 
 
 | Mode     | Button                   | What happens                                                                                                                                                                                 |
 | -------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `revoke` | Leave                    | Tells the relay, then stops contacting it. Projects return to Personal unless another machine keeps the workspace.                                                                           |
+| `revoke` | Leave                    | Tells the relay, then stops contacting it. Projects return to Default unless another machine keeps the workspace.                                                                            |
 | `forget` | Forget this machine here | Only offered when the relay cannot be reached or setup cannot finish. Drops local state; someone with `relay.admin` must remove the record on the relay [docs/banneret/enterprise.md:93-95]. |
 
 A machine can join several relays. Each relay gets its own Enterprise workspace, key, token and state file
@@ -332,7 +332,7 @@ Remove flow:
 
 ## Known gaps
 
-- In a Personal workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
+- In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
 - No test runs the macOS process check against a real macOS, or the disk readings and worktree actions on macOS or
   Windows. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)

@@ -109,7 +109,7 @@ const noteText = "Keep the test workspace tidy.";
 const guardWrites = vi.fn<(input: UsageGuardSetInput) => void>();
 const personalUsageWorkspace = {
   workspaceId: "personal",
-  name: "Personal",
+  name: "Default",
   effective: { warn: 75, switch: 85, stop: 95 },
   companySet: [],
 };
@@ -295,7 +295,7 @@ async function mountPersonal({
   await visible(settings);
   await expect
     .element(sidebarButton("Switch workspace"), { timeout: 3500 })
-    .toHaveAttribute("aria-description", "Personal");
+    .toHaveAttribute("aria-description", "Default");
   return resources.move();
 }
 

@@ -1,6 +1,10 @@
 // Banneret Hub: the sidebar brand mark doubles as the workspace switcher.
+import {
+  type BanneretEnrolmentView,
+  type BanneretWorkspace,
+  DEFAULT_WORKSPACE_LABEL,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import type { BanneretEnrolmentView, BanneretWorkspace } from "@t3tools/contracts";
 import {
   ChevronsUpDownIcon,
   HouseIcon,
@@ -50,7 +54,7 @@ import {
   useWorkspacesStore,
 } from "./workspacesStore";
 
-// Radio values are strings; Personal has no id of its own.
+// Radio values are strings. The built-in workspace has no id.
 const PERSONAL_VALUE = "";
 
 export function WorkspaceSwitcher(props: {
@@ -87,7 +91,7 @@ export function WorkspaceSwitcher(props: {
     workspaces,
   );
   const active = workspaces.find((workspace) => workspace.id === activeId) ?? null;
-  const activeName = active?.name ?? "Personal";
+  const activeName = active?.name ?? DEFAULT_WORKSPACE_LABEL;
   // Each Enterprise workspace has its own relay, so its own enrolment on this machine.
   const views = useEnrolmentViews(environment);
   const unreadable = useEnrolmentStore((state) => environment && state.unreadable[environment]);
@@ -156,7 +160,7 @@ export function WorkspaceSwitcher(props: {
         </SharedTooltipTrigger>
         <MenuPopup align="start" sideOffset={6} className="min-w-56">
           <MenuRadioGroup value={activeId ?? PERSONAL_VALUE} onValueChange={selectWorkspace}>
-            <WorkspaceRadioItem value={PERSONAL_VALUE} name="Personal" />
+            <WorkspaceRadioItem value={PERSONAL_VALUE} name={DEFAULT_WORKSPACE_LABEL} />
             {workspaces.map((workspace) => (
               <WorkspaceRadioItem
                 key={workspace.id}

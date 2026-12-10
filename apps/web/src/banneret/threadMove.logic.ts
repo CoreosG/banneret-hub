@@ -1,10 +1,11 @@
 // Banneret Hub: the places the Move to… picker offers, and what the picker says about them.
-import type {
-  BanneretWorkspace,
-  EndedOrchestratorRole,
-  EnvironmentId,
-  ThreadMoveInput,
-  ThreadMovePlan,
+import {
+  type BanneretWorkspace,
+  DEFAULT_WORKSPACE_LABEL,
+  type EndedOrchestratorRole,
+  type EnvironmentId,
+  type ThreadMoveInput,
+  type ThreadMovePlan,
 } from "@t3tools/contracts";
 
 import type { Project } from "../types";
@@ -72,7 +73,9 @@ export function movePlaces(input: {
   return [...byWorkspace]
     .map(([id, projects]): MoveWorkspace => {
       const name =
-        id === null ? "Personal" : (input.workspaces.find((w) => w.id === id)?.name ?? "Workspace");
+        id === null
+          ? DEFAULT_WORKSPACE_LABEL
+          : (input.workspaces.find((w) => w.id === id)?.name ?? "Workspace");
       const here = id === sourceWorkspace;
       const reason = !input.enabled(id)
         ? "Moving threads is off here"

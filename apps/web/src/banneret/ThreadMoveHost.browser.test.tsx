@@ -16,7 +16,7 @@ const ask = () =>
     lines: [
       '"Weekly planning" becomes the orchestrator. Keep both leaves the old thread active as an ordinary thread.',
       "It moves to No project first, which is part of Company.",
-      "This thread stops being your main orchestrator for Personal.",
+      "This thread stops being your main orchestrator for Default.",
     ],
     buttons: [
       { label: "Settle", primary: true, run: settle },

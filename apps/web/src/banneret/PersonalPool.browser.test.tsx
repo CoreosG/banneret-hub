@@ -114,8 +114,8 @@ function Shell() {
       <Sidebar collapsible="none" className="w-45 shrink-0">
         <SidebarContent>
           <div className="p-2">
-            <WorkspaceSwitcher homeLabel="Personal" onBackdrop={false}>
-              Personal
+            <WorkspaceSwitcher homeLabel="Default" onBackdrop={false}>
+              Default
             </WorkspaceSwitcher>
           </div>
           <PersonalRows />

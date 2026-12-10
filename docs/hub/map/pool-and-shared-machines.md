@@ -191,9 +191,9 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
 
 ### Personal Linux runner
 
-**Personal workspace.** A Linux owner can register a personal host in **Settings → Environments** without joining a company. The Personal workspace shows its own **Pool** entry. The local Pool adapter persists owner-only offers and receipts. The existing runner handles the same sandbox startup, timeout and cleanup states under the owner's OS account. Company Pool reads stay scoped to their relay. [Personal Pool setup](../../banneret/pool-host.md#personal-pool-with-no-company)
+**Default workspace.** A Linux owner can register a personal host in **Settings → Environments** without joining a company. The Default workspace shows its own **Pool** entry. The local Pool adapter persists owner-only offers and receipts. The existing runner handles the same sandbox startup, timeout and cleanup states under the owner's OS account. Company Pool reads stay scoped to their relay. [Personal Pool setup](../../banneret/pool-host.md#personal-pool-with-no-company)
 
-**Settings scope.** Environments uses the active workspace and selected machine. Company host controls wait for that company's Pool data. The local registration can only be removed in Personal. The saved control mode is displayed as text for unverified sessions.
+**Settings scope.** Environments uses the active workspace and selected machine. Company host controls wait for that company's Pool data. The local registration can only be removed in Default. The saved control mode is displayed as text for unverified sessions.
 
 **Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. On the rootless personal runner, unavailable sign-in mounts show a message before submission and the form offers **From this machine** when the host allows it. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
 **Status:** Approved · 2026-12-01

@@ -509,7 +509,7 @@ describe("workspaceSwitchTarget", () => {
     const target = (targetId: string | null, activeId: string | null) =>
       workspaceSwitchTarget({ targetId, activeId, workspaces: [company] });
     expect(target("w1", null)).toEqual({ id: "w1", name: "Company" });
-    expect(target(null, "w1")).toEqual({ id: null, name: "Personal" });
+    expect(target(null, "w1")).toEqual({ id: null, name: "Default" });
     expect(target("w1", "w1")).toBeNull();
   });
 });

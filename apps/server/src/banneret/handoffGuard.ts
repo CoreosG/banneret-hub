@@ -121,7 +121,7 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
     );
   if (held.some(([key]) => key === PERSONAL_KEY))
     return yield* refused(
-      "A Personal orchestrator can't move to another machine yet. Retire its role first, move the thread, then set one up again there.",
+      "An orchestrator in the Default workspace can't move to another machine yet. Retire its role first, move the thread, then set one up again there.",
     );
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const scopes = yield* loadScopes();

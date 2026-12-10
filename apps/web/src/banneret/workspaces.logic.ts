@@ -1,7 +1,8 @@
-// Banneret Hub: workspaces as a scope over the sidebar's projects. "Personal" is implicit: it holds
+// Banneret Hub: workspaces as a scope over the sidebar's projects. "Default" is implicit: it holds
 // every project no other workspace claims, so a person without workspaces sees upstream's sidebar.
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  DEFAULT_WORKSPACE_LABEL,
   mergeBanneretWorkspaces,
   withWorkspaceClaims,
   workspaceOwnersByKey,
@@ -15,7 +16,7 @@ import {
 
 import type { Project } from "../types";
 
-/** The id the active-workspace preference uses for the implicit Personal workspace. */
+/** The id the active-workspace preference uses for the built-in workspace. */
 const PERSONAL_WORKSPACE_ID = null;
 export type ActiveWorkspaceId = string | typeof PERSONAL_WORKSPACE_ID;
 
@@ -310,7 +311,9 @@ export function workspaceSwitchTarget(input: {
 }): { readonly id: ActiveWorkspaceId; readonly name: string } | null {
   if (input.targetId === effectiveWorkspaceId(input.activeId, input.workspaces)) return null;
   const target = input.workspaces.find((workspace) => workspace.id === input.targetId);
-  return target ? { id: target.id, name: target.name } : { id: null, name: "Personal" };
+  return target
+    ? { id: target.id, name: target.name }
+    : { id: null, name: DEFAULT_WORKSPACE_LABEL };
 }
 
 /** The records an environment lacks or holds older copies of, to bring it up to date. */

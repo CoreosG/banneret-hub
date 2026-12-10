@@ -1,7 +1,7 @@
 // Banneret Hub: "Tabs show: Workspaces", one tab per Banneret workspace, as pure functions over one
 // saved object. The tabs are not stored: the list is the switcher's and the selected tab is the
 // active workspace (`banneret:active-workspace`). Each field below says what sets and resets it.
-import type { BanneretWorkspace } from "@t3tools/contracts";
+import { DEFAULT_WORKSPACE_LABEL, type BanneretWorkspace } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { ActiveWorkspaceId } from "../workspaces.logic";
@@ -55,10 +55,8 @@ export type TabsMode = WorkspaceTabsState["mode"];
 
 export const EMPTY_WORKSPACE_TABS: WorkspaceTabsState = { mode: "chats", lastRoutes: {} };
 
-const PERSONAL_NAME = "Personal";
-
 export interface WorkspaceTab {
-  /** Stable per workspace; Personal, which has no id, is the empty string. */
+  /** Stable per workspace. The built-in workspace uses the empty string. */
   readonly key: string;
   readonly id: ActiveWorkspaceId;
   readonly name: string;
@@ -66,10 +64,10 @@ export interface WorkspaceTab {
 
 export const tabKeyOf = (id: ActiveWorkspaceId) => id ?? "";
 
-/** Personal first, then the workspaces in the order the switcher lists them. */
+/** Default first, then the named workspaces in switcher order. */
 export function workspaceTabs(workspaces: ReadonlyArray<BanneretWorkspace>): WorkspaceTab[] {
   return [
-    { key: tabKeyOf(null), id: null, name: PERSONAL_NAME },
+    { key: tabKeyOf(null), id: null, name: DEFAULT_WORKSPACE_LABEL },
     ...workspaces.map(({ id, name }) => ({ key: tabKeyOf(id), id, name })),
   ];
 }

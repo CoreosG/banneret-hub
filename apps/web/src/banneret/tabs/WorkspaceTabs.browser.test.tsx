@@ -1,7 +1,7 @@
 // Banneret Hub: "Tabs show: Workspaces" in the real app (AppRoot with the app's router, against the
 // in-process environment): one tab per Banneret workspace, the same choice as the switcher, each
-// returning to the route last shown in it. Personal and two joined companies; the first company
-// owns the "render" project, the second "web", and Personal keeps "api" and No project.
+// returning to the route last shown in it. Default and two joined companies; the first company
+// owns the "render" project, the second "web", and Default keeps "api" and No project.
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   ProjectId,
@@ -210,7 +210,7 @@ interface Start {
   readonly mode: "chats" | "workspaces";
   /** Saved from the previous release, which the app reads as Chats and removes. */
   readonly previousRelease?: boolean;
-  /** Workspaces on this device besides Personal and the companies. */
+  /** Workspaces on this device besides Default and the companies. */
   readonly extra?: ReadonlyArray<BanneretWorkspace>;
   /** Where Banneret App last was, with Workspaces tabs; its chat when left out. */
   readonly appRoute?: WorkspaceRoute;
@@ -254,7 +254,7 @@ async function start({ mode, previousRelease = false, extra = [], appRoute }: St
     await act(() => showWorkspaceTabs());
     await vi.waitFor(() => expect(tabTitles()).toHaveLength(3 + extra.length));
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
-    // Each company and Personal return to a chat of their own: what the tests click through to.
+    // Each company and Default return to a chat of their own: what the tests click through to.
     await act(() => {
       remember(null, draftRoute("api"));
       remember(OSS.id, draftRoute("web"));
@@ -348,7 +348,7 @@ describe("Tabs show", () => {
     await using _app = await start({ mode: "chats" });
     await userEvent.dblClick(tabNamed(THREAD.title));
     await go(apiDraft);
-    await confirmWorkspaceSwitch("Personal");
+    await confirmWorkspaceSwitch("Default");
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBeNull());
     await userEvent.dblClick(tabs().at(-1)!);
     await go(threadPath(THREAD.id));
@@ -356,16 +356,14 @@ describe("Tabs show", () => {
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
   });
 
-  it("switches to Workspaces with Personal and the companies, moving nothing", async () => {
+  it("switches to Workspaces with Default and the companies, moving nothing", async () => {
     await using _app = await start({ mode: "chats" });
     await userEvent.dblClick(tabNamed(THREAD.title));
     const before = useTabsStore.getState();
 
     await chooseTabsShow("Workspaces");
 
-    await vi.waitFor(() =>
-      expect(tabTitles()).toEqual(["Personal", "Banneret App", "OSS Project"]),
-    );
+    await vi.waitFor(() => expect(tabTitles()).toEqual(["Default", "Banneret App", "OSS Project"]));
     expect(tablist("Open tabs")).toBeNull();
     expect(activeTitle()).toBe("Banneret App");
     expect(path()).toBe(threadPath(THREAD.id));
@@ -404,7 +402,7 @@ describe("Workspaces tabs", () => {
       expect(sidebarText()).toContain(THREAD.title);
       expect(sidebarText()).not.toContain("Plan the api work");
     });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     expect(switcher().element().textContent).not.toContain("Banneret App");
     await vi.waitFor(() => expect(companyRows()).toEqual([]));
     await vi.waitFor(() => {
@@ -417,8 +415,8 @@ describe("Workspaces tabs", () => {
     await using _app = await start({ mode: "workspaces" });
     await pickInSwitcher("OSS Project");
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
-    await pickInSwitcher("Personal");
-    await vi.waitFor(() => expect(activeTitle()).toBe("Personal"));
+    await pickInSwitcher("Default");
+    await vi.waitFor(() => expect(activeTitle()).toBe("Default"));
   });
 
   it("return each workspace to the chat last open in it", async () => {
@@ -426,24 +424,24 @@ describe("Workspaces tabs", () => {
     await selectTab("Banneret App", threadPath(THREAD.id));
     await go(threadPath(OTHER.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(OTHER.id)));
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await selectTab("Banneret App", threadPath(OTHER.id));
     expect(lastRoute(null)).toBe(apiDraft);
   });
 
-  it("asks before switching to another company and keeps Personal's last chat", async () => {
+  it("asks before switching to another company and keeps Default's last chat", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     const webDraft = draftIn("web");
     await go(webDraft);
-    expect(activeTitle()).toBe("Personal");
+    expect(activeTitle()).toBe("Default");
     await confirmWorkspaceSwitch("OSS Project");
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
     await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe(webDraft));
     expect(lastRoute(null)).toBe(apiDraft);
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     // It stayed there: nothing switched it back.
-    expect(activeTitle()).toBe("Personal");
+    expect(activeTitle()).toBe("Default");
   });
 
   it("return to a company page with its filters", async () => {
@@ -468,8 +466,8 @@ describe("Workspaces tabs", () => {
     await selectTab("Banneret App", "/board");
     await go("/channels/abc");
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe("/channels/abc"));
-    // Through Personal too, which has no company pages.
-    for (const name of ["Personal", "OSS Project"]) {
+    // Through Default too, which has no company pages.
+    for (const name of ["Default", "OSS Project"]) {
       await pickInSwitcher(name);
       await vi.waitFor(() => expect(activeTitle()).toBe(name));
     }
@@ -480,11 +478,11 @@ describe("Workspaces tabs", () => {
     await go("/channels/abc");
     await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await selectTab("OSS Project", "/draft/draft-web");
     await selectTab("Banneret App", "/channels/abc");
-    // A page opened under Personal does not become the next company's either.
-    await selectTab("Personal", apiDraft);
+    // A page opened under Default does not become the next company's either.
+    await selectTab("Default", apiDraft);
     await go("/team");
     await pickInSwitcher("OSS Project");
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
@@ -502,7 +500,7 @@ describe("Workspaces tabs", () => {
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
     expect(path()).toBe("/channels/abc");
     expect(lastRoute(OSS.id)).toBe("/draft/draft-web");
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await selectTab("OSS Project", "/draft/draft-web");
     await selectTab("Banneret App", "/channels/abc");
     await go("/board");
@@ -511,7 +509,7 @@ describe("Workspaces tabs", () => {
 
   it("ignore a click for a workspace being deleted", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     const drafts = () => Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey);
     const before = drafts();
     await act(() =>
@@ -530,9 +528,9 @@ describe("Workspaces tabs", () => {
     await selectTab("Banneret App", "/board");
     const before = useWorkspaceTabsStore.getState().lastRoutes;
     tabNamed("OSS Project").click();
-    tabNamed("Personal").click();
+    tabNamed("Default").click();
     await vi.waitFor(() => {
-      expect(activeTitle()).toBe("Personal");
+      expect(activeTitle()).toBe("Default");
       expect(path()).toBe(apiDraft);
       expect(useWorkspaceTabsStore.getState().selecting).toBeNull();
     });
@@ -554,7 +552,7 @@ describe("Workspaces tabs", () => {
         },
       })),
     );
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await selectTab("Banneret App", threadPath(SETTLED.id));
     await expect
       .element(page.getByText(`Answer 0 for ${SETTLED.id}.`, { exact: true }))
@@ -565,7 +563,7 @@ describe("Workspaces tabs", () => {
     await using _app = await start({ mode: "workspaces" });
     await go(threadPath(ARCHIVED.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(ARCHIVED.id)));
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await act(() => archive(ARCHIVED.id));
     // Both of the server's messages have arrived before anyone could click.
     await vi.waitFor(() => {
@@ -582,7 +580,7 @@ describe("Workspaces tabs", () => {
 
   it("open Today when the last chat's machine is not connected", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await act(() =>
       useWorkspaceTabsStore.setState((state) => ({
         lastRoutes: {
@@ -599,7 +597,7 @@ describe("Workspaces tabs", () => {
 
   it("open the newest chat of a company with no Today, else a new draft", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await act(() => {
       useWorkspaceTabsStore.setState({ lastRoutes: {} });
       // Not joined on this machine: no company rows, so no Today.
@@ -627,22 +625,20 @@ describe("Workspaces tabs", () => {
       expect(session?.projectId).toBe("project-No project");
       await vi.waitFor(() => expect(lastRoute(empty.id)).toBe(path()));
     } finally {
-      // A deleted workspace's tab leaves the bar, and Personal is selected.
+      // A deleted workspace's tab leaves the bar, and Default is selected.
       await act(() =>
         useWorkspacesStore.setState({
           local: [{ ...empty, deleted: true, updatedAt: "2026-11-27T10:00:00.000Z" }],
         }),
       );
     }
-    await vi.waitFor(() =>
-      expect(tabTitles()).toEqual(["Personal", "Banneret App", "OSS Project"]),
-    );
-    expect(activeTitle()).toBe("Personal");
+    await vi.waitFor(() => expect(tabTitles()).toEqual(["Default", "Banneret App", "OSS Project"]));
+    expect(activeTitle()).toBe("Default");
   });
 
   it("keep the setting and the last routes across a reload", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     const { mode, lastRoutes } = useWorkspaceTabsStore.getState();
     __reloadWorkspaceTabsForTests();
     expect(useWorkspaceTabsStore.getState()).toMatchObject({ mode, lastRoutes, selecting: null });
@@ -651,19 +647,19 @@ describe("Workspaces tabs", () => {
 
   it("move along the bar with the arrow keys and open with Enter", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await vi.waitFor(() => expect(lastRoute(null)).toBe(apiDraft));
-    tabNamed("Personal").focus();
+    tabNamed("Default").focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(tabNamed("Banneret App"));
-    expect(activeTitle()).toBe("Personal");
+    expect(activeTitle()).toBe("Default");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
   });
 
   it("leave the header's switcher to change workspace in a window too narrow for the bar", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await page.viewport(700, 900);
     try {
       const bar = () => document.querySelector<HTMLElement>("[data-banneret-tabs-bar]")!;
@@ -680,7 +676,7 @@ describe("Workspaces tabs", () => {
 
   it("keep the page under a tab click still deciding from taking input", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
     expect(body().inert).toBe(false);
     await act(() => useWorkspaceTabsStore.setState({ selecting: 1 }));
@@ -695,7 +691,7 @@ describe("Workspaces tabs", () => {
 
   it("end the wait when the person opens a chat from the sidebar meanwhile", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     // A chat the shell does not list and whose load never answers: the click waits the full 5 s.
     const stuck = ThreadId.make("thread-never-loads");
     await act(() =>
@@ -724,7 +720,7 @@ describe("Workspaces tabs", () => {
 
   it("end the wait when the click's own navigation fails", async () => {
     await using _app = await start({ mode: "workspaces" });
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await act(() =>
       useWorkspaceTabsStore.setState((state) => ({
         lastRoutes: {
@@ -755,7 +751,7 @@ describe("Workspaces tabs", () => {
     await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
-    await selectTab("Personal", apiDraft);
+    await selectTab("Default", apiDraft);
     await selectTab("Banneret App", threadPath(THREAD.id));
     await vi.waitFor(() => {
       const composer = document.querySelector<HTMLElement>(

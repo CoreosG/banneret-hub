@@ -59,7 +59,7 @@ describe("movePlaces", () => {
   it("lists this machine's places by workspace, No project first, then projects A–Z", () => {
     expect(places().map((group) => [group.name, group.places.map((place) => place.label)])).toEqual(
       [
-        ["Personal", ["No project", "No project (project)", "Notes", "Website"]],
+        ["Default", ["No project", "No project (project)", "Notes", "Website"]],
         ["Guild", ["No project", "App", "Docs", "Docs"]],
         ["Zeta", ["No project"]],
       ],
@@ -144,8 +144,8 @@ describe("planNote", () => {
     expect(planNote({ mode: "copy", endedRoles: [] })).toBe(
       "Makes a copy: this thread has its own folder",
     );
-    expect(planNote({ mode: "move", endedRoles: [{ role: "main", workspace: "Personal" }] })).toBe(
-      "This thread stops being your main orchestrator for Personal.",
+    expect(planNote({ mode: "move", endedRoles: [{ role: "main", workspace: "Default" }] })).toBe(
+      "This thread stops being your main orchestrator for Default.",
     );
     expect(planNote({ mode: "move", endedRoles: [] })).toBeUndefined();
     expect(planNote(undefined)).toBeUndefined();

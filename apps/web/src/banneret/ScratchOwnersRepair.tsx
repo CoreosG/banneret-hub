@@ -134,7 +134,7 @@ export function ScratchOwnersRepairItems() {
       {unreadable.length > 0 && (
         <MenuItem disabled={!allowed} onClick={open}>
           No project ownership (banneret/scratch-owners.json) could not be read · Its threads show
-          in Personal and cannot move until it is repaired{allowed ? " · Repair…" : ""}
+          in the Default workspace and cannot move until it is repaired{allowed ? " · Repair…" : ""}
         </MenuItem>
       )}
       {waiting > 0 && (
