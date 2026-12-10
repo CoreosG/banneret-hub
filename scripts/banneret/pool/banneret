@@ -192,7 +192,7 @@ def main():
             warnings = previous.get("warnings", config["warnings"])
             recorded = [] if personal else read_seats(directory)
             if bookings:
-                bookings.end_accounts({s["name"] for s in recorded if not in_service(s)})
+                bookings.end_accounts({s["name"] for s in recorded if not in_service(s)}, recorded)
             all_seats = [s for s in recorded if in_service(s)]
             seats = [s for s in all_seats if s["ready"]]
             flags = previous.get("flags", ())
@@ -275,8 +275,9 @@ def main():
                                 ]}
                             # Read again: a seat removed since this pass began must not get a new sandbox.
                             if not personal:
-                                all_seats = [s for s in read_seats(directory) if in_service(s)]
-                            bookings.accept(pull["offer"], size, effective, all_seats)
+                                recorded = read_seats(directory)
+                                all_seats = [s for s in recorded if in_service(s)]
+                            bookings.accept(pull["offer"], size, effective, all_seats, recorded)
             except (URLError, TimeoutError, InvalidSignature, ValueError) as err:
                 if personal and isinstance(err, HTTPError) and err.code in (401, 403, 404):
                     try:

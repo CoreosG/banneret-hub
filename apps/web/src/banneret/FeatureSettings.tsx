@@ -305,7 +305,12 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
           );
         })}
       </SettingsSection>
-      {enabled("sharedMachines") && <SandboxControlSettings environmentId={environmentId} />}
+      {enabled("sharedMachines") && (
+        <SandboxControlSettings
+          environmentId={environmentId}
+          relayOrigin={joined ? origin : undefined}
+        />
+      )}
       <BanneretSettingsDefaults environmentId={environmentId} />
       <UsageGuardSettings environmentId={environmentId} />
     </>

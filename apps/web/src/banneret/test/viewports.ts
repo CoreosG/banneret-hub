@@ -18,6 +18,9 @@ const size = (width: number, height: number, deviceScaleFactor: 1 | 2 = 1): Layo
   deviceScaleFactor,
 });
 
+/** Below the 768 px breakpoint. Only a screen that lays out differently there runs at it. */
+export const NARROW_VIEWPORT = size(700, 700);
+
 const LAYOUT_VIEWPORTS: readonly LayoutViewport[] = [
   size(900, 700),
   size(1920, 1080),

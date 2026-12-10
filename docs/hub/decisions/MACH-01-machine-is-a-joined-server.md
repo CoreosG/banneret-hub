@@ -22,7 +22,9 @@ what T3 Code already does, and it made the hub server a path into people's machi
 
 - Joining, tokens and signing are RELAY's.
 - Shared machines and seats are POOL's.
-- The signed machine policy and sandbox image pins are not built.
+- The signed machine policy and its sandbox image pins are SAFE's
+  ([PRD](../prd/PRD-SAFE-signed-machine-policy.md)). The Hub and the pool host verify the policy and apply its
+  pins; the relay side is not built.
 
 ## Rejected options and why
 

@@ -30,6 +30,7 @@ import {
   expectNoPageScroll,
   expectUnclipped,
   forEachViewport,
+  NARROW_VIEWPORT,
   within,
 } from "../test/viewports";
 import { setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
@@ -301,3 +302,19 @@ forEachViewport("names the workspace in the sidebar switcher without clipping it
   expect(router.state.location.pathname).toContain(THREAD.id);
   await at.screenshot();
 });
+
+forEachViewport(
+  "keeps the header switcher on screen below 768 px",
+  async (at) => {
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => asFound[Symbol.dispose]());
+    await mountApp(stack, `/${ENVIRONMENT_ID}/${THREAD.id}`);
+    await vi.waitFor(() => {
+      expect(narrowSwitcher()).not.toBeNull();
+      expectClickable(narrowSwitcher()!, "the switcher");
+      expectNoPageScroll();
+    });
+    await at.screenshot();
+  },
+  [NARROW_VIEWPORT],
+);

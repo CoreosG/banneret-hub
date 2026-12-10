@@ -62,6 +62,14 @@ export type PoolQueuePolicy = PoolRuntimePolicy & {
 
 export type PoolRequirement = { readonly sandboxes: { readonly required: "on" } };
 
+/** The Pool rules on the signed caller's capabilities. A relay may vary the default by person. */
+export type PoolCallerPolicy = {
+  readonly sandboxes: {
+    readonly required?: "on";
+    readonly default_control?: PoolControlMode;
+  };
+};
+
 type PoolPersonal =
   | "on"
   | "off"
@@ -83,6 +91,7 @@ export type PoolConfig = {
   readonly sandboxes: PoolQueuePolicy & {
     readonly required?: "on" | "off";
     readonly control?: readonly PoolControlMode[];
+    readonly default_control?: PoolControlMode;
     readonly allow_outside_collaborators?: "on" | "off";
     readonly sizes: Readonly<
       Record<string, { readonly cpu: number; readonly memory: string; readonly disk: string }>
