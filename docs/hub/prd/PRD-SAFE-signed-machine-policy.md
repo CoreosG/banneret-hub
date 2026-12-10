@@ -54,8 +54,8 @@ A company source with auth `none` accepts any process on a member's machine, so 
 around the Hub's tool levels and approvals. A relay may set `auth.supervisedShell: true` on that source; the Hub
 then refuses to run that company's threads above Auto-accept edits
 ([safety](../map/safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). It only ever restricts,
-so it needs no admin signature. Not built: the reference relay does not publish the field yet, and the composer
-does not grey out the refused modes (needs a mockup).
+so it needs no admin signature. The reference relay publishes the field only for a source whose `hub.json` entry
+sets it. Not built: the composer does not grey out the refused modes (needs a mockup).
 
 - Agent decision, pending review: the Hub-side fix is a permission-mode limit, because the Hub cannot stop a
   Full access shell from reaching a server on its own network any other way.
