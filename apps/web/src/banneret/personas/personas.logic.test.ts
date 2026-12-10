@@ -48,6 +48,10 @@ describe("personaAbilities", () => {
 describe("duty", () => {
   it("names the holder, the stale bundle and a shared usage figure", () => {
     expect(dutyLine(unheld)).toEqual({ text: "No one on duty", tone: "muted" });
+    expect(dutyLine({ ...unheld, releasedForUsage: true })).toEqual({
+      text: "Usage exhausted · Duty released",
+      tone: "warn",
+    });
     expect(dutyLine(held("you"))).toEqual({ text: "On duty · You", tone: "good" });
     expect(dutyLine(held("other", false, 40))).toEqual({
       text: "On duty · kim · 40% used",

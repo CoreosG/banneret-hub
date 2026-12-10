@@ -33,6 +33,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
+import { installDutyUsage } from "./dutyUsage.ts";
 import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
 
 const Chat = Schema.Struct({
@@ -299,6 +300,7 @@ export const setupPersonaChats = Effect.gen(function* () {
       Effect.provideContext(context),
     ),
   );
+  yield* installDutyUsage((yield* ProviderRegistry).getProviders);
   // Every finished tool call of a persona chat goes to the persona's audit log, by name only.
   const recorded = new Set<string>();
   const audit = Effect.fn("PersonaChats.audit")(function* (event: OrchestrationV2DomainEvent) {

@@ -1,3 +1,5 @@
+import type { Effect } from "effect/Effect";
+
 import type { PersonaHubAction, PersonaHubResult } from "@t3tools/contracts";
 import type { PersonaDesk } from "../../apps/server/src/banneret/relay/Personas.ts";
 
@@ -16,6 +18,8 @@ export declare function startPersonaCompany(options?: {
   readonly empty?: boolean;
   readonly dutyTimeoutSeconds?: number;
   readonly clock?: () => number;
+  /** What ada's machine reports about its provider usage. */
+  readonly usage?: () => Effect<{ readonly exhausted: boolean; readonly usagePercent?: number }>;
 }): Promise<{
   readonly people: {
     readonly ada: CompanyPerson;

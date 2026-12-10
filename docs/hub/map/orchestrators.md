@@ -939,11 +939,16 @@ The Hub server holds the duty session for its machine, per persona:
 | holding | heartbeat refused as out of date                     | holding; shown as stale       |
 | holding | load approved bundle: read it, heartbeat on its hash | holding on the approved hash  |
 | holding | release, or the relay names another holder or none   | none                          |
+| holding | heartbeat reporting the usage window used up         | none; shown as released       |
 | holding | heartbeat refused for any other reason               | none                          |
 | any     | leave, another machine id, or personas withdrawn     | none                          |
 
-Heartbeats go out three times per hold timeout, on a timer only. They report no usage and nothing about what the
-person does. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
+Heartbeats go out three times per hold timeout, on a timer only. Each reports the holder's provider usage on the
+duty's model and nothing about what the person does: whether the usage window is used up, and, where the person
+and the company policy share usage, its used percentage, which the relay shows only if the company turns that on. The reading is the fullest window that applies
+to the model, on whichever account here that runs it has the most left; usage that cannot be read is never reported
+as used up [apps/server/src/banneret/personas/dutyUsage.ts]. A used-up report releases the duty, and the persona's
+page says **Usage exhausted · Duty released**. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
 machine shows as "You, on another machine" without controls.
 
 Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports and
@@ -1067,7 +1072,7 @@ Besides "Moving a thread", what ships:
 - No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
   posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - Not built: the company settings screen with templates, bundle approval and memory proposals (R2, R23, R29),
-  proposing memory from a personal chat (R22), and usage reporting, so a hold never ends by usage exhaustion (R15)
+  and proposing memory from a personal chat (R22)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and

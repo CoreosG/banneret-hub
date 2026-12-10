@@ -38,7 +38,10 @@ export type DutyTone = "good" | "warn" | "muted";
 /** The duty status next to a persona: who holds it, and whether its bundle is out of date. */
 export function dutyLine(item: PersonaHubItem): { readonly text: string; readonly tone: DutyTone } {
   const { duty } = item;
-  if (duty.kind === "unheld") return { text: "No one on duty", tone: "muted" };
+  if (duty.kind === "unheld")
+    return item.releasedForUsage
+      ? { text: "Usage exhausted · Duty released", tone: "warn" }
+      : { text: "No one on duty", tone: "muted" };
   const who =
     duty.kind === "you"
       ? "You"
@@ -54,7 +57,10 @@ export function dutyLine(item: PersonaHubItem): { readonly text: string; readonl
 export function dutyHint(item: PersonaHubItem): string {
   const { duty } = item;
   if (!item.ready) return "A persona manager approves a version before anyone can assume it.";
-  if (duty.kind === "unheld") return "Requests wait in the queue until someone assumes duty.";
+  if (duty.kind === "unheld")
+    return item.releasedForUsage
+      ? "Queued work stays available for the next holder."
+      : "Requests wait in the queue until someone assumes duty.";
   if (duty.kind === "you" && duty.stale)
     return "Duty actions are paused until this machine loads the approved version.";
   if (duty.kind === "you") return "This machine keeps the duty while the Hub runs.";
