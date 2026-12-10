@@ -178,6 +178,27 @@ export function switchOffInClaude<Settings>(
   };
 }
 
+/**
+ * The person's OpenCode servers that reach a company source, or hold the name the Hub gives its
+ * copy. `servers` are the Hub's entries. A local entry runs `command`, which may be a bridge.
+ */
+export function ownOpenCodeCopies(
+  servers: unknown,
+  own: ReadonlyArray<OwnServer>,
+): { names: ReadonlyArray<string>; copies: ReadonlyArray<FoundCopy> } {
+  const names = new Set<string>();
+  const copies = marked(servers).flatMap(({ key, sourceId, url }) => {
+    const matches = own.filter(([name, server]) => {
+      const { command, disabled, enabled, ...rest } = record(server);
+      if (disabled === true || enabled === false) return false;
+      return name === key || reaches({ ...rest, args: command }, url);
+    });
+    for (const [name] of matches) names.add(name);
+    return matches.length ? [{ sourceId, off: true }] : [];
+  });
+  return { names: [...names], copies };
+}
+
 /** What each thread's latest agent launch did, in memory only. */
 const launched = new Map<ThreadId, ReadonlyMap<string, OwnCopy>>();
 

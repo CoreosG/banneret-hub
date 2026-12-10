@@ -68,6 +68,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { declaredServers, sessionServers, switchedOffRules } from "../hubServers.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -414,7 +415,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "sandboxPolicy"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -438,6 +439,22 @@ interface PendingRequest {
 }
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
+
+const isReadOnly = ({ sandboxPolicy }: RulesPolicy) =>
+  typeof sandboxPolicy === "object" &&
+  sandboxPolicy !== null &&
+  "type" in sandboxPolicy &&
+  sandboxPolicy.type === "readOnly";
+
+/** OpenCode has no sandbox, so a read-only turn asks for everything except reading. */
+const readOnlyRules: ReadonlyArray<Rule> = [
+  rule("*", "ask"),
+  rule("read", "allow"),
+  { action: "read", resource: "*.env", effect: "ask" },
+  { action: "read", resource: "*.env.*", effect: "ask" },
+  rule("glob", "allow"),
+  rule("grep", "allow"),
+];
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
  * server name leaves room for the longest T3 tool name. */
@@ -523,7 +540,8 @@ const sessionRules = (
             effect: "allow",
           })),
       ]),
-  ...grants,
+  // A saved grant was given for the person's own turns.
+  ...(isReadOnly(policy) ? readOnlyRules : grants),
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
@@ -4213,6 +4231,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...paths.values()];
     });
 
+    /**
+     * The person's own copies of company servers. Session rules deny them, which holds on a shared
+     * server too. A config that cannot be read fails the turn, so no copy goes unlooked for.
+     */
+    const switchedOffFor = Effect.fnUntraced(function* (
+      mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+      directory: string,
+    ) {
+      const switchOff = mcpSession?.soloPlugins?.switchOffInOpenCode;
+      if (mcpSession === undefined || switchOff === undefined) return [];
+      const entries = yield* client.config
+        .get({ location: { directory: AbsolutePath.make(directory) } })
+        .pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      const configured = entries.flatMap((entry) =>
+        entry.type === "document" ? Object.entries(entry.info.mcp?.servers ?? {}) : [],
+      );
+      return switchOff(declaredServers(mcpSession, configured), true);
+    });
+
     const rulesFor = Effect.fnUntraced(function* (
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
@@ -4224,30 +4261,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" && !plan
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
-      const tools =
-        appThreadId === null
-          ? undefined
-          : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
+      const mcpSession =
+        appThreadId === null ? undefined : yield* mcpSessions.read(ThreadId.make(appThreadId));
+      const tools = mcpSession?.tools;
+      const switchedOff = yield* switchedOffFor(mcpSession, thread.directory);
+      const servers = sessionServers(mcpSession, connection.external, switchedOff);
       const prefix =
         appThreadId === null || servers.length === 0
           ? undefined
           : yield* userMcpPrefixFor(appThreadId);
-      const mcpServers =
-        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
-      return sessionRules(
-        policy,
-        paths,
-        policy.runtimeMode === "full-access" ? [] : thread.grants,
-        appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
-        {
-          mcpServers,
-          staleMcpServers: registered
-            .map((mcp) => mcp.name)
-            .filter((name) => !mcpServers.includes(name)),
-          disabledSkills: tools?.disabledSkills ?? [],
-        },
-      );
+      const registeredAs = (list: typeof servers) =>
+        prefix === undefined ? [] : list.map((server) => `${prefix}-${server.name}`);
+      const mcpServers = registeredAs(servers);
+      // A read-only turn keeps the Hub's servers, which check each call, and none of the person's.
+      const hub = mcpSession?.soloPlugins?.pluginOpenCode ?? {};
+      const allowed = isReadOnly(policy)
+        ? registeredAs(servers.filter(({ name }) => Object.hasOwn(hub, name)))
+        : mcpServers;
+      return [
+        ...sessionRules(
+          policy,
+          paths,
+          policy.runtimeMode === "full-access" ? [] : thread.grants,
+          appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
+          {
+            mcpServers: allowed,
+            staleMcpServers: registered
+              .map((mcp) => mcp.name)
+              .filter((name) => !mcpServers.includes(name)),
+            disabledSkills: tools?.disabledSkills ?? [],
+          },
+        ),
+        // Last, so no mode or saved grant lets a switched-off copy back in.
+        ...switchedOffRules(switchedOff),
+      ];
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
@@ -4611,7 +4658,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       // Unlike T3's own endpoint, the user's servers do not depend on reaching
       // T3, so an external OpenCode server gets them too.
-      const servers = mcpSession?.tools?.servers ?? [];
+      const servers = sessionServers(
+        mcpSession,
+        connection.external,
+        yield* switchedOffFor(mcpSession, directory),
+      );
       if (servers.length === 0 && state.userMcp.length === 0) return;
       const prefix = yield* userMcpPrefixFor(threadId);
       const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
