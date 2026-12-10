@@ -3,17 +3,15 @@
 import type { ReactNode } from "react";
 
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export function WorkspaceNoThreads(props: {
   /** Upstream's line, kept for Personal. */
   readonly fallback: ReactNode;
 }) {
   const workspaces = useWorkspaces();
-  const activeId = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const active = workspaces.find((workspace) => workspace.id === activeId);
   return active === undefined ? props.fallback : <>No threads in {active.name} yet</>;
 }

@@ -1,4 +1,5 @@
 import { readActiveWorkspaceId } from "../featuresStore";
+import { useWorkspaceBinding } from "../workspaceScope";
 import { threadPlace } from "./inWorkspace";
 // Banneret Hub: the Orchestrator surface's Work tab. Sections in the order the person acts on them:
 // Needs you (each row only Opens its source), Open items, agents and chats, project orchestrators and
@@ -159,11 +160,15 @@ export function WorkTab(props: {
   readonly toggle: (section: string) => void;
 }) {
   const navigate = useNavigate();
+  const binding = useWorkspaceBinding();
   const { work } = props;
   const open = (source: NeedsSource) => {
     switch (source.kind) {
       case "thread":
-        if (threadPlace(source.environmentId, source.threadId, readActiveWorkspaceId()) !== "here")
+        if (
+          threadPlace(source.environmentId, source.threadId, readActiveWorkspaceId(binding)) !==
+          "here"
+        )
           return;
         void navigate({
           to: "/$environmentId/$threadId",

@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadGroup } from "@t3tools/contracts";
 
 import { threadsInActiveWorkspace } from "../banneret/threadGroupScope";
+import type { WorkspaceBinding } from "../banneret/workspaces.logic";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 
 /**
@@ -11,9 +12,10 @@ import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/e
 export function draftSendGroup(
   group: ThreadGroup | undefined,
   environmentId: EnvironmentId,
+  workspace: WorkspaceBinding,
 ): ThreadGroup | undefined {
   if (!group || !readEnvironmentThreadGroupsEnabled(environmentId)) return undefined;
   const members = readThreadShells().filter((thread) => thread.group?.id === group.id);
-  if (threadsInActiveWorkspace(members).length !== members.length) return undefined;
+  if (threadsInActiveWorkspace(members, workspace).length !== members.length) return undefined;
   return members[0]?.group ?? group;
 }

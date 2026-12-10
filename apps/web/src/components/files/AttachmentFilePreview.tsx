@@ -44,6 +44,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 import { saveViewerFile } from "~/banneret/fileDownload";
+import { useWorkspaceBinding } from "~/banneret/workspaceScope";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -155,6 +156,7 @@ export function AttachmentFilePreview(props: {
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
+  const workspace = useWorkspaceBinding();
   const locale = useFormattingLocale();
   const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
@@ -333,7 +335,7 @@ export function AttachmentFilePreview(props: {
   };
 
   const save = () => {
-    if (saveViewerFile(props)) return;
+    if (saveViewerFile(props, workspace)) return;
     setSaving(true);
     void settlePromise(async () => {
       const file = await readFile();

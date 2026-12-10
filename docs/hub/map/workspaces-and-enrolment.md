@@ -202,8 +202,12 @@ Rules:
 - _Agent decision, pending review:_ a refused pop-out closes, as upstream closes one whose thread is gone,
   instead of showing a message. The label is the native window's name; no label is drawn inside the window,
   which has no mockup.
-- Known gap: dialogs and new threads that an action in a pop-out opens in the main window, and a file download
-  started from a pop-out, still use the main window's workspace.
+- The sidebar's thread, project and draft filters, New thread, thread groups, and file transfers are handed
+  the workspace of the part of the app they act for, so a bound part never reads the main window's choice. A file download
+  started from a pop-out follows the pop-out's workspace
+  [apps/web/src/banneret/workspaceScope.ts] [apps/web/src/banneret/routerWorkspace.ts].
+- Known gap: dialogs and new threads that an action in a pop-out opens in the main window still use the main
+  window's workspace.
 - Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
   Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's
