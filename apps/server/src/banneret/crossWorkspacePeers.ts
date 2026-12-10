@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 
+import { ServerConfig } from "../config.ts";
 import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -118,6 +119,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   personSession: Effect.Effect<boolean>,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const { stateDir } = yield* ServerConfig;
   const links = yield* Effect.serviceOption(PeerLinks);
   const labelsFor = (targets: Parameters<typeof crossWorkspaceLabels>[0]) =>
     crossWorkspaceLabels(targets).pipe(
@@ -233,22 +235,21 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
       function* () {
         // Policy can turn grants on for one thread or link alone, so each row is asked about itself.
         const governed = yield* hasWorkspacePolicy;
-        if (governed)
-          yield* requests.ready.pipe(
-            Effect.andThen(requests.pruneEndedLinks),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not delete the grants of ended links.", cause),
-            ),
-          );
+        const live = governed ? yield* requests.liveLinkIds : new Set<string>();
+        // A row on an ended link gives no access, so it is neither listed nor counted.
         const open = governed
           ? yield* Effect.filter(
-              yield* requests.ready.pipe(Effect.andThen(requests.pending())),
+              (yield* requests.ready.pipe(Effect.andThen(requests.pending()))).filter(
+                ({ linkId }) => linkId === null || live.has(linkId),
+              ),
               grantsOnFor,
             )
           : [];
         const rows = governed
           ? yield* Effect.filter(
-              yield* grants.ready.pipe(Effect.andThen(grants.listLinks)),
+              (yield* grants.ready.pipe(Effect.andThen(grants.listLinks))).filter(({ linkId }) =>
+                live.has(linkId),
+              ),
               grantsOnFor,
             )
           : [];
@@ -266,6 +267,14 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             incoming: [],
             waiting: open.length,
           };
+        if (governed)
+          yield* requests
+            .pruneEndedLinks(stateDir)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not delete the grants of ended links.", cause),
+              ),
+            );
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
         const labels = yield* labelsFor(

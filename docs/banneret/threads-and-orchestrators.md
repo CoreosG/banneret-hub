@@ -88,7 +88,8 @@ links, which are this machine's own links to others (a grant never goes on these
 
 **Settings → Environments → Cross-workspace access** lists the linked threads that hold a grant here, with the link
 they call through, and **Revoke**. On mobile the same list is on the environment's settings screen. A thread with no
-known title shows by its ID. A grant is removed once its link is revoked or expires.
+known title shows by its ID. A grant stops showing once its link is revoked or expires. It is removed once the link is
+revoked, or a week after it expires.
 
 A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
 To let it read, message, wait on, interrupt or change another thread here by ID, grant it; without a grant the

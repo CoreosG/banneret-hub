@@ -381,19 +381,25 @@ function requestChange(
       if (Option.isSome(flags.receiptFile))
         return yield* new CrossWorkspaceError({ detail: "Use --receipt-file only with --cancel." });
       const threadId = yield* decodeThreadId(flags.thread.value);
-      // The app lists nothing for an ended link, so nobody could confirm a request. Its grant gives
-      // no access, so it is deleted here.
+      // The app lists nothing for an ended link, so nobody could confirm a request about it.
       if (action === "revoke" && Option.isSome(flags.link)) {
         const linkId = flags.link.value.trim();
-        if (yield* requests.linkEnded(linkId)) {
+        if (!(yield* links.labels([linkId])).has(linkId))
+          return yield* new CrossWorkspaceError({
+            detail: `No such link ${linkId}: no incoming link session here has that id. ${SEE_LIST}`,
+          });
+        const state = yield* requests.linkState(linkId);
+        if (state !== "live") {
           const held = yield* grants.hasLink(linkId, threadId);
-          yield* requests.pruneEndedLinks;
+          if (state === "ended") yield* requests.deleteLink(linkId, config.stateDir);
           if (!held)
             return yield* new CrossWorkspaceError({
               detail: `${threadId} has no grant through link ${linkId}. ${SEE_LIST}`,
             });
           return yield* Console.log(
-            `Removed the grant for ${threadId} through link ${linkId}, which has ended.`,
+            state === "ended"
+              ? `Removed the grant for ${threadId} through link ${linkId}, which has ended.`
+              : `Link ${linkId} has expired, so the grant for ${threadId} gives no access. It is deleted a week after the expiry.`,
           );
         }
       }

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Receipt reads need non-blocking descriptor opens and lstat identity checks.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -176,6 +177,18 @@ export async function readWithdrawalReceiptFile(path: string) {
     await handle.close();
   }
 }
+
+/** Removes the stored receipt of a deleted request, if there is one. A failure is only logged. */
+export const removeDeletedRequestReceipt = (stateDir: string, id: string) =>
+  Effect.tryPromise({
+    try: () =>
+      NodeFSP.rm(NodePath.join(stateDir, "receipts", withdrawalReceiptFilename(id)), {
+        force: true,
+      }),
+    catch: (cause) => new WithdrawalReceiptFileError({ cause }),
+  }).pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not remove a withdrawal receipt.", cause)),
+  );
 
 export const removeReadWithdrawalReceipt = (source: ReceiptSource) =>
   Effect.tryPromise({

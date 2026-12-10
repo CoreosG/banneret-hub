@@ -620,11 +620,14 @@ many requests wait, not a grant, request, link, environment or thread name. A de
 link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
 read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
 The view reads the thread title and host from the server or its confirmed Full-access link. It retains the last
-known names. A grant or request with no title shows its host and thread ID. Once a link is revoked or expires, reading
-the list in the app deletes its grants and pending requests; `revoke --link` on such a link deletes them at once,
-without a confirmation. A grant or request is listed, in the app and by `thread cross-workspace list`, only while
-workspace policy turns grants on for its thread or link. When the app lists nothing and policy does not turn them on
-for the machine, Settings shows no Cross-workspace access section; grants on live links are kept
+known names. A grant or request with no title shows its host and thread ID. Once a link is revoked or expires, the
+app stops listing its grants and pending requests. A person reading the list there deletes them, with their withdrawal
+receipt files, once the link is revoked. **Agent decision.** An expired link's are deleted only a week after the
+expiry, so a host clock that jumps less than a week past it and is then set back loses no grant. `revoke --link`
+follows the same rule for the link it names, without a confirmation, and refuses an id that no incoming link session
+has. A grant or request is listed, in the app and by `thread cross-workspace list`, only while workspace policy turns grants on for
+its thread or link. When the app lists nothing and policy does not turn them on for the machine, Settings shows no
+Cross-workspace access section; grants on live links are kept
 [apps/server/src/banneret/crossWorkspacePeers.ts].
 **Limit.** A call is checked against policy for the thread it reaches, but a grant names only the calling thread and
 link. A policy on for the reached thread alone enforces grants that neither list shows.

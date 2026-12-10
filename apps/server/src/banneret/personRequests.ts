@@ -9,7 +9,7 @@
 //   pending --24 hours pass---------------------------------> expired   (a row past `expires_at` reads as
 //                                                                      expired; nothing else writes it)
 //   confirmed, declined, withdrawn and expired are final.
-//   A pending request whose link has ended is deleted (`pruneEndedLinks`).
+//   A pending request is deleted once its link is revoked, or a week after it expired (`pruneEndedLinks`).
 //
 // Each transition is one compare-and-set from `pending`, so two decisions never both apply. Nothing applies a
 // row because it says `confirmed`: only `decide` applies, and only after its own transition succeeds. A row an
@@ -23,10 +23,14 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { removeDeletedRequestReceipt } from "./withdrawalReceiptFile.ts";
 
 const PERSON_REQUEST_TTL = Duration.hours(24);
+/** A host clock that jumps ahead expires links early, so an expired link's rows outlast it by this. */
+const EXPIRED_LINK_RETENTION = Duration.days(7);
 
 export type PersonRequestAction = "grant" | "revoke";
 export type PersonRequestState = "pending" | "confirmed" | "declined" | "withdrawn" | "expired";
@@ -244,29 +248,55 @@ export const personRequests = Effect.gen(function* () {
     );
   });
 
-  // A revoked or expired session is never renewed, so what names it can never be used again.
-  const liveSessionIds = Effect.map(
-    DateTime.now,
-    (now) => sql`SELECT session_id FROM auth_sessions
-      WHERE revoked_at IS NULL AND expires_at > ${DateTime.formatIso(now)}`,
-  );
+  /** Sessions not revoked, and not expired for `longerThan`. */
+  const sessionIds = (longerThan: Duration.Duration) =>
+    Effect.map(
+      DateTime.now,
+      (now) => sql`SELECT session_id FROM auth_sessions WHERE revoked_at IS NULL
+        AND expires_at > ${DateTime.formatIso(DateTime.subtractDuration(now, longerThan))}`,
+    );
 
-  const linkEnded = Effect.fn("PersonRequests.linkEnded")(function* (linkId: string) {
-    const live = yield* liveSessionIds;
-    return (yield* sql`SELECT 1 WHERE ${linkId} IN (${live})`).length === 0;
+  // Only a live link gives access.
+  const liveLinkIds = Effect.gen(function* () {
+    const rows = yield* sql<{ readonly session_id: string }>`${yield* sessionIds(Duration.zero)}`;
+    return new Set(rows.map((row) => row.session_id));
   });
 
-  const pruneEndedLinks = Effect.gen(function* () {
-    const live = yield* liveSessionIds;
-    const ended = sql`state = 'pending' AND link_id IS NOT NULL AND link_id NOT IN (${live})`;
-    yield* sql.withTransaction(
+  /** `lapsed` gives no access, like `ended`, but its rows are not deleted yet. */
+  const linkState = Effect.fn("PersonRequests.linkState")(function* (linkId: string) {
+    if ((yield* liveLinkIds).has(linkId)) return "live";
+    const kept = yield* sessionIds(EXPIRED_LINK_RETENTION);
+    return (yield* sql`SELECT 1 WHERE ${linkId} IN (${kept})`).length > 0 ? "lapsed" : "ended";
+  });
+
+  /** Deletes the link grants and pending requests whose `link_id` matches, and their receipts. */
+  const deleteLinkRows = Effect.fnUntraced(function* (
+    matches: Statement.Fragment,
+    stateDir: string,
+  ) {
+    const requests = sql`state = 'pending' AND link_id IS NOT NULL AND ${matches}`;
+    const deleted = yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`DELETE FROM banneret_person_request_receipts
-          WHERE request_id IN (SELECT id FROM banneret_person_requests WHERE ${ended})`;
-        yield* sql`DELETE FROM banneret_person_requests WHERE ${ended}`;
-        yield* sql`DELETE FROM banneret_cross_workspace_link_grants WHERE link_id NOT IN (${live})`;
+          WHERE request_id IN (SELECT id FROM banneret_person_requests WHERE ${requests})`;
+        const rows = yield* sql<{
+          readonly id: string;
+        }>`DELETE FROM banneret_person_requests WHERE ${requests} RETURNING id`;
+        yield* sql`DELETE FROM banneret_cross_workspace_link_grants WHERE ${matches}`;
+        return rows;
       }),
     );
+    yield* Effect.forEach(deleted, ({ id }) => removeDeletedRequestReceipt(stateDir, id), {
+      discard: true,
+    });
+  });
+
+  const deleteLink = (linkId: string, stateDir: string) =>
+    deleteLinkRows(sql`link_id = ${linkId}`, stateDir);
+
+  const pruneEndedLinks = Effect.fn("PersonRequests.pruneEndedLinks")(function* (stateDir: string) {
+    const kept = yield* sessionIds(EXPIRED_LINK_RETENTION);
+    yield* deleteLinkRows(sql`link_id NOT IN (${kept})`, stateDir);
   });
 
   // `ask` records a request and changes no grant. `pending` lists what waits for a person, oldest first.
@@ -280,7 +310,9 @@ export const personRequests = Effect.gen(function* () {
     state,
     decide,
     withdraw,
-    linkEnded,
+    liveLinkIds,
+    linkState,
+    deleteLink,
     pruneEndedLinks,
   };
 });
