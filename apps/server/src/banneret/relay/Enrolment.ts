@@ -602,6 +602,13 @@ export interface RelayEnrolment {
     personaId: string,
     command: PersonaCommand,
   ) => Effect.Effect<RelayReply, RelayCallError>;
+  /** Gets or rotates (`POST`) or ends (`DELETE`) this person's token for a relay-issued source. */
+  readonly signedSourceToken: (
+    sourceId: string,
+    method: "POST" | "DELETE",
+  ) => Effect.Effect<RelayReply, RelayCallError>;
+  /** RelayFeed seam: counts the answers that showed the capabilities last read are out of date. */
+  readonly staleCapabilities?: Effect.Effect<number>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -833,6 +840,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
   let capabilitiesVersion: string | undefined;
+  let staleCapabilities = 0;
   let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
   let allows: FeatureService["enabled"] = () => Effect.succeed(true);
@@ -2547,6 +2555,27 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           command,
         ),
       ),
+    signedSourceToken: (sourceId, method) =>
+      Effect.flatMap(configuredNow, (from) =>
+        signedCall(
+          from,
+          method,
+          `/relay/v1/sources/${encodeURIComponent(sourceId)}/token`,
+          undefined,
+          method === "POST" ? {} : undefined,
+        ),
+      ).pipe(
+        // The relay does not issue for this source, so the sources read here have changed.
+        Effect.tapError((error) =>
+          error.status === 404
+            ? Effect.andThen(
+                Effect.sync(() => staleCapabilities++),
+                notify,
+              )
+            : Effect.void,
+        ),
+      ),
+    staleCapabilities: Effect.sync(() => staleCapabilities),
     signedMemoryCopy: Effect.fn("BanneretEnrolment.signedMemoryCopy")(function* (
       call: MemoryCopyCall,
     ) {

@@ -517,6 +517,10 @@ The CLI's own shell and file tools follow the thread's **permission mode**, set 
   machine, and a company without the mark, are not limited. The mark is saved with the capability owners, so it
   holds while the relay is down [apps/server/src/banneret/sources/shellReach.ts;
   apps/server/src/orchestration-v2/RuntimePolicy.ts].
+- **Per-person token.** A server that asks for each person's own token, pasted or
+  [issued by the relay](plugins-and-capabilities.md#signing-in-to-a-company-source), refuses a shell that has
+  none. This is not a sandbox: the Hub's secrets and machine key are files the person's own OS user can read, so
+  an agent that deliberately reads them can take the token or get its own.
 - A Hub approval card (above) and a CLI permission prompt are separate. Tool levels never change shell or file
   access.
 - The relay has no input path. Each person answers prompts in their own Hub, which shows the CLI's own choices

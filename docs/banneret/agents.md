@@ -163,11 +163,12 @@ Each person signs in on their own machine. Sign in from the card a thread shows,
 Company servers**. Each server shows **Signed in**, **Signed out**, **Expired**, **Refused** or **No sign-in
 needed**.
 
-| The relay says      | What you do                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------- |
-| `oauth`             | Choose **Sign in**, then **Open sign-in page**, and sign in with your company account        |
-| `bearer_per_person` | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
-| `none`              | Nothing. The server knows your machine by your company network                               |
+| The relay says                            | What you do                                                                                  |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `oauth`                                   | Choose **Sign in**, then **Open sign-in page**, and sign in with your company account        |
+| `bearer_per_person`                       | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
+| `bearer_per_person`, with `issuer: relay` | Nothing. The Hub gets your token from the company relay and renews it                        |
+| `none`                                    | Nothing. The server knows your machine by your company network                               |
 
 A company can say that a `none` server needs a supervised shell, because an agent in Full access could call it
 directly, around the Hub. Threads in that company's workspace then run at most in **Auto-accept edits**. A turn in
@@ -187,18 +188,37 @@ never `memory.person`: that one is kept for your own button presses.
   adds your sign-in on the way to the company's server. An approved write goes out the same way, with the sign-in
   you have at that moment.
 - It goes only to the address you signed in to, and to that server's own sign-in service, over HTTPS or a
-  private network. It never goes to the company relay. A source on the relay's own address cannot be signed in to.
+  private network. The Hub never sends it to the company relay. A source on the relay's own address cannot be
+  signed in to.
 - Agents act as you. Each person's Hub holds only that person's sign-in.
+- The secret store is files that your own operating system user can read, the Hub's machine key among them. An
+  agent in Full access that deliberately reads them can take a token. With a token the relay issues, it could
+  also get its own.
+
+**Tokens the company relay issues.** For a server with `issuer: relay` there is nothing to paste. The Hub gets
+your token when it first needs one, listing your company servers included, checks it with the server, and gets
+a new one when less than 7 days of its 30 are left. If the server refuses a token, the Hub gets one new token
+and sends the same request again. If the server refuses that one too, the sign-in is **Expired**. A new token
+ends the one before it. When the relay does not answer, the Hub keeps the old token and waits as long as the
+relay asks, 30 seconds if it does not say; a call waits at most 5 seconds for a new token. A token you pasted
+earlier is not used.
+
+The card asks something of you only when the Hub cannot do it alone: you signed out, the server refused the
+token, or the relay gave none (you are an outside collaborator, or the relay has not turned this on). It then
+shows **Sign in**, with the relay's reason when there is one. The button asks the relay again.
 
 **Refresh and sign-out.** The Hub refreshes an `oauth` sign-in about a minute before it ends, when a call needs
 it. Only one refresh runs at a time. If the company's sign-in service does not answer, the Hub keeps your sign-in
 and uses the old token while it lasts. The Hub waits 5 seconds for it, inside the thread's 10-second start limit.
 Requests that waited share that answer. After a silence the Hub does not ask again for 30 seconds. This pause is
 kept in memory only, and any change to your sign-in ends it. **Sign out** removes the sign-in from this machine and stops the next call.
-It does not end your session at the company. The Hub also signs you out when the relay stops naming the server or
-moves it to another address, and when the machine leaves the relay.
+It does not end your session at the company. For a token the relay issues, **Sign out** also asks the relay to
+end it, and the Hub gets no new one until you choose **Sign in**, whether or not the relay answered. The Hub also
+signs you out when the relay stops naming the server or moves it to another address, and when the machine leaves
+the relay.
 
-The Hub keeps one saved sign-in for each relay and server. Signed out means there is none.
+The Hub keeps one saved sign-in for each relay and server. Signed out means there is none, or, for a token the
+relay issues, a record that says you signed out.
 
 | Saved state                  | Event                                                         | Next state |
 | ---------------------------- | ------------------------------------------------------------- | ---------- |
@@ -216,6 +236,22 @@ The Hub keeps one saved sign-in for each relay and server. Signed out means ther
 
 When a sign-in becomes Expired or Refused, the Hub deletes its tokens. An answer about a token that has since
 been replaced changes nothing.
+
+A token the relay issues follows these rows too, with these differences. Expired, Refused and Signed out stay
+until you choose **Sign in**, the server is dropped or moves, or the machine leaves the relay.
+
+| Saved state                  | Event                                                          | Next state |
+| ---------------------------- | -------------------------------------------------------------- | ---------- |
+| None                         | The Hub needs the token                                        | Signed in  |
+| Signed in                    | Less than 7 days are left, and the relay gives a new one       | Signed in  |
+| Signed in                    | The relay does not answer. The old token serves while it lasts | Signed in  |
+| Signed in                    | The server answers 401, and takes the one new token            | Signed in  |
+| Signed in                    | The server answers 401 to the new token as well                | Expired    |
+| None, Signed in              | The server answers 401 to the check of a new token             | Expired    |
+| None, Signed in              | The server answers 403 to that check, or the relay `forbidden` | Refused    |
+| None, Signed in              | The relay answers `feature_unavailable`                        | Signed out |
+| Any                          | You choose **Sign out**                                        | Signed out |
+| Signed out, Expired, Refused | You choose **Sign in**, and the relay gives a token            | Signed in  |
 
 A waiting `oauth` sign-in is kept in memory only.
 

@@ -11,7 +11,7 @@ import { catalog, rpcResponse } from "../plugins/catalog.ts";
 import { forward } from "../plugins/transport.ts";
 import { contractName, missingTools } from "./filters.ts";
 import type { CompanySource } from "./ownership.ts";
-import { applyCredential, sourceAccess } from "./tokens.ts";
+import { applyCredential, sendAsPerson, sourceAccess } from "./tokens.ts";
 
 /**
  * `no_answer` is the only one after which a write may have happened. `tool` is the source's own refusal
@@ -57,7 +57,7 @@ export const openSource = Effect.fn("BanneretSources.open")(function* (
   const access = yield* sourceAccess(relayOrigin, source).pipe(Effect.mapError(unreachable));
   if (access.state === "unreachable") return yield* unreachable();
   if (access.state !== "ready") return yield* fail("signed_out", notSignedIn(source));
-  const token = access.token;
+  let token = access.token;
   const headers = new Headers({
     accept: "application/json, text/event-stream",
     "content-type": "application/json",
@@ -72,17 +72,21 @@ export const openSource = Effect.fn("BanneretSources.open")(function* (
       read: (response: Response, id: string) => Promise<A>,
     ) {
       const body = encodeJson({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params });
-      const response = yield* Effect.tryPromise({
-        try: (signal) =>
-          forward(
-            new Request(source.url, { method: "POST", headers }),
-            source.url,
-            token,
-            signal,
-            body,
-          ),
-        catch: noAnswer,
-      });
+      const sent = yield* sendAsPerson(relayOrigin, source, token, (bearer) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            forward(
+              new Request(source.url, { method: "POST", headers }),
+              source.url,
+              bearer,
+              signal,
+              body,
+            ),
+          catch: noAnswer,
+        }),
+      );
+      const { response } = sent;
+      token = sent.token;
       if (response.status === 401 || response.status === 403) {
         yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve()).pipe(
           Effect.ignore,
@@ -90,6 +94,8 @@ export const openSource = Effect.fn("BanneretSources.open")(function* (
         // A 403 on one call refuses that call. On the handshake it refuses the person.
         if (response.status === 403 && method !== "initialize")
           return yield* fail("tool", `${source.title} refused this request.`);
+        // The relay gave no new token, so nothing says the sign-in has ended.
+        if (sent.undecided) return yield* unreachable();
         if (source.auth !== "none")
           yield* applyCredential(relayOrigin, source.id, {
             type: "rejected",
