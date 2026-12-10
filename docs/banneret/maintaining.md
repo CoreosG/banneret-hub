@@ -161,3 +161,5 @@ git push origin main && gh workflow run banneret-release.yml
 ```
 
 Upstream's own workflows stay disabled in this repository; the sync job disables any new one.
+
+`gh` in workflows must pin `GH_REPO`, because the `upstream` remote changes `gh`'s default repo.
