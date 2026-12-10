@@ -10,6 +10,7 @@ import { toastManager } from "../components/ui/toast";
 import { create } from "zustand";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { relayKey } from "./enrolmentStore";
+import { readActiveWorkspaceId } from "./featuresStore";
 import { useOrchestrators } from "./orchestratorStore";
 export const memoryThreadKey = (ref: ScopedThreadRef) =>
   JSON.stringify([ref.environmentId, ref.threadId]);
@@ -56,12 +57,14 @@ export function openMemoryCommand(
   >,
   prompt: string,
   detached = false,
+  /** The workspace the chat is shown in, which a popped-out thread keeps as its own. */
+  workspaceId = readActiveWorkspaceId(undefined),
 ) {
   const match = /^\/memory(?:\s+([\s\S]*))?$/i.exec(prompt.trim());
   if (isWorkflowPhrase(prompt)) {
     if (!isMainChat(routeThreadRef)) {
       // The message still goes to the agent.
-      if (workflowReviewOffered(routeThreadRef.environmentId))
+      if (workflowReviewOffered(routeThreadRef.environmentId, workspaceId))
         toastManager.add({ type: "info", ...WORKFLOW_HINT });
       return false;
     }

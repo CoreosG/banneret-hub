@@ -14,6 +14,14 @@
       "url": "https://learn.chatgpt.com/docs/config-file/config-advanced",
       "checked": "2026-11-28"
     },
+    "agents-md-source": {
+      "url": "https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/core/src/agents_md.rs",
+      "checked": "2026-12-10"
+    },
+    "home-instructions-source": {
+      "url": "https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/codex-home/src/instructions/mod.rs",
+      "checked": "2026-12-10"
+    },
     "env-page": {
       "url": "https://learn.chatgpt.com/docs/config-file/environment-variables",
       "checked": "2026-11-28"
@@ -97,10 +105,10 @@
       "names": {
         "value": {
           "names": ["AGENTS.override.md", "AGENTS.md"],
-          "take": "firstNonEmpty"
+          "take": "firstExisting"
         },
-        "from": ["agents-md-page"],
-        "note": "At most one file per folder."
+        "from": ["agents-md-page", "agents-md-source"],
+        "note": "At most one file per folder: the first that exists, so an empty AGENTS.override.md hides AGENTS.md. Measured with 0.175.0."
       },
       "fallback": {
         "value": {
@@ -121,14 +129,15 @@
     "sizeCaps": {
       "user": {
         "limit": {
-          "unknown": "The pages do not say whether the size limit covers the personal file.",
-          "from": ["agents-md-page", "config-advanced"]
+          "value": null,
+          "from": ["home-instructions-source"],
+          "note": "The personal file is read whole and does not use the project budget. Measured with 0.175.0 on a 100,000 byte file."
         },
         "counts": {
-          "unknown": "Not documented for the personal file."
+          "unknown": "There is no limit, so nothing is counted."
         },
         "over": {
-          "unknown": "Not documented for the personal file."
+          "unknown": "There is no limit."
         }
       },
       "project": {
@@ -142,15 +151,18 @@
             ],
             "setting": "project_doc_max_bytes"
           },
-          "from": ["agents-md-page", "config-reference"]
+          "from": ["agents-md-page", "config-reference", "agents-md-source"],
+          "note": "0 turns project files off."
         },
         "counts": {
-          "unknown": "The pages disagree. The AGENTS.md page says the limit is on the combined size. The advanced configuration page says it is how much to read from each file.",
-          "from": ["agents-md-page", "config-advanced"]
+          "value": "allFilesTogether",
+          "from": ["agents-md-source"],
+          "note": "One budget for all project files, outermost first. Measured with 0.175.0."
         },
         "over": {
-          "unknown": "The pages disagree. The AGENTS.md page says later files stop being added, and also speaks of truncated instructions.",
-          "from": ["agents-md-page", "config-advanced"]
+          "value": "keepsStart",
+          "from": ["agents-md-source"],
+          "note": "The file that crosses the limit is cut and later files are left out. Measured with 0.175.0."
         }
       },
       "subdirectory": null
@@ -168,8 +180,9 @@
       "from": ["agents-md-page"]
     },
     "imports": {
-      "unknown": "The instruction pages describe no way for one file to import another, and do not say that none exists.",
-      "from": ["agents-md-page"]
+      "value": null,
+      "from": ["agents-md-source", "home-instructions-source"],
+      "note": "File text is passed on as it is. Measured with 0.175.0: an @file line reaches the model as text."
     }
   },
   "memory": {
@@ -542,7 +555,7 @@
         "unknownLevels": ["managed"]
       },
       "agentsOnly": {
-        "atStart": ["/home/ada/.codex/AGENTS.md", "/home/ada/work/acme/AGENTS.md"],
+        "atStart": ["/home/ada/.codex/AGENTS.md", "/home/ada/work/acme/AGENTS.override.md"],
         "onDemand": [],
         "undetermined": [],
         "unknownLevels": ["managed"]

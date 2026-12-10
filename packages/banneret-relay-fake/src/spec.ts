@@ -170,6 +170,7 @@ export type SchemaName =
   | "SnapshotTeamPeople"
   | "SnapshotTeamRoom"
   | "TeamHeartbeats"
+  | "TeamPersonAgents"
   | "TeamAgentsPage"
   | "SnapshotTeam"
   | "TaskRead"
@@ -475,6 +476,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "event-team-changed.json": "TeamChangedEvent",
   "event-team-rooms-changed.json": "TeamRoomsChangedEvent",
   "team-heartbeats.json": "TeamHeartbeats",
+  "team-person-agents.json": "TeamPersonAgents",
   "team-agents-page.json": "TeamAgentsPage",
   "snapshot-team.json": "SnapshotTeam",
   "task.json": "TaskRead",

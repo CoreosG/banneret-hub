@@ -319,6 +319,9 @@ Upstream files touched: `orchestration-v2/Orchestrator.ts`, `mcp/spawnGroup.ts`,
 pop up on the main orchestrator thread all the time. Should it be suppressed on orchestrator threads, or
 replace "Agents and chats" there? Agent recommendation: suppress it on orchestrator threads.
 
+**Built, 2026-12-10.** Both parts. The five "keep both" files kept every line of the fork's layer through the
+sync. See [orchestrators](../map/orchestrators.md).
+
 ### 5.6 Input needed, Workflows and Needs you
 
 | Upstream                                     | Arrives | Verdict                                                                                 | Effort                                          |
@@ -422,8 +425,8 @@ as still running? Agent recommendation: force-kill after a grace period.
 | `Sidebar.tsx` in general                                         | Stage 1 and 2 | Two real conflicts. (1) Rewrap upstream's new thread list with the fork's workspace filter. (2) Move the fork's draft filter into upstream's new `useSidebarDrafts`, or other workspaces' drafts leak into the count. | S–M    |
 | #49694 thread pop-out windows (Labs, desktop)                    | Stage 2       | **Adapt.** A pop-out draws the thread directly and skips the fork's workspace route guard. After a workspace switch in the main window, it keeps showing a thread from the old workspace.                             | M      |
 
-- **Still open (no agent recommendation was given):** should "hide unused navigation entries" also
-  cover the company rows (Today, Board, Map, Feed, Team)?
+- **Agent decision, pending review:** "hide unused navigation entries" does not cover the company rows
+  (Today, Board, Map, Feed, Team).
 - **Decided (owner took agent recommendation, 2026-12-10).** When the main window switches workspace, a popped-out thread from the old workspace stays open,
   labelled with its workspace.
 
@@ -519,8 +522,7 @@ recommendation, 2026-12-10)** unless noted.
    - A popped-out thread stays open, labelled with its workspace, when the main window switches
      workspace (5.11): decided.
    - Still open, because the plan gave no agent recommendation for them: load warning thresholds (5.8);
-     hiding company nav rows (5.11); the project filter muting tab signals, and whether other-workspace
-     toasts stop (5.7).
+     the project filter muting tab signals, and whether other-workspace toasts stop (5.7).
 
 ## 11. Follow-up: Focus mode (plan after the build-out)
 

@@ -2,7 +2,7 @@ import type { BanneretFeatureLocks } from "./banneretFeatures.ts";
 import type { CompanyMemoryPolicy, CompanyToolPolicy } from "./banneretThreadSettings.ts";
 import * as Schema from "effect/Schema";
 
-import type { PoolQueuePolicy, PoolRequirement } from "./banneretPool.ts";
+import type { PoolCallerPolicy, PoolQueuePolicy } from "./banneretPool.ts";
 import type { LeaseReasonEntry } from "./leaseProtocol.ts";
 
 export type RelayCapability =
@@ -89,7 +89,7 @@ export interface RelayOwnershipFields {
   owners?: RelayOwners;
   sources?: readonly RelaySource[];
   workflow?: RelayWorkflow;
-  pool?: PoolRequirement;
+  pool?: PoolCallerPolicy;
 }
 
 /** Common task tools the relay may advertise when an external source owns claims. */

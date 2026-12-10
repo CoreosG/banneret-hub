@@ -1,6 +1,8 @@
 import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useRef } from "react";
+import { useOrchestratorRole } from "../banneret/orchestratorSurface/role";
+import { subagentsOfferRevisionFor } from "../banneret/orchestratorSurface/subagentsAutoOpen";
 import { useDiffPanelStore } from "../diffPanelStore";
 import {
   selectActiveRightPanelSurface,
@@ -77,6 +79,7 @@ export function useProactivePanels(input: {
     typeof observeProactivePanelUserChoice
   > | null>(null);
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
+  const orchestratorThread = useOrchestratorRole(threadRef) !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs, subagents, and linked PRs change
   useEffect(() => {
@@ -165,7 +168,7 @@ export function useProactivePanels(input: {
       openedProactive = panels.openProactive(
         threadRef,
         { kind: "subagents", key: proactiveSubagentsKey },
-        subagentsOfferRevision,
+        subagentsOfferRevisionFor(orchestratorThread, subagentsOfferRevision),
       );
     }
     if (!openedProactive && eligibleLink && !shouldDeferLink && pullRequestsCapabilityKnown) {
@@ -256,6 +259,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     linkedThreadPullRequest,
     onDiffPanelOpen,
+    orchestratorThread,
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     proactiveActiveSubagentsKey,

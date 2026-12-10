@@ -369,6 +369,31 @@ class SandboxTest(unittest.TestCase):
         self.runtime.start.assert_not_called()
         self.assertEqual(self.report.call_args.args[1]["reason"], "member_account_missing")
 
+    def test_a_removed_seat_home_is_never_mapped_to_someone_else(self):
+        self.jobs.sign_ins = {"codex": ".codex"}
+        self.jobs.config["runner"]["accounts"] = {"p1": "former"}
+        removed = dict(person="p2", name="former", uid=1234, removed=True)
+        former = SimpleNamespace(pw_name="former", pw_uid=1234)
+        with patch("sandbox.pwd.getpwnam", return_value=former):
+            self.jobs.accept(self.offer, "gpu", self.policy, [], [removed])
+        job, = self.jobs.jobs.values()
+        self.assertEqual(job["reason"], "member_account_missing")
+        self.assertNotIn("sign_ins", job)
+
+    def test_booking_ends_and_drops_sign_ins_when_its_account_gains_another_person(self):
+        self.jobs.sign_ins = {"codex": ".codex"}
+        self.runtime.start.return_value = []
+        key = self.accept()
+        self.jobs.step(key, [])
+        self.jobs.end_accounts(set(), self.seats)
+        self.assertEqual(self.jobs.jobs[key]["phase"], "running")
+        self.jobs.config["runner"]["accounts"] = {"p2": "alias"}
+        with patch("sandbox.pwd.getpwnam", return_value=SimpleNamespace(pw_name="alias", pw_uid=1234)):
+            self.jobs.end_accounts(set(), self.seats)
+        self.jobs.step(key, [])
+        self.runtime.clean.assert_called_once()
+        self.assertNotIn(key, self.jobs.jobs)
+
     def test_missing_sign_ins_follow_the_host_flag_and_survive_startup(self):
         self.jobs.sign_ins = {"claudeAgent": ".claude"}
         self.runtime.start.return_value = ["claudeAgent"]

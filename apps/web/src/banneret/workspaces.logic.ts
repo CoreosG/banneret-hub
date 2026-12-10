@@ -136,6 +136,9 @@ export function joinedWorkspaces(
 export const notSignedInWorkspaces = (all: BanneretWorkspace[], joined: BanneretWorkspace[]) =>
   all.filter((workspace) => workspace.relay && !joined.some((entry) => entry.id === workspace.id));
 
+/** What a part of the app is bound to: one workspace, or undefined to follow the active one. */
+export type WorkspaceBinding = ActiveWorkspaceId | undefined;
+
 /** An active id that no longer names a live workspace falls back to Personal. */
 export function effectiveWorkspaceId(
   activeId: ActiveWorkspaceId,

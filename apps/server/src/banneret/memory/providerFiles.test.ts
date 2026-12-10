@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 
 import { digestOf, exactLine, providerFiles, ruleEntries } from "./providerFiles.ts";
-import { reviewHeld, type LoadedFile } from "./providerMatch.ts";
+import { loadedFiles, reviewHeld, type LoadedFile } from "./providerMatch.ts";
 import { withNotes } from "./store.ts";
 
 const rules = [
@@ -83,6 +83,33 @@ it("tells what a provider loads at the start from what it reads on demand", asyn
     expect(await providerFiles({ root: undefined, claudeHome: undefined, codexHome })).toHaveLength(
       2,
     );
+  } finally {
+    await NodeFSP.rm(dir, { force: true, recursive: true });
+  }
+});
+
+it("cuts a long instruction file only where the provider's profile sets a limit", async () => {
+  const dir = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "provider-files-")),
+  );
+  try {
+    const root = NodePath.join(dir, "repo");
+    const codexHome = NodePath.join(dir, "codex");
+    // About 40 KiB: over Codex's limit for project files. Its personal file has none.
+    const long = "- A rule.\n".repeat(4000) + "- The last rule.\n";
+    for (const folder of [root, codexHome]) {
+      await NodeFSP.mkdir(folder, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(folder, "AGENTS.md"), long);
+    }
+    const files = await providerFiles({ root, claudeHome: undefined, codexHome });
+    const hasLast = (await loadedFiles(files, false)).map(({ file, entries }) => [
+      file.where,
+      entries.some((entry) => entry.text === "The last rule."),
+    ]);
+    expect(hasLast).toEqual([
+      ["project", false],
+      ["home", true],
+    ]);
   } finally {
     await NodeFSP.rm(dir, { force: true, recursive: true });
   }

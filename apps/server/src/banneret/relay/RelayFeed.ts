@@ -9,12 +9,15 @@ import {
   type ApprovalRequestResult,
   type PersonaHubAction,
   type PersonaHubResult,
+  type TeamPersonAction,
+  type TeamPersonResult,
   banneretNeedSourceFeatures,
   banneretNeedVisible,
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
 import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
+import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -174,6 +177,8 @@ interface RelayFeedInstance {
     action: ApprovalRequestAction,
   ) => Effect.Effect<ApprovalRequestResult>;
   readonly personas: (action: PersonaHubAction) => Effect.Effect<PersonaHubResult>;
+  /** The Team person panel's controls: what one person offers this viewer, and the wake itself. */
+  readonly teamPerson: (action: TeamPersonAction) => Effect.Effect<TeamPersonResult>;
   /** The persona desk, or null while this machine has not joined. */
   readonly personaDesk: Effect.Effect<PersonaDesk | null>;
   readonly events: Stream.Stream<BanneretFeedState>;
@@ -206,6 +211,10 @@ interface FeedService {
     cursor?: string | undefined,
   ) => Effect.Effect<OfficeRoomPage | null, BanneretOfficeError>;
   readonly chat: (origin: string, action: ChannelAction) => Effect.Effect<ChannelResult>;
+  readonly teamPerson: (
+    origin: string,
+    action: TeamPersonAction,
+  ) => Effect.Effect<TeamPersonResult>;
   readonly today: (relayOrigin: string, since?: string) => Effect.Effect<BanneretFeedTodayRead>;
   readonly needs: (
     relayOrigin: string,
@@ -298,6 +307,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       personas: () => Effect.succeed({ kind: "off" }),
       personaDesk: () => Effect.succeed(null),
       chat: () => Effect.succeed(chatUnavailable),
+      teamPerson: () => Effect.succeed({ kind: "controls", canWake: false }),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
       retrySnapshot: () => Effect.succeed({ refreshed: false }),
@@ -2010,13 +2020,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let signingOut = false;
   const noticeSignOuts = Effect.gen(function* () {
     const view = yield* enrolment.status;
-    if (signingOut || view.health !== "healthy" || ownership === null) return;
+    if (signingOut || view.health !== "healthy") return;
     signingOut = true;
-    yield* retrySignOuts(
-      enrolment.origin,
-      enrolment,
-      ownership.sources.map((source) => source.id),
-    ).pipe(
+    yield* retrySignOuts(enrolment.origin, enrolment).pipe(
       Effect.provideContext(files),
       Effect.catch((error) => Effect.logWarning("Could not retry a company sign-out", error)),
       Effect.ensuring(
@@ -2309,6 +2315,25 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.suspend(() =>
         joined === null ? Effect.succeed({ kind: "off" } as const) : personaDesk.run(action),
       ),
+    teamPerson: Effect.fn("BanneretRelayFeed.teamPerson")(function* (action: TeamPersonAction) {
+      const offer = teamPersonOffer({
+        teamFlags: joined ? teamFlags : null,
+        teamOffice: yield* enabled("teamOffice"),
+        agentMessages:
+          sections.includes("chat") &&
+          chatFlags.includes("agents") &&
+          chatFlags.includes("agent_dms") &&
+          (yield* enabled("teamChat")),
+        usageDisplay: yield* enabled("usageDisplay"),
+      });
+      return yield* runTeamPerson({
+        action,
+        offer,
+        me: (yield* enrolment.status).me,
+        get: (path) => enrolment.signedGet(path),
+        chat: service.chat,
+      });
+    }),
     personaDesk: Effect.sync(() => (joined === null ? null : personaDesk)),
     today: readToday,
     needs: readNeeds,
@@ -2463,6 +2488,12 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.chat(action) : Effect.succeed(chatUnavailable),
       ),
+    teamPerson: (origin, action) =>
+      Effect.flatMap(feedFor(origin), (feed) =>
+        feed
+          ? feed.teamPerson(action)
+          : Effect.succeed<TeamPersonResult>({ kind: "controls", canWake: false }),
+      ),
     approvalRequests: (origin, action) =>
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.approvalRequests(action) : Effect.succeed({ kind: "off" } as const),
@@ -2564,6 +2595,11 @@ export const rpcHandlers = {
     relayOrigin: string;
     action: PersonaHubAction;
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.personas(input.relayOrigin, input.action)),
+  [BANNERET_RELAY_FEED_WS_METHODS.teamPerson]: (input: {
+    relayOrigin: string;
+    action: TeamPersonAction;
+  }) =>
+    Effect.flatMap(BanneretRelayFeed, (feed) => feed.teamPerson(input.relayOrigin, input.action)),
   [BANNERET_RELAY_FEED_WS_METHODS.today]: (input: {
     readonly relayOrigin: string;
     readonly since?: string | undefined;

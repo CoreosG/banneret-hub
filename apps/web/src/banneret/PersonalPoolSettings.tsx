@@ -16,7 +16,12 @@ import { SettingsRow, SettingsSection } from "../components/settings/settingsLay
 import { enrolmentRpc, useEnrolmentView } from "./enrolmentStore";
 import { usePoolResources, useReadingOutcome } from "./ui/MachineResources";
 import { SandboxControlSettings, useSandboxControlPerson } from "./SandboxControlSettings";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import {
+  readScopedWorkspaceChoice,
+  useScopedWorkspaceChoice,
+  useWorkspaceBinding,
+} from "./workspaceScope";
 
 export const personalNetworkSection = "personal-sandbox-network";
 
@@ -30,7 +35,7 @@ export function usePersonalPool(environmentId: EnvironmentId | null) {
 
 export function PersonalPoolSettingsEntry() {
   const primary = usePrimaryEnvironmentId();
-  const workspaceId = useWorkspacesStore((state) => state.activeId);
+  const workspaceId = useScopedWorkspaceChoice();
   const workspace = useWorkspaces().find((entry) => entry.id === workspaceId);
   const relayOrigin = workspace?.relay?.origin ?? null;
   const environmentId = useSearch({
@@ -91,9 +96,11 @@ function PersonalPoolSettings({
   const canRemove = !companyMode && canRegister && active;
   const canEdit = companyMode ? companyPerson && runtime !== null : local?.configured === true;
 
+  const binding = useWorkspaceBinding();
+
   async function update(kind: "register" | "remove" | "network") {
     if (
-      useWorkspacesStore.getState().activeId !== workspaceId ||
+      readScopedWorkspaceChoice(binding) !== workspaceId ||
       pending ||
       !(kind === "register" ? canRegister : kind === "remove" ? canRemove : canEdit)
     )
@@ -227,7 +234,10 @@ function PersonalPoolSettings({
         </SettingsSection>
       )}
       {(companyMode || local?.configured) && (
-        <SandboxControlSettings environmentId={environmentId} />
+        <SandboxControlSettings
+          environmentId={environmentId}
+          relayOrigin={companyTarget?.relayOrigin}
+        />
       )}
     </>
   );

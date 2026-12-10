@@ -271,7 +271,7 @@ export const personaRpcHandlers = (person: Effect.Effect<boolean>) => ({
 });
 
 /** The tool a completed turn item used, or null when the item is not a tool call. */
-export function toolOfItem(item: { readonly type: string; readonly toolName?: string | null }) {
+function toolOfItem(item: { readonly type: string; readonly toolName?: string | null }) {
   switch (item.type) {
     case "command_execution":
     case "file_change":

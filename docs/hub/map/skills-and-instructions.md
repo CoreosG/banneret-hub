@@ -13,9 +13,9 @@ The Hub gives each chat one **effective catalog** of skills, merged from up to f
 Agents may propose personal or private project skills; the person approves them in the orchestrator thread.
 The fork ships nine **default skills** (layer `default`) as examples a company can replace.
 
-**Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). Today the Hub reads
-them only to show file names and to look for contradictions. It writes none of them. The one Hub line a
-company adds to a repository's instructions is the **join line**.
+**Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). The Hub reads them to
+list what a chat follows, to look for contradictions and to match memory notes. It writes none of them. The one
+Hub line a company adds to a repository's instructions is the **join line**.
 
 ## Parts
 
@@ -31,6 +31,7 @@ company adds to a repository's instructions is the **join line**.
 | Served skills installed on a machine (opt-in)       | app server            | [apps/server/src/banneret/skills/served.ts], [apps/server/src/banneret/skills/ServedSkills.ts]            |
 | Join line and join page                             | app server            | [apps/server/src/banneret/agents/join.ts:6-13, 105-133]                                                   |
 | Provider profiles (which files each provider reads) | plugin kit            | [docs/banneret/provider-profiles.md:21-35]                                                                |
+| What this chat follows (server read, no screen)     | app server            | [apps/server/src/banneret/memory/chatFollows.ts], [apps/server/src/banneret/memory/instructionChain.ts]   |
 
 ## Behaviour
 
@@ -139,6 +140,51 @@ default, or when the catalog cannot be read, the page states its rules as before
 - The fork's own repository uses `AGENTS.md` as the source, and its `CLAUDE.md` holds only `@AGENTS.md`
   [CLAUDE.md:1].
 
+### What this chat follows
+
+One read, `memory.chatFollows {threadId}`, answers what a chat's agent is told to follow, in order. Only the person
+can call it. It writes nothing, asks no model, keeps no state and returns no file contents
+[apps/server/src/banneret/memory/chatFollows.ts], [packages/contracts/src/banneretChatFollows.ts]. No screen
+shows it yet.
+
+1. **Instruction files** the chat's provider reads for the chat's folder, from its
+   [profile](../../banneret/provider-profiles.md): the organization's file, the personal files, then project files
+   in the provider's order (outermost or nearest folder first). Imported files follow the file that imports them;
+   rule folders follow their level.
+2. **Memory rules**: the confirmed rules of the note boxes the chat reads, in the order the index sends them, then
+   path rules. It also says whether the Hub asked the provider's own memory to stay off.
+3. **Company rules**, in a company workspace: the relay's tool and memory policy, and whether a loaded file sends
+   the agent to the join page. The Hub enforces the locks whatever the files say.
+
+| File state  | Meaning                                                    |
+| ----------- | ---------------------------------------------------------- |
+| `loaded`    | Read at the start                                          |
+| `cut`       | Over the provider's size limit: only its start is read     |
+| `skipped`   | Over the limit: not read                                   |
+| `empty`     | Picked, but holds nothing                                  |
+| `onDemand`  | A rule file that is not read at the start                  |
+| `notLoaded` | On disk, but this provider does not read it from here      |
+| `unknown`   | The profile cannot say. The level is also named as unknown |
+
+Read-only checks on any machine:
+
+| Check              | Raised when                                                                       |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `providerOnlyText` | An `AGENTS.md` has an `@` import line or names one provider's own folder          |
+| `overLimit`        | A file is cut or skipped                                                          |
+| `notLoaded`        | The provider does not read a file from the chat's folder or above                 |
+| `differ`           | A provider's main file and the `AGENTS.md` beside it differ, without importing it |
+
+- A provider whose profile lacks a fact gets less: its files show as `unknown`. A provider with no profile shows
+  none.
+- Cursor reads instruction files only in a chat with full access; otherwise each one shows as `notLoaded`.
+- OpenCode's list follows 2.x, and does not include files its `instructions` setting names. What each provider was
+  measured to do is in [PRD-MEM](../prd/PRD-MEM-canonical-instructions-and-shim.md#what-opencode-does).
+- Folders below the chat's folder are not searched. Limits are each provider's default; its settings files are
+  not read, so a changed limit or an added fallback name is not seen.
+- Notes held back because the provider's file already says them are still listed.
+- A chat run outside the workspace sandbox lists no files.
+
 ### Served skills on a machine
 
 Off on every machine until its person turns it on. Until then the Hub reads the company's set live for each
@@ -219,8 +265,10 @@ A local edit is found at the next check or status read, not as it is typed.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- `AGENTS.md` as the one instructions source, with a per-machine opt-in shim, is not built. See
-  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
+- `AGENTS.md` as the one instructions source, with a per-machine opt-in shim, is not built; its states are
+  specified. See
+  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec).
+- **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
   Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
 

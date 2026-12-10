@@ -2,14 +2,18 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Not built: every
+write (R1 to R7, R11). The [shim spec](#shim-spec) waits for a mockup.
 
 ## Current behaviour
 
 - The Hub writes no instruction file and changes no provider setting [docs/banneret/provider-profiles.md:7].
 - No code creates shims, backups, or a per-machine opt-in state (none under `apps/server/src/banneret`).
 - The switch notice lists file names from profiles but does not check which exist
-  [docs/banneret/provider-profiles.md:17]. There is no "What this chat follows" view.
+  [docs/banneret/provider-profiles.md:17].
+- One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
+  [apps/server/src/banneret/memory/chatFollows.ts]. No screen shows it. See
+  [the map](../map/skills-and-instructions.md#what-this-chat-follows).
 
 ## Requirements
 
@@ -68,10 +72,167 @@ The hook adapter itself ([providers](../map/providers.md)); memory modes.
   until someone asks for it. It is not part of the standard in
   [MEM-04](../decisions/MEM-04-one-instructions-source.md).
 
-## Open points
+## What Codex does
 
-- Shim states and the drift table: to be specified.
-- Codex facts marked unknown in its profile (size-cap semantics, imports) need measuring.
+Measured on 2026-12-10 with Codex 0.175.0 (`codex debug prompt-input`, a throwaway `CODEX_HOME`) and read in its
+source at tag `rust-v0.175.0` (`core/src/agents_md.rs`, `codex-home/src/instructions/mod.rs`).
+
+| Question                  | Answer                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Personal file             | `$CODEX_HOME/AGENTS.override.md`, else `AGENTS.md`: the first with text                                                |
+| Project files             | From the project root down to the start folder, one per folder: `AGENTS.override.md`, `AGENTS.md`, then fallback names |
+| An empty project override | Still picked, so it hides that folder's `AGENTS.md`. An empty personal override does not                               |
+| Size cap                  | `project_doc_max_bytes`, 32,768 by default, one budget for all project files; 0 turns them off                         |
+| Over the cap              | The file that crosses it is cut; later files are left out                                                              |
+| Cap on the personal file  | None (a 100,000 byte file was read whole). It does not use the project budget                                          |
+| Imports or includes       | None. An `@file` line reaches the model as text, in `AGENTS.md` and in `AGENTS.override.md`                            |
+
+## What OpenCode does
+
+Checked on 2026-12-10 with OpenCode 2.5.1 and 1.19.6, each run in a throwaway home against a local stand-in for the
+model, and read in their source at tags `v2.5.1` (`core/src/config/plugin/instruction.ts`,
+`core/src/session/instructions.ts`) and `v1.19.6` (`opencode/src/session/instruction.ts`). The profile follows 2.x.
+**Measured** means it was seen in the prompt a run sent; **from docs** means the documentation or the source says it.
+
+| Question            | 2.x                                                                                                                 | 1.x                                                                                  | Known by            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------- |
+| Personal file       | `~/.config/opencode/AGENTS.md`, else `~/.claude/CLAUDE.md`. An empty first file still counts                        | The same                                                                             | Measured            |
+| Moving the folder   | `OPENCODE_CONFIG_DIR`                                                                                               | The same                                                                             | Measured            |
+|                     | `XDG_CONFIG_HOME` moves it too                                                                                      | The same                                                                             | From docs (source)  |
+| Organization file   | None; its config file can name files in `instructions`                                                              | The same                                                                             | From docs (source)  |
+| Project files       | In each folder, `AGENTS.md`, else `CLAUDE.md`. An empty `AGENTS.md` hides the `CLAUDE.md` beside it                 | Every `AGENTS.md`; `CLAUDE.md` files only when no folder has one (then `CONTEXT.md`) | Measured            |
+| How far up          | To the home folder, past the repository. Outside home, to the repository root, or the start folder only without one | To the repository root; without one, to the filesystem root                          | Measured            |
+| Order               | Personal file, then project files nearest folder first, then `instructions` files                                   | The same                                                                             | Measured            |
+| `instructions`      | Paths, globs and URLs in `opencode.json`                                                                            | The same                                                                             | Measured (one path) |
+| Folders below       | A folder's file is added when the agent reads a file there                                                          | The same                                                                             | Measured            |
+| Size cap            | 524,288 bytes per file. A larger file is left out whole, and the next name is read in its place                     | None (600,000 bytes were read)                                                       | Measured            |
+| Imports or includes | None. An `@file` line reaches the model as text                                                                     | The same                                                                             | Measured            |
+| Rules folder        | None                                                                                                                | None                                                                                 | From docs (source)  |
+
+## What Cursor does
+
+This is Cursor as the Hub runs it: `@cursor/sdk` 1.5.5, not the Cursor app or CLI. Measured on 2026-12-10 by running
+the SDK in a throwaway home against a local stand-in for Cursor's backend and reading the rules it sends. The
+documentation is [Rules](https://docs.grok.com/build/agents-window/rules), where cursor.com now redirects.
+
+| Question                     | Answer                                                                                                            | Known by  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------- |
+| When it reads any file       | Only with the SDK's `project` setting source, which the Hub gives in a chat with full access                      | Measured  |
+| Personal file                | None. `~/.cursor/rules` is read only when the home folder is above the chat's folder                              | Measured  |
+| User Rules and Team Rules    | Set in the app and in the dashboard, not in files                                                                 | From docs |
+| Project files                | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.cursor/rules/**/*.mdc`, all of them, in each folder             | Measured  |
+| How far up                   | To the filesystem root, with or without a repository                                                              | Measured  |
+| Also read                    | The repository root's `.cursorrules` (the start folder's without one); a repository's `.claude/CLAUDE.md` files   | Measured  |
+| A plain `.md` in the rules   | Ignored                                                                                                           | Measured  |
+| A rule without `alwaysApply` | Sent as a rule for matching paths, one the agent asks for by description, or one named by hand                    | Measured  |
+| Folders below                | In a repository, every instruction file in it is sent at the start. Without one, nothing below is read            | Measured  |
+|                              | A nested `AGENTS.md` applies when the agent works with files in its folder                                        | From docs |
+| Order                        | Nearest folder first without a repository; in one, the root and above come before the folders inside it           | Measured  |
+|                              | Team rules win over project rules, and project rules over user rules                                              | From docs |
+| Size cap                     | 102,400 bytes for each `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`: the rest is cut. Rule files have none seen | Measured  |
+|                              | No limit is named                                                                                                 | From docs |
+| Imports or includes          | None. An `@file` line reaches the model as text                                                                   | Measured  |
+
+## Shim spec
+
+To be built after the mockup. It covers the personal level only; the Hub writes nothing a repository tracks (R5).
+
+The personal source is `~/AGENTS.md`, the file setup sync's **Compare instructions** already compares against.
+
+### What each provider gets
+
+Decided from its profile, never from its name (R10).
+
+| The profile says                       | Shim        | Written to                     | What is written                                  |
+| -------------------------------------- | ----------- | ------------------------------ | ------------------------------------------------ |
+| It imports files                       | Import shim | Its personal file              | The three lines below                            |
+| It cannot import (Codex, OpenCode)     | Copy block  | `AGENTS.md` in its home folder | The source's text between two marker lines       |
+| It reads no personal file (Cursor)     | None        | Nothing                        | The screen says there is no file to write        |
+| Imports or the home folder are unknown | None        | Nothing                        | The screen says the profile does not know enough |
+
+```markdown
+<!-- banneret:shim -->
+
+Edit ~/AGENTS.md, not this file.
+@~/AGENTS.md
+```
+
+The marker line is a comment the model does not need; the other two are the shim of R4. A copy block starts with
+`<!-- banneret:copy sha256=<source hash> -->` and ends with `<!-- banneret:copy end -->`. Text outside the block is
+that provider's own and is never touched. The Hub never writes an override file.
+
+### The machine's opt-in
+
+Stored on the machine, off until its person turns it on (R1, R11).
+
+| State     | Event                                       | Next      | What happens                                                      |
+| --------- | ------------------------------------------- | --------- | ----------------------------------------------------------------- |
+| off       | **Preview**                                 | previewed | Lists each file with its text before and after. Writes nothing    |
+| previewed | **Apply**, naming the preview               | applied   | Backs up every original, then writes                              |
+| previewed | A listed file or the source changes         | off       | Apply is refused: preview again                                   |
+| previewed | Cancel, or the Hub restarts                 | off       | Nothing was written                                               |
+| previewed | A write fails during Apply                  | previewed | Files already written are put back                                |
+| applied   | **Preview** again (a new provider, a merge) | applied   | The new files wait for their own Apply                            |
+| applied   | **Undo**                                    | undone    | Originals restored byte for byte; files Apply created are removed |
+| undone    | **Preview**                                 | previewed |                                                                   |
+
+On a [reference-only](../map/skills-and-instructions.md#agent-setup-sync) machine Preview and Apply are refused (R3).
+Preview, Apply and Undo are the person's alone and are never agent tools.
+
+### Backups
+
+- Under `<stateDir>/banneret/instructions-backups/<apply>/`: each original's bytes, and a list holding its path,
+  whether it existed, its hash before and the hash the Hub wrote.
+- Written and synced before the first provider file changes.
+- Kept 30 days (R11). After that Undo is no longer offered; the files stay as they are.
+- Undo leaves a file that was edited since Apply, names it, and keeps its backup for the rest of the 30 days.
+- A linked file, a file a repository tracks and a managed file are never written, so they have no backup.
+
+### Drift
+
+Read when the state is asked for and when a turn ends. No timer.
+
+| Found on disk                                   | File state     | The Hub                                           | The person can                                            |
+| ----------------------------------------------- | -------------- | ------------------------------------------------- | --------------------------------------------------------- |
+| What the Hub wrote, source unchanged            | in step        | does nothing                                      | Undo                                                      |
+| Copy block untouched, source changed            | behind         | rewrites it only with **Keep in step** on         | Update                                                    |
+| Shim or block edited, or its markers removed    | edited         | shows a card and never rewrites                   | Move to `AGENTS.md`, keep for this provider, discard (R7) |
+| Text added outside a copy block                 | in step        | leaves it                                         |                                                           |
+| The file deleted                                | missing        | shows a card and recreates nothing                | Apply again, or leave it                                  |
+| The source missing or empty                     | source missing | writes nothing                                    | Restore the source, or Undo                               |
+| An override file beside it holds text           | hidden         | shows a card: the provider does not read the shim | Remove the override themselves                            |
+| Now linked, tracked by a repository, or managed | protected      | never writes it                                   |                                                           |
+
+## Decisions made while building
+
+- Agent decision, pending review: the personal source is `~/AGENTS.md`.
+- Agent decision, pending review: a provider that cannot import gets a copy of the source in a marked block of its
+  personal file; [MEM-04](../decisions/MEM-04-one-instructions-source.md) only names the import shim.
+- Agent decision, pending review: "What this chat follows" is a person-only read that returns paths, sizes and
+  states, never file contents.
+- Agent decision, pending review: it does not search folders below the chat's folder, and shows each provider's
+  default size limit without reading the provider's settings.
+- Agent decision, pending review: "provider-only text" in `AGENTS.md` means an `@` import line or a mention of a
+  provider's own folder.
+- Agent decision, pending review: two files "differ" when a provider's main file says something else than the
+  `AGENTS.md` beside it and does not import it.
+- Agent decision, pending review: memory rules are every confirmed note the chat is sent except facts
+  (`reference`) and skills.
+- Agent decision, pending review: company rules are the relay's tool and memory policy, plus whether a loaded file
+  sends the agent to the join page.
+- Agent decision, pending review: under **Same provider only**, a provider's own folders are its home folder and
+  the folders holding its personal agent and MCP files.
+- Agent decision, pending review: Memory matches notes against at most the first 64 KiB of an instruction file,
+  also where the provider's profile sets no limit.
+- Agent decision, pending review: OpenCode's profile follows 2.x; where 1.x differs, its notes say so and the list
+  can be wrong on 1.x.
+- Agent decision, pending review: Cursor's profile describes the SDK the Hub runs, not the Cursor app or CLI.
+- Agent decision, pending review: in a chat without full access, the list shows every file as not read for a
+  provider that reads none then (Cursor).
+- Agent decision, pending review: Cursor's files below the chat's folder count as on demand, as its documentation
+  says, although the SDK sends them all at the start.
+- Agent decision, pending review: a provider with no personal file (Cursor) gets no shim, and the switch notice
+  names no personal file for it.
 
 ## Folds into
 

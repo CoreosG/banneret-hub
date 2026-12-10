@@ -191,6 +191,23 @@ Rules:
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
   the last view in the active workspace, else Home, and never reopens Settings or Usage
   [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- A thread popped out into its own window (T3's Labs setting, desktop only) is bound to the workspace it was
+  opened from. Switching the main window's workspace leaves it open. While the person has workspaces, the
+  window's name starts with its workspace's name. Everything the pop-out draws reads that workspace: its relay
+  feed, feature switches and pause state, never the main window's. It shows the thread only while the route
+  rules above would with that workspace active, and closes when they would not: the person leaves or deletes
+  the workspace, the thread moves to another one, or its No project owner is lost. Until the app can tell, it
+  draws nothing. [apps/web/src/banneret/PopoutWorkspace.tsx] [apps/web/src/banneret/popoutWorkspace.logic.ts]
+  [apps/web/src/banneret/workspaceScope.ts]
+- _Agent decision, pending review:_ a refused pop-out closes, as upstream closes one whose thread is gone,
+  instead of showing a message. The label is the native window's name; no label is drawn inside the window,
+  which has no mockup.
+- The sidebar's thread, project and draft filters, New thread, thread groups, and file transfers are handed
+  the workspace of the part of the app they act for, so a bound part never reads the main window's choice. A file download
+  started from a pop-out follows the pop-out's workspace
+  [apps/web/src/banneret/workspaceScope.ts] [apps/web/src/banneret/routerWorkspace.ts].
+- Known gap: dialogs and new threads that an action in a pop-out opens in the main window still use the main
+  window's workspace.
 - Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
   Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's
@@ -317,6 +334,9 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].
 - Health values (memory only): `healthy`, `unreachable`, `outside_check_pending`, `clock_wrong`, `refused`,
   `unknown_machine`, `forbidden`, `invalid_reply` [packages/contracts/src/banneretRelay.ts:90-100].
+- A 403 to a call about one item (a source token, a chat, a role, another machine, a sandbox, an approval)
+  refuses only that item and leaves health alone. `network_identity_mismatch`, this machine's own removal and
+  calls about no one item, such as the heartbeat, set `forbidden` [apps/server/src/banneret/relay/Enrolment.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s

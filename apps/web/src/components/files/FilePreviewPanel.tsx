@@ -91,6 +91,7 @@ import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewComme
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { saveThroughTransfer } from "../../banneret/fileDownload";
+import { useWorkspaceBinding } from "../../banneret/workspaceScope";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -401,13 +402,14 @@ function WorkspacePdfSaveAction(props: {
 }) {
   const gt = useGT();
   const [saving, setSaving] = useState(false);
+  const workspace = useWorkspaceBinding();
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
   return (
     <FileSurfaceAction
       label={saving ? gt`Preparing file…` : gt`Save file`}
       disabled={saving}
       onPress={() => {
-        if (saveThroughTransfer(props)) return;
+        if (saveThroughTransfer(props, workspace)) return;
         setSaving(true);
         void (async () => {
           const url = await refreshAssetUrl();
@@ -2150,6 +2152,7 @@ function LargeFileActions(props: {
   name: string;
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
+  const workspace = useWorkspaceBinding();
   const gt = useGT();
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
@@ -2194,7 +2197,7 @@ function LargeFileActions(props: {
         label={saving ? gt`Preparing file…` : gt`Save file`}
         disabled={saving}
         onPress={() => {
-          if (saveThroughTransfer(props)) return;
+          if (saveThroughTransfer(props, workspace)) return;
           setSaving(true);
           void (async () => {
             const url = await refreshAssetUrl();

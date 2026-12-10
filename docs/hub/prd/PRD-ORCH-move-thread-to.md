@@ -8,7 +8,7 @@ copying it, designating in Personal, replacing, retiring, archiving and the sett
 and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
 its follow of a move to another machine are built (ORCH-03 in
 [ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there; R3 below
-is what is left.
+is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
 
 ## Current behaviour
 
@@ -48,6 +48,9 @@ is what is left.
   until a move can make a task folder.
 - Agent decision, pending review: an untouched worktree made by a move does not force a copy on the next move, and
   it is left on disk.
+- Agent decision, pending review: where a move runs on T3's own workspace move, T3's extra refusals apply (a
+  checkpoint still being saved, a subagent's thread, a thread handed to another machine, a missing project folder),
+  with no flag. `plan` says so for the checkpoint, and a move kept for a turn's end waits for it.
 
 - **Recognize the server's old scratch project.** The sidebar and **Move to…** will show the saved project
   for `.t3/scratch` under the server account's home or its canonical path alongside the current scratch project

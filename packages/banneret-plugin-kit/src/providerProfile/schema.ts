@@ -1,6 +1,7 @@
 // Experimental: the shape may change in any release. It is not part of the plugin manifest contract.
 // Objects are strict, unlike the plugin manifest: a misspelled key must fail, not silently drop a fact.
 import { z } from "zod";
+import { instructionLevels } from "./levels.ts";
 
 const text = z.string().min(1);
 const sourceId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -49,29 +50,50 @@ const fileName = z
 const nameRule = z.strictObject({
   names: z.array(fileName).min(1).describe("File names, in the order they are read."),
   take: z
-    .enum(["all", "firstNonEmpty"])
-    .describe("Read every name that exists, or only the first one that has content."),
+    .enum(["all", "firstNonEmpty", "firstExisting"])
+    .describe(
+      "Read every name that exists, only the first one that has content, or only the first one that exists even when it is empty.",
+    ),
+});
+
+// A folder where the search for project files starts or ends. homeOrProjectRoot is the person's home
+// folder when the start folder is inside it, else the project root.
+const walkEnd = z.enum(["startFolder", "projectRoot", "filesystemRoot", "homeOrProjectRoot"]);
+
+const userRule = nameRule.extend({
+  otherwise: z
+    .array(z.string().startsWith("~/"))
+    .min(1)
+    .optional()
+    .describe("Files elsewhere, in order. The first that exists is read when no name above is."),
 });
 
 const trigger = z.enum(["read", "write", "edit"]);
 const level = z.enum(["managed", "user", "project", "local", "subdirectory"]);
-export const instructionLevels = ["managed", "user", "project", "subdirectory"] as const;
+export { instructionLevels };
 
 const sizeCap = z.strictObject({
   limit: fact(
-    z.strictObject({
-      amounts: z
-        .array(
-          z.strictObject({
-            amount: z.int().positive(),
-            unit: z.enum(["bytes", "characters", "lines", "tokens"]),
-            when: text.optional(),
-          }),
-        )
-        .min(1),
-      setting: text.nullable().describe("The setting that changes the limit, or null."),
-    }),
-    "The size limit.",
+    z
+      .strictObject({
+        amounts: z
+          .array(
+            z.strictObject({
+              amount: z.int().positive(),
+              unit: z.enum(["bytes", "characters", "lines", "tokens"]),
+              when: text.optional(),
+            }),
+          )
+          .min(1),
+        setting: text.nullable().describe("The setting that changes the limit, or null."),
+        onlyNames: z
+          .array(text)
+          .min(1)
+          .optional()
+          .describe("The file names the limit applies to. Left out when it applies to every file."),
+      })
+      .nullable(),
+    "The size limit. Null when there is none.",
   ),
   counts: fact(z.enum(["eachFile", "allFilesTogether"]), "What the limit is measured over."),
   over: fact(
@@ -107,13 +129,16 @@ const instructions = z.strictObject({
     z.strictObject({ linux: text, macos: text, windows: text }).nullable(),
     "The instruction file an organization installs, per system. Null when there is none.",
   ),
-  user: fact(nameRule, "Personal instruction files, relative to the home folder."),
+  user: fact(
+    userRule.nullable(),
+    "Personal instruction files, relative to the home folder. Null when there are none.",
+  ),
   project: z.strictObject({
     walk: fact(
       z
         .strictObject({
-          startsAt: z.enum(["startFolder", "projectRoot", "filesystemRoot"]),
-          stopsAt: z.enum(["startFolder", "projectRoot", "filesystemRoot"]),
+          startsAt: walkEnd,
+          stopsAt: walkEnd,
         })
         .refine((w) => (w.startsAt === "startFolder") !== (w.stopsAt === "startFolder"), {
           message: "Exactly one end of the walk must be startFolder.",
@@ -146,6 +171,21 @@ const instructions = z.strictObject({
       ]),
       "Other file names, and when they are read.",
     ),
+    alsoRead: fact(
+      z
+        .array(
+          z.strictObject({
+            name: fileName,
+            in: z
+              .enum(["rootOrStartFolder", "rootToStartFolder"])
+              .describe(
+                "Only the project root, or the start folder without one. Or each folder from the root to the start folder, and none without a root.",
+              ),
+          }),
+        )
+        .min(1),
+      "Files read in some folders only.",
+    ).optional(),
   }),
   subdirectory: fact(
     z.discriminatedUnion("load", [
@@ -179,7 +219,7 @@ const instructions = z.strictObject({
   precedence: fact(
     z.strictObject({
       order: z.array(z.enum(["managed", "user", "project"])).min(1),
-      folderOrder: z.enum(["outermostFirst"]),
+      folderOrder: z.enum(["outermostFirst", "nearestFirst"]),
       onConflict: z.enum(["laterIsCloser", "notDefined"]),
     }),
     "The order files are joined in at the start, and what wins when two disagree. Nothing here replaces a file.",
@@ -189,6 +229,12 @@ const instructions = z.strictObject({
       .strictObject({
         folders: z.array(z.strictObject({ level, path: text })).min(1),
         pathScopeField: text.nullable(),
+        fileEnding: text
+          .optional()
+          .describe("The only ending a rule file may have. Left out for any Markdown file."),
+        alwaysField: text
+          .optional()
+          .describe("A rule is read at the start only when its front matter sets this to true."),
       })
       .nullable(),
     "Folders of extra rule files. The resolver does not list them yet.",
@@ -204,6 +250,10 @@ const instructions = z.strictObject({
       .nullable(),
     "Whether one instruction file can import another. Null when it cannot.",
   ),
+  fullAccessOnly: fact(
+    z.boolean(),
+    "Whether the Hub's sessions read instruction files only when the chat has full access.",
+  ).optional(),
 });
 
 const launchSwitch = z.discriminatedUnion("kind", [

@@ -1,5 +1,6 @@
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { readActiveWorkspaceId, useActiveWorkspaceId } from "./featuresStore";
+import { useWorkspaceBinding } from "./workspaceScope";
 import { Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { useAtomValue } from "@effect/atom-react";
@@ -81,6 +82,7 @@ export function CallApprovalCard({
   const expired = shown.state === "expired";
   const display = approvalDisplay(call);
   const workspaceId = useActiveWorkspaceId();
+  const binding = useWorkspaceBinding();
   const targetEnvironmentId = display.environmentId ?? environmentId ?? null;
   const remote = display.environmentId !== undefined && display.environmentId !== environmentId;
   const targetEnvironment = useEnvironment(targetEnvironmentId);
@@ -112,7 +114,7 @@ export function CallApprovalCard({
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams({ environmentId, threadId: call.threadId as ThreadId })}
         onClick={(event) => {
-          if (threadPlace(environmentId, call.threadId, readActiveWorkspaceId()) !== "here")
+          if (threadPlace(environmentId, call.threadId, readActiveWorkspaceId(binding)) !== "here")
             event.preventDefault();
         }}
         className="underline underline-offset-2 hover:text-foreground"

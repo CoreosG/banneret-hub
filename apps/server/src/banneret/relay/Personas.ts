@@ -56,7 +56,7 @@ export interface PersonaChatContext {
 }
 
 /** The canonical JSON (RFC 8785, for the values a bundle holds) whose SHA-256 is a bundle's hash. */
-export const canonicalJson = (value: unknown): string => {
+const canonicalJson = (value: unknown): string => {
   if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
   const fields = record(value);
   if (!fields) return JSON.stringify(value);

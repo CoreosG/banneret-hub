@@ -104,7 +104,7 @@ export const personalPoolHandlers = (person: Effect.Effect<boolean>) => ({
     yield* requirePerson(person);
     const request =
       action.kind === "launch"
-        ? { ...action, control: yield* bookingControl(action.control, person) }
+        ? { ...action, control: (yield* bookingControl(action.control, person)) ?? "inside" }
         : action;
     return yield* run("booking", request, decodeBooking);
   }),

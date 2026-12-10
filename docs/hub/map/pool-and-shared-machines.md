@@ -82,10 +82,22 @@ See the [shared-machine contract](../../banneret/relay-v1/README.md#shared-machi
 ### Sandbox control mode
 
 With the relay's sandbox control flag, its policy and the local host file offer the intersection
-of allowed modes. Each new booking keeps the mode in its signed request. The booking choice
-takes precedence over the machine's saved default. Inside is the initial default. A confirmed
-person session can change the default or explicitly choose a mode for one booking. A request
-from any other session must omit the mode and uses the saved default.
+of allowed modes. Each new booking keeps the mode in its signed request. A confirmed
+person session can save a default or explicitly choose a mode for one booking. A request
+from any other session must omit the mode.
+
+A booking takes the first of:
+
+1. The mode chosen for that booking.
+2. The default the person saved on the machine.
+3. The company's `pool.sandboxes.default_control`, read from the signed caller's capabilities, so a
+   relay can set it by person.
+4. Inside. A company opts into outside, where the sandbox gets no sign-ins, with `default_control`.
+
+A host that does not offer the mode from step 3 or 4 gets the mode it does offer. A chosen or saved
+mode it does not offer is refused. A relay without the control flag books inside, and so does the
+Personal Pool with no company while nothing is saved.
+[control.ts](../../../apps/server/src/banneret/sandbox/control.ts)
 
 An outside booking starts a container without sign-in mounts. Its Hub refuses provider turns.
 On a shared host that allows no-seat bookings, a person without a seat or a mapped account
@@ -332,6 +344,12 @@ account. It verifies the container ID, image, mount destination, read-only flag,
 inode before launch and during recovery. A mismatch ends the booking. When the relay advertises `missing_sign_ins`, the host returns provider IDs
 at the running acknowledgement and the booking person sees the names on the Booking card.
 An empty mount map mounts nothing. See the [host guide](../../banneret/pool-host.md#sandbox-runner).
+
+**Whose sign-ins.** Sign-ins are never copied. The sandbox reads the owner's directories through
+the read-only mounts, and cleanup removes the container and then unmounts them. An account that
+`runner.accounts` or any seat record, removed seats included, also gives to someone else runs no
+booking with sign-ins. The pool service checks this at the offer and on every pass, and ends a booking
+whose account has gained a second person.
 The host setup command verifies the backing image’s XFS UUID against `filesystemUuid` in the root-controlled host configuration before mounting it. Formatting a new image requires a separate confirmation.
 Use the [Linux host setup and attended integration checklist](../../../scripts/banneret/pool/HOST-SETUP.md)
 for the runtime packages, quota filesystem, fixture image store and real-host validation.
@@ -458,6 +476,8 @@ the app server [apps/server/src/banneret/resources/OwnCgroup.ts:11-18].
 | Queue order: first come, first served per host and size                                                            | mechanism                       | fixed                                                                                                                              | relay                                         | [relay internal/hub/pool/queue.go:192]                                               |
 | Host switches (`workspaces`, `showNames`)                                                                          | mechanism                       | default host example sets both on; sandbox-only template sets both off                                                             | host file and relay config                    | [template pack](../../banneret/template-pack/README.md)                              |
 | Host ceilings (`workspaceLimits.max`, `each.{cpu,memory_floor,memory_max,disk,tasks}`, `sandbox_slots`)            | mechanism                       | example host: 4 seats; 4 CPU, 1G/16G, 60G, 4096 tasks; 3 small + 1 large                                                           | host file and relay config; effective = lower | [examples/pool-config.json] [relay internal/hub/pool/config.go:112-130]              |
+| `pool.sandboxes.default_control`                                                                                   | default (policy)                | unset, so inside where the host offers it                                                                                          | relay config; a person's saved mode wins      | [Contract](../../banneret/relay-v1/README.md#sandbox-control-mode)                   |
+| Sign-ins only from an account that is one person's                                                                 | safety                          | on                                                                                                                                 | host code                                     | [sandbox.py](../../../scripts/banneret/pool/sandbox.py)                              |
 | Sandbox sizes                                                                                                      | mechanism; open name map        | small 2 CPU/4G/10G; large 4 CPU/8G/20G                                                                                             | relay config, host file caps                  | [examples/pool-config.json]                                                          |
 | `time_limit`                                                                                                       | default (policy)                | `2h`                                                                                                                               | relay config, capped by `runner.time_limit`   | [examples/pool-config.json] [Host guide](../../banneret/pool-host.md#sandbox-runner) |
 | `idle_limit`                                                                                                       | default (policy)                | `20m`                                                                                                                              | relay config, capped by `runner.idle_limit`   | [Host guide](../../banneret/pool-host.md#sandbox-runner)                             |

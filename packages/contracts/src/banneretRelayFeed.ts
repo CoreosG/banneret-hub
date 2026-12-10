@@ -2,6 +2,7 @@ import { ApprovalRequestAction, ApprovalRequestResult } from "./banneretApproval
 import { PersonaFeature, PersonaHubAction, PersonaHubResult } from "./banneretPersonasHub.ts";
 import { TaskLeaseTakeoverNotice } from "./taskLeases.ts";
 import { RoleRef, Admission } from "./banneretChat.ts";
+import { TeamPersonAction, TeamPersonResult } from "./banneretOffice.ts";
 import { NeedsLocator } from "./banneretNeedsLocator.ts";
 // Banneret Hub: Today, Needs you, the board, the map, the feed and one task from the company relay
 // (docs/banneret/relay-v1). The server makes every relay call and reshapes the answers into the
@@ -48,6 +49,7 @@ export const BANNERET_RELAY_FEED_WS_METHODS = {
   // Keep the larger WebSocket handler group below TypeScript's instantiation limit.
   approvalRequests: "server.banneretApprovalRequests",
   personas: "server.banneretPersonas",
+  teamPerson: "server.banneretTeamPerson",
 } as const;
 
 /** Where an item opens: a thread on a machine. `machineLabel` is the relay's label for that machine. */
@@ -1000,6 +1002,11 @@ export const BANNERET_RELAY_FEED_RPCS = [
     success: PersonaHubResult,
     error: EnvironmentAuthorizationError,
   }),
+  Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.teamPerson, {
+    payload: Schema.Struct({ relayOrigin: Schema.String, action: TeamPersonAction }),
+    success: TeamPersonResult,
+    error: EnvironmentAuthorizationError,
+  }),
 ] as const;
 
 export const BANNERET_RELAY_FEED_RPC_SCOPES = {
@@ -1017,6 +1024,7 @@ export const BANNERET_RELAY_FEED_RPC_SCOPES = {
   [BANNERET_RELAY_FEED_WS_METHODS.task]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_FEED_WS_METHODS.personas]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_FEED_WS_METHODS.teamPerson]: AuthOrchestrationOperateScope,
 } as const;
 
 export const BANNERET_RELAY_FEED_RPC_AGGREGATES = {
@@ -1034,4 +1042,5 @@ export const BANNERET_RELAY_FEED_RPC_AGGREGATES = {
   [BANNERET_RELAY_FEED_WS_METHODS.task]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.personas]: "banneret-relay",
+  [BANNERET_RELAY_FEED_WS_METHODS.teamPerson]: "banneret-relay",
 } as const;

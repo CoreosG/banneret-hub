@@ -968,7 +968,7 @@ unless capabilities carry the section.
 
 ## Team
 
-The Team section has version 2. Its flags are the features the company turned on, any of `presence`, `status`, `sharing` and `meeting_links`, possibly none; a relay with none still serves the section.
+The Team section has version 2. Its flags are the features the company turned on, any of `presence`, `status`, `sharing`, `meeting_links`, `wake` and `usage`, possibly none; a relay with none still serves the section. `wake` and `usage` are off unless the company turns them on (see [One person: Wake and usage](#one-person-wake-and-usage)).
 Capabilities also supplies `team {preset, stoppedKeptSeconds}`. The company and community presets share the same wire format.
 Read the sections and flags before displaying a feature. The summary keeps all room counts and as many
 agent rows as fit in 65,536 uncompressed bytes. Continue `agentsNextCursor` with `GET /team/agents?cursor=…`
@@ -1015,11 +1015,44 @@ means hidden. Hidden machines contribute no sessions. Only `agents_and_name` inc
 `machineId` and lists the machine for colleagues. Owners and founders can manage machines.
 Claims stay visible. Use `<login>/private` when the machine name is private. Claim chips show live, paused or quiet.
 Status text and meeting links are UTF-8 byte limited. Schema validators must enforce `x-maxBytes` for strings and `x-maxJsonBytes` for serialized snapshot JSON.
-`shareUsage` controls disclosure of a stopped agent's reason. Keep stopped agents for 3,600 seconds.
+`shareUsage` controls disclosure of a stopped agent's reason, and whether the machine's usage counts toward its
+owner's [usage](#one-person-wake-and-usage). Keep stopped agents for 3,600 seconds.
 A waiting agent must be running and waiting for a permission or question. Other waits count as idle.
 After 90 seconds without a heartbeat a live agent becomes `not_heard_from`. Drop it after 24 hours or revocation.
 `since` changes when the agent changes state. `GET /team/heartbeats?sessions=a,b` returns the last heartbeat
 only for requested visible agents (at most 50 IDs). Read every 15 seconds only while their card and tab are visible.
+
+### One person: Wake and usage
+
+`GET /team/people/{personId}` answers `{id, wake?, usage?}` ([example](examples/team-person-agents.json)). It is
+signed, takes no query and is never in the snapshot: a client reads it when it shows one person. A relay serves it
+only while the Team section has `wake` or `usage`, and answers 404 `not_found` otherwise, for a caller without
+`hub.team`, and for a person outside the caller's people scope. A client asks it of no relay that advertises
+neither flag.
+
+**`wake {handleId}`** is present only with the `wake` flag, and only while a direct message from this caller to
+that agent would wake it now. All of these hold:
+
+- the person has a `main` [orchestrator designation](#orchestrator-designations), and `handleId` is the active
+  chat handle with that record's `machineId`, owned by the person, whose `threadRef` equals its `threadId`;
+- neither the person nor the company is paused, and the handle's wake setting is not `nobody`;
+- the caller may start a direct message with that handle;
+- for anyone but the person themself: the handle's wake setting is `everyone`, the caller holds `agents.wakeOthers`,
+  and the [chat rules](#delivery-rules-the-write-path) for an outside collaborator allow it.
+
+Waking has no call of its own. The client opens the direct message (`POST /chat/conversations`) and posts one
+message (`POST /chat/messages`), and the relay applies the delivery rules to it as to any other. `wake` grants
+nothing. It names the one handle of a colleague's main orchestrator to a caller who may wake it; the rest of their
+designation record stays private.
+
+**`usage`** is present only with the `usage` flag, for the person themself or a caller who holds
+`usage.seeShared`. It holds `UsageFact` entries, `{provider, window, usedPercent, resetsAt}`: a percentage, never
+tokens, cost, an account or a time anything happened. Take them from the person's machines whose last heartbeat
+said `share` other than `hidden` and `shareUsage: true`, heard from in the last 24 hours and not revoked. Leave out
+an entry whose `resetsAt` has passed. Report one entry per provider and window, the highest `usedPercent` among
+those machines (heartbeats name no account, so two machines on one login cannot be told apart), ordered by provider
+then window, at most 32. With no entry left, omit `usage`. The relay still reads usage for no ask or hand-off
+decision.
 
 ## Task
 
@@ -2879,6 +2912,11 @@ inside. Store the mode with the booking and return it only on the owner's bookin
 Existing receipts retain their stored mode after the relay disables the flag. Forward the original signed bytes when offering the booking. Never derive the mode from
 an unsigned host directive. Cancel, extend and state updates cannot change it.
 
+`pool.sandboxes.default_control` sets the mode a client books when its person has chosen and
+saved none. Send it as `pool.sandboxes.default_control` in the signed caller's capabilities; a
+relay may vary it by person. While it is absent, clients use `inside`. A host that does not offer
+the default gets the mode it does offer. Clients always send the resolved mode in the booking request.
+
 `pool.sandboxes.control` lists the relay's allowed modes. Omission allows both modes.
 A host that supports mode selection reports its own `control` list in facts, using both
 modes when its local setting is absent. A baseline report without the field offers inside
@@ -3083,9 +3121,10 @@ A Hub asks with signed machine calls, like every enrolled call:
 
 A token lives 30 days. There is one live token per source and machine, and a new one ends the old one.
 
-A `DELETE` that gets neither `204` nor `404 not_found` is still owed. The Hub sends it again after the relay next
-answers it, waiting for `Retry-After` (30 seconds without one), and asks for no token for that source until the
-person chooses **Sign in**.
+A `DELETE` that gets none of `204`, `404 not_found` and 403 is still owed. The Hub sends it again after the relay
+next answers it, waiting for `Retry-After` (without one, 30 seconds, doubling up to 30 minutes), until the token's
+`expiresAt`, even if capabilities no longer name the source. A 403 ends the retries and the Hub shows the message.
+Either way the Hub asks for no token for that source until the person chooses **Sign in**.
 
 | Refusal | What the Hub does |
 |---|---|

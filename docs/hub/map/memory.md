@@ -237,6 +237,9 @@ still find it [apps/server/src/banneret/memory/providerMatch.ts].
 | Codex `memories/memory_summary.md`                                                        |        | reads | only in a session launched Layered |
 | Claude memory topic files; Codex `memories/MEMORY.md` (read on demand)                    | reads  | reads | never; they can be imported        |
 
+An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
+or personal file, and never more than the first 64 KiB.
+
 A provider account with its own home folder reads that folder. A home the Hub cannot resolve is not read, and any
 failure sends the note.
 
@@ -587,8 +590,8 @@ How one check runs [apps/server/src/banneret/memory/watcher.ts:59-138], [apps/se
 3. Except on the person's own message, also read up to 12 matching lines from the provider's instruction and memory files
    (read-only; files below).
 4. Ask a memory model for `keys` and `conflicts` (at most 8 each). The prompt forbids choosing a winner. With
-   Same provider only on, excerpts from another provider's folder under the home directory are left out;
-   files in the project are sent.
+   Same provider only on, excerpts from another provider's own folders under the home directory (as its
+   profile tells them) are left out; files in the project are sent.
 5. Check again that the chat is still an orchestrator, reminders are still on, and the notes pass the current secret policy.
 6. A conflict is stored as a contradiction. Other keys fire as reminders.
 
@@ -876,8 +879,9 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Known gaps
 
-- The provider rule reader uses fixed Claude and Codex paths, not provider profiles
-  [apps/server/src/banneret/memory/providerRules.ts:23-31]. Owned by [providers](providers.md).
+- The reminder watcher's rule reader takes instruction files from provider profiles, but still reads learned
+  memory only in Claude's and Codex's layouts [apps/server/src/banneret/memory/providerRules.ts]. Owned by
+  [providers](providers.md).
 - The reference relay does not publish `feedback.url` yet, so its members get the default issues page.
   [PRD-MEM-workflow-review-feedback-url](../prd/PRD-MEM-workflow-review-feedback-url.md).
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.

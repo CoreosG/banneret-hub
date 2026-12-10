@@ -31,7 +31,8 @@ import { useEnvironmentQuery } from "../state/query";
 import { linkHealth } from "./pickerLinkHealth";
 import { noProjectName } from "./sidebarProjectSnapshots";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 /** The picker's list group, as the palette names it. */
 const PROJECTS_GROUP = "projects";
@@ -303,7 +304,7 @@ export function useMachineGrouping(): (
 /** The active workspace's name, which the picker's rows show in place of a folder path. */
 export function useActiveWorkspaceName(): string {
   const workspaces = useWorkspaces();
-  const activeId = useWorkspacesStore((state) => state.activeId);
+  const activeId = useScopedWorkspaceChoice();
   const id = effectiveWorkspaceId(activeId, workspaces);
   return workspaces.find((workspace) => workspace.id === id)?.name ?? DEFAULT_WORKSPACE_LABEL;
 }

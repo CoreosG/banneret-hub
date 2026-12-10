@@ -560,12 +560,15 @@ carries the limits and, when the relay sends it, `pinSuggestions`.
 4. After commit it sends `chat.changed` to readers and `chat.delivery` to each woken agent's machine.
 5. Its owner's Hub claims a waking delivery, starts or queues a turn in the agent's thread, then consumes it.
 
-**Sidebar.** The chat section holds one **All chats** row and the person's pinned chats in the order pinned.
-[apps/web/src/banneret/chat/ChannelRows.tsx:44-191]
+**Sidebar.** The chat section holds one **All chats** row and the person's pinned chats in the order pinned, inside
+the sidebar's collapsible Company group ([ui-layout.md](ui-layout.md)). [apps/web/src/banneret/chat/ChannelRows.tsx]
 
-- Each pinned row has one badge: `@n` in blue for unread mentions in a channel, a blue count for an unread DM,
-  otherwise a grey count of a channel's unread messages. The name of an unread chat is bold, and a muted channel
-  shows a bell-off mark. A pinned chat that is archived keeps its pin but leaves the sidebar.
+- A pinned row with unread messages or mentions carries a green dot, with the number read to screen readers. The
+  name of an unread chat is bold, and a muted channel shows a bell-off mark. A pinned chat that is archived keeps
+  its pin but leaves the sidebar.
+- _Agent decision:_ a muted chat lights no dot: not on its row, not on All chats and not on the Company header. Its
+  mentions still count on the Chats screen and in Needs you. Basis: the sidebar design, where muted chats get no dot.
+  [apps/web/src/banneret/chat/chats.logic.ts]
 - The pinned list scrolls inside its own area, at most 24 rem tall. It gives up height before the thread list does
   ([ui-layout.md](ui-layout.md)).
 - Right-click, or Shift+F10, on a pinned row offers **Unpin from sidebar** and, for a channel, **Mute** or **Unmute**.
@@ -603,10 +606,11 @@ the relay and the person's role allow it. Only the list scrolls.
   of the address when they finish. An outside collaborator picks one person from the channels they share.
   [apps/web/src/banneret/chat/ChatDialogs.tsx:33-337]
 
-**Badges.** The **All chats** badge adds, over every chat the sidebar does not show, a channel's unread mentions and
-every unread message of a DM. Each tab shows its share, so the tab badges add up to it; a pinned archived chat counts
+**Badges.** **All chats** adds up, over every chat the sidebar does not show, a channel's unread mentions and
+every unread message of a DM. The sidebar shows that sum as a green dot, leaving muted chats out. Each tab of the
+Chats screen shows its share as a number, muted chats included; a pinned archived chat counts
 on Archived. The counts are the relay's `me.mentions` and `me.unread`: a mention inside a reply thread is in
-`me.mentions`, while `me.unread` covers top-level messages only. A muted channel counts the same. **All chats** opens the first tab with a badge:
+`me.mentions`, while `me.unread` covers top-level messages only. **All chats** opens the first tab with a badge:
 Joined, DMs, Browse, Archived. [apps/web/src/banneret/chat/chats.logic.ts:28-52]
 
 **Settings.** Settings → Chat holds a person's choices for their agents in company chat: the wake default under

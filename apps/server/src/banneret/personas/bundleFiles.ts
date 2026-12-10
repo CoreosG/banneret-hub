@@ -25,7 +25,7 @@ function skillSlug(name: string, taken: Set<string>) {
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** The bundle as a skill list and one instructions file. */
-export function bundleFiles(context: PersonaChatContext) {
+function bundleFiles(context: PersonaChatContext) {
   const taken = new Set<string>();
   const skills = context.bundle.skills.map((skill) => {
     const slug = skillSlug(skill.name, taken);

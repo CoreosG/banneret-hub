@@ -1,14 +1,16 @@
 // Banneret Hub: Settings → Banneret → Usage guard. One guard for each provider account; its thresholds
 // belong to the account and apply in every workspace that uses it. A company can only set a stricter cap
 // for its own workspace. Each workspace has its own fallback list and switch options. Percentages only.
-import type {
-  EnvironmentId,
-  ModelSelection,
-  UsageGuardAccountView,
-  UsageGuardStatus,
-  UsageGuardWorkspaceSettings,
-  UsageSwitchOptions,
-  UsageThresholdKind,
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProviderDriverKind,
+  type UsageGuardAccountView,
+  type UsageGuardStatus,
+  type UsageGuardWorkspaceSettings,
+  type UsageSwitchOptions,
+  type UsageThresholdKind,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import {
@@ -26,7 +28,9 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { toastManager } from "../../components/ui/toast";
+import { UsageAccessDialog } from "../../components/usage/UsageAccessDialog";
 import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import { UsageBar } from "./UsageBar";
 import {
   accountState,
@@ -113,6 +117,42 @@ function ThresholdSelect({
   );
 }
 
+/** T3's own usage-access prompt, for the instances still waiting for an answer. */
+function AllowUsageAccess({
+  environmentId,
+  account,
+}: {
+  environmentId: EnvironmentId;
+  account: UsageGuardAccountView;
+}) {
+  const [open, setOpen] = useState(false);
+  const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  if (!canAnswer) return null;
+  return (
+    <>
+      <Button
+        size="xs"
+        variant="outline"
+        className="ml-auto shrink-0"
+        onClick={() => setOpen(true)}
+      >
+        Allow usage access
+      </Button>
+      {open && (
+        <UsageAccessDialog
+          prompts={(account.needsUsageAccess ?? []).map((instanceId) => ({
+            environmentId,
+            environmentLabel: "",
+            instanceId,
+            driver: account.driver as ProviderDriverKind,
+          }))}
+          onOpenChange={setOpen}
+        />
+      )}
+    </>
+  );
+}
+
 function AccountCard({
   environmentId,
   account,
@@ -195,9 +235,13 @@ function AccountCard({
         >
           <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>
-            Usage can't be read, so the guard does nothing for this account. It never guesses from
-            past use.
+            Usage can't be read
+            {account.needsUsageAccess ? " until you allow it" : ""}, so the guard does nothing for
+            this account. It never guesses from past use.
           </span>
+          {account.needsUsageAccess && (
+            <AllowUsageAccess environmentId={environmentId} account={account} />
+          )}
         </div>
       )}
       {editable ? (

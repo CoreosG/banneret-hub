@@ -207,7 +207,8 @@ the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body 
 including when it lists sign-ins, and again when less than 7 days of the 30 are left. It checks a new token with
 `initialize`. A 401 from the source gets one new token and one resend. Sign out keeps a signed-out record, so
 only the person's **Sign in** gets another, and sends the `DELETE`. `forbidden` and `feature_unavailable` on a
-`POST` show the relay's message on that card; `not_found` re-reads capabilities
+`POST` show the relay's message on that card, and the relay connection stays healthy; `not_found` re-reads
+capabilities
 [apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/Enrolment.ts].
 
 A sign-out the relay has not confirmed (`revokePending` on that record):
@@ -216,15 +217,18 @@ A sign-out the relay has not confirmed (`revokePending` on that record):
 | --------- | ------------------------------------------------------------ | --------- |
 | None      | **Sign out**                                                 | Owed      |
 | Owed      | `204`, or `404 not_found`, to the `DELETE`                   | Confirmed |
+| Owed      | 403 to the `DELETE`: the card shows why                      | Refused   |
 | Owed      | Any other answer, or none                                    | Owed      |
 | Owed      | The relay answers the machine and the wait is over           | `DELETE`  |
+| Owed      | The relay answers the machine and the token has expired      | Confirmed |
 | Owed      | **Sign in**: the `DELETE`, then a `POST` that gives a token  | None      |
 | Owed      | **Sign in**, and the relay gives no token                    | Owed      |
 | Owed      | New address, source dropped, leaving the relay, or a restart | Owed      |
 | Confirmed | New address, source dropped, or leaving the relay            | None      |
+| Refused   | New address, source dropped, or leaving the relay            | None      |
 
-The wait is `Retry-After`, or 30 seconds, kept in memory. The relay feed retries after a healthy answer, only
-for sources the relay currently names
+The wait is `Retry-After`, or 30 seconds doubling to 30 minutes, kept in memory. The relay feed retries after a
+healthy answer, from a saved list of owed sources, so a dropped source is retried too
 [apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/RelayFeed.ts].
 
 Limit: the Hub's secrets are files the person's own OS user can read, the machine key included. A Full access

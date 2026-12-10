@@ -3,6 +3,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { inActiveWorkspace, readWorkspaceScopedProjects } from "../banneret/newThreadScope";
+import { routerWorkspaceBinding } from "../banneret/routerWorkspace";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
@@ -94,7 +95,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         : drafts.getDraftSession(target.draftId)
       : null;
     const projects = readProjects();
-    const scopedProjects = readWorkspaceScopedProjects();
+    const scopedProjects = readWorkspaceScopedProjects(routerWorkspaceBinding(router));
     return {
       activeDraftThread: inActiveWorkspace(activeDraftThread, projects, scopedProjects),
       activeThread: inActiveWorkspace(activeThread, projects, scopedProjects) ?? undefined,
@@ -111,7 +112,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
   const readProjectGroups = () =>
     buildSidebarProjectSnapshots({
-      projects: readWorkspaceScopedProjects(),
+      projects: readWorkspaceScopedProjects(routerWorkspaceBinding(router)),
       groupScratchProjects: true,
       settings: selectProjectGroupingSettings(getClientSettings()),
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),

@@ -25,6 +25,7 @@ import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { useWorkspaceBinding } from "../../banneret/workspaceScope";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
@@ -81,6 +82,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     resetLocalDispatch,
     setThreadError,
   } = input;
+  const workspaceBinding = useWorkspaceBinding();
   const navigate = useNavigate();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
@@ -163,6 +165,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       const group = draftSendGroup(
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
+        workspaceBinding,
       );
       const starts = Promise.all(
         targets.map(async (target) => {

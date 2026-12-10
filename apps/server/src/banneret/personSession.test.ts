@@ -1,3 +1,4 @@
+import * as NodeURL from "node:url";
 import { queuedEditAttribution, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { prepareEvent } from "./orchestratorHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -702,7 +703,10 @@ it.effect("every person-only action refuses a session that is not the person's",
 it.effect("every person-only action is wired to the policy-aware person check", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
+    // `URL.pathname` is `/D:/...` on Windows, which resolves to `D:\D:\...`.
+    const rpc = yield* fs.readFileString(
+      NodeURL.fileURLToPath(new URL("./rpc.ts", import.meta.url)),
+    );
     expect(rpc).toMatch(/\bconst\s+person\s*=\s*isVerifiedPersonSession\s*\(/);
     for (const factory of [
       "scratchOwnershipRpcHandlers",
@@ -741,7 +745,8 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(
       refusal,
     );
-    expect(yield* bookingControl(undefined, person("agent"))).toBe("inside");
+    // Nothing saved: the booking is left to the company's default.
+    expect(yield* bookingControl(undefined, person("agent"))).toBeUndefined();
     expect(yield* bookingControl("outside", person("person"))).toBe("outside");
     expect(yield* setting("person")({ kind: "read" })).toBe("inside");
 

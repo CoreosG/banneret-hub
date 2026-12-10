@@ -20,12 +20,22 @@ For how the Hub works and why, start at the [system map, decisions and requireme
 
 - **Mobile-compatible.** CI runs the stock client from upstream v0.1.13 against the built Hub server. It pairs, opens a company project thread, sends a message and answers a provider request. Run `bash scripts/banneret/mobile/check.sh` when changing these paths. Update the pinned client only when changing the supported mobile release.
 
+## Mockups and design review
+
+A new screen or a large change starts with mockups at the six sizes below, approved by someone who can approve
+pull requests on the repository before any code. Before merge, a design review checks the change and its layout
+screenshots against the [UX guide](ux-guide.md), which also defines a large change. A clutter finding blocks the
+merge; other findings are advice.
+
 ## Layout tests
 
 A browser test whose assertions depend on layout runs across the viewport matrix: 900×700,
 1920×1080, 2560×1080, 3440×1440 and 3840×2160 at scale 1, and 1920×1080 at scale 2 (a 4K screen at
 200% OS scaling). A narrow window or an ultrawide one breaks layouts that look right at one desktop
 size.
+
+A screen that lays out differently below 768 px also runs at 700×700: pass `NARROW_VIEWPORT` to
+`forEachViewport` in a case of its own.
 
 - Declare it with `forEachViewport` from `apps/web/src/banneret/test/viewports.ts`. That call is the
   layout tag: it names each case `[layout] … at <size>`. Every other browser test runs once, at its

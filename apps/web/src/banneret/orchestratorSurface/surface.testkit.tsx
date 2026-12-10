@@ -1,10 +1,15 @@
 // Banneret Hub: shared fixtures for the Orchestrator surface's browser tests. The tests mock the hooks that
 // read this machine (thread shells, the relay feed, held calls, the orchestrator role) and set them here.
+import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
-import { readThreadShell, useQuietThreadShells } from "../../state/entities";
+import {
+  readThreadShell,
+  useDescendantSubagentShells,
+  useQuietThreadShells,
+} from "../../state/entities";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { forgetOpenItems, setOpenItemsClient, type OpenItem } from "./openItems";
 import { useOrchestratorRole } from "./role";
@@ -23,10 +28,6 @@ export const main = {
   relayOrigin: "https://relay.test",
   projectId: null,
 } as never;
-export const run = (status: string, extra: Record<string, unknown> = {}) => ({
-  runtime: { status, activityStartedAt: "2026-12-06T11:48:00.000Z" },
-  ...extra,
-});
 export const shell = (id: string, extra: Record<string, unknown> = {}) =>
   ({
     id,
@@ -36,6 +37,21 @@ export const shell = (id: string, extra: Record<string, unknown> = {}) =>
     lineage: { parentThreadId: "orch", relationshipToParent: "subagent", rootThreadId: "orch" },
     archivedAt: null,
     updatedAt: "2026-12-06T11:00:00.000Z",
+    ...extra,
+  }) as never;
+/** An agent under the orchestrator, as the Subagents tab's tree reads it. */
+export const agent = (id: string, status: string, extra: Record<string, unknown> = {}) =>
+  ({
+    id,
+    title: `Thread ${id}`,
+    status,
+    activityRunStatus: status === "running" ? "running" : null,
+    activityRunStartedAt: DateTime.makeUnsafe("2026-12-06T11:48:00.000Z"),
+    createdAt: DateTime.makeUnsafe("2026-12-06T11:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-06T11:00:00.000Z"),
+    creationSource: "agent",
+    pendingBackgroundTasks: [],
+    lineage: { parentThreadId: "orch", relationshipToParent: "subagent", rootThreadId: "orch" },
     ...extra,
   }) as never;
 export const call = {
@@ -89,12 +105,14 @@ const summary = ({ options: _options, briefing: _briefing, ...rest }: OpenItem) 
 export function setUp(options: {
   calls?: unknown[];
   shells?: unknown[];
+  agents?: unknown[];
   items?: OpenItem[];
   needs?: unknown[];
 }) {
   held.calls = options.calls ?? [];
   vi.mocked(useOrchestratorRole).mockReturnValue(main);
   vi.mocked(useQuietThreadShells).mockReturnValue((options.shells ?? []) as never);
+  vi.mocked(useDescendantSubagentShells).mockReturnValue((options.agents ?? []) as never);
   vi.mocked(readThreadShell).mockImplementation(() => ({}) as never);
   vi.mocked(useEnterpriseFeed).mockReturnValue(
     options.needs
@@ -157,6 +175,7 @@ export const cleanUp = (): Disposable => ({
     places.clear();
     vi.mocked(useOrchestratorRole).mockReset();
     vi.mocked(useQuietThreadShells).mockRestore();
+    vi.mocked(useDescendantSubagentShells).mockRestore();
     vi.mocked(readThreadShell).mockRestore();
     useSurfaceState.setState({ byPerson: {} });
   },

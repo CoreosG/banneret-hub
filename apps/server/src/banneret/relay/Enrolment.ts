@@ -1,6 +1,6 @@
 import { connectOutsideSandbox } from "../sandbox/OutsideConnection.ts";
 import { personalPoolHandlers as localPoolHandlers } from "../sandbox/PersonalPool.ts";
-import { bookingControl, isSandboxRuntime } from "../sandbox/control.ts";
+import { bookingControl, companyControl, isSandboxRuntime } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -348,6 +348,10 @@ const SandboxControlCapability = Schema.Struct({
   ),
 });
 const decodeSandboxControlCapability = Schema.decodeUnknownOption(SandboxControlCapability);
+const offersSandboxControl = (capabilities: unknown) =>
+  Option.exists(decodeSandboxControlCapability(capabilities), ({ sections }) =>
+    sections.some((section) => section.id === "pool" && section.flags?.includes("sandbox_control")),
+  );
 const MachinesReply = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
@@ -403,6 +407,24 @@ const badReply = (reply: RelayReply) =>
   });
 const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
+
+/** Calls about one item, named by an id in the path. */
+const ITEM_PATH =
+  /^\/relay\/v1\/(?:sources|machines|personas|approval-requests|tasks|roles|staff|orchestrators|memory\/notes|snapshot\/files|pool\/sandboxes|team\/rooms|chat\/(?:conversations|requests|messages|threads|tasks|asks|handoffs|handles|deliveries|pause))\/[^/?]/;
+/** Writes about one item that the body names, or that has no id. */
+const ITEM_WRITE =
+  /^\/relay\/v1\/(?:leases\/takeover|pool\/(?:sandboxes|workspaces)|team\/office|chat\/(?:conversations|messages|asks|handoffs|read))$/;
+
+/**
+ * A 403 about one item refuses only that, and whoever asked says so: it says nothing about this
+ * machine's connection. A refused network identity does, and so does a refusal to let this machine
+ * leave, which is what offers Forget.
+ */
+const isItemRefusal = (machineId: string, method: string, target: string, error: RelayCallError) =>
+  error.status === 403 &&
+  error.code !== "network_identity_mismatch" &&
+  target !== `/relay/v1/machines/${encodeURIComponent(machineId)}` &&
+  (ITEM_PATH.test(target) || (method !== "GET" && ITEM_WRITE.test(target)));
 
 /** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
 const proofOf = (from: Enrolled): CapabilitiesProof => {
@@ -1369,6 +1391,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
+      !isItemRefusal(from.machineId, method, target, error) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
@@ -2577,12 +2600,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             if (action.kind === "launch") {
               const { hostId, size, image, taskId, control } = action;
               const capabilities = yield* readCapabilities(from);
-              const support = decodeSandboxControlCapability(capabilities.body);
-              const flag = Option.exists(support, ({ sections }) =>
-                sections.some(
-                  (section) => section.id === "pool" && section.flags?.includes("sandbox_control"),
-                ),
-              );
+              const flag = offersSandboxControl(capabilities.body);
               if (!flag && control === "outside")
                 return yield* new RelayCallError({
                   status: 403,
@@ -2602,12 +2620,25 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
                   : undefined;
               if (unpinned)
                 return yield* new RelayCallError({ status: 403, ...unpinned, retryable: false });
+              let mode = control;
+              if (flag && mode === undefined) {
+                // Nobody chose: take the company's default, within what the host offers.
+                const { hosts } = yield* signedCall(from, "GET", "/relay/v1/pool").pipe(
+                  Effect.flatMap((reply) => decodeReply(PoolResources, reply)),
+                );
+                const host = hosts.find((entry) => entry.hostId === hostId);
+                const offered = host?.needsTemporaryAccount
+                  ? (["outside"] as const)
+                  : (host?.policy?.control ?? (["inside"] as const));
+                const preferred = companyControl(capabilities.body);
+                mode = offered.includes(preferred) ? preferred : (offered[0] ?? preferred);
+              }
               return yield* signedCall(from, "POST", path, undefined, {
                 hostId,
                 size,
                 image,
                 taskId,
-                ...(flag && { control: control ?? "inside" }),
+                ...(flag && { control: mode }),
               });
             }
             const target = path + "/" + encodeURIComponent(action.id);
@@ -3069,8 +3100,23 @@ export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
   }
   if (action.kind !== "launch") return yield* relay.sandbox(action);
   const control = yield* bookingControl(action.control, person);
-  return yield* relay.sandbox({ ...action, control });
+  return yield* relay.sandbox({ ...action, ...(control && { control }) });
 });
+
+/** The mode a booking in this company takes when its person has saved none. */
+export const companySandboxControl = Effect.fn("BanneretEnrolment.sandboxControlDefault")(
+  function* (relayOrigin: string) {
+    const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
+    if (!relay) return "inside" as const;
+    return yield* relay.signedGet("/relay/v1/capabilities").pipe(
+      // A company without selectable modes only runs inside sandboxes.
+      Effect.map(({ body }) =>
+        offersSandboxControl(body) ? companyControl(body) : ("inside" as const),
+      ),
+      Effect.orElseSucceed(() => "inside" as const),
+    );
+  },
+);
 
 export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (input: {
   readonly relayOrigin: string;

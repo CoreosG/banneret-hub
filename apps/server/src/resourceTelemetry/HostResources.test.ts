@@ -56,7 +56,9 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
     const exact = host.disksByPath[path];
     const resolved = exact
       ? { ...exact }
-      : { ...(path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk) };
+      : {
+          ...(/[\\/]worktrees$/.test(path) && host.worktreesDisk ? host.worktreesDisk : host.disk),
+        };
     if (host.deferredStatfs.has(path)) {
       return new Promise<typeof resolved>((resolve) => {
         host.deferredStatfs.set(path, () => resolve(resolved));

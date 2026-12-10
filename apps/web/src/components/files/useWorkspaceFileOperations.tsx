@@ -9,6 +9,7 @@ import { type DragEvent, useRef, useState } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useWorkspaceBinding } from "~/banneret/workspaceScope";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { useEnvironmentScope } from "~/state/session";
@@ -68,6 +69,7 @@ export function useFileOps({
   load: (directory: string, refresh: boolean) => Promise<void>;
   tree: () => TreeHandle;
 }) {
+  const workspace = useWorkspaceBinding();
   const reload = async (directories: readonly string[]) => {
     await Promise.all([...new Set(directories)].map((directory) => load(directory, true)));
   };
@@ -117,6 +119,7 @@ export function useFileOps({
     });
     try {
       const result = await uploadFiles({
+        workspace,
         environmentId,
         cwd,
         targetDirectory,
@@ -176,7 +179,7 @@ export function useFileOps({
   const move = async (fromPath: string, toPath: string) => {
     if (fromPath === toPath) return;
     try {
-      await runWorkspaceFilesCommand("move", environmentId, { cwd, fromPath, toPath });
+      await runWorkspaceFilesCommand("move", environmentId, { cwd, fromPath, toPath }, workspace);
     } catch (error) {
       reportError(`Could not move ${baseName(fromPath)}`, error);
     }
@@ -189,7 +192,12 @@ export function useFileOps({
     }
     const relativePath = joinWorkspacePath(parent, name);
     try {
-      await runWorkspaceFilesCommand("makeDirectory", environmentId, { cwd, relativePath });
+      await runWorkspaceFilesCommand(
+        "makeDirectory",
+        environmentId,
+        { cwd, relativePath },
+        workspace,
+      );
       const parentItem = parent ? tree().getItem(`${parent}/`) : null;
       if (parentItem && "expand" in parentItem) parentItem.expand();
       pendingRenameRef.current = `${relativePath}/`;
@@ -209,7 +217,7 @@ export function useFileOps({
     );
     if (!confirmed) return;
     try {
-      await runWorkspaceFilesCommand("delete", environmentId, { cwd, relativePath });
+      await runWorkspaceFilesCommand("delete", environmentId, { cwd, relativePath }, workspace);
     } catch (error) {
       reportError(`Could not delete ${baseName(relativePath)}`, error);
     }
@@ -323,8 +331,8 @@ export function useFileOps({
           tree().startRenaming(treePath);
           return true;
         case "banneret:download":
-          void downloadEntry({ environmentId, cwd, relativePath, isDirectory }).catch((error) =>
-            reportError("Download failed", error),
+          void downloadEntry({ environmentId, cwd, relativePath, isDirectory, workspace }).catch(
+            (error) => reportError("Download failed", error),
           );
           return true;
         case "banneret:delete":
