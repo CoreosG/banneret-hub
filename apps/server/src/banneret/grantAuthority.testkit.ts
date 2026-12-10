@@ -10,7 +10,8 @@ export const testAuthority = Layer.succeed(GrantAuthority, {
     Effect.succeed({ ...testChallenge, canRestore: revocationId !== undefined }),
   verify: () => Effect.succeed(true),
   apply: () => Effect.succeed(true),
-  revoke: () => Effect.succeed({ removed: true }),
+  revoke: ({ grant }) => Effect.succeed({ removed: grant !== undefined }),
+  recorded: () => Effect.succeed(true),
 });
 export const seededGrant = (threadId: ThreadId, linkId?: string) => ({
   proof: testProof,

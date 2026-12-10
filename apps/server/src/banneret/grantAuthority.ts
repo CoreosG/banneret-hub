@@ -14,9 +14,9 @@ export type SignedGrant = SignedCrossWorkspaceApproval;
 export interface GrantRevocation extends GrantTarget {
   readonly id: string;
 }
-interface AuthorityRevocation {
-  readonly id: string;
-  readonly grant: SignedGrant;
+interface AuthorityRevocation extends GrantRevocation {
+  /** The grant the Hub held, if any. Without one the revoke still fences everything signed before it. */
+  readonly grant?: SignedGrant | undefined;
 }
 interface GrantChallenge extends ApprovalChallenge {
   readonly canRestore: boolean;
@@ -31,6 +31,8 @@ interface GrantAuthorityService {
   readonly revoke: (
     request: AuthorityRevocation,
   ) => Effect.Effect<{ removed: boolean } | undefined>;
+  /** Whether it recorded a signed answer to this request. `undefined`: it could not say. */
+  readonly recorded: (request: GrantRevocation) => Effect.Effect<boolean | undefined>;
 }
 
 export const connectGrantAuthority = (socketPath: string | undefined): GrantAuthorityService => {
@@ -96,18 +98,33 @@ export const connectGrantAuthority = (socketPath: string | undefined): GrantAuth
       ),
     verify: (grant) => request("verify", grant).pipe(Effect.map((value) => value === true)),
     apply: (grant) => request("apply", grant).pipe(Effect.map((value) => value === true)),
-    revoke: (revocation) =>
-      request("revoke", revocation).pipe(
+    revoke: ({ id, threadId, linkId, grant }) =>
+      request("revoke", grant ? { id, grant } : { id, threadId, linkId }).pipe(
         Effect.map((value) =>
           value &&
           typeof value === "object" &&
           "authority" in value &&
-          value.authority === revocation.grant.approval.authority &&
+          typeof value.authority === "string" &&
+          // Another Hub's authority never answers for a grant this one signed.
+          (!grant || value.authority === grant.approval.authority) &&
           "id" in value &&
-          value.id === revocation.id &&
+          value.id === id &&
           "removed" in value &&
           typeof value.removed === "boolean"
             ? { removed: value.removed }
+            : undefined,
+        ),
+      ),
+    recorded: ({ id, threadId, linkId }) =>
+      request("receipt", { id, threadId, linkId }).pipe(
+        Effect.map((value) =>
+          value &&
+          typeof value === "object" &&
+          "id" in value &&
+          value.id === id &&
+          "recorded" in value &&
+          typeof value.recorded === "boolean"
+            ? value.recorded
             : undefined,
         ),
       ),
