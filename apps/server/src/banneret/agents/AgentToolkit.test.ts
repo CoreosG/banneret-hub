@@ -1603,7 +1603,8 @@ describe("agent toolkit listing", () => {
         for (const result of refused) {
           expect(result._tag).toBe("Failure");
           if (result._tag === "Failure") {
-            expect(result.failure.code).toBe("capability_denied");
+            // The device check refuses before any tool runs.
+            expect(result.failure.code).toBe("invalid_request");
             expect(result.failure.message).toContain("Destination");
             expect(result.failure.message).toContain("Settings → Sharing & access");
           }
@@ -1611,7 +1612,9 @@ describe("agent toolkit listing", () => {
         yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: false }).pipe(
           Effect.provide(local),
         );
-        expect(yield* Effect.flip(read)).toMatchObject({ code: "capability_denied" });
+        expect(yield* Effect.flip(read)).toMatchObject({
+          message: expect.stringContaining("Only a confirmed device"),
+        });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
