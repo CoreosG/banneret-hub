@@ -7,7 +7,6 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  DEFAULT_WORKSPACE_LABEL,
   memoryChanged,
   threadChanges,
   type BanneretSettingsState,
@@ -130,8 +129,8 @@ const memoryOptions: Record<MemoryBox, { label: string; short: string; descripti
     description: "Notes for everything in this workspace.",
   },
   personal: {
-    label: DEFAULT_WORKSPACE_LABEL,
-    short: DEFAULT_WORKSPACE_LABEL,
+    label: "Personal",
+    short: "Personal",
     description: "Your own notes, kept on your machines for all your workspaces.",
   },
 };

@@ -51,7 +51,7 @@ test(
     const relay = await joinCompany(app.baseUrl ?? "", { displayName: company });
     try {
       await t3.open(loose);
-      await move({ screen, browser }, "Loosen me", "No project", "Personal · No project", "menu");
+      await move({ screen, browser }, "Loosen me", "No project", "Default · No project", "menu");
       await expectNothingHeld({ browser, screen });
 
       // A project's own thread moves with its project; a No project chat moves on its own.

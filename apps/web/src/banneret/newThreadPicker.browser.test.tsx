@@ -221,7 +221,7 @@ describe("New thread picker, grouped by machine", () => {
     await expect.element(row("Personal app")).toBeVisible();
     // Flat: the rows name the workspace, never a folder path.
     expect(headings().find((text) => text.includes("Personal app"))).toMatch(
-      /Personal app.*Personal/,
+      /Personal app.*Default/,
     );
     expect(headings().join("\n")).not.toMatch(/C:|\/Users/);
   });
