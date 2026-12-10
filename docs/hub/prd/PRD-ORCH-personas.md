@@ -10,7 +10,20 @@ Approved PRD · 2026-12-01. Partly built.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)). It runs no persona
-  execution loop and has no personal sessions or company settings screen.
+  execution loop and has no company settings screen.
+- R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
+
+## Agent decisions, pending review
+
+- Agent decision, pending review: a personal chat receives the bundle as `AGENTS.md`, `CLAUDE.md` and skill files in
+  its own folder, plus one pointer line, so it works with every provider without changing a system prompt.
+- Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.
+- Agent decision, pending review: the provider's own tools run under the chat's permission mode; the bundle's tool
+  list limits the Banneret tools and what the relay accepts as the persona.
+- Agent decision, pending review: a personal chat gets no Hub memory at all, and cannot be forked, moved, handed off
+  or shared.
+- Agent decision, pending review: every persona action that changes something needs a verified person, including
+  taking duty and deciding a request.
 
 ## Requirements
 
@@ -191,7 +204,7 @@ None.
 
 ## Folds into
 
-A new `map/personas.md` when shipped.
+[Orchestrators](../map/orchestrators.md#company-personas): "Company personas" and "Personal persona sessions".
 
 ## Sources
 

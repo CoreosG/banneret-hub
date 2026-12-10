@@ -675,6 +675,14 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           }
           return { op: "recorded", audit: record(request?.requester, request?.id, target) };
         }
+        // A record of what the session's agent already did, so it admits no tool list.
+        case "tool_used": {
+          access.scan(input.tool);
+          return {
+            op: "recorded",
+            audit: record(actor, undefined, { kind: "tool", name: input.tool }),
+          };
+        }
         case "report": {
           const request = actionRequest(input.requestId);
           access.scan(input.text);

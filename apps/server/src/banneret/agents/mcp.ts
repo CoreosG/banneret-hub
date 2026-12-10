@@ -1,6 +1,7 @@
 import { ScopedMcpThreadSearch } from "../agentWorkspaceThreads.ts";
 import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import { personaChatOffers } from "../personas/turnGate.ts";
 import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
 import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
 import {
@@ -34,7 +35,7 @@ import {
 import { pauseRelayOrigin } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
-import { BANNERET_CHAT_TOOLS, type ThreadId } from "@t3tools/contracts";
+import { BANNERET_CHAT_TOOLS, isPersonaChatThread, type ThreadId } from "@t3tools/contracts";
 import { knowledgeRevision } from "../memory/KbIndex.ts";
 import { memoryEnabled, soloSkillsEnabled } from "../memory/settings.ts";
 import { hubServes, memoryAccess, offersSkillProposals } from "../memory/access.ts";
@@ -134,6 +135,8 @@ const toolkitLevels = Layer.unwrap(
             (method !== "tools/call" || (yield* activity.active(thread.threadId)))
           );
         }
+        if (isPersonaChatThread(thread.threadId) && !personaChatOffers(thread.threadId, target))
+          return false;
         const level = yield* levelForList(method, thread.threadId);
         // Discovery still works while a thread is unavailable. Invocations require its live state.
         const run = yield* method === "tools/call"
@@ -259,6 +262,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   }
   if (target === "banneret_recipe_propose" || isRecipeSetupThread(thread.threadId))
     return target === "banneret_recipe_propose" && isRecipeSetupThread(thread.threadId);
+  if (isPersonaChatThread(thread.threadId) && !personaChatOffers(thread.threadId, target))
+    return false;
   if (threadToolNames.includes(target)) return true;
   if (target === "banneret_pause")
     return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
@@ -475,6 +480,8 @@ const joinResource = Layer.effectDiscard(
         const id = scope.thread.threadId;
         if (isRecipeSetupThread(id))
           return "Use banneret_recipe_propose to fill the unsaved recipe form.";
+        if (isPersonaChatThread(id))
+          return "This is a personal persona chat. Follow AGENTS.md in your working folder.";
         const offered = yield* relays.offered(id);
         const elsewhere = yield* relays.elsewhere(id);
         const relay = offered.size || elsewhere ? yield* relays.forThread(id) : null;

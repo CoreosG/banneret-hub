@@ -4,6 +4,7 @@
 // server-only, so browser tests run it against the fake relay.
 import {
   PERSONA_PERMISSIONS,
+  type PersonaBundle,
   PersonaCatalog,
   PersonaResult,
   type PersonaCommand,
@@ -44,6 +45,37 @@ interface Session {
   readonly operatorId: string;
   note: PersonaHubNote | undefined;
 }
+
+/** One personal chat's persona, as the relay just admitted it. */
+export interface PersonaChatContext {
+  readonly personaName: string;
+  readonly bundleHash: string;
+  readonly bundle: typeof PersonaBundle.Type;
+  /** The persona's shared memory, and this person's own notes it did not take. */
+  readonly notes: ReadonlyArray<{ readonly text: string; readonly shared: boolean }>;
+}
+
+/** The canonical JSON (RFC 8785, for the values a bundle holds) whose SHA-256 is a bundle's hash. */
+export const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  const fields = record(value);
+  if (!fields) return JSON.stringify(value);
+  return (
+    "{" +
+    Object.keys(fields)
+      .sort()
+      .map((key) => JSON.stringify(key) + ":" + canonicalJson(fields[key]))
+      .join(",") +
+    "}"
+  );
+};
+const sha256 = (text: string) =>
+  Effect.promise(async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+      "",
+    );
+  });
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
 const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
@@ -108,7 +140,9 @@ const request = (row: Op<"request">["request"]): PersonaHubRequest => ({
 });
 
 /** A relay refusal, carried so one action can stop at the first refused call. */
-class Refused extends Schema.TaggedError<Refused>()("Refused", { result: PersonaHubResult }) {}
+export class Refused extends Schema.TaggedError<Refused>()("Refused", {
+  result: PersonaHubResult,
+}) {}
 const refused = (result: PersonaHubResult) => new Refused({ result });
 
 export function makePersonaDesk(relay: PersonaRelay) {
@@ -117,6 +151,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
+  // Personal sessions, by chat. A restart forgets them and the next turn starts another.
+  const chats = new Map<string, { readonly personaId: string; readonly proof: Proof }>();
   // One lock per persona: a slow assume of one persona never holds up another persona's renewal.
   const locks = new Map<string, Semaphore.Semaphore>();
   const lockFor = (personaId: string) => {
@@ -278,6 +314,66 @@ export function makePersonaDesk(relay: PersonaRelay) {
     } as const;
   });
 
+  /**
+   * Admits one personal chat now: the relay checks the permission, the approved hash and the model,
+   * and the bundle it returns must hash to that approved hash. A live session is reused; an ended
+   * one, a new approved version or another model starts a new session.
+   */
+  const openChat = Effect.fn("BanneretPersonas.openChat")(function* (
+    chatId: string,
+    personaId: string,
+    model: PersonaHubModel,
+  ) {
+    const started = generation;
+    const entry = yield* entryOf(personaId);
+    const approved = entry.approvedHash;
+    if (approved === null) return yield* refused({ kind: "outdated" });
+    const read = (command: PersonaCommand) =>
+      relay.post(personaId, command).pipe(
+        Effect.mapError((error) => refused(refusal(error))),
+        Effect.flatMap(({ body }) => {
+          const decoded = decodeResult(body);
+          return Option.isSome(decoded) && decoded.value.op === "session"
+            ? // The hash covers the bytes the relay sent, not what decoding kept of them.
+              Effect.succeed({ ...decoded.value, sent: record(body)?.bundle })
+            : Effect.fail(refused({ kind: "unavailable" }));
+        }),
+      );
+    const known = chats.get(chatId);
+    const live =
+      known &&
+      known.personaId === personaId &&
+      known.proof.bundleHash === approved &&
+      known.proof.model.provider === model.provider &&
+      known.proof.model.id === model.id
+        ? yield* read({ op: "session_state", proof: known.proof }).pipe(
+            Effect.catch((error) =>
+              error.result.kind === "forbidden" ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          )
+        : null;
+    const reply =
+      live ?? (yield* read({ op: "start", mode: "personal", bundleHash: approved, model }));
+    const { session } = reply;
+    if (
+      session.mode !== "personal" ||
+      session.bundleHash !== approved ||
+      (yield* sha256(canonicalJson(reply.sent))) !== approved
+    )
+      return yield* refused({ kind: "outdated" });
+    if (started !== generation) return yield* refused({ kind: "unavailable" });
+    chats.set(chatId, {
+      personaId,
+      proof: { sessionId: session.sessionId, bundleHash: approved, model },
+    });
+    return {
+      personaName: entry.name,
+      bundleHash: approved,
+      bundle: reply.bundle,
+      notes: reply.memory.map(({ text, state }) => ({ text, shared: state === "shared" })),
+    } satisfies PersonaChatContext;
+  });
+
   const approvals = Effect.gen(function* () {
     if (!feature?.permissions.includes("approve")) return { kind: "approvals", items: [] } as const;
     const items = yield* catalog;
@@ -377,6 +473,11 @@ export function makePersonaDesk(relay: PersonaRelay) {
           },
           "request",
         ).pipe(Effect.as({ kind: "decided" }));
+      // Personal chats need a thread, so the server handles them before the desk.
+      case "startChat":
+      case "chat":
+      case "shareReply":
+        return Effect.succeed({ kind: "unavailable" });
       case "decideGrant":
         return send(
           action.personaId,
@@ -430,6 +531,40 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const reset = () => {
     generation += 1;
     sessions.clear();
+    chats.clear();
+  };
+
+  const off = () => Effect.fail(refused({ kind: "forbidden" }));
+  /** Personal chats: the server's side of `persona.use`. Refusals fail with the screen's result. */
+  const personal = {
+    open: (chatId: string, personaId: string, model: PersonaHubModel) =>
+      Effect.suspend(() =>
+        feature?.permissions.includes("use")
+          ? lockFor("chat:" + chatId).withPermits(1)(openChat(chatId, personaId, model))
+          : off(),
+      ),
+    /** Posts one reply the person chose to the persona's reports. */
+    report: Effect.fn("BanneretPersonas.shareReply")(function* (
+      chatId: string,
+      personaId: string,
+      model: PersonaHubModel,
+      text: string,
+    ) {
+      yield* personal.open(chatId, personaId, model);
+      const chat = chats.get(chatId);
+      if (!chat) return yield* refused({ kind: "unavailable" });
+      yield* send(personaId, { op: "report", proof: chat.proof, text }, "report");
+    }),
+    /** Records one tool call in the persona's audit log, by name only. */
+    toolUsed: (chatId: string, tool: string) =>
+      Effect.suspend(() => {
+        const chat = chats.get(chatId);
+        return chat
+          ? send(chat.personaId, { op: "tool_used", proof: chat.proof, tool }, "recorded").pipe(
+              Effect.asVoid,
+            )
+          : off();
+      }),
   };
 
   return {
@@ -449,6 +584,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     },
     feature: () => feature,
     heartbeat,
+    personal,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
     interval: () => (feature === null ? 60_000 : heartbeatMillis(feature)),
     /** Resolves when something asks for a beat now (a new hold, a reload, a changed interval). */

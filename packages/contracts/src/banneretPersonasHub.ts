@@ -115,6 +115,26 @@ export const PersonaHubApprovals = Schema.Struct({
 });
 export type PersonaHubApprovals = typeof PersonaHubApprovals.Type;
 
+/**
+ * A personal chat with a persona is an ordinary thread in a reserved id namespace. Only the server
+ * creates one; the prefix keeps it private to the person and out of their memory.
+ */
+export const PERSONA_CHAT_PREFIX = "persona-chat-";
+export const isPersonaChatThread = (threadId: string) => threadId.startsWith(PERSONA_CHAT_PREFIX);
+
+/** What one personal chat's screen shows. */
+export const PersonaHubChat = Schema.Struct({
+  threadId: Schema.String,
+  personaId,
+  personaName: Schema.String,
+  /** The replies the person has shared to the persona's reports. */
+  shared: Schema.Array(Schema.String),
+});
+export type PersonaHubChat = typeof PersonaHubChat.Type;
+
+const threadId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
+const messageId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
+
 const on = { personaId };
 export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("catalog") }),
@@ -130,6 +150,11 @@ export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("approvals") }),
   Schema.Struct({ kind: Schema.Literal("decideRequest"), ...on, requestId: id, decision, reason }),
   Schema.Struct({ kind: Schema.Literal("decideGrant"), ...on, grantId: id, decision, reason }),
+  /** A private chat with the persona on this person's own usage (`persona.use`). */
+  Schema.Struct({ kind: Schema.Literal("startChat"), ...on, model: PersonaHubModel }),
+  Schema.Struct({ kind: Schema.Literal("chat"), threadId }),
+  /** Posts one reply of a personal chat to the persona's reports. The server reads its text. */
+  Schema.Struct({ kind: Schema.Literal("shareReply"), threadId, messageId }),
 ]);
 export type PersonaHubAction = typeof PersonaHubAction.Type;
 
@@ -146,6 +171,9 @@ export const PersonaHubResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("reports"), items: Schema.Array(PersonaHubReport) }),
   Schema.Struct({ kind: Schema.Literal("approvals"), items: Schema.Array(PersonaHubApprovals) }),
   Schema.Struct({ kind: Schema.Literal("decided") }),
+  Schema.Struct({ kind: Schema.Literal("chatStarted"), threadId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("chat"), chat: PersonaHubChat }),
+  Schema.Struct({ kind: Schema.Literal("shared"), chat: PersonaHubChat }),
   /** Refusals the screens explain. Anything else the relay answers is `unavailable`. */
   Schema.Struct({ kind: Schema.Literal("held"), holder: Schema.optionalKey(Schema.String) }),
   Schema.Struct({
@@ -156,6 +184,8 @@ export const PersonaHubResult = Schema.Union([
       "modelNotAllowed",
       "closed",
       "conditionFailed",
+      /** No provider on this machine runs the chosen model. */
+      "noProvider",
       "unavailable",
     ]),
   }),

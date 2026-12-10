@@ -1,0 +1,320 @@
+// Banneret Hub: personal chats with a company persona. A chat is an ordinary thread in its own No
+// project folder, in the reserved `persona-chat-` id namespace that only this file creates. The relay
+// admits every turn; nothing of the conversation leaves the machine except a reply the person shares.
+// States: docs/hub/map/orchestrators.md, "Personal persona sessions".
+import {
+  BANNERET_RELAY_FEED_WS_METHODS,
+  CommandId,
+  PERSONA_CHAT_PREFIX,
+  isPersonaChatThread,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+  type PersonaHubAction,
+  type PersonaHubChat,
+  type PersonaHubModel,
+  type PersonaHubResult,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import type { PersonaChatContext, Refused } from "../relay/Personas.ts";
+import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
+import { withScratchWorkspace } from "../scratchCreation.ts";
+import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
+import { writeBundleFiles } from "./bundleFiles.ts";
+import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
+
+const Chat = Schema.Struct({
+  relayOrigin: Schema.String,
+  personaId: Schema.String,
+  personaName: Schema.String,
+  /** The chat's own folder. A turn anywhere else is refused, so no project file is overwritten. */
+  folder: Schema.String,
+  shared: Schema.Array(Schema.String),
+});
+type Chat = typeof Chat.Type;
+const ChatsFile = Schema.fromJsonString(
+  Schema.Struct({ chats: Schema.Record(Schema.String, Chat) }),
+);
+const decodeChats = Schema.decodeUnknownEffect(ChatsFile);
+const encodeChats = Schema.encodeEffect(ChatsFile);
+
+const lock = Semaphore.makeUnsafe(1);
+const chatsPath = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join(path.dirname(yield* workspacesFilePath), "persona-chats.json");
+});
+
+const readChats = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* chatsPath;
+  if (!(yield* fs.exists(file))) return {} as Record<string, Chat>;
+  return (yield* decodeChats(yield* fs.readFileString(file))).chats as Record<string, Chat>;
+});
+
+const saveChat = (threadId: string, change: (chat: Chat | undefined) => Chat) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const file = yield* chatsPath;
+      const chats = yield* readChats;
+      const chat = change(chats[threadId]);
+      yield* fs.writeFileString(
+        file + ".new",
+        yield* encodeChats({ chats: { ...chats, [threadId]: chat } }),
+        { mode: 0o600 },
+      );
+      yield* fs.rename(file + ".new", file);
+      return chat;
+    }),
+  );
+
+const chatOf = (threadId: string) => Effect.map(readChats, (chats) => chats[threadId]);
+
+const view = (threadId: string, chat: Chat): PersonaHubChat => ({
+  threadId,
+  personaId: chat.personaId,
+  personaName: chat.personaName,
+  shared: chat.shared,
+});
+
+const UNAVAILABLE = { kind: "unavailable" } as const;
+
+/** Why a turn did not start, in the chat. */
+const TURN_REFUSALS: Partial<Record<PersonaHubResult["kind"], string>> = {
+  forbidden: "You can no longer use this persona.",
+  outdated: "This persona has no approved version this machine can run.",
+  modelNotAllowed: "This model is not allowed for this persona. Pick one it allows.",
+  off: "Company personas are off in this workspace.",
+};
+const turnRefusal = (result: PersonaHubResult) =>
+  TURN_REFUSALS[result.kind] ?? "Couldn't check this persona with your company. Try again.";
+
+const writeFiles = (folder: string, context: PersonaChatContext) =>
+  Effect.tryPromise(() => writeBundleFiles(folder, context));
+
+const modelOf = Effect.fn("PersonaChats.modelOf")(function* (
+  selection: PersonaTurn["modelSelection"],
+) {
+  const providers = yield* (yield* ProviderRegistry).getProviders;
+  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+  return provider && { provider: provider.driver, id: selection.model };
+});
+
+/**
+ * Before every turn: the relay admits the session on the turn's own model and the approved version,
+ * and the bundle files are written again.
+ */
+const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTurn) {
+  const chat = yield* chatOf(turn.threadId);
+  if (!chat) return { refusal: "This chat has no persona session. Start a new one." };
+  const shell = yield* (yield* ThreadManagementService).getThreadShell(turn.threadId);
+  if (shell?.worktreePath !== chat.folder)
+    return { refusal: "This persona chat left its own folder. Start a new one." };
+  const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
+  if (!desk) return { refusal: turnRefusal({ kind: "off" }) };
+  const model = yield* modelOf(turn.modelSelection);
+  if (!model) return { refusal: turnRefusal({ kind: "modelNotAllowed" }) };
+  const context = yield* desk.personal.open(turn.threadId, chat.personaId, model);
+  yield* writeFiles(chat.folder, context);
+  return {
+    admitted: {
+      personaName: context.personaName,
+      bundleHash: context.bundleHash,
+      tools: new Set(context.bundle.tools.map((tool) => tool.name)),
+    },
+  };
+});
+
+const start = Effect.fn("PersonaChats.start")(function* (
+  relayOrigin: string,
+  personaId: string,
+  model: PersonaHubModel,
+) {
+  const desk = yield* (yield* BanneretRelayFeed).personaDesk(relayOrigin);
+  if (!desk) return { kind: "off" } as const;
+  const providers = yield* (yield* ProviderRegistry).getProviders;
+  const provider = providers.find(
+    (entry) =>
+      entry.driver === model.provider &&
+      entry.enabled &&
+      entry.installed &&
+      entry.auth.status !== "unauthenticated" &&
+      entry.models.some(({ slug }) => slug === model.id),
+  );
+  if (!provider) return { kind: "noProvider" } as const;
+  const workspace = (yield* readForMemory).find(
+    (entry) => !entry.deleted && entry.relay?.origin === relayOrigin,
+  );
+  if (!workspace) return UNAVAILABLE;
+  const random = yield* SecureRandom.SecureRandom;
+  const threadId = ThreadId.make(PERSONA_CHAT_PREFIX + (yield* random.uuidV4()));
+  const context = yield* desk.personal.open(threadId, personaId, model);
+  const { projectId } = yield* (yield* ManagedProjectFolders).ensureScratchProject;
+  const settings = yield* (yield* ServerSettingsService).getSettings;
+  yield* (yield* ThreadLaunchService)
+    .launch({
+      commandId: CommandId.make(`persona-chat:${yield* random.uuidV4()}`),
+      threadId,
+      projectId,
+      title: context.personaName,
+      titleRenamed: true,
+      modelSelection: { instanceId: provider.instanceId, model: model.id },
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      createdBy: "user",
+      creationSource: "web",
+    })
+    .pipe(withScratchWorkspace(workspace.id));
+  const folder = (yield* (yield* ThreadManagementService).getThreadShell(threadId))?.worktreePath;
+  if (!folder) return UNAVAILABLE;
+  yield* writeFiles(folder, context);
+  yield* saveChat(threadId, () => ({
+    relayOrigin,
+    personaId,
+    personaName: context.personaName,
+    folder,
+    shared: [],
+  }));
+  return { kind: "chatStarted", threadId } as const;
+});
+
+/** Posts one reply to the persona's reports. The text is read here, never taken from the client. */
+const share = Effect.fn("PersonaChats.share")(function* (threadId: string, messageId: string) {
+  const chat = yield* chatOf(threadId);
+  if (!chat) return UNAVAILABLE;
+  if (chat.shared.includes(messageId))
+    return { kind: "shared", chat: view(threadId, chat) } as const;
+  const { thread, messages } = yield* (yield* ThreadManagementService).getThreadRecords(
+    ThreadId.make(threadId),
+    ["messages"],
+  );
+  const reply = messages.find((message) => message.id === messageId);
+  if (reply?.role !== "assistant" || reply.streaming || !reply.text.trim()) return UNAVAILABLE;
+  const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
+  if (!desk) return { kind: "off" } as const;
+  const model = yield* modelOf(thread.modelSelection);
+  if (!model) return { kind: "modelNotAllowed" } as const;
+  yield* desk.personal.report(threadId, chat.personaId, model, reply.text);
+  const saved = yield* saveChat(threadId, (current) => ({
+    ...(current ?? chat),
+    shared: [...new Set([...(current ?? chat).shared, messageId])],
+  }));
+  return { kind: "shared", chat: view(threadId, saved) } as const;
+});
+
+/** A chat knows its own relay, so the screens name only the thread. */
+const info = Effect.fn("PersonaChats.info")(function* (threadId: string) {
+  const chat = yield* chatOf(threadId);
+  return chat ? ({ kind: "chat", chat: view(threadId, chat) } as const) : UNAVAILABLE;
+});
+
+/** The actions that only read; every other one needs the person, never an agent. */
+const READS: ReadonlySet<PersonaHubAction["kind"]> = new Set([
+  "catalog",
+  "models",
+  "queue",
+  "reports",
+  "approvals",
+]);
+
+const isRefused = (error: unknown): error is Refused =>
+  typeof error === "object" && error !== null && "_tag" in error && error._tag === "Refused";
+
+export const personaRpcHandlers = (person: Effect.Effect<boolean>) => ({
+  [BANNERET_RELAY_FEED_WS_METHODS.personas]: Effect.fn("PersonaChats.rpc")(function* (input: {
+    readonly relayOrigin: string;
+    readonly action: PersonaHubAction;
+  }) {
+    const { relayOrigin, action } = input;
+    if (!READS.has(action.kind) && !(yield* person)) return { kind: "forbidden" } as const;
+    const run = (() => {
+      switch (action.kind) {
+        case "startChat":
+          return start(relayOrigin, action.personaId, action.model);
+        case "chat":
+          return info(action.threadId);
+        case "shareReply":
+          return share(action.threadId, action.messageId);
+        default:
+          return Effect.flatMap(BanneretRelayFeed, (feed) => feed.personas(relayOrigin, action));
+      }
+    })();
+    return yield* run.pipe(
+      Effect.catch((error) =>
+        isRefused(error)
+          ? Effect.succeed(error.result)
+          : Effect.as(Effect.logWarning("Persona chat action failed", error), UNAVAILABLE),
+      ),
+    );
+  }),
+});
+
+/** The tool a completed turn item used, or null when the item is not a tool call. */
+export function toolOfItem(item: { readonly type: string; readonly toolName?: string | null }) {
+  switch (item.type) {
+    case "command_execution":
+    case "file_change":
+    case "file_search":
+    case "web_search":
+      return item.type;
+    case "dynamic_tool":
+      return item.toolName ?? item.type;
+    default:
+      return null;
+  }
+}
+
+export const setupPersonaChats = Effect.gen(function* () {
+  const context = yield* Effect.context<Effect.Services<ReturnType<typeof admitTurn>>>();
+  yield* installPersonaTurnGate((turn) =>
+    admitTurn(turn).pipe(
+      Effect.catch((error) =>
+        isRefused(error)
+          ? Effect.succeed({ refusal: turnRefusal(error.result) })
+          : Effect.as(Effect.logWarning("Could not admit a persona turn", error), {
+              refusal: turnRefusal(UNAVAILABLE),
+            }),
+      ),
+      Effect.provideContext(context),
+    ),
+  );
+  // Every finished tool call of a persona chat goes to the persona's audit log, by name only.
+  const recorded = new Set<string>();
+  const audit = Effect.fn("PersonaChats.audit")(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type !== "turn-item.updated" || !isPersonaChatThread(event.threadId)) return;
+    const item = event.payload;
+    const tool = toolOfItem(item);
+    if (!tool || (item.status !== "completed" && item.status !== "failed")) return;
+    if (recorded.has(item.id)) return;
+    recorded.add(item.id);
+    if (recorded.size > 2000) recorded.delete(recorded.values().next().value!);
+    const chat = yield* chatOf(event.threadId);
+    if (!chat) return;
+    const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
+    if (desk) yield* desk.personal.toolUsed(event.threadId, tool);
+  });
+  const orchestrator = yield* OrchestratorV2;
+  yield* orchestrator.streamDomainEvents.pipe(
+    Stream.runForEach((event) =>
+      audit(event).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not record a persona tool call", cause),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+});
