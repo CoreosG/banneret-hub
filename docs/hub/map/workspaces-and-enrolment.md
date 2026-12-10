@@ -116,16 +116,18 @@ Rules:
   sends it the records it lacks or holds older [workspacesStore.ts:147-162, 164-176; workspaces.logic.ts:181-190].
 - A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
   [workspacesStore.ts:33-47].
-- Ticking a project in a workspace claims its repository and the folder of each listed checkout, and removes
-  them from every other workspace. Unticking releases only the folders of the checkouts that workspace holds:
+- Ticking a project in a workspace claims its repository and, as an agent decision pending approval, the
+  folder of each listed checkout, and removes them from every other workspace. Unticking releases only the folders of the checkouts that workspace holds:
   its repository claim stays, and those checkouts are in Default. A row left as it was changes no claim. A row
   whose checkouts are in different workspaces is ticked in each of them
   [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
 - A project created while a named workspace is active joins it by its folder: added, cloned (from the palette
   or a link), imported during setup or added to another machine. It does so even when another workspace claims
-  its repository, and a folder that is already claimed stays where it is. When it is created in Default and its
-  repository is known to be a company's, its folder is released, so the company does not get it. An existing
-  project never moves this way [apps/web/src/banneret/claimNewProject.ts].
+  its repository, and a folder that is already claimed stays where it is. An existing project never moves this
+  way [apps/web/src/banneret/claimNewProject.ts].
+- **Agent decision, pending approval.** When a project is created in Default and its repository is known to be
+  a company's, its folder is released in that company workspace, so the company does not get it
+  [apps/web/src/banneret/claimNewProject.ts].
 - A checkout nobody has claimed or released by folder follows its repository claim, however it arrived.
 - Starting a task in an existing folder is refused when another workspace claims the folder or its repository
   [apps/server/src/banneret/TakeDelivery.ts].

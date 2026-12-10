@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProjectId, type BanneretEnrolmentView } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type BanneretEnrolmentView } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,15 +11,19 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { layerProjectService } from "../orchestration-v2/runtimeLayer.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import { ProjectFaviconResolver } from "../project/ProjectFaviconResolver.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { makeThreadRelayResolvers } from "./agents/AgentRelays.ts";
 import { makePauseStore } from "./PauseStore.ts";
 import * as PauseWorkspace from "./PauseWorkspace.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 const origin = "https://relay.example.test";
@@ -181,4 +185,92 @@ it.effect.each(["malformed", "unreadable"] as const)(
       expect(yield* projectScope(personalProject)).toBeNull();
       expect(yield* attempt).toBe("started");
     }).pipe(Effect.provide(layer(() => Effect.succeed(null), false))),
+);
+
+it.effect("gives no company a project that a Solo workspace claims by folder", () =>
+  Effect.gen(function* () {
+    yield* seedProjects;
+    const company = {
+      id: "company",
+      kind: "enterprise" as const,
+      name: "Company",
+      projectKeys: [`repo:${repositoryKey}`],
+      relay: { origin, displayName: "Company" },
+      updatedAt: "2026-10-01T00:00:00.000Z",
+    };
+    yield* Workspaces.put({ workspaces: [company] });
+    yield* (yield* ProjectEnrichment.ProjectEnrichmentService).readRepositoryIdentity(companyRoot);
+    const threadId = ThreadId.make("thread");
+    // A recorded No project owner must not stand in for the owner the claims cannot name.
+    yield* recordScratchOwner(threadId, company.id);
+    const relays = yield* makeThreadRelayResolvers.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: () =>
+              Effect.succeed({
+                id: threadId,
+                projectId: companyProject,
+                archivedAt: null,
+                deletedAt: null,
+              } as never),
+          }),
+          Layer.mock(ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(true),
+          }),
+          Layer.succeed(ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+          }),
+        ),
+      ),
+    );
+    const pauseScope = yield* PauseWorkspace.PauseWorkspace;
+    const read = Effect.all({
+      pause: pauseScope(companyProject),
+      project: relays.projectRelay(companyProject),
+      workspaceId: relays.projectWorkspaceId(companyProject),
+      thread: relays.workspaceScope(threadId),
+    });
+    expect(yield* read).toEqual({
+      pause: origin,
+      project: origin,
+      workspaceId: company.id,
+      thread: { origin, workspaceId: company.id },
+    });
+
+    yield* Workspaces.put({
+      workspaces: [
+        {
+          id: "solo",
+          kind: "solo",
+          name: "Solo",
+          projectKeys: [`path:local:${companyRoot}`],
+          updatedAt: "2026-10-02T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(yield* read).toEqual({
+      pause: undefined,
+      project: undefined,
+      workspaceId: undefined,
+      thread: { origin: undefined, workspaceId: undefined },
+    });
+  }).pipe(
+    Effect.provide(
+      layer(
+        () =>
+          Effect.succeed({
+            canonicalKey: repositoryKey,
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://github.com/acme/company.git",
+            },
+            rootPath: companyRoot,
+          }),
+        false,
+      ),
+    ),
+  ),
 );

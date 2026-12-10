@@ -29,6 +29,9 @@ type NewProject = Pick<Project, "environmentId" | "workspaceRoot"> & {
  */
 export function claimNewProject(workspaceId: ActiveWorkspaceId, project: NewProject): boolean {
   const workspaces = currentWorkspaces();
+  const workspace = workspaces.find((entry) => entry.id === workspaceId);
+  // Default has nothing to do unless a company could claim the repository.
+  if (!workspace && !workspaces.some((entry) => entry.kind === "enterprise")) return false;
   const owners = workspaceOwnersByKey(workspaces);
   const folder = workspaceProjectKey({ ...project, repositoryIdentity: null });
   if (owners.has(folder)) return false;
@@ -39,7 +42,6 @@ export function claimNewProject(workspaceId: ActiveWorkspaceId, project: NewProj
   if (!project.repositoryIdentity && project.remoteUrl)
     keys.push(`repo:${normalizeGitRemoteUrl(project.remoteUrl)}`);
   const owner = workspaceOwnerOfKeys(owners, keys);
-  const workspace = workspaces.find((entry) => entry.id === workspaceId);
   const now = new Date().toISOString();
   if (!workspace) {
     if (owner?.kind === "enterprise")
