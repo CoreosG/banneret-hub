@@ -4,6 +4,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
+  getCloneDirectoryName,
   getCloneDirectoryPath,
 } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -21,7 +22,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   type NewThreadLink,
   type PromptLinkRepository,
-  promptLinkPullRequestUrl,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -194,10 +195,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(
-      project,
-      link.kind === "pull-request" ? promptLinkPullRequestUrl(link.pullRequest) : undefined,
-    );
+    await openDraft(project, link.kind === "pull-request" ? link.pullRequest.url : undefined);
   };
 
   const openWithoutProject = () => {
@@ -218,7 +216,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return;
     }
     setState({ status: "opening" });
-    const remoteUrl = `https://github.com/${repository.owner}/${repository.name}.git`;
+    const remoteUrl = repository.url;
     const settings = serverConfig.settings;
     const requestedProjectId = newProjectId();
     const workspaceId = useWorkspacesStore.getState().activeId;
@@ -226,7 +224,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       environmentId,
       input: {
         projectId: requestedProjectId,
-        title: repository.name,
+        title: getCloneDirectoryName(remoteUrl),
         createdAt: new Date().toISOString(),
         remoteUrl,
         destinationPath: getCloneDestinationPath(
@@ -255,10 +253,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (result.value.projectId === requestedProjectId) {
       claimNewProject(workspaceId, { environmentId, workspaceRoot: result.value.cwd, remoteUrl });
     }
-    void suggestAppAccessForRemote(
-      environmentId,
-      `https://github.com/${repository.owner}/${repository.name}.git`,
-    );
+    void suggestAppAccessForRemote(environmentId, remoteUrl);
     const project = await waitForProject(
       scopeProjectRef(environmentId, result.value.projectId),
       5_000,
@@ -273,7 +268,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (link.kind === "pull-request") {
       setState({
         status: "failed",
-        title: gt`Cloning ${{ repository: `${repository.owner}/${repository.name}` }}`,
+        title: gt`Cloning ${{ repository: promptLinkRepositoryName(repository) }}`,
         message: gt`Open this link again when the clone finishes.`,
       });
       return;
@@ -292,14 +287,14 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     !started &&
     link.kind === "pull-request" &&
     localPullRequestThread === undefined
-      ? findPromptLinkProjects(recentProjects(), link.pullRequest)
+      ? findPromptLinkProjects(recentProjects(), link.pullRequest.repository)
       : [];
   const serverPullRequestThread = useAtomValue(
     link.kind === "pull-request" && lookupProjects.length > 0
       ? pullRequestThreadLookupAtom(
           JSON.stringify({
             targets: lookupProjects.map((project) => [project.environmentId, project.id]),
-            repository: `${link.pullRequest.owner}/${link.pullRequest.name}`,
+            repository: link.pullRequest.repository.path,
             number: link.pullRequest.number,
           } satisfies PullRequestThreadLookup),
         )
@@ -309,7 +304,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   if (ready && serverPullRequestThread !== undefined && state.status === "opening" && !started) {
     setStarted(true);
     const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
-    const repository = link.kind === "new" ? link.repository : link.pullRequest;
+    const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
     const project =
       repository === null ? undefined : findPromptLinkProjects(recentProjects(), repository)[0];
     if (pullRequestThread !== undefined) {
@@ -382,7 +377,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         <LinkPage title={state.title ?? gt`Could not open the link`} description={state.message} />
       );
     case "missing-repository": {
-      const name = `${state.repository.owner}/${state.repository.name}`;
+      const name = promptLinkRepositoryName(state.repository);
       return (
         <LinkPage
           title={gt`You don't have ${{ repository: name }}`}
@@ -417,7 +412,7 @@ function PullRequestLinkCheckout({
     detail: {
       projectId: project.id,
       workspaceRoot: project.workspaceRoot,
-      url: promptLinkPullRequestUrl(link.pullRequest),
+      url: link.pullRequest.url,
     },
   });
   const gt = useGT();
@@ -428,10 +423,10 @@ function PullRequestLinkCheckout({
     warnedRef.current = true;
     warnAboutHiddenCharacters(link.prompt);
   }, [link.prompt]);
-  const { owner, name, number } = link.pullRequest;
+  const { repository, number } = link.pullRequest;
   return (
     <LinkPage
-      title={gt`Check out ${{ pullRequest: `${owner}/${name}#${number}` }}?`}
+      title={gt`Check out ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}?`}
       description={gt`This puts the pull request's code in a new worktree and runs your project's setup script on it.`}
     >
       <Button

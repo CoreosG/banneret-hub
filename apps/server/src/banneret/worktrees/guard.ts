@@ -130,10 +130,12 @@ export const cleanUp = <E>(
     cwd: string,
     rules: { readonly worktreeKeepWhen: WorktreeKeepWhen },
     submodules: { readonly force: boolean },
+    /** Upstream runs `git clean` only in the removal phase; the guard still answers in teardown. */
+    runClean = true,
   ) {
     if (rules.worktreeKeepWhen !== "tracked-changes" || submodules.force) return null;
     const guard = yield* AutomaticRemovalGuard;
     const reason = yield* guard.worktree(git, cwd);
-    if (reason === null) yield* clean(cwd, ["clean", guard.cleanFlags], "git clean");
+    if (reason === null && runClean) yield* clean(cwd, ["clean", guard.cleanFlags], "git clean");
     return reason;
   });
