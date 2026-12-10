@@ -3101,9 +3101,10 @@ A Hub asks with signed machine calls, like every enrolled call:
 
 A token lives 30 days. There is one live token per source and machine, and a new one ends the old one.
 
-A `DELETE` that gets neither `204` nor `404 not_found` is still owed. The Hub sends it again after the relay next
-answers it, waiting for `Retry-After` (30 seconds without one), and asks for no token for that source until the
-person chooses **Sign in**.
+A `DELETE` that gets none of `204`, `404 not_found` and 403 is still owed. The Hub sends it again after the relay
+next answers it, waiting for `Retry-After` (without one, 30 seconds, doubling up to 30 minutes), until the token's
+`expiresAt`, even if capabilities no longer name the source. A 403 ends the retries and the Hub shows the message.
+Either way the Hub asks for no token for that source until the person chooses **Sign in**.
 
 | Refusal | What the Hub does |
 |---|---|

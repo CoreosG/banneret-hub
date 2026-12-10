@@ -1,17 +1,17 @@
 // Works out which instruction files a profile says are read, from a list of paths it is handed.
 // It reads no disk. It never names a provider.
-import {
-  instructionLevels,
-  type InstructionLevel,
-  type InstructionLoads,
-  type ProviderProfile,
-} from "./schema.ts";
+import { instructionLevels } from "./levels.ts";
+import type { InstructionLevel, InstructionLoads, ProviderProfile } from "./schema.ts";
 
 export interface InstructionTree {
   /** The person's home folder, as an absolute POSIX path. */
   readonly home: string;
   /** The folder the session runs in. */
   readonly startFolder: string;
+  /** The provider's home folder when it was moved. Null when it cannot be told. */
+  readonly providerHome?: string | null;
+  /** Which organization file applies. Linux when left out. */
+  readonly system?: "linux" | "macos" | "windows";
   readonly files: ReadonlyArray<string>;
   /** Which of `files` have no content. */
   readonly emptyFiles: ReadonlyArray<string>;
@@ -19,7 +19,7 @@ export interface InstructionTree {
   readonly actions: ReadonlyArray<{ path: string; action: "read" | "write" | "edit" }>;
 }
 
-type NameRule = { names: ReadonlyArray<string>; take: "all" | "firstNonEmpty" };
+type NameRule = { names: ReadonlyArray<string>; take: "all" | "firstNonEmpty" | "firstExisting" };
 type Fact<T> = { value: T } | { unknown: string };
 
 const known = <T>(fact: Fact<T>): T | undefined => ("value" in fact ? fact.value : undefined);
@@ -41,7 +41,8 @@ export function resolveInstructions(
   const empty = new Set(tree.emptyFiles);
   const pick = (folder: string, rule: NameRule) => {
     const present = rule.names.map((n) => join(folder, n)).filter((p) => files.has(p));
-    return rule.take === "all" ? present : present.filter((p) => !empty.has(p)).slice(0, 1);
+    if (rule.take === "all") return present;
+    return present.filter((p) => rule.take === "firstExisting" || !empty.has(p)).slice(0, 1);
   };
 
   const unknownLevels = new Set<InstructionLevel>();
@@ -49,12 +50,17 @@ export function resolveInstructions(
 
   const managed = known(instructions.managed);
   if (managed === undefined) unknownLevels.add("managed");
-  else atStart.managed = managed && files.has(managed.linux) ? [managed.linux] : [];
+  else {
+    const path = managed?.[tree.system ?? "linux"];
+    atStart.managed = path && files.has(path) ? [path] : [];
+  }
 
   const homeFolder = known(instructions.homeFolder);
   const userRule = known(instructions.user);
-  if (homeFolder === undefined || userRule === undefined) unknownLevels.add("user");
-  else atStart.user = pick(join(tree.home, homeFolder.path.slice(2)), userRule);
+  if (homeFolder === undefined || userRule === undefined || tree.providerHome === null)
+    unknownLevels.add("user");
+  else
+    atStart.user = pick(tree.providerHome ?? join(tree.home, homeFolder.path.slice(2)), userRule);
 
   // A walk through the home folder meets the personal files again. They are not project files.
   const notProject = new Set([...(atStart.managed ?? []), ...(atStart.user ?? [])]);

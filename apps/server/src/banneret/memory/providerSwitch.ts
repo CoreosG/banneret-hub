@@ -34,7 +34,7 @@ const nameOf = (driver: ProviderDriverKind) =>
 const list = (names: ReadonlyArray<string>, last: "and" | "or") =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`;
 
-const rule = (names: ReadonlyArray<string>, take: "all" | "firstNonEmpty") =>
+const rule = (names: ReadonlyArray<string>, take: "all" | "firstNonEmpty" | "firstExisting") =>
   list(names, take === "all" ? "and" : "or");
 
 /** The file names a profile says its provider looks for. A part that is not known stays null. */

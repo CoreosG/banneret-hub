@@ -45,6 +45,7 @@ export const wsSafe = [
   "mcpApps.toolInfo",
   "mcpGateway.serverIcons",
   "mcpGateway.servers",
+  "memory.chatFollows",
   "memory.chatSummary",
   "memory.dropped",
   "memory.getMode",

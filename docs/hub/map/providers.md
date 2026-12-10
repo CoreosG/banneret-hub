@@ -144,6 +144,9 @@ On desktop and web, open **Settings → Banneret → Usage guard**. Each provide
 usage thresholds that apply in every workspace. A company may set a stricter cap for its workspace. The guard
 uses the percentages reported by the provider. A readable value draws a bar even when the guard is off
 or the session is read-only. When usage is unavailable, the card says so and the guard takes no action.
+When it is unavailable because the person has not yet allowed it to be read, a session that may manage
+providers gets **Allow usage access**, which opens T3's own usage-access prompt. The guard never reads
+around that consent.
 A verified person can enable the guard and set Warn, Switch and Stop on their account, including before a
 reading is available. The card links to Sharing & access from an unverified session. Confirmation reaches
 an open Usage guard page on its next five-second verification check.

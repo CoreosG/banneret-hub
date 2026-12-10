@@ -10,6 +10,7 @@ import { ContextHandoffId, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 import { ProviderDriverKind, type ProviderInstanceId } from "./providerInstance.ts";
 import { memoryProviderFilesRequest, memoryProviderFilesView } from "./banneretMemoryFiles.ts";
+import { ChatFollows } from "./banneretChatFollows.ts";
 import { TaskLeaseError } from "./taskLeases.ts";
 
 const error = Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]);
@@ -504,6 +505,12 @@ export const MEMORY_RPCS = [
     ),
     error,
   }),
+  /** What this chat follows: instruction files in order, memory rules, company rules. Person only. */
+  Rpc.make("memory.chatFollows", {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: ChatFollows,
+    error,
+  }),
   Rpc.make("memory.skills", {
     payload: Schema.Struct({ threadId: ThreadId }),
     success: Schema.Array(
@@ -667,6 +674,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.deleteNote": AuthSettingsWriteScope,
   "memory.undoDelete": AuthSettingsWriteScope,
   "memory.restoreDropped": AuthSettingsWriteScope,
+  "memory.chatFollows": AuthSettingsWriteScope,
   "memory.skills": AuthOrchestrationOperateScope,
   "memory.list": AuthOrchestrationOperateScope,
   "memory.switchNotice": AuthOrchestrationOperateScope,
@@ -706,6 +714,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.deleteNote": "leases",
   "memory.undoDelete": "leases",
   "memory.restoreDropped": "leases",
+  "memory.chatFollows": "leases",
   "memory.skills": "leases",
   "memory.list": "leases",
   "memory.switchNotice": "leases",

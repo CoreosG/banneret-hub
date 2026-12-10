@@ -295,6 +295,11 @@ export function evaluateGuard(input: {
           ...(entry.resetsAt === undefined ? {} : { resetsAt: entry.resetsAt }),
         });
     }
+    // The guard reads only what the gated drivers publish. It passes on that one still needs the
+    // person's OK, so the screen can offer T3's own prompt.
+    const needsAccess = members.flatMap((member) =>
+      member.usageLimits?.needsUsageAccess ? [member.instanceId] : [],
+    );
     accounts.push({
       accountKey,
       driver: first.driver,
@@ -311,6 +316,9 @@ export function evaluateGuard(input: {
               ...(reading.resetsAt === undefined ? {} : { resetsAt: reading.resetsAt }),
             }
           : { kind: "unreadable", ...(reading.checkedAt ? { checkedAt: reading.checkedAt } : {}) },
+      ...(reading.kind !== "percent" && needsAccess.length
+        ? { needsUsageAccess: needsAccess }
+        : {}),
       workspaces: views,
     });
   }

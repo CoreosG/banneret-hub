@@ -2005,13 +2005,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let signingOut = false;
   const noticeSignOuts = Effect.gen(function* () {
     const view = yield* enrolment.status;
-    if (signingOut || view.health !== "healthy" || ownership === null) return;
+    if (signingOut || view.health !== "healthy") return;
     signingOut = true;
-    yield* retrySignOuts(
-      enrolment.origin,
-      enrolment,
-      ownership.sources.map((source) => source.id),
-    ).pipe(
+    yield* retrySignOuts(enrolment.origin, enrolment).pipe(
       Effect.provideContext(files),
       Effect.catch((error) => Effect.logWarning("Could not retry a company sign-out", error)),
       Effect.ensuring(

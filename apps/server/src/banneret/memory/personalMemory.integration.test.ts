@@ -937,6 +937,15 @@ it.effect(
             action: { kind: "confirm" },
           });
 
+        // What this chat follows: the provider's files, then the confirmed rules.
+        const follows = yield* rpcHandlers["memory.chatFollows"]({ threadId });
+        expect(follows).toMatchObject({
+          startFolder: root,
+          memory: { boxes: ["project", "workspace", "personal"] },
+          company: null,
+        });
+        expect(follows.memory.rules.map(({ text }) => text)).toContain(noteText);
+
         // Off by default: every provider gets every note.
         expect(yield* sent("claudeAgent")).toContain(noteText);
         const on = yield* files({ kind: "setMatching", threadId, enabled: true });

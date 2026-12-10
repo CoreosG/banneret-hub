@@ -154,7 +154,9 @@ reconciliation loop per relay when the switch is on.
   quiet, after "Not now" or "I don't want one"), Today, Needs you with the same count as Today, Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
-  this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
+  this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100]. _Agent decision, pending review:_
+  T3's setting that hides unused navigation entries does not cover the company rows. A workspace's own
+  feature switches decide which of them show.
 - **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine with No project
   threads has one **No project · <machine>** heading, named with the machine's label and never a folder path. This
   machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
