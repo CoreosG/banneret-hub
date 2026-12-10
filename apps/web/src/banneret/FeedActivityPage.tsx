@@ -160,7 +160,11 @@ function LoadOlder(props: {
       <div role="status" className="flex items-center gap-2 text-warning-foreground text-xs">
         <span>Older entries could not be read. {props.problem.message}</span>
         {props.more ? (
-          <ReloadButton label="Retry" reload={() => loadOlder(props.target, props.kind)} />
+          <ReloadButton
+            label="Retry"
+            reload={() => loadOlder(props.target, props.kind)}
+            retryAt={props.problem.retryAt}
+          />
         ) : null}
       </div>
     );

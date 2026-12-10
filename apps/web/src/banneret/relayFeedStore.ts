@@ -21,6 +21,7 @@ import {
   type BanneretGraveyardRead,
   type BanneretFeedNeedsItem,
   type BanneretFeedNeedsRead,
+  type BanneretFeedProblem,
   type BanneretFeedToday,
   type BanneretFeedTodayRead,
   type BanneretTeamRead,
@@ -154,10 +155,7 @@ export const feedRpc = {
     ),
 };
 
-export interface FeedProblem {
-  readonly message: string;
-  readonly since: string;
-}
+export type FeedProblem = BanneretFeedProblem;
 
 /** Pages loaded past the snapshot file, oldest last; `nextCursor` null when nothing is older. */
 export interface OlderPages<T> {
@@ -170,6 +168,7 @@ export interface EnvironmentFeed {
   /** Present while the relay advertises company personas. */
   readonly personas?: BanneretFeedState["personas"];
   readonly revision?: number;
+  readonly snapshotRetryAt?: number | undefined;
   readonly approvalReceiptItems?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
   readonly disabledSections?: ReadonlyArray<string>;
   readonly boardChannels?: Readonly<Record<string, string | null>> | undefined;
@@ -318,7 +317,12 @@ export async function refreshToday(target: RelayTarget, visit = false) {
 }
 
 export async function retrySnapshot(target: RelayTarget) {
-  await feedRpc.retrySnapshot(target);
+  const result = await feedRpc.retrySnapshot(target);
+  if (result === null) return;
+  update(target, {
+    ...(result.refreshed && { unreachable: false }),
+    ...(result.retryAt !== undefined && { snapshotRetryAt: result.retryAt }),
+  });
 }
 
 /** Reads the first page of Needs you, replacing any pages loaded before. */
@@ -496,6 +500,8 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
         ? before?.personas
         : state.personas,
     revision: state.revision,
+    unreachable: false,
+    snapshotRetryAt: state.snapshotRetryAt,
     ...((!state.joined || !state.approvalRequests) && { approvalReceiptItems: undefined }),
     chatRevision: state.chatRevision,
     chatFlags: state.chatFlags,

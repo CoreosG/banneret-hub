@@ -27,7 +27,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { useProjects, useServerConfigs } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
@@ -45,7 +45,7 @@ import {
   useLeaseStore,
   type LeaseCall,
 } from "./leaseStore";
-import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
+import { feedRpc, refreshToday, useRelayFeedStore } from "./relayFeedStore";
 import { TaskDialogHost } from "./TaskDialog";
 import { openTaskDialog } from "./taskStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -708,6 +708,7 @@ describe("Enterprise board", () => {
           boardOf([], {
             state: "partial",
             notMeasured: [
+              { source: "checks", reason: "unreachable", since: "2026-11-26T09:00:00.000Z" },
               {
                 source: "claims",
                 reason: "unreachable",
@@ -723,7 +724,7 @@ describe("Enterprise board", () => {
       .element(page.getByText("Part of this board could not be read, so it may be incomplete."))
       .toBeVisible();
     await expect
-      .element(page.getByText("Claims · The tracker did not reply in time."))
+      .element(page.getByText("Claims · The tracker did not reply in time · 1 more source."))
       .toBeVisible();
     expect(page.getByText("No tasks yet.").elements()).toHaveLength(0);
     using retry = vi.spyOn(feedRpc, "retrySnapshot").mockResolvedValue(null);
@@ -743,6 +744,57 @@ describe("Enterprise board", () => {
     await vi.waitFor(() => expect(statusText()).toContain("Cannot reach Example Company."));
     expect(statusText()).toContain("Showing what Example Company said");
     await expect.element(page.getByText("Guild invites")).toBeVisible();
+  });
+
+  it("clears the Hub connection warning after a successful Retry with an unchanged board", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    await emit(state(["today", "board"], boardRead(boardOf(CARDS()))));
+    vi.mocked(feedRpc.today).mockResolvedValue(null);
+    await act(() => refreshToday(RELAY));
+    const warning = page.getByText("This machine's Banneret Hub cannot be reached.", {
+      exact: false,
+    });
+    await expect.element(warning).toBeVisible();
+
+    using retry = vi
+      .spyOn(feedRpc, "retrySnapshot")
+      .mockResolvedValueOnce({ refreshed: false })
+      .mockResolvedValue({ refreshed: true });
+    const button = page.getByRole("button", { name: "Retry" });
+    await button.click();
+    await expect.element(button).toBeEnabled();
+    await expect.element(warning).toBeVisible();
+    await button.click();
+    await expect.element(warning).not.toBeInTheDocument();
+    await expect.element(page.getByText("Guild invites")).toBeVisible();
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps Retry disabled until the snapshot rate limit expires", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    using _timers = fakeTimers({ now: Date.parse("2026-11-26T10:00:00.000Z") });
+    await emit({
+      ...state(
+        ["board"],
+        boardRead(boardOf([]), {
+          problem: {
+            message: "Example Company is limiting requests. Try again shortly.",
+            since: "2026-11-26T10:00:00.000Z",
+          },
+        }),
+      ),
+      snapshotRetryAt: Date.parse("2026-11-26T10:00:07.000Z"),
+    });
+    const button = page.getByRole("button", { name: "Retry" });
+    expect((button.element() as HTMLButtonElement).disabled).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(6999));
+    expect((button.element() as HTMLButtonElement).disabled).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect((button.element() as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows GitHub approval requirements on validating cards", async () => {

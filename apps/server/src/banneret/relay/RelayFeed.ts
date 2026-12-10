@@ -50,6 +50,8 @@ import {
   type BanneretFeedNeedsPage,
   type BanneretFeedNeedsRead,
   type BanneretFeedNotMeasured,
+  type BanneretFeedProblem,
+  type BanneretSnapshotRetryResult,
   type BanneretFeedToday,
   type BanneretFeedTodayRead,
   type BanneretTaskRead,
@@ -69,6 +71,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -156,7 +159,7 @@ interface RelayFeedInstance {
   readonly chat: (action: ChannelAction) => Effect.Effect<ChannelResult>;
   readonly today: (since?: string) => Effect.Effect<BanneretFeedTodayRead>;
   readonly needs: (cursor: string | undefined) => Effect.Effect<BanneretFeedNeedsRead>;
-  readonly retrySnapshot: Effect.Effect<void>;
+  readonly retrySnapshot: Effect.Effect<BanneretSnapshotRetryResult>;
   /** An older feed page, from a `nextCursor`. */
   readonly feedPage: (cursor: string) => Effect.Effect<BanneretFeedEntryPageRead>;
   /** An older graveyard page, from a `nextCursor`. */
@@ -201,7 +204,7 @@ interface FeedService {
     relayOrigin: string,
     cursor: string | undefined,
   ) => Effect.Effect<BanneretFeedNeedsRead>;
-  readonly retrySnapshot: (relayOrigin: string) => Effect.Effect<void>;
+  readonly retrySnapshot: (relayOrigin: string) => Effect.Effect<BanneretSnapshotRetryResult>;
   readonly feedPage: (
     relayOrigin: string,
     cursor: string,
@@ -287,7 +290,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       chat: () => Effect.succeed(chatUnavailable),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
-      retrySnapshot: () => Effect.void,
+      retrySnapshot: () => Effect.succeed({ refreshed: false }),
       feedPage: () => Effect.succeed(NOT_JOINED),
       graveyardPage: () => Effect.succeed(NOT_JOINED),
       task: () => Effect.succeed(NOT_JOINED),
@@ -301,7 +304,6 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
 ) {}
 
 type Fields = Readonly<Record<string, unknown>>;
-type Problem = { readonly message: string; readonly since: string };
 type LabelFor = (environmentId: string) => string | undefined;
 
 const fields = (value: unknown): Fields | undefined =>
@@ -683,6 +685,12 @@ const problemMessage = (error: RelayCallError, relay: string): string => {
   return `${relay} answered ${error.status}.`;
 };
 
+const rateLimitDeadline = (error: RelayCallError, at: string) =>
+  error.status !== 429
+    ? undefined
+    : DateTime.toEpochMillis(DateTime.makeUnsafe(at)) +
+      Math.min(Math.max(3000, error.retryAfterMs ?? 0), 2_147_483_647);
+
 const badResponse = (status: number) =>
   new RelayCallError({
     status,
@@ -850,7 +858,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   } | null = null;
   let needsFirst: { readonly value: BanneretFeedNeedsPage; readonly fetchedAt: string } | null =
     null;
-  let problem: { readonly message: string; readonly since: string } | null = null;
+  let problem: BanneretFeedProblem | null = null;
   // The board: its section's flags (null when not advertised), whether capabilities carry the
   // snapshot, the last read and what it was built from, and the hint last seen in a heartbeat.
   let boardSectionFlags: ReadonlyArray<string> | null = null;
@@ -877,7 +885,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let teamSignature = "";
   let lastHint: string | undefined;
   let snapshotWake: Queue.Queue<void> | undefined;
-  let snapshotRetry: Deferred.Deferred<void> | undefined;
+  let snapshotRetry: Deferred.Deferred<boolean> | undefined;
+  let snapshotRetryAt: number | undefined;
   let snapshotReader: ReturnType<typeof makeSnapshotReader> | undefined;
   let labels = new Map<string, string>();
   let labelsReadAt = Number.NEGATIVE_INFINITY;
@@ -912,6 +921,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         }
       : {}),
     revision,
+    ...optional("snapshotRetryAt", snapshotRetryAt),
     board,
     map: mapRead,
     feed: feedRead,
@@ -982,15 +992,6 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
 
   const stillJoined = (key: string) => joined?.key === key;
 
-  const recordProblem = Effect.fn("BanneretRelayFeed.recordProblem")(function* (
-    key: string,
-    error: RelayCallError,
-  ) {
-    if (!stillJoined(key) || joined === null) return;
-    const at = yield* nowIso;
-    problem = { message: problemMessage(error, joined.displayName), since: problem?.since ?? at };
-  });
-
   /** Rereads machine labels when a deep link names a machine this server has no label for. */
   const ensureLabels = Effect.fn("BanneretRelayFeed.ensureLabels")(function* (
     key: string,
@@ -1033,7 +1034,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     // A read can come before the supervisor has seen the latest enrolment change.
     yield* adopt(joinedOf(yield* enrolment.status));
     const current = joined;
-    if (current === null) return { ok: false as const, joined: false };
+    if (current === null) return { ok: false as const, joined: false as const };
     const outcome = yield* enrolment.signedGet(target).pipe(
       Effect.flatMap((reply) =>
         Effect.gen(function* () {
@@ -1046,9 +1047,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.result,
     );
     if (Result.isFailure(outcome)) {
-      if (outcome.failure.code === "not_configured") return { ok: false as const, joined: false };
-      yield* recordProblem(current.key, outcome.failure);
-      return { ok: false as const, joined: stillJoined(current.key) };
+      const at = yield* nowIso;
+      if (outcome.failure.code === "not_configured" || !stillJoined(current.key))
+        return { ok: false as const, joined: false as const };
+      problem = {
+        message: problemMessage(outcome.failure, current.displayName),
+        since: problem?.since ?? at,
+        ...optional("retryAt", rateLimitDeadline(outcome.failure, at)),
+      };
+      return { ok: false as const, joined: true as const, problem };
     }
     if (stillJoined(current.key)) problem = null;
     return {
@@ -1058,8 +1065,6 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       fetchedAt: yield* nowIso,
     };
   });
-
-  const withProblem = () => (problem === null ? {} : { problem });
 
   const visibleToday = Effect.fn("BanneretRelayFeed.visibleToday")(function* (
     value: BanneretFeedToday,
@@ -1103,7 +1108,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       joined: true,
       value: today && today.since === since ? yield* visibleToday(today.value) : null,
       fetchedAt: today?.since === since ? (today?.fetchedAt ?? null) : null,
-      ...withProblem(),
+      problem: outcome.problem,
     };
   });
 
@@ -1128,7 +1133,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       joined: true,
       value: cached ? yield* visibleNeeds(cached.value) : null,
       fetchedAt: cached?.fetchedAt ?? null,
-      ...withProblem(),
+      problem: outcome.problem,
     };
   });
 
@@ -1485,7 +1490,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     retry: boolean,
   ) {
     const current = joined;
-    if (!stillJoined(key) || current === null || !sectionsKnown) return;
+    if (!stillJoined(key) || current === null || (!sectionsKnown && !retry)) return false;
     const officeFlags = (yield* enabled("teamOffice")) ? teamFlags : null;
     const tasksEnabled = yield* enabled("tasksAndLeases");
     const boardFlags = (yield* enabled("boards")) ? boardSectionFlags : null;
@@ -1505,6 +1510,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const mapChecked = checked || mapFlags?.includes("checked") === true;
     let changed = false;
     let boardChanged = false;
+    let refreshed = false;
     if (boardFlags === null) {
       boardSignature = "";
       if (board !== null) {
@@ -1560,7 +1566,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const notPublished = (what: string) =>
       `${current.displayName} does not publish its ${what} yet.`;
     const unreadable = problemMessage(badResponse(200), current.displayName);
-    const problemOn = <R extends { readonly problem?: Problem | undefined }>(
+    const problemOn = <R extends { readonly problem?: BanneretFeedProblem | undefined }>(
       read: R,
       message: string,
     ): R => ({ ...read, problem: { message, since: read.problem?.since ?? at } });
@@ -1625,17 +1631,30 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       changed = true;
     };
 
-    if (wantsAny && !snapshotOffered) {
+    if (wantsAny && !snapshotOffered && !retry) {
       boardProblem(notPublished("board"));
       mapProblem(notPublished("build map"));
       feedProblem(notPublished("feed"));
       graveyardProblem(notPublished("graveyard"));
       teamProblem(notPublished("team"));
-    } else if (wantsAny) {
+    } else if (wantsAny || retry) {
       const outcome = yield* reader.read(wanted, true, retry).pipe(Effect.result);
-      if (!stillJoined(key)) return;
+      const answeredAt = yield* nowIso;
+      if (!stillJoined(key)) return false;
+      const failures = Result.isFailure(outcome)
+        ? [outcome.failure]
+        : outcome.success.errors.values();
+      let retryAt: number | undefined;
+      for (const error of failures) {
+        const deadline = rateLimitDeadline(error, answeredAt);
+        if (deadline !== undefined) retryAt = Math.max(retryAt ?? 0, deadline);
+      }
+      if (retryAt !== undefined && retryAt > (snapshotRetryAt ?? 0)) {
+        snapshotRetryAt = retryAt;
+        changed = true;
+      }
       if (Result.isFailure(outcome)) {
-        if (outcome.failure.code === "not_configured") return;
+        if (outcome.failure.code === "not_configured") return false;
         const message = problemMessage(outcome.failure, current.displayName);
         boardProblem(message);
         mapProblem(message);
@@ -1643,6 +1662,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         graveyardProblem(message);
         teamProblem(message);
       } else {
+        refreshed = true;
         const { refs, files, errors } = outcome.success;
         const fileProblem = (...keys: ReadonlyArray<string>) => {
           for (const key of keys) {
@@ -1786,7 +1806,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
               );
               if (directory) people.push(...directory.people);
             }
-            if (!stillJoined(key)) return;
+            if (!stillJoined(key)) return false;
             if ((office && !summary) || !directory) teamProblem(unreadable);
             else {
               const machines = machinesByOwner(
@@ -1826,6 +1846,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       );
     }
     if (changed) yield* publishSnapshot;
+    return refreshed;
   });
 
   /**
@@ -1857,7 +1878,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         joined: true,
         value: null,
         fetchedAt: null,
-        problem: { message: problemMessage(outcome.failure, current.displayName), since: at },
+        problem: {
+          message: problemMessage(outcome.failure, current.displayName),
+          since: at,
+          ...optional("retryAt", rateLimitDeadline(outcome.failure, at)),
+        },
       };
     }
     return { joined: true, value: outcome.success, fetchedAt: at };
@@ -1900,7 +1925,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       const refresh = refreshSnapshot(key, reader, retry !== undefined);
       yield* retry === undefined
         ? refresh
-        : refresh.pipe(Effect.ensuring(Deferred.succeed(retry, undefined)));
+        : refresh.pipe(
+            Effect.onExit((exit) => Deferred.succeed(retry, Exit.isSuccess(exit) && exit.value)),
+          );
       yield* Queue.take(wake).pipe(
         Effect.timeoutOrElse({
           duration: Duration.millis(options.snapshotPollMs),
@@ -1982,8 +2009,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.gen(function* () {
         if (next?.key === joined?.key) return;
         snapshotWake = undefined;
-        if (snapshotRetry !== undefined) Deferred.doneUnsafe(snapshotRetry, Effect.void);
+        if (snapshotRetry !== undefined) Deferred.doneUnsafe(snapshotRetry, Effect.succeed(false));
         snapshotRetry = undefined;
+        snapshotRetryAt = undefined;
         if (follower !== undefined) yield* Fiber.interrupt(follower);
         if (snapshotFiber !== undefined) yield* Fiber.interrupt(snapshotFiber);
         if (sectionsReader !== undefined) yield* Fiber.interrupt(sectionsReader);
@@ -2224,12 +2252,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     today: readToday,
     needs: readNeeds,
     retrySnapshot: Effect.gen(function* () {
-      if (snapshotWake === undefined) return;
+      if (snapshotWake === undefined) return { refreshed: false };
       if (snapshotRetry === undefined) {
-        snapshotRetry = Deferred.makeUnsafe<void>();
+        snapshotRetry = Deferred.makeUnsafe<boolean>();
         wakeSnapshot();
       }
-      yield* Deferred.await(snapshotRetry);
+      const refreshed = yield* Deferred.await(snapshotRetry);
+      return { refreshed, ...optional("retryAt", snapshotRetryAt) };
     }),
     agents: (cursor) =>
       Effect.suspend(() =>
@@ -2379,7 +2408,10 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
     retrySnapshot: (relayOrigin) =>
-      Effect.flatMap(feedFor(relayOrigin), (feed) => feed?.retrySnapshot ?? Effect.void),
+      Effect.flatMap(
+        feedFor(relayOrigin),
+        (feed) => feed?.retrySnapshot ?? Effect.succeed({ refreshed: false }),
+      ),
     feedPage: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.feedPage(cursor)),
     graveyardPage: (relayOrigin, cursor) =>
       notJoined(relayOrigin, (feed) => feed.graveyardPage(cursor)),

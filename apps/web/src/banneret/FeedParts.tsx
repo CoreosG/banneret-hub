@@ -1,13 +1,13 @@
 // Banneret Hub: pieces the Enterprise pages share. Every relay string renders as plain text.
 import type { BanneretFeedNotMeasured } from "@t3tools/contracts";
 import { CloudOffIcon, PauseIcon, RefreshCwIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../timestampFormat";
 import { notMeasuredReason } from "./relayFeed.logic";
-import type { EnvironmentFeed } from "./relayFeedStore";
+import type { EnvironmentFeed, FeedProblem } from "./relayFeedStore";
 import { sourceName } from "./today.logic";
 import { RelativeTime } from "./ui/RelativeTime";
 import { toneProps } from "./ui/tokens";
@@ -35,13 +35,25 @@ export function When(props: { readonly at: string }) {
 export function ReloadButton(props: {
   readonly label: "Retry" | "Refresh";
   readonly reload: () => Promise<void>;
+  readonly retryAt?: number | undefined;
 }) {
+  const { retryAt } = props;
   const [busy, setBusy] = useState(false);
+  const [elapsedAt, setElapsedAt] = useState<number>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the button when the relay's deadline elapses
+  useEffect(() => {
+    if (retryAt === undefined) return;
+    const timer = setTimeout(
+      () => setElapsedAt(retryAt),
+      Math.min(Math.max(0, retryAt - Date.now()), 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [retryAt]);
   return (
     <Button
       size="sm"
       variant="outline"
-      disabled={busy}
+      disabled={busy || (retryAt !== undefined && retryAt !== elapsedAt)}
       onClick={() => {
         setBusy(true);
         void props.reload().finally(() => setBusy(false));
@@ -56,18 +68,14 @@ export function ReloadButton(props: {
 export function SourceFailureDetails(props: {
   readonly lines: ReadonlyArray<BanneretFeedNotMeasured>;
 }) {
-  const [first, ...others] = [...new Set(props.lines.map((line) => line.source))];
-  const line =
-    props.lines.find(({ source, detail }) => source === first && detail?.trim()) ??
-    props.lines.find(({ source }) => source === first);
+  const line = props.lines.find(({ detail }) => detail?.trim()) ?? props.lines[0];
   if (line === undefined) return null;
+  const otherCount = new Set(props.lines.map(({ source }) => source)).size - 1;
   return (
     <span>
       {sourceName(line.label, line.source)} ·{" "}
       {line.detail?.trim().replace(/\.$/, "") || notMeasuredReason(line.reason)}
-      {others.length === 0
-        ? "."
-        : ` · ${others.length} more ${others.length === 1 ? "source" : "sources"}.`}
+      {otherCount === 0 ? "." : ` · ${otherCount} more ${otherCount === 1 ? "source" : "sources"}.`}
     </span>
   );
 }
@@ -80,7 +88,7 @@ export function FeedStatus(props: {
   readonly feed: EnvironmentFeed;
   readonly company: string;
   readonly fetchedAt: string | null;
-  readonly problem: { readonly message: string; readonly since: string } | null;
+  readonly problem: FeedProblem | null;
   readonly sourceFailure?: ReactNode;
   readonly retry?: () => Promise<void>;
 }) {
@@ -123,7 +131,11 @@ export function FeedStatus(props: {
       </span>
       {props.retry === undefined || !failed ? null : (
         <span className="ms-auto shrink-0">
-          <ReloadButton label="Retry" reload={props.retry} />
+          <ReloadButton
+            label="Retry"
+            reload={props.retry}
+            retryAt={Math.max(props.problem?.retryAt ?? 0, feed.snapshotRetryAt ?? 0) || undefined}
+          />
         </span>
       )}
     </div>

@@ -78,7 +78,7 @@ Each of the five blocks is drawn in exactly one of three looks [apps/web/src/ban
 | `not_measured` | No items, and at least one source could not be read | The block collapses and contributes to the shared source notice | [apps/web/src/banneret/TodayPage.tsx]         |
 | `empty`        | No items, every source read                         | One quiet line with a fact and a hint, e.g. "Nothing is stuck." | [apps/web/src/banneret/TodayPage.tsx:116-118] |
 
-A block with an unread source keeps any available rows. Today groups failed or unread sources by source id in one status line. The first source shows the relay's plain-language detail when supplied, with the reason code as fallback. Board uses the same status line. Retry rereads Today and Needs you and waits for a snapshot read for the active relay, without moving the visit cutoff [apps/web/src/banneret/TodayPage.tsx] [apps/web/src/banneret/FeedParts.tsx].
+A block with an unread source keeps any available rows. Today groups failed or unread sources by source id in one status line. The status line prefers a source with plain-language detail and falls back to the first source's reason. Board uses the same status line. Retry rereads Today and Needs you and waits for a snapshot read for the active relay, without moving the visit cutoff. An HTTP 429 disables Retry for the relay's `Retry-After` delay, with a minimum of three seconds [apps/web/src/banneret/TodayPage.tsx] [apps/web/src/banneret/FeedParts.tsx].
 
 Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:117-128]:
 
