@@ -953,8 +953,7 @@ export default function ChatView(props: ChatViewProps) {
     ? buildLocalDraftThread(
         threadId,
         draftThread,
-        draftModelResolution?.selection ??
-          draftDefaultModelSelection ??
+        (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
           NO_PROVIDER_MODEL_SELECTION,
         messages,
       )
@@ -1353,8 +1352,8 @@ export default function ChatView(props: ChatViewProps) {
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
-    !isServerThread && (draftFallback || draftDefaultModelSelection)
-      ? (draftModelResolution?.selection ?? draftDefaultModelSelection)
+    !isServerThread && draftFallback
+      ? draftFallback.selection
       : activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(activeProjectRef, handleNewThread);

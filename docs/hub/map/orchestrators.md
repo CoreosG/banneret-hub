@@ -857,9 +857,10 @@ shows such a saved default, with a note on the Model row
 
 If steps 1 and 2 find no model on a provider that can run, the launch fails with `no_model`.
 
-The composer's new thread, a draft moved to another project or machine, and the draft's own screen use it
-[apps/web/src/hooks/useHandleNewThread.ts] [apps/web/src/lib/seedDraftModelSelection.ts]
-[apps/web/src/components/ChatView.tsx]. There a person's own choices come first: with no saved default, the model
+The composer's new thread and a draft moved to another project or machine take their model from it
+[apps/web/src/hooks/useHandleNewThread.ts] [apps/web/src/lib/seedDraftModelSelection.ts]. An open draft's
+screen uses it only to apply the usage fallback [apps/web/src/components/ChatView.tsx]: a model that changed
+when the provider list arrived would cancel a send waiting for it. There a person's own choices come first: with no saved default, the model
 carried from the open thread or the last one they picked stays. A web test checks that this function's automatic
 pick equals the one Settings shows [apps/web/src/banneret/newThreadModel.test.ts].
 
