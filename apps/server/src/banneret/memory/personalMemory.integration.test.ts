@@ -73,7 +73,6 @@ import { setupWatcher } from "./watcher.ts";
 import { setupCapture } from "./capture.ts";
 import { setupIdleLearning } from "./idleLearning.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
-import { setMemoryModels } from "./memoryModels.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { verifiedWorkDatabase } from "../workAuthority.testkit.ts";

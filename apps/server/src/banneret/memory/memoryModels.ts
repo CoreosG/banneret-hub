@@ -65,7 +65,8 @@ export interface EntryInfo {
 export interface ChatProvider {
   readonly instanceId: string;
   readonly driver: string;
-  readonly model: string | undefined;
+  /** The model the shipped entry names, when the provider has a small text model. */
+  readonly model?: string | undefined;
 }
 
 /** The provider side, installed once the memory watcher runs. */
