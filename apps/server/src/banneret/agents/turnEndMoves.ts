@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -95,8 +96,21 @@ export const layer = Layer.effect(
           (yield* readScratchWorkspaceId(thread).pipe(Effect.provideContext(services))) ?? null,
       };
     });
+    // A run reports its end before its checkpoint is saved, and a move is refused until it is. The
+    // move stays saved while this waits, so a restart still runs it.
+    const checkpointSaved = (thread: ThreadId) =>
+      threads.hasUnsettledCheckpointCapture(thread).pipe(
+        Effect.repeat({
+          while: (saving) => saving,
+          schedule: Schedule.spaced("500 millis"),
+        }),
+        Effect.timeoutOption("5 minutes"),
+        Effect.ignore,
+      );
     const run = Effect.fn("TurnEndMoves.run")(
       function* (thread: string, turn: string) {
+        if ((yield* read)[thread]?.turn !== turn) return;
+        yield* checkpointSaved(thread as ThreadId);
         const move = yield* take(thread, turn);
         if (!move) return;
         const now = yield* where(thread as ThreadId);
