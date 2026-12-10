@@ -665,8 +665,6 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- The chat composer warning and shared pattern integration in Hub are pending:
-  [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The signed machine policy with sandbox image pins is not built:
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
