@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { ServerConfig } from "../../config.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
@@ -89,6 +90,30 @@ const instanceHomes = Effect.fn("BanneretMemory.files.homes")(
   },
   Effect.orElseSucceed(() => ({}) as Homes),
 );
+
+/**
+ * A provider instance's own home folder, when it is not the profile's default: undefined keeps the
+ * default, null means it cannot be told.
+ */
+export const instanceHomeFolder = Effect.fn("BanneretMemory.files.home")(function* (
+  driver: string,
+  instanceId: string,
+) {
+  if (isFileDriver(driver)) {
+    const homes = yield* instanceHomes(driver, instanceId);
+    return (driver === "claudeAgent" ? homes.claudeHome : homes.codexHome) ?? null;
+  }
+  const profile = builtInProfileData.find(({ id }) => id === driver);
+  const folder = profile?.instructions.homeFolder;
+  const variable = folder && "value" in folder ? folder.value.env : null;
+  if (!variable) return undefined;
+  const settings = yield* (yield* ServerSettingsService).getSettings;
+  const environment = yield* mergeProviderInstanceEnvironment(
+    settings.providerInstances[ProviderInstanceId.make(instanceId)]?.environment,
+    yield* HostProcess.Environment,
+  );
+  return environment[variable]?.trim() || undefined;
+});
 
 /** The files a provider instance has for a project. */
 export const filesFor = Effect.fn("BanneretMemory.files.list")(function* (
