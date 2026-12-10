@@ -11,7 +11,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { useQuietThreadShell } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { currentWorkspaces } from "./workspacesStore";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { useRelayFeedStore, watchFeed } from "./relayFeedStore";
 import { randomUUID } from "../lib/utils";
@@ -33,10 +33,9 @@ export const WORKFLOW_HINT = {
   description: "Open that chat and choose Review my workflow, or use the command palette.",
 };
 /** Only a company workspace has a main orchestrator, and only while Banneret owns its memory. */
-export function workflowReviewOffered(environmentId: EnvironmentId) {
-  const state = useWorkspacesStore.getState();
-  const relayOrigin = currentWorkspaces(state).find(
-    (w) => w.id === state.activeId && w.kind === "enterprise",
+export function workflowReviewOffered(environmentId: EnvironmentId, workspaceId: string | null) {
+  const relayOrigin = currentWorkspaces().find(
+    (w) => w.id === workspaceId && w.kind === "enterprise",
   )?.relay?.origin;
   if (!relayOrigin) return false;
   const feed = useRelayFeedStore.getState().feeds[relayKey({ environmentId, relayOrigin })];

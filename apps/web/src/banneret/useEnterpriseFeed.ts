@@ -1,5 +1,5 @@
-// Banneret Hub: the Enterprise feed for the active workspace, when this environment has joined that
-// workspace's company. Each Enterprise workspace has its own relay, so switching workspaces switches
+// Banneret Hub: the Enterprise feed for the active workspace (in a popped-out thread, the one it is
+// bound to), when this environment has joined that workspace's company. Each Enterprise workspace has its own relay, so switching workspaces switches
 // the feed. Rows and pages share it, so the feed stays followed while either is shown.
 import {
   APPROVAL_REQUEST_NEEDS_KIND,
@@ -21,7 +21,8 @@ import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { needInWorkspace } from "./relayFeed.logic";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export interface EnterpriseFeed {
   readonly environmentId: EnvironmentId;
@@ -51,10 +52,7 @@ export function offersPoolManagement({ enrolment: { me }, feed: { sections } }: 
 export function useEnterpriseFeed(): EnterpriseFeed | null {
   const environmentId = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
-  const activeId = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const workspace = workspaces.find((candidate) => candidate.id === activeId) ?? null;
   const relayOrigin = workspace?.relay?.origin ?? null;
   const enrolment = useEnrolmentView(environmentId, relayOrigin);
