@@ -15,9 +15,12 @@ project matches by two keys, its folder and its repository, and claim times neve
 - A folder claim beats a repository claim.
 - A repository claim applies only to a folder no workspace has ever claimed, removed claims and deleted
   workspaces included. A folder that was claimed and then given up is in Default.
-- The web app shows a project by those two rules. The server is stricter: when two workspaces claim a project,
-  by folder and repository or by the same key, it has no owner. Nothing about it is reported to any company,
-  and hand-off, thread move, file transfer and the other workspace checks treat it as disputed.
+- The web app shows a project by those two rules. Reporting is stricter: a project two workspaces claim, by
+  folder and repository or by the same key, has no owner, and nothing about it is reported to any company.
+- **Agent decision, pending approval.** The server's other workspace checks refuse such a project too, even
+  while the web app shows it in one workspace. Hand-off, thread move, moving a No project thread into it, file
+  transfer and starting a thread there from an agent are refused, agent thread lists leave its threads out, and
+  worktree housekeeping skips any check that includes it.
 
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 
