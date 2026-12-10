@@ -31,7 +31,7 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 | Sandbox runner                               | host, `sandbox.py`                                     | Durable bookings; rootless Podman with the gVisor runtime under the person's user manager [scripts/banneret/pool/sandbox.py:28-81, 83-257]                                                                |
 | Pool page (`/pool`)                          | web                                                    | Host cards, seat request, own quota, sandbox launch and booking cards [apps/web/src/banneret/PoolPage.tsx:115-151] [apps/web/src/banneret/SandboxControls.tsx]                                            |
 | Offer a machine page (`/offer-machine`)      | web                                                    | For the **pool administrator** (holder of `pool.manage`): confirm host pairings, approve seat requests, show the seat command, set requested ceilings [apps/web/src/banneret/PoolFounderPage.tsx:177-306] |
-| Resource readings                            | web `MachineResources`, app server `OwnCgroup.ts`      | Host pressure chip, own memory, CPU, PIDs, disk and inode bars [apps/web/src/banneret/ui/MachineResources.tsx:95-339] [apps/server/src/banneret/resources/OwnCgroup.ts]                                   |
+| Resource readings                            | web `MachineResources`, app server `MachineReading.ts` | Host pressure chip, own memory, CPU, PIDs, disk and inode bars [apps/web/src/banneret/ui/MachineResources.tsx] [apps/server/src/banneret/resources/MachineReading.ts]                                     |
 | Agent tools                                  | app server MCP                                         | `banneret_pool_status`, `banneret_sandbox_request`, `banneret_sandbox_status`, `banneret_sandbox_cancel` [apps/server/src/banneret/agents/tools.ts:603-638]                                               |
 | Sandbox hand-off watcher                     | app server                                             | Tells the requesting thread when a task's booking changes state [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148]                                                                                |
 
@@ -376,13 +376,13 @@ Rules that hold across states:
 
 ### Quota and host pressure display
 
-| Reading                                                               | Who sees it                                           | Where it comes from                            | Source                                                                                                               |
-| --------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Host pressure: CPU some, I/O some, memory full, 60 s PSI; "Host busy" | everyone with `hub.pool`                              | host report `contention`                       | [apps/web/src/banneret/PoolPage.tsx:57-76] [scripts/banneret/pool/facts.py:49-55]                                    |
-| Free sandbox slots, capacity                                          | everyone with `hub.pool`                              | report and effective policy                    | [apps/web/src/banneret/PoolPage.tsx:52-61]                                                                           |
-| Storage quota and inode bars                                          | the seat's owner only                                 | host report seat row, filtered by person       | [apps/web/src/banneret/PoolPage.tsx:78-83] [relay internal/hub/pool/store.go:102-108]                                |
-| Memory, CPU throttling, PIDs, slice pressure                          | the seat's owner only, over a direct link to the seat | the seat's own Hub reads its cgroup every 15 s | [apps/web/src/banneret/ui/MachineResources.tsx:24, 289-339] [apps/server/src/banneret/resources/OwnCgroup.ts:71-140] |
-| Host memory available, pool memory used                               | the owner, beside their own machine                   | report `contention`                            | [apps/web/src/banneret/ui/MachineResources.tsx:174-195]                                                              |
+| Reading                                                               | Who sees it                                           | Where it comes from                            | Source                                                                                                      |
+| --------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Host pressure: CPU some, I/O some, memory full, 60 s PSI; "Host busy" | everyone with `hub.pool`                              | host report `contention`                       | [apps/web/src/banneret/PoolPage.tsx:57-76] [scripts/banneret/pool/facts.py:49-55]                           |
+| Free sandbox slots, capacity                                          | everyone with `hub.pool`                              | report and effective policy                    | [apps/web/src/banneret/PoolPage.tsx:52-61]                                                                  |
+| Storage quota and inode bars                                          | the seat's owner only                                 | host report seat row, filtered by person       | [apps/web/src/banneret/PoolPage.tsx:78-83] [relay internal/hub/pool/store.go:102-108]                       |
+| Memory, CPU throttling, PIDs, slice pressure                          | the seat's owner only, over a direct link to the seat | the seat's own Hub reads its cgroup every 15 s | [apps/web/src/banneret/ui/MachineResources.tsx] [apps/server/src/banneret/resources/OwnCgroup.ts]           |
+| Host memory available, pool memory used, host pressure chip           | the owner, beside their own machine                   | the direct reading, else report `contention`   | [apps/web/src/banneret/ui/machineResources.logic.ts] [apps/server/src/banneret/resources/MachineReading.ts] |
 
 - Host "busy" is set when memory full, CPU some or I/O some `avg60` exceeds its threshold
   [scripts/banneret/pool/facts.py:53-55].
@@ -392,7 +392,12 @@ Rules that hold across states:
 - CPU throttling needs a 5-minute window. A counter reset, slice change or a gap over 5 minutes restarts it.
   Samples live in memory only [relay-v1/README.md:1846-1854] [scripts/banneret/pool/facts.py:63-74].
 - A missing source shows "Not measured" (`notMeasured: missing_files`, `macos`, `windows`)
-  [relay-v1/README.md:1835-1837].
+  [relay-v1/README.md:1835-1837]. On a Windows machine's own reading it shows "Not available on Windows".
+- A shared machine's own Hub (one with `BANNERET_POOL_HOST_ID`) reads its pool's warnings every 5 minutes and judges
+  its sidebar warning and Machines dialog by them: memory full, CPU some and I/O some `avg60` against `host_busy`
+  instead of upstream's levels, and disk also at `quota_percent`
+  [apps/server/src/banneret/resources/CompanyThresholds.ts] [apps/server/src/banneret/resources/CompanyThresholdsWatch.ts].
+  If the relay cannot be read, the last warnings read stay. The seat's other limits warn in the dialog only.
 
 The Pool card and the machine resource summary fall back to the reporting host's seat warnings,
 shown only to the person the seat belongs to, for memory, OOM kills, CPU throttling, process limits

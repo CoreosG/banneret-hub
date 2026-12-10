@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  CALM_HOST_PRESSURE,
   CROSS_WORKSPACE_WS_METHODS,
   ORCHESTRATOR_SETUP_METHOD,
   EnvironmentId,
@@ -16,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -280,6 +282,16 @@ const live = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(EnvironmentId.make("desk")) }),
   Layer.mock(ProjectService)({}),
   Layer.mock(ServerSettingsService)({}),
+  Layer.mock(HostResources.HostResources)({
+    read: Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: null,
+      cpuCount: 4,
+      availableMemoryBytes: 1,
+      totalMemoryBytes: 4,
+    }),
+    readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+  }),
   // A thread this machine cannot read has no skills: the tab still answers.
   Layer.mock(ThreadManagementService)({ getThreadRecords: () => Effect.fail("gone" as never) }),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
