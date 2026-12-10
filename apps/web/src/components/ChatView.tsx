@@ -510,7 +510,8 @@ type ChatViewProps =
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
-      embedded?: never;
+      /** Banneret Hub: a workspace window shows drafts the way it shows threads. */
+      embedded?: SideChatParentPanel;
       routeKind: "draft";
       draftId: DraftId;
     };

@@ -67,6 +67,7 @@ import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 import * as ServedSkills from "./skills/ServedSkills.ts";
+import { personaRpcHandlers } from "./personas/PersonaChats.ts";
 
 const isPersonDeviceError = Schema.is(PersonDeviceError);
 
@@ -108,6 +109,7 @@ export const handlers = Effect.fnUntraced(function* (
       ),
     ),
     ...BanneretRelayFeed.rpcHandlers,
+    ...personaRpcHandlers(person),
     [BANNERET_RELAY_FEED_WS_METHODS.chat]: guardLaneChat(
       person,
       laneAccess,

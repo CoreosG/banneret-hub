@@ -1732,28 +1732,199 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
-  it.live("stays healthy when the relay refuses to end one source's token", () =>
+  const refuse = (code: string) => ({
+    status: 403,
+    body: JSON.stringify({ error: { code, message: "No.", retryable: false } }),
+  });
+
+  type ItemCall = (
+    relay: Enrolment.RelayEnrolment,
+  ) => Effect.Effect<unknown, { readonly message: string }>;
+  it.live.each<[string, string, ItemCall]>([
+    [
+      "a source's token request",
+      "/relay/v1/sources/tracker/token",
+      (relay) => relay.signedSourceToken("tracker", "POST"),
+    ],
+    [
+      "a source's sign-out",
+      "/relay/v1/sources/tracker/token",
+      (relay) => relay.signedSourceToken("tracker", "DELETE"),
+    ],
+    [
+      "removing another machine",
+      "/relay/v1/machines/m_other",
+      (relay) => relay.revokeMachine("m_other"),
+    ],
+    [
+      "an approval request",
+      "/relay/v1/approval-requests/apr_1",
+      (relay) => relay.signedGet("/relay/v1/approval-requests/apr_1"),
+    ],
+    [
+      "an approval decision",
+      "/relay/v1/approval-requests/apr_1/decide",
+      (relay) =>
+        relay.signedApprovalDecision("apr_1", { outcome: "approved", fingerprint: "f".repeat(64) }),
+    ],
+    [
+      "a persona command",
+      "/relay/v1/personas/p_1",
+      (relay) => relay.signedPersona("p_1", { type: "release" } as never),
+    ],
+    [
+      "a lease takeover",
+      "/relay/v1/leases/takeover",
+      (relay) => relay.signedTakeover(ref, "request-1"),
+    ],
+    ["a task", "/relay/v1/tasks/T-1", (relay) => relay.signedGet("/relay/v1/tasks/T-1")],
+    [
+      "a snapshot file",
+      "/relay/v1/snapshot/files/abc",
+      (relay) => relay.signedGet("/relay/v1/snapshot/files/abc"),
+    ],
+    [
+      "a memory note",
+      "/relay/v1/memory/notes/n_1",
+      (relay) => relay.signedGet("/relay/v1/memory/notes/n_1"),
+    ],
+    [
+      "a sandbox",
+      "/relay/v1/pool/sandboxes/sbx_1",
+      (relay) => relay.sandbox({ kind: "read", id: "sbx_1" }),
+    ],
+    [
+      "a workspace on a host",
+      "/relay/v1/pool/workspaces",
+      (relay) => relay.requestWorkspace("host_1"),
+    ],
+    [
+      "a conversation",
+      "/relay/v1/chat/conversations/c_1/messages?limit=50",
+      (relay) => relay.signedChat("GET", "conversations/c_1/messages?limit=50"),
+    ],
+    [
+      "a message post",
+      "/relay/v1/chat/messages",
+      (relay) => relay.signedChat("POST", "messages", { conversationId: "c_1", text: "Hi" }),
+    ],
+    [
+      "an ask's answer",
+      "/relay/v1/chat/asks/a_1/answer",
+      (relay) => relay.signedChat("POST", "asks/a_1/answer", { text: "Yes" }),
+    ],
+    [
+      "a pause switch",
+      "/relay/v1/chat/pause/company",
+      (relay) => relay.signedChat("PUT", "pause/company", { paused: true }),
+    ],
+    [
+      "a role",
+      "/relay/v1/roles/r_1",
+      (relay) => relay.signedChat("DELETE", "roles/r_1", undefined, "roles"),
+    ],
+    [
+      "an orchestrator slot",
+      "/relay/v1/orchestrators/main?revision=r1",
+      (relay) => relay.signedChat("DELETE", "orchestrators/main?revision=r1", undefined, "roles"),
+    ],
+    [
+      "the founder pool view without permission",
+      "/relay/v1/pool/founder",
+      (relay) => relay.poolFounder(),
+    ],
+    [
+      "a list for a feature the company locked off",
+      "/relay/v1/chat/conversations?limit=50",
+      (relay) => relay.signedChat("GET", "conversations?limit=50"),
+    ],
+    [
+      "a route added later",
+      "/relay/v1/not-yet-added",
+      (relay) => relay.signedGet("/relay/v1/not-yet-added"),
+    ],
+  ])("stays healthy when the relay refuses %s", ([, path, call]) =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
         yield* join(fake, relay);
         const enrolment = yield* Enrolment.BanneretEnrolment;
         const enrolled = (yield* enrolment.relay(relay.origin))!;
-        relay.intercept = (request) =>
-          request.url === "/relay/v1/sources/tracker/token"
-            ? {
-                status: 403,
-                body: JSON.stringify({
-                  error: { code: "forbidden", message: "No.", retryable: false },
-                }),
-              }
-            : undefined;
-        expect(
-          yield* enrolled.signedSourceToken("tracker", "DELETE").pipe(Effect.flip),
-        ).toMatchObject({ status: 403, code: "forbidden" });
-        expect((yield* status).health).toBe("healthy");
+        let refused = 0;
+        relay.intercept = (request) => {
+          if (request.url !== path) return undefined;
+          refused++;
+          return refuse("forbidden");
+        };
+        // Whoever asked gets the relay's message, except that removing a machine words its own.
+        expect((yield* call(enrolled).pipe(Effect.asVoid, Effect.flip)).message).toMatch(
+          /No\.|Only the machine's owner/,
+        );
+        expect(refused).toBe(1);
         // No health check came in between to repair it.
+        expect((yield* status).health).toBe("healthy");
       }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
     ),
+  );
+
+  it.live.each<[string, string, string, ItemCall]>([
+    [
+      "this machine's network identity on a source's token request",
+      "/relay/v1/sources/tracker/token",
+      "network_identity_mismatch",
+      (relay) => relay.signedSourceToken("tracker", "POST"),
+    ],
+    [
+      "this machine's network identity on a list",
+      "/relay/v1/pool",
+      "network_identity_mismatch",
+      (relay) => relay.signedGet("/relay/v1/pool"),
+    ],
+    [
+      "the capabilities read",
+      "/relay/v1/capabilities",
+      "forbidden",
+      (relay) => relay.signedGet("/relay/v1/capabilities"),
+    ],
+  ])("shows the connection as forbidden when the relay refuses %s", ([, path, code, call]) =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const enrolled = (yield* enrolment.relay(relay.origin))!;
+        relay.intercept = (request) => (request.url === path ? refuse(code) : undefined);
+        yield* call(enrolled).pipe(Effect.asVoid, Effect.flip);
+        expect((yield* status).health).toBe("forbidden");
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+    ),
+  );
+
+  it.live("shows the connection as forbidden when the relay refuses the heartbeat", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/facts" ? refuse("forbidden") : undefined;
+        yield* waitFor(status, (view) => view.health === "forbidden");
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live(
+    "shows the connection as forbidden when the relay refuses to let this machine leave",
+    () =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const joined = yield* join(fake, relay);
+          const enrolment = yield* Enrolment.BanneretEnrolment;
+          relay.intercept = (request) =>
+            request.url === `/relay/v1/machines/${joined.machineId}`
+              ? refuse("forbidden")
+              : undefined;
+          yield* enrolment.leave(relay.origin, "revoke").pipe(Effect.flip);
+          // Forget is offered only while the connection is not healthy.
+          expect((yield* status).health).toBe("forbidden");
+        }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+      ),
   );
 
   it.live("refreshes a saved string-role identity after restart without rejoining", () =>

@@ -445,14 +445,25 @@ const badReply = (reply: RelayReply) =>
 const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
 
-/** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
-/**
- * A 403 to ending one source's token is about that sign-in, and its card says so
- * (sources/tokens.ts). It says nothing about this machine's connection.
- */
-const isRefusedSignOut = (method: string, target: string, status: number) =>
-  status === 403 && method === "DELETE" && /^\/relay\/v1\/sources\/[^/]+\/token$/.test(target);
+const FACTS_PATH = "/relay/v1/facts";
 
+/**
+ * Whether a 403 is about this machine's connection: a refused network identity, a refused heartbeat,
+ * or a refusal to let this machine leave, which is what offers Forget. Any other 403 refuses only
+ * what was asked, and whoever asked says so. A refused capabilities read counts too, and
+ * `readCapabilities` records it.
+ */
+const refusesConnection = (
+  machineId: string,
+  method: string,
+  target: string,
+  error: RelayCallError,
+) =>
+  error.code === "network_identity_mismatch" ||
+  target === FACTS_PATH ||
+  (method === "DELETE" && target === `/relay/v1/machines/${encodeURIComponent(machineId)}`);
+
+/** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
 const proofOf = (from: Enrolled): CapabilitiesProof => {
   const trust = from.state === "configured" ? from.pin?.trust : from.capabilitiesTrust;
   return trust === undefined
@@ -1418,7 +1429,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
-      !isRefusedSignOut(method, target, error.status) &&
+      (error.status !== 403 || refusesConnection(from.machineId, method, target, error)) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
@@ -1943,7 +1954,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       },
       signedPolicy === undefined ? collected : { ...collected, policyFingerprint: signedPolicy },
     );
-    const outcome = yield* signedCall(from, "POST", "/relay/v1/facts", undefined, body).pipe(
+    const outcome = yield* signedCall(from, "POST", FACTS_PATH, undefined, body).pipe(
       Effect.result,
     );
     if (Result.isFailure(outcome)) {

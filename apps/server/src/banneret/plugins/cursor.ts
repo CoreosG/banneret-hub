@@ -1,10 +1,12 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AnswerTurnScope } from "../chat/turnPolicy.ts";
+import { sentInstructions } from "../memory/sentInstructions.ts";
 import { hasCompanyEntry, recordLaunch } from "../sources/ownCopies.ts";
 import { cursorOwnCopies } from "../sources/cursorOwnCopies.ts";
 
@@ -23,6 +25,8 @@ function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
     local: {
       ...options.local,
       // These SDK sources load MCP servers outside the Hub proxy. Keep managed policy active.
+      // Without `project` the SDK reads no instruction file either; the Hub sends a company
+      // chat's own (`instructions` below).
       settingSources:
         options.local?.settingSources?.filter((source) => source === "team" || source === "mdm") ??
         [],
@@ -57,6 +61,8 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
     const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const home = yield* HostProcess.HomeDirectory;
+    const platform = yield* HostProcess.Platform;
     const open = Effect.fn("CursorPlugins.open")(function* (
       input: CursorAgentSdk.CursorAgentSdkOpenInput,
     ) {
@@ -114,7 +120,20 @@ export const layer = Layer.effect(
           },
         });
       });
-      const wrapped: CursorAgentSdk.CursorAgentSdkSession = { ...agent, send };
+      const startFolder = input.options.local?.cwd;
+      // Only a company workspace's chat. A personal chat stays as upstream has it, and a chat run
+      // outside the workspace sandbox (no workspace flag) loads no file from this machine.
+      const instructions = Effect.gen(function* () {
+        const session = yield* sessionForThread;
+        if (!startFolder || session?.soloPlugins?.companyWorkspace !== true) return undefined;
+        // A file that cannot be read must not stop the turn.
+        return yield* Effect.promise(() =>
+          sentInstructions({ driver: "cursor", startFolder, home, platform }).catch(
+            () => undefined,
+          ),
+        );
+      });
+      const wrapped: CursorAgentSdk.CursorAgentSdkSession = { ...agent, instructions, send };
       return wrapped;
     });
     return { ...runner, open };

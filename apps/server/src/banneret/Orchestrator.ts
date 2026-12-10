@@ -75,6 +75,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { BanneretEnrolment, relayHash } from "./relay/Enrolment.ts";
 import { cleanUpThreadScratchFolder, sweepOrphanedScratchFolders } from "./scratchFolderCleanup.ts";
+import { setupPersonaChats } from "./personas/PersonaChats.ts";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
@@ -130,6 +131,7 @@ export const lifecycle = Layer.effectDiscard(
     yield* readScratchOwners.pipe(Effect.ignoreCause({ log: true }));
     yield* setupMemoryMode;
     yield* registerWorkflow;
+    yield* setupPersonaChats;
     yield* orchestrator.streamDomainEvents.pipe(
       Stream.mapEffect(capture, { concurrency: 4 }),
       Stream.runDrain,

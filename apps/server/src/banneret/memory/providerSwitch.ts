@@ -55,16 +55,20 @@ export function switchSide(driver: ProviderDriverKind): ProviderSwitchSide {
     }
   }
   const { homeFolder, user } = instructions;
-  const personal =
-    "value" in homeFolder && "value" in user
-      ? rule(
-          user.value.names.map((name) => `${homeFolder.value.path}/${name}`),
-          user.value.take,
-        )
-      : null;
+  // A provider known to read no personal file is integrated, and names none.
+  const personalKnown = "value" in user && (user.value === null || "value" in homeFolder);
+  let personal: string | null = null;
+  if ("value" in homeFolder && "value" in user && user.value) {
+    const { names: own, take, otherwise } = user.value;
+    personal = rule(
+      own.map((name) => `${homeFolder.value.path}/${name}`),
+      take,
+    );
+    if (otherwise) personal += `, else ${list(otherwise, "or")}`;
+  }
   return {
     name: profile.name,
-    integrated: project !== null && personal !== null,
+    integrated: project !== null && personalKnown,
     project,
     personal,
   };

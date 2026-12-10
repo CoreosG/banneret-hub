@@ -154,6 +154,19 @@ it("takes the file names from each profile and guesses none for an unknown provi
       "CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md. AGENTS.md and .claude/AGENTS.md only when none of these is found",
     personal: "~/.claude/CLAUDE.md",
   });
+  expect(switchSide(driver("opencode"))).toEqual({
+    name: "OpenCode",
+    integrated: true,
+    project: "AGENTS.md, then CLAUDE.md",
+    personal: "~/.config/opencode/AGENTS.md, else ~/.claude/CLAUDE.md",
+  });
+  // Cursor reads no personal file, so none is named.
+  expect(switchSide(driver("cursor"))).toEqual({
+    name: "Cursor",
+    integrated: true,
+    project: "CLAUDE.md, CLAUDE.local.md and AGENTS.md",
+    personal: null,
+  });
   expect(switchSide(driver("kiro"))).toEqual({
     name: "Kiro",
     integrated: false,

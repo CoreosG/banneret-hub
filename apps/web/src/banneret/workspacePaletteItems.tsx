@@ -43,7 +43,8 @@ import { openCompanySearch, useCompanySearchStore } from "./companySearchStore";
 import { setTabsHidden, useTabsStore } from "./tabs/tabsStore";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { openWorkspaceDialog, useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export function useBanneretPaletteItems(
   panelRef: ScopedThreadRef | null,
@@ -56,10 +57,7 @@ export function useBanneretPaletteItems(
   const switchWorkspace = useSwitchWorkspace();
   const tabsHidden = useTabsStore((state) => state.hidden);
   const searchAvailable = useCompanySearchStore((state) => state.available);
-  const activeId = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;

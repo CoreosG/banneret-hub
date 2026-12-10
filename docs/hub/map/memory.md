@@ -240,8 +240,9 @@ still find it [apps/server/src/banneret/memory/providerMatch.ts].
 An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
 or personal file, and never more than the first 64 KiB.
 
-A provider account with its own home folder reads that folder. A home the Hub cannot resolve is not read, and any
-failure sends the note.
+A provider account with its own home folder reads that folder. The project folder and the home may be reached
+through a symlink; a file or folder inside them that is one is not read. A home the Hub cannot resolve is not read,
+and any failure sends the note.
 
 | Match state of a note against one file version | How it is reached                                    | Next                                            |
 | ---------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
@@ -604,8 +605,9 @@ contest with banneret_memory_flag." [apps/server/src/banneret/memory/reminders.t
 
 Provider files read for contradictions [apps/server/src/banneret/memory/providerRules.ts:23-31]: the
 repository's `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`; `~/.claude/CLAUDE.md`; `~/.codex/AGENTS.md`;
-`~/.codex/memories/MEMORY.md`; Claude's project memory `MEMORY.md` and up to 12 topic files. It follows no
-symlink and reads at most 64 KiB per file and lines of at most 512 characters.
+`~/.codex/memories/MEMORY.md`; Claude's project memory `MEMORY.md` and up to 12 topic files. The project
+folder and a provider's home may be reached through a symlink; nothing inside them is followed through one. It
+reads at most 64 KiB per file and lines of at most 512 characters.
 
 | Contradiction state | Event                                                | Next                                                                                  | Source                                               |
 | ------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------- |

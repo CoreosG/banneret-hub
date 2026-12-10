@@ -1,5 +1,5 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
@@ -399,9 +399,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       const owners = yield* scratchOwners;
       if (Option.isSome(owners))
         return items.map((ids) =>
-          ids.every(
-            (id) => owners.value[id] !== UNASSIGNED_SCRATCH_OWNER && !isRecipeSetupThread(id),
-          ),
+          ids.every((id) => owners.value[id] !== UNASSIGNED_SCRATCH_OWNER && !isPrivateThread(id)),
         );
       const shells = yield* loadThreadShells([...new Set(items.flat())]);
       const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
@@ -558,7 +556,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       getThreadShell: (id) =>
         scope.pipe(
           Effect.flatMap((caller) => {
-            if (!caller || (isRecipeSetupThread(id) && caller.thread?.threadId === id)) {
+            if (!caller || (isPrivateThread(id) && caller.thread?.threadId === id)) {
               return service.getThreadShell(id);
             }
             return visibleThread(caller, id, "read").pipe(

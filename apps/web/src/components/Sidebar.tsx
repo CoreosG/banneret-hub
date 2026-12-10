@@ -257,6 +257,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -1082,8 +1083,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
-  const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
-  const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const workspaceBinding = Banneret.useWorkspaceBinding();
+  const inWorkspaceWindow = Banneret.useInWorkspaceWindow();
+  const sidebarWindow = useOwnerWindow();
+  const [persistedProjectScopeKeys, setPersistedProjectScopeKeys] =
+    Banneret.useSidebarProjectScope();
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1817,14 +1821,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const attemptSettleStable = useStableCallback(attemptSettle);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
-  useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
+  useEffect(
+    // Banneret Hub: the app has one of each; the main window's sidebar holds them.
+    () => (inWorkspaceWindow ? undefined : registerSettleAndAdvance(attemptSettleStable)),
+    [attemptSettleStable, inWorkspaceWindow],
+  );
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
       planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
-  useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
+  useEffect(
+    () => (inWorkspaceWindow ? undefined : registerAdvanceToNextThread(planNextThreadStable)),
+    [inWorkspaceWindow, planNextThreadStable],
+  );
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
     for (const threadKey of threadKeys) {
@@ -2755,7 +2766,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timestampFormat,
         selectedThreads[0]!.environmentId,
       );
-      const groups = joinableGroups(selectedThreads);
+      const groups = joinableGroups(selectedThreads, workspaceBinding);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
@@ -2847,7 +2858,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return;
       // Read again: a group can be renamed or removed while the menu is open.
-      const joined = joinableGroups(selectedThreads)?.find(
+      const joined = joinableGroups(selectedThreads, workspaceBinding)?.find(
         (g) => clicked.value === `group:${g.id}`,
       );
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
@@ -2855,7 +2866,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (joined)
           void setThreadGroups(selectedThreads.map((thread) => ({ thread, group: joined })));
         else if (clicked.value === "group")
-          openThreadGroupDialog({ kind: "add", threads: selectedThreads });
+          openThreadGroupDialog({
+            kind: "add",
+            threads: selectedThreads,
+            workspace: workspaceBinding,
+          });
         else void setThreadGroups(ungrouped(selectedThreads));
         return;
       }
@@ -3072,7 +3087,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
-        const groups = joinableGroups([thread]);
+        const groups = joinableGroups([thread], workspaceBinding);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3147,14 +3162,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        const joined = joinableGroups([thread])?.find((g) => clicked.value === `group:${g.id}`);
+        const joined = joinableGroups([thread], workspaceBinding)?.find(
+          (g) => clicked.value === `group:${g.id}`,
+        );
         if (joined) {
           void setThreadGroups([{ thread, group: joined }]);
           return;
         }
         switch (clicked.value) {
           case "group":
-            openThreadGroupDialog({ kind: "add", threads: [thread] });
+            openThreadGroupDialog({
+              kind: "add",
+              threads: [thread],
+              workspace: workspaceBinding,
+            });
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
@@ -3420,11 +3441,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
-    window.addEventListener("keydown", onCaptureKeyDown, true);
-    window.addEventListener("keydown", onBubbleKeyDown);
+    sidebarWindow.addEventListener("keydown", onCaptureKeyDown, true);
+    sidebarWindow.addEventListener("keydown", onBubbleKeyDown);
     return () => {
-      window.removeEventListener("keydown", onCaptureKeyDown, true);
-      window.removeEventListener("keydown", onBubbleKeyDown);
+      sidebarWindow.removeEventListener("keydown", onCaptureKeyDown, true);
+      sidebarWindow.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
     draftIdByRowKey,
@@ -3434,6 +3455,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    sidebarWindow,
     threadByKey,
   ]);
 
@@ -3460,6 +3482,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     if (
+      // Banneret Hub: the project picker is the main window's, which may be in another workspace.
+      inWorkspaceWindow ||
       shouldCreateNewThreadInCurrentProject(
         event?.shiftKey ?? false,
         scopeGroups.length,
@@ -3474,7 +3498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started && !inWorkspaceWindow) openCommandPalette({ open: "new-thread-in" });
       });
       return;
     }
@@ -3935,6 +3959,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   kind,
                                   group: outline.group,
                                   threads: members,
+                                  workspace: workspaceBinding,
                                 });
                             }}
                           />,

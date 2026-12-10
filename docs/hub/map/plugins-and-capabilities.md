@@ -207,7 +207,8 @@ the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body 
 including when it lists sign-ins, and again when less than 7 days of the 30 are left. It checks a new token with
 `initialize`. A 401 from the source gets one new token and one resend. Sign out keeps a signed-out record, so
 only the person's **Sign in** gets another, and sends the `DELETE`. `forbidden` and `feature_unavailable` on a
-`POST` show the relay's message on that card; `not_found` re-reads capabilities
+`POST` show the relay's message on that card, and the relay connection stays healthy; `not_found` re-reads
+capabilities
 [apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/Enrolment.ts].
 
 A sign-out the relay has not confirmed (`revokePending` on that record):

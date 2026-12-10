@@ -17,6 +17,8 @@ import { readProject, readThreadShell } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 
 import { readOwnTransferSwitch, useOwnTransferSwitch } from "./transferSwitch";
+import type { WorkspaceBinding } from "./workspaces.logic";
+import { useWorkspaceBinding } from "./workspaceScope";
 
 const isAbsolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 const trimSlashes = (path: string) => path.replace(/[\\/]+$/, "");
@@ -41,13 +43,14 @@ export function useTransferDownload(
   environmentId: EnvironmentId | null,
 ): Download | null | undefined {
   const available = useOwnTransferSwitch(environmentId);
+  const workspace = useWorkspaceBinding();
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   if (!available || !canRead || environmentId === null) return null;
   return (cwd: string, filePath: string | Promise<string>) =>
     void (async () => {
       const relativePath = workspaceRelativePath(cwd, await filePath);
       if (relativePath === null) throw new Error("This file is outside the workspace.");
-      await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false });
+      await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false, workspace });
     })().catch(reportFailure);
 }
 
@@ -84,7 +87,11 @@ type SaveTarget = { readonly environmentId: EnvironmentId } & (
  * same checks apply at signing and at use. True when it took the save; a chat attachment is not a
  * workspace file and keeps upstream's path. Viewing is unchanged.
  */
-export function saveThroughTransfer(target: SaveTarget, assertCanRead?: () => void): boolean {
+export function saveThroughTransfer(
+  target: SaveTarget,
+  workspace: WorkspaceBinding,
+  assertCanRead?: () => void,
+): boolean {
   const { environmentId } = target;
   const file =
     "resource" in target
@@ -108,14 +115,14 @@ export function saveThroughTransfer(target: SaveTarget, assertCanRead?: () => vo
     return false;
   assertCanRead?.();
   void (async () => {
-    if (!readOwnTransferSwitch(environmentId))
+    if (!readOwnTransferSwitch(environmentId, workspace))
       throw new Error("Workspace file transfer is off in this workspace.");
     const cwd =
       file._tag === "draft-workspace-file" ? file.cwd : threadFolder(environmentId, file.threadId);
     const relativePath = cwd === null ? null : workspaceRelativePath(cwd, file.path);
     if (cwd === null || relativePath === null)
       throw new Error("This file is outside the workspace.");
-    await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false });
+    await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false, workspace });
   })().catch(reportFailure);
   return true;
 }
@@ -124,13 +131,18 @@ export function saveThroughTransfer(target: SaveTarget, assertCanRead?: () => vo
  * The attachment viewer's Save: a workspace file it was opened on goes through the transfer, as the
  * preview panel's own Save does. A file held in memory, and a chat attachment, are not workspace files.
  */
-export function saveViewerFile(props: {
-  readonly file?: Blob | null | undefined;
-  readonly asset?:
-    | { readonly environmentId: EnvironmentId }
-    | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
-    | undefined;
-}): boolean {
+export function saveViewerFile(
+  props: {
+    readonly file?: Blob | null | undefined;
+    readonly asset?:
+      | { readonly environmentId: EnvironmentId }
+      | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
+      | undefined;
+  },
+  workspace: WorkspaceBinding,
+): boolean {
   const { file, asset } = props;
-  return !file && asset !== undefined && "resource" in asset && saveThroughTransfer(asset);
+  return (
+    !file && asset !== undefined && "resource" in asset && saveThroughTransfer(asset, workspace)
+  );
 }

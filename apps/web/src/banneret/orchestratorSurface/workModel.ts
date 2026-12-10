@@ -1,9 +1,25 @@
 // Banneret Hub: the Work tab's agents and chats, project orchestrators and pull requests, read from the
-// thread shells this machine already has. Pure, so the rows and their words are tested without a screen.
+// thread shells this client already has and the Subagents tab's tree. Pure, so the rows and their words are
+// tested without a screen.
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
+import type {
+  ThreadSubagentOverviewRow,
+  ThreadSubagentsOverview,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import type {
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2TurnItemStatus,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import { threadRelationshipStatusLabel } from "../../components/chat/ThreadRelationshipIcon";
 
 export type WorkStatus = "running" | "stuck" | "waiting" | "finished";
-export const WORK_STATUS_WORD: Readonly<Record<WorkStatus, string>> = {
+const WORK_STATUS_WORD: Readonly<Record<WorkStatus, string>> = {
   running: "Running",
   stuck: "Stuck",
   waiting: "Waiting",
@@ -58,46 +74,205 @@ export function ago(at: string | null | undefined, now: number): string {
 
 export interface WorkRow {
   readonly id: string;
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly title: string;
   readonly kind: "agent" | "chat";
+  readonly title: string;
+  /** The row's colour, its place in the order and in the section's counts. */
   readonly status: WorkStatus;
+  /** The status as written: for an agent the Subagents tab's word, for a chat the Work tab's own. */
+  readonly word: string;
   readonly meta: string;
+  /** How many agents sit between this row and the orchestrator; 0 for the ones it started itself. */
+  readonly depth: number;
+  /** The thread the row opens; null for a provider's own subagent, which has no thread. */
+  readonly thread: { readonly environmentId: string; readonly threadId: string } | null;
+  /** Set for an agent that runs on another machine. */
+  readonly remote: OrchestrationV2RemoteTaskChild | null;
 }
 
-/** The live threads that name this orchestrator as their parent: the agents and chats it started. */
+const AGENT_STATUS: Readonly<Record<OrchestrationV2TurnItemStatus, WorkStatus>> = {
+  pending: "running",
+  running: "running",
+  waiting: "waiting",
+  failed: "stuck",
+  interrupted: "stuck",
+  completed: "finished",
+  cancelled: "finished",
+  idle: "finished",
+};
+
+function since(
+  status: WorkStatus,
+  startedAt: string | null | undefined,
+  updatedAt: string | null | undefined,
+  now: number,
+) {
+  return status === "running" && startedAt
+    ? `running since ${ago(startedAt, now)}`
+    : ago(updatedAt, now);
+}
+
+function agentRow(
+  agent: Pick<WorkRow, "id" | "title" | "depth" | "thread" | "remote"> & {
+    readonly agentStatus: OrchestrationV2TurnItemStatus;
+    readonly request: "approval" | "user_input" | null;
+    readonly startedAt: string | null;
+    readonly updatedAt: string | null;
+  },
+  now: number,
+): WorkRow {
+  const { agentStatus, request, startedAt, updatedAt, ...row } = agent;
+  const status = request === null ? AGENT_STATUS[agentStatus] : "waiting";
+  return {
+    ...row,
+    kind: "agent",
+    status,
+    word:
+      request === "approval"
+        ? "Needs approval"
+        : request === "user_input"
+          ? "Needs input"
+          : threadRelationshipStatusLabel(agentStatus),
+    meta: [
+      "Agent",
+      row.remote ? `on ${row.remote.label}` : "",
+      since(status, startedAt, updatedAt, now),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+const iso = (at: DateTime.Utc | null) => (at === null ? null : DateTime.formatIso(at));
+const named = (...titles: ReadonlyArray<string | null | undefined>) =>
+  formatSubagentDisplayTitle(titles.find((title) => title?.trim())?.trim() ?? "Subagent");
+
+type Tree = Pick<ThreadSubagentsOverview, "rows" | "workflowMemberDescendants">;
+
+/**
+ * The Subagents tab's tree as rows, one group per agent the orchestrator started itself: that agent,
+ * then everything under it, workflow members included.
+ */
+function agentGroups(
+  tree: Tree,
+  shells: ReadonlyArray<Shell>,
+  environmentId: string,
+  now: number,
+): WorkRow[][] {
+  const here = (threadId: string | null) =>
+    threadId === null ? null : { environmentId, threadId };
+  const toRows = (node: ThreadSubagentOverviewRow, depth: number): WorkRow[] => {
+    const { subagent, childShell, workflowGroup } = node;
+    const remote = subagent?.remoteChild ?? null;
+    const there =
+      remote &&
+      shells.find(
+        (shell) => shell.environmentId === remote.environmentId && shell.id === remote.threadId,
+      );
+    const row = agentRow(
+      {
+        id: node.key,
+        title: named(
+          workflowGroup?.workflow.workflowName,
+          childShell?.title,
+          there?.title,
+          remote?.title,
+          subagent?.title,
+          subagent?.prompt.trim() ? promptTitle(subagent.prompt) : null,
+        ),
+        depth,
+        thread: remote
+          ? { environmentId: remote.environmentId, threadId: remote.threadId }
+          : here(node.childThreadId),
+        remote,
+        agentStatus: node.status,
+        request: childShell === null ? null : subagentRequest(childShell),
+        startedAt: iso(node.startedAt),
+        updatedAt: iso(node.updatedAt),
+      },
+      now,
+    );
+    if (workflowGroup === null) return [row];
+    const members = [
+      ...workflowGroup.phases.flatMap((phase) => phase.members),
+      ...workflowGroup.unphasedMembers,
+    ];
+    return [
+      row,
+      ...members.flatMap((member) => [
+        agentRow(
+          {
+            id: `member:${member.id}`,
+            title: named(member.title),
+            depth: depth + 1,
+            thread: here(member.childThreadId),
+            remote: null,
+            agentStatus: member.status,
+            request: null,
+            startedAt: member.startedAt,
+            updatedAt: member.updatedAt,
+          },
+          now,
+        ),
+        ...(tree.workflowMemberDescendants.get(member.childThreadId as ThreadId) ?? []).flatMap(
+          (under) => toRows(under, depth + 1 + under.depth),
+        ),
+      ]),
+    ];
+  };
+  const groups: WorkRow[][] = [];
+  for (const node of tree.rows) {
+    const rows = toRows(node, node.depth);
+    const group = node.depth === 0 ? undefined : groups.at(-1);
+    if (group) group.push(...rows);
+    else groups.push(rows);
+  }
+  return groups;
+}
+
+/**
+ * Agents and chats: the agents as the Subagents tab's tree has them, nested and on any machine, and the
+ * other live threads that name this orchestrator as their parent, which that tree leaves out. Whatever
+ * needs a look comes first; an agent moves together with everything under it.
+ */
 export function workRows(
+  tree: Tree,
   shells: ReadonlyArray<Shell>,
   orchestrator: { readonly environmentId: string; readonly threadId: string },
   now: number,
 ): WorkRow[] {
-  return shells
+  const agents = agentGroups(tree, shells, orchestrator.environmentId, now);
+  const listed = new Set(
+    agents.flat().flatMap((row) => (row.thread && !row.remote ? [row.thread.threadId] : [])),
+  );
+  const chats = shells
     .filter(
       (shell) =>
         shell.environmentId === orchestrator.environmentId &&
         shell.lineage.parentThreadId === orchestrator.threadId &&
+        // A side chat shares the subagent lineage but is a chat, and the tree leaves it out.
+        (shell.lineage.relationshipToParent !== "subagent" || shell.lineage.sideChat === true) &&
+        !listed.has(shell.id) &&
         !shell.archivedAt &&
         !shell.deletedAt,
     )
-    .map((shell): WorkRow => {
+    .map((shell): WorkRow[] => {
       const status = workStatus(shell);
-      const kind = shell.lineage.relationshipToParent === "subagent" ? "agent" : "chat";
-      const since =
-        status === "running"
-          ? `running since ${ago(shell.runtime?.activityStartedAt, now)}`
-          : ago(shell.updatedAt, now);
-      return {
-        id: `${shell.environmentId}:${shell.id}`,
-        environmentId: shell.environmentId,
-        threadId: shell.id,
-        title: shell.title,
-        kind,
-        status,
-        meta: `${kind === "agent" ? "Agent" : "Chat"} · ${since}`,
-      };
-    })
-    .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+      return [
+        {
+          id: `chat:${shell.id}`,
+          kind: "chat",
+          title: shell.title,
+          status,
+          word: WORK_STATUS_WORD[status],
+          meta: `Chat · ${since(status, shell.runtime?.activityStartedAt, shell.updatedAt, now)}`,
+          depth: 0,
+          thread: { environmentId: shell.environmentId, threadId: shell.id },
+          remote: null,
+        },
+      ];
+    });
+  const urgency = (group: ReadonlyArray<WorkRow>) => Math.min(...group.map((r) => ORDER[r.status]));
+  return [...agents, ...chats].sort((a, b) => urgency(a) - urgency(b)).flat();
 }
 const ORDER: Readonly<Record<WorkStatus, number>> = {
   stuck: 0,

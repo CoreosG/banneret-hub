@@ -135,6 +135,8 @@ const chatFollows = Effect.fn("BanneretMemory.chatFollows")(function* (threadId:
           startFolder: startFolder ?? undefined,
           home,
           providerHome,
+          fullAccess: thread.runtimeMode === "full-access",
+          company: workspace.owner?.kind === "enterprise",
           platform,
           find: JOIN_URI,
         }),

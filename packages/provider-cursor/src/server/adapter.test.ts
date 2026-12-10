@@ -911,6 +911,8 @@ describe("CursorAdapterV2", () => {
       const sentServers: Array<Record<string, unknown> | undefined> = [];
       let teamBlocksT3 = false;
       let outage = false;
+      // Banneret Hub: what the host adds to the runtime instructions.
+      let hostInstructions: string | undefined;
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -941,6 +943,7 @@ describe("CursorAdapterV2", () => {
             const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
             return Effect.succeed({
               agentId,
+              instructions: Effect.sync(() => hostInstructions),
               listMessages: Effect.succeed([]),
               close: Effect.void,
               rewindAfterRun: (runId) =>
@@ -1118,6 +1121,17 @@ describe("CursorAdapterV2", () => {
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
+      hostInstructions = "<project_instructions>First.</project_instructions>";
+      assert.deepEqual(
+        yield* send(),
+        told(false, false, true),
+        "new host instructions are sent with the runtime instructions",
+      );
+      assert.include(sentMessages.at(-1)!, hostInstructions);
+      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.notInclude(sentMessages.at(-1)!, hostInstructions);
+      hostInstructions = undefined;
+      assert.deepEqual(yield* send(), told(false, false, true));
       yield* send(true);
       assert.deepEqual(
         yield* send(),

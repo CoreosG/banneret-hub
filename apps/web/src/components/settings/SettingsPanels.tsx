@@ -1,4 +1,6 @@
 import { MemorySettings } from "../../banneret/MemorySettings";
+import { CompanyGroupSetting } from "../../banneret/CompanyGroupSetting";
+import { useKeepNewItemsVisible } from "../../banneret/companyGroupStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -492,6 +494,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
+  const [keepNewItemsVisible, setKeepNewItemsVisible] = useKeepNewItemsVisible();
   const {
     theme,
     setTheme,
@@ -512,6 +515,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 
   const changedSettingLabels = [
     ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
+    ...(keepNewItemsVisible ? ["Keep new items visible when collapsed"] : []),
     ...(theme !== "system" ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
     ...(themeHalves !== null ? [gt`Theme mix`] : []),
@@ -807,6 +811,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     setHiddenNavigationEntries([]);
+    setKeepNewItemsVisible(false);
     onRestored?.();
   };
 
@@ -906,6 +911,7 @@ export function GeneralSettingsPanel() {
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
+        <CompanyGroupSetting />
         <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}

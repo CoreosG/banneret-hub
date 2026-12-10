@@ -27,7 +27,8 @@ from outside_proof import ATTENDED_OPERATION, sign_proof, verify_proof
 class OutsideEndpointTest(unittest.TestCase):
     def test_running_booking_checks_owner_certificate_target_and_one_use_proof(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.exercise(Path(folder))
+            # The sandbox tool refuses a workspace behind a symlink, and the macOS temporary folder is one.
+            self.exercise(Path(folder).resolve())
 
     def exercise(self, dir):
         key = Ed25519PrivateKey.generate()

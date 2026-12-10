@@ -1,5 +1,6 @@
 import { readActiveWorkspaceId } from "../../banneret/featuresStore";
 import { readOwnTransferSwitch } from "../../banneret/transferSwitch";
+import type { WorkspaceBinding } from "../../banneret/workspaces.logic";
 // Banneret Hub: uploads into and downloads from a workspace over signed HTTP URLs, so transfers
 // stream on every connection (local, LAN, Tailscale) instead of riding the WebSocket.
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -43,10 +44,11 @@ export async function runWorkspaceFilesCommand<K extends keyof WorkspaceFilesCom
   name: K,
   environmentId: EnvironmentId,
   input: CommandInput<K>,
+  workspace: WorkspaceBinding,
 ) {
   const command = workspaceFilesEnvironment[name];
-  const workspaceId = readActiveWorkspaceId();
-  if (!readOwnTransferSwitch(environmentId))
+  const workspaceId = readActiveWorkspaceId(workspace);
+  if (!readOwnTransferSwitch(environmentId, workspace))
     throw new Error("Workspace file transfer is off in this workspace.");
   const result = await runAtomCommand(appAtomRegistry, command as never, {
     environmentId,
@@ -159,8 +161,10 @@ export async function uploadFiles(options: {
   readonly directories?: readonly string[];
   readonly chooseConflict: () => Promise<ConflictChoice | null>;
   readonly onProgress: (loadedBytes: number, totalBytes: number) => void;
+  /** The workspace of the window the files were dropped in. */
+  readonly workspace: WorkspaceBinding;
 }): Promise<UploadReport> {
-  const { environmentId, cwd, targetDirectory } = options;
+  const { environmentId, cwd, targetDirectory, workspace } = options;
   const totalBytes = options.files.reduce((sum, { file }) => sum + file.size, 0);
   const loadedByFile = new Map<string, number>();
   const report = () =>
@@ -174,21 +178,23 @@ export async function uploadFiles(options: {
   const failed: { relativePath: string; message: string }[] = [];
 
   for (const directory of options.directories ?? []) {
-    await runWorkspaceFilesCommand("makeDirectory", environmentId, {
-      cwd,
-      relativePath: joinWorkspacePath(targetDirectory, directory),
-    }).catch(() => undefined);
+    await runWorkspaceFilesCommand(
+      "makeDirectory",
+      environmentId,
+      { cwd, relativePath: joinWorkspacePath(targetDirectory, directory) },
+      workspace,
+    ).catch(() => undefined);
   }
 
   const uploadOne = async ({ relativePath, file }: DroppedFile) => {
     const destination = joinWorkspacePath(targetDirectory, relativePath);
     const request = (path: string, overwrite: boolean) =>
-      runWorkspaceFilesCommand("createUploadUrl", environmentId, {
-        cwd,
-        relativePath: path,
-        sizeBytes: file.size,
-        overwrite,
-      });
+      runWorkspaceFilesCommand(
+        "createUploadUrl",
+        environmentId,
+        { cwd, relativePath: path, sizeBytes: file.size, overwrite },
+        workspace,
+      );
     let signed: WorkspaceFilesSignedUrlResult;
     try {
       signed = await request(destination, false);
@@ -299,12 +305,15 @@ export async function downloadEntry(options: {
   readonly cwd: string;
   readonly relativePath: string;
   readonly isDirectory: boolean;
+  readonly workspace: WorkspaceBinding;
 }): Promise<void> {
   const signUrl = async () => {
-    const signed = await runWorkspaceFilesCommand("createDownloadUrl", options.environmentId, {
-      cwd: options.cwd,
-      relativePath: options.relativePath,
-    });
+    const signed = await runWorkspaceFilesCommand(
+      "createDownloadUrl",
+      options.environmentId,
+      { cwd: options.cwd, relativePath: options.relativePath },
+      options.workspace,
+    );
     return {
       url: absoluteUrl(options.environmentId, signed.relativeUrl),
       fileName: signed.fileName,
