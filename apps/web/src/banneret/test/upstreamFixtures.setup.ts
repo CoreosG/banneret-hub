@@ -16,4 +16,11 @@ if (testPath?.endsWith("/src/hooks/useHandleNewThread.test.ts")) {
       await import("@t3tools/client-runtime/state/project-grouping");
     return { deriveDraftProjectKey: deriveLogicalProjectKeyFromSettings };
   });
+  // No workspaces, so every project is in scope.
+  vi.doMock(import("../useWorkspaceScopedProjects"), () => ({
+    useWorkspaceScopedProjects: (projects) => projects,
+  }));
+  vi.doMock(import("../newThreadScope"), () => ({
+    inActiveWorkspace: (viewed) => viewed,
+  }));
 }

@@ -60,11 +60,11 @@ import {
   WorkspaceKindChoice,
   workspaceWithProjects,
 } from "./WorkspaceProjectPicker";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import {
   openWorkspaceDialog,
   loadEnvironmentWorkspaces,
   saveWorkspaces,
-  setActiveWorkspace,
   useAllWorkspaces,
   useWorkspacesStore,
 } from "./workspacesStore";
@@ -108,6 +108,7 @@ function JoinForm(props: {
   readonly onRelay: (origin: string) => void;
 }) {
   const id = useId();
+  const switchWorkspace = useSwitchWorkspace();
   const environments = useEnvironmentIdentities();
   const environmentLabel =
     environments.find((entry) => entry.environmentId === props.environmentId)?.label ?? "";
@@ -139,7 +140,7 @@ function JoinForm(props: {
     if (existing !== undefined && alreadyJoined(existing)) {
       // Joined already: say so and open that company's workspace; joining: show where it stands.
       if (existing.state === "configured") {
-        setActiveWorkspace(existing.workspaceId);
+        switchWorkspace(existing.workspaceId);
         setJoinedAlready(existing.displayName ?? result.value.displayName);
       } else props.onRelay(existing.relayOrigin);
       return;
@@ -468,6 +469,7 @@ function ProjectStep(props: {
 }) {
   const workspaces = useAllWorkspaces();
   const groups = usePickableProjectGroups();
+  const switchWorkspace = useSwitchWorkspace();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const [matched, setMatched] = useState<ReadonlySet<string> | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
@@ -515,7 +517,7 @@ function ProjectStep(props: {
         now: new Date().toISOString(),
       }),
     );
-    setActiveWorkspace(workspace.id);
+    switchWorkspace(workspace.id);
     props.onClose();
   };
 

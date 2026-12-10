@@ -41,13 +41,9 @@ import { useMovePaletteItems } from "./ThreadMovePicker";
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { openCompanySearch, useCompanySearchStore } from "./companySearchStore";
 import { setTabsHidden, useTabsStore } from "./tabs/tabsStore";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import {
-  openWorkspaceDialog,
-  setActiveWorkspace,
-  useWorkspaces,
-  useWorkspacesStore,
-} from "./workspacesStore";
+import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 export function useBanneretPaletteItems(
   panelRef: ScopedThreadRef | null,
@@ -57,6 +53,7 @@ export function useBanneretPaletteItems(
   const navigate = useNavigate();
   const machine = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
+  const switchWorkspace = useSwitchWorkspace();
   const tabsHidden = useTabsStore((state) => state.hidden);
   const searchAvailable = useCompanySearchStore((state) => state.available);
   const activeId = effectiveWorkspaceId(
@@ -241,7 +238,7 @@ export function useBanneretPaletteItems(
             title: target.name,
             icon: <LayersIcon className={ITEM_ICON_CLASS} />,
             checked: target.id === activeId,
-            run: async () => setActiveWorkspace(target.id),
+            run: async () => switchWorkspace(target.id),
           })),
         },
       ],

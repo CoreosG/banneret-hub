@@ -7,6 +7,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
+import { claimNewProject } from "../banneret/claimNewProject";
+import { useWorkspacesStore } from "../banneret/workspacesStore";
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 import { m } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
@@ -60,6 +62,7 @@ export function useOpenLocalWorkspace() {
         ) ?? null,
       createProject: async (environmentId, workspaceRoot) => {
         const projectId = newProjectId();
+        const workspaceId = useWorkspacesStore.getState().activeId;
         const result = await createProject({
           environmentId,
           input: {
@@ -76,6 +79,7 @@ export function useOpenLocalWorkspace() {
             ? error
             : new Error(m(msg("T3 Code could not add the project.")));
         }
+        claimNewProject(workspaceId, { ...result.value, environmentId });
         return projectId;
       },
       waitForProject: async (projectRef) => {

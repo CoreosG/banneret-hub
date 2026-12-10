@@ -31,7 +31,7 @@ import {
   MenuTrigger,
 } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import {
   canJoinAgain,
   enrolmentLine,
@@ -42,17 +42,9 @@ import {
 import { useEnrolmentStore, useEnrolmentViews } from "./enrolmentStore";
 import { useTrackerLogins, accountMatch } from "./accountIdentity";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { selectWorkspaceTab } from "./tabs/workspaceTabsActions";
-import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-import { useThreadTargetProject } from "./useRouteProject";
 import { ScratchOwnersRepairItems } from "./ScratchOwnersRepair";
-import { useWorkspaceRouteDecision } from "./WorkspacesHost";
-import {
-  openWorkspaceDialog,
-  setActiveWorkspace,
-  useWorkspaces,
-  useWorkspacesStore,
-} from "./workspacesStore";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
+import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 // Radio values are strings. The built-in workspace has no id.
 const PERSONAL_VALUE = "";
@@ -66,25 +58,11 @@ export function WorkspaceSwitcher(props: {
   readonly children?: ReactNode;
 }) {
   const [presenceOpen, showPresence] = useState(false);
-  const router = useRouter();
-  const navigate = router.navigate;
-  const connected = useConnectedEnvironmentIds();
+  const navigate = useRouter().navigate;
   const environment = usePrimaryEnvironmentId();
-  const { shownTarget } = useShownThreadRouteTarget();
-  const { targetId } = useWorkspaceRouteDecision(useThreadTargetProject(shownTarget));
-  const selectWorkspace = (value: string) => {
-    const next = value === PERSONAL_VALUE ? null : value;
-    if (shownTarget && targetId !== next) {
-      void selectWorkspaceTab(
-        router,
-        next,
-        { primary: environment, connected },
-        { homeFallback: true },
-      ).catch((error: unknown) => console.error("Could not switch workspace", error));
-      return;
-    }
-    setActiveWorkspace(next);
-  };
+  const switchWorkspace = useSwitchWorkspace();
+  const selectWorkspace = (value: string) =>
+    switchWorkspace(value === PERSONAL_VALUE ? null : value);
   const workspaces = useWorkspaces();
   const activeId = effectiveWorkspaceId(
     useWorkspacesStore((state) => state.activeId),

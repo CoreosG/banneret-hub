@@ -1,4 +1,6 @@
 import { deriveDraftProjectKey as deriveLogicalProjectKeyFromSettings } from "../banneret/scratchOwnership";
+import { inActiveWorkspace } from "../banneret/newThreadScope";
+import { useWorkspaceScopedProjects } from "../banneret/useWorkspaceScopedProjects";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -487,10 +489,11 @@ export function useHandleNewThread() {
       : null,
   );
   const projects = useProjects();
+  const scopedProjects = useWorkspaceScopedProjects(projects);
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(
-    projects,
+    scopedProjects,
     projectOrder,
     lastUsedProjectKey,
     defaultProjectFallbackReady,
@@ -498,8 +501,8 @@ export function useHandleNewThread() {
   );
 
   return {
-    activeDraftThread,
-    activeThread,
+    activeDraftThread: inActiveWorkspace(activeDraftThread, projects, scopedProjects),
+    activeThread: inActiveWorkspace(activeThread, projects, scopedProjects),
     defaultProjectRef,
     defaultProjectFallbackReady,
     handleNewThread,

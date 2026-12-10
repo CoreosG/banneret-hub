@@ -3,7 +3,7 @@
 import { FeaturesHost } from "./featuresStore";
 import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { BanneretWorkspace, EnvironmentId, ScratchOwners } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 
@@ -23,6 +23,7 @@ import {
   workspaceSwitchTarget,
 } from "./workspaces.logic";
 import {
+  currentWorkspaces,
   loadEnvironmentWorkspaces,
   setActiveWorkspace,
   useAllWorkspaces,
@@ -61,28 +62,45 @@ function useWorkspaceSync() {
   }, []);
 }
 
+/** The workspace a routed thread or draft belongs to; null is Default. */
+function routeWorkspaceId(
+  routed: RouteProject,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+  owners: Readonly<Record<string, ScratchOwners>>,
+) {
+  // Ownership or a project shell that has not arrived opens the thread in Personal: the pane never
+  // stays blank.
+  const { project } = routed;
+  if (workspaces.length === 0 || !project) return null;
+  const draftOwner = scratchDraftOwner(routed.draftKey);
+  if (isWorkspaceScratch(project) && draftOwner !== undefined) {
+    return effectiveWorkspaceId(draftOwner, workspaces);
+  }
+  return workspaceIdForThread(routed, project, workspaces, owners);
+}
+
+/** {@link routeWorkspaceId} as the stores stand now, for right after a workspace was saved. */
+export function readRouteWorkspaceId(routed: RouteProject | null) {
+  const state = useWorkspacesStore.getState();
+  if (!routed || !Object.hasOwn(state.byEnvironment, routed.environmentId)) return undefined;
+  return routeWorkspaceId(
+    routed,
+    currentWorkspaces(state),
+    useScratchOwners.getState().byEnvironment,
+  );
+}
+
 export function useWorkspaceRouteDecision(routed: RouteProject | null) {
-  const project = routed?.project ?? null;
   const workspacesLoaded = useWorkspacesLoaded(routed?.environmentId ?? null);
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
   const owners = useScratchOwners((state) => state.byEnvironment);
-  const draftOwner = scratchDraftOwner(routed?.draftKey);
-  let targetId: string | null | undefined;
-  // The machine's workspace list always settles, so this wait is bounded. Ownership or a project
-  // shell that has not arrived opens the thread in Personal: the pane never stays blank.
-  if (routed && workspacesLoaded) {
-    if (workspaces.length === 0 || !project) {
-      targetId = null;
-    } else if (isWorkspaceScratch(project) && draftOwner !== undefined) {
-      targetId = effectiveWorkspaceId(draftOwner, workspaces);
-    } else {
-      targetId = workspaceIdForThread(routed, project, workspaces, owners);
-    }
-  }
+  // The machine's workspace list always settles, so this wait is bounded.
+  const targetId =
+    routed && workspacesLoaded ? routeWorkspaceId(routed, workspaces, owners) : undefined;
   const decision =
     targetId === undefined ? undefined : workspaceSwitchTarget({ targetId, workspaces, activeId });
-  return { routed, targetId, decision, activeId };
+  return { routed, decision, activeId };
 }
 
 /** Every thread route shares this confirmation, including links and widened palette searches. */

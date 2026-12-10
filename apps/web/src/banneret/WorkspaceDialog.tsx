@@ -28,6 +28,7 @@ import {
   WorkspaceKindChoice,
   workspaceWithProjects,
 } from "./WorkspaceProjectPicker";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import {
   openWorkspaceDialog,
   saveWorkspaces,
@@ -126,6 +127,7 @@ function WorkspaceEditor(props: {
   const id = useId();
   const workspaces = useWorkspaces();
   const groups = usePickableProjectGroups();
+  const switchWorkspace = useSwitchWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(
     props.dialog.kind === "manage" ? (props.dialog.workspaceId ?? workspaces[0]?.id ?? null) : null,
   );
@@ -197,7 +199,7 @@ function WorkspaceEditor(props: {
         now,
       }),
     );
-    if (editing === null) setActiveWorkspace(workspace.id);
+    if (editing === null) switchWorkspace(workspace.id);
     props.onClose();
   };
   const remove = () => {
