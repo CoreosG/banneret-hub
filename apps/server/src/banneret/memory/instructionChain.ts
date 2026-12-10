@@ -6,6 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { ChatInstructionCheck, ChatInstructionFile } from "@t3tools/contracts";
+import { parse as parseJsonc } from "jsonc-parser";
 // By path, and only the parts that load no validator: the server executable cannot load zod.
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { instructionLevels } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/levels.ts";
@@ -17,6 +18,9 @@ const standard = "AGENTS.md";
 const readLimit = 262_144;
 const maxFiles = 200;
 const maxChecks = 50;
+// A repository's config file sets how far the search for its listed files goes, so both are bounded.
+const maxListedEntries = 100;
+const maxGlobbed = 5000;
 
 type Level = "managed" | "user" | "project";
 type Entry = { -readonly [K in keyof ChatInstructionFile]: ChatInstructionFile[K] };
@@ -117,6 +121,35 @@ async function markdownUnder(folder: string, depth = 0): Promise<string[]> {
     if (found.length >= 64) break;
   }
   return found.slice(0, 64);
+}
+
+/**
+ * What a path or glob names under `folder`, looking at no more than `budget.left` folder entries.
+ * `**` does not walk into linked or hidden folders.
+ */
+async function matching(
+  folder: string,
+  segments: ReadonlyArray<string>,
+  budget: { left: number },
+  depth = 0,
+): Promise<string[]> {
+  const [segment, ...rest] = segments;
+  if (segment === undefined) return [folder];
+  if (!/[*?[{]/.test(segment)) return matching(NodePath.join(folder, segment), rest, budget);
+  const any = segment === "**";
+  const found = any ? await matching(folder, rest.length ? rest : ["*"], budget) : [];
+  if (budget.left <= 0) return found;
+  const entries = await NodeFSP.readdir(folder, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (budget.left-- <= 0) break;
+    const path = NodePath.join(folder, entry.name);
+    if (!any) {
+      if (NodePath.posix.matchesGlob(entry.name, segment))
+        found.push(...(await matching(path, rest, budget)));
+    } else if (entry.isDirectory() && !entry.name.startsWith(".") && depth < 8)
+      found.push(...(await matching(path, segments, budget, depth + 1)));
+  }
+  return found;
 }
 
 export interface ChainInput {
@@ -330,6 +363,62 @@ export async function instructionChain(input: ChainInput) {
     applyLimit(profile, level, files.slice(before));
   }
 
+  // Files a project's own setting names come after the rest. Only their size is looked at.
+  const bySetting = new Set<Entry>();
+  const remote: ChatInstructionCheck[] = [];
+  const setting = instructions.listedFiles && known(instructions.listedFiles);
+  if (setting && start) {
+    // The start folder first, then up to the project root.
+    const inProject = folders.slice(folders.indexOf(projectRoot!)).reverse();
+    const entries = new Map<string, string>();
+    for (const group of setting.configFiles)
+      for (const folder of inProject.toReversed())
+        for (const name of group) {
+          const config = NodePath.join(folder, name);
+          const value: unknown = parseJsonc((await read(config))?.text ?? "", [], {
+            allowTrailingComma: true,
+          })?.[setting.key];
+          if (!Array.isArray(value)) continue;
+          for (const entry of value)
+            if (typeof entry === "string" && !entries.has(entry)) entries.set(entry, config);
+        }
+    const budget = { left: maxGlobbed };
+    const before = files.length;
+    for (const [entry, config] of [...entries].slice(0, maxListedEntries)) {
+      if (/^https?:\/\//i.test(entry)) {
+        remote.push({
+          kind: "remote",
+          // A web address can carry a password or a token.
+          path: entry.replace(/\/\/[^/?#]*@/, "//").replace(/[?#].*$/, ""),
+          detail: `Named in ${NodePath.basename(config)}. The Hub does not fetch web addresses.`,
+        });
+        continue;
+      }
+      const given = entry.startsWith("~/") ? NodePath.join(home, entry.slice(2)) : entry;
+      // As for imports: never open a network share a repository names.
+      if (/^[\\/]{2}/.test(given)) continue;
+      const root = NodePath.isAbsolute(given) ? NodePath.parse(given).root : "";
+      const segments = given.slice(root.length).split(/[\\/]/).filter(Boolean);
+      if (segments.length > 32) continue;
+      const found: string[] = [];
+      for (const folder of root ? [root] : inProject)
+        found.push(...(await matching(folder, segments, budget)));
+      for (const path of found.sort()) {
+        const stat = await NodeFSP.stat(path).catch(() => undefined);
+        if (!stat?.isFile()) continue;
+        const listing: Entry = {
+          path,
+          level: "project",
+          state: unknown.has("project") ? "unknown" : stat.size ? "loaded" : "empty",
+          bytes: stat.size,
+          importedBy: config,
+        };
+        if (add(listing)) bySetting.add(listing);
+      }
+    }
+    applyLimit(profile, "project", files.slice(before));
+  }
+
   const projectFiles = folders.flatMap((folder) =>
     names.map((name) => ({ folder, name, path: NodePath.join(folder, name) })),
   );
@@ -409,7 +498,7 @@ export async function instructionChain(input: ChainInput) {
         unread(file, `${profile.name} reads this file only when the chat has full access.`);
   }
 
-  const checks: ChatInstructionCheck[] = [];
+  const checks: ChatInstructionCheck[] = [...remote];
   for (const file of files) {
     if (file.state === "cut" || file.state === "skipped")
       checks.push({
@@ -456,7 +545,9 @@ export async function instructionChain(input: ChainInput) {
         ]
       : [];
   });
-  for (const file of files.filter((each) => NodePath.basename(each.path) === standard))
+  for (const file of files.filter(
+    (each) => !bySetting.has(each) && NodePath.basename(each.path) === standard,
+  ))
     for (const { line, text } of proseLines((await read(file.path))?.text ?? "")) {
       const named = ownFolders.find((each) => each.needles.some((needle) => text.includes(needle)));
       const detail = /^\s*@\S+\.md\b/.test(text)
@@ -468,7 +559,7 @@ export async function instructionChain(input: ChainInput) {
   let found = false;
   if (input.find)
     for (const file of files)
-      if (file.state === "loaded" || file.state === "cut")
+      if (!bySetting.has(file) && (file.state === "loaded" || file.state === "cut"))
         found ||= !!(await read(file.path))?.text.includes(input.find);
 
   return {

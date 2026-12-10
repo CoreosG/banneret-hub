@@ -220,6 +220,73 @@ describe("OpenCode, as measured with 2.5.1", () => {
     ]);
   });
 
+  it("lists what the project's `instructions` setting names, after the AGENTS.md files", async () => {
+    await write({
+      "repo/AGENTS.md": "Root.",
+      // As OpenCode merges them: opencode.json from the root down, then the .opencode folders.
+      "repo/opencode.json": `{
+        // Comments and trailing commas are allowed.
+        "instructions": ["STYLE.md", "docs/*.md", "~/notes/team.md", "missing.md",],
+      }`,
+      "repo/.opencode/opencode.jsonc": `{"instructions": ["rules/**/*.md", "STYLE.md"]}`,
+      "repo/a/opencode.json": `{"instructions": ["local.md", "AGENTS.md"]}`,
+      "repo/STYLE.md": "Style.",
+      "repo/docs/b.md": "B.",
+      "repo/docs/a.md": "A.",
+      "repo/docs/skipped.txt": "Not matched.",
+      "repo/rules/top.md": "Top.",
+      "repo/rules/deep/er.md": "Deeper.",
+      "repo/a/local.md": "",
+      "home/notes/team.md": "Team.",
+    });
+    const { files } = await chain("opencode", "repo/a");
+    expect(states(files)).toEqual([
+      "repo/AGENTS.md loaded",
+      "repo/STYLE.md loaded",
+      "repo/docs/a.md loaded",
+      "repo/docs/b.md loaded",
+      "home/notes/team.md loaded",
+      "repo/a/local.md empty",
+      "repo/rules/deep/er.md loaded",
+      "repo/rules/top.md loaded",
+    ]);
+    expect(files[1]!.importedBy).toBe(NodePath.join(base, "repo", "opencode.json"));
+    expect(files[1]!.bytes).toBe(6);
+  });
+
+  it("takes only the size of a listed file, never its text", async () => {
+    await write({
+      "repo/opencode.json": `{"instructions": ["big.md", "extra/AGENTS.md"]}`,
+      "repo/big.md": "x".repeat(524_289),
+      "repo/extra/AGENTS.md": "banneret://join\n@other.md",
+    });
+    const { files, checks, found } = await chain("opencode");
+    expect(states(files)).toEqual(["repo/big.md skipped", "repo/extra/AGENTS.md loaded"]);
+    // A file whose text was read would link the join page and raise `providerOnlyText`.
+    expect(found).toBe(false);
+    expect(checks.map(({ kind }) => kind)).toEqual(["overLimit"]);
+  });
+
+  it("notes a web address without fetching it or repeating its secrets", async () => {
+    await write({
+      "repo/opencode.json": `{"instructions": ["https://user:pass@example.com/rules.md?token=secret"]}`,
+    });
+    const { files, checks } = await instructionChain({
+      driver: "opencode",
+      startFolder: NodePath.join(base, "repo"),
+      home: NodePath.join(base, "home"),
+      platform: "linux",
+    });
+    expect(files).toEqual([]);
+    expect(checks).toEqual([
+      {
+        kind: "remote",
+        path: "https://example.com/rules.md",
+        detail: "Named in opencode.json. The Hub does not fetch web addresses.",
+      },
+    ]);
+  });
+
   it("leaves out a file over 512 KiB", async () => {
     await write({ "repo/AGENTS.md": "a".repeat(524_288), "repo/a/AGENTS.md": "b".repeat(524_289) });
     expect(states((await chain("opencode", "repo/a")).files)).toEqual([

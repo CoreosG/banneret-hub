@@ -174,6 +174,7 @@ Read-only checks on any machine:
 | `overLimit`        | A file is cut or skipped                                                          |
 | `notLoaded`        | The provider does not read a file from the chat's folder or above                 |
 | `differ`           | A provider's main file and the `AGENTS.md` beside it differ, without importing it |
+| `remote`           | A project setting names a web address, which the Hub does not fetch               |
 
 - A provider whose profile lacks a fact gets less: its files show as `unknown`. A provider with no profile shows
   none.
@@ -184,8 +185,12 @@ Read-only checks on any machine:
   `CLAUDE.md` files with the chat's instructions, each cut at 100 KiB, and lists those as read; rule files show as
   `notLoaded`. A file that links outside its repository (or its folder, outside one) is not sent
   [apps/server/src/banneret/memory/sentInstructions.ts], [apps/server/src/banneret/plugins/cursor.ts].
-- OpenCode's list follows 2.x, and does not include files its `instructions` setting names. What each provider was
-  measured to do is in [PRD-MEM](../prd/PRD-MEM-canonical-instructions-and-shim.md#what-opencode-does).
+- OpenCode's list follows 2.x. What each provider was measured to do is in
+  [PRD-MEM](../prd/PRD-MEM-canonical-instructions-and-shim.md#what-opencode-does).
+- Files a project's OpenCode config names in `instructions` follow the `AGENTS.md` files, in the order listed.
+  The Hub reads the config (`opencode.json` or `.jsonc`, also under `.opencode/`, from the project root to the
+  chat's folder) and takes only each named file's size, never its text. A web address is not fetched: it shows
+  as a `remote` note, without its password or query. The personal and organization configs are not read.
 - Folders below the chat's folder are not searched. Limits are each provider's default; its settings files are
   not read, so a changed limit or an added fallback name is not seen.
 - Notes held back because the provider's file already says them are still listed.

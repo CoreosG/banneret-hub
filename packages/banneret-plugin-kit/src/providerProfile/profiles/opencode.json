@@ -61,7 +61,18 @@
         "since": null
       },
       "from": ["instructions-page", "discovery-source"],
-      "note": "Measured with 1.19.6. The Hub does not read this setting, so it does not list the files it names."
+      "note": "Measured with 1.19.6."
+    },
+    "listedFiles": {
+      "value": {
+        "key": "instructions",
+        "configFiles": [
+          ["opencode.json", "opencode.jsonc"],
+          [".opencode/opencode.json", ".opencode/opencode.jsonc"]
+        ]
+      },
+      "from": ["instructions-page", "config-page", "discovery-source"],
+      "note": "A relative entry is looked for in each folder from the start folder up to the project root. Entries from every config file are combined. The global and managed config files can hold the key too."
     },
     "homeFolder": {
       "value": {

@@ -118,6 +118,18 @@ const instructions = z.strictObject({
       .nullable(),
     "The setting that makes the provider read another file name. Null when there is none.",
   ),
+  listedFiles: fact(
+    z.strictObject({
+      key: text.describe("The key that holds an array of paths, globs and web addresses."),
+      configFiles: z
+        .array(z.array(fileName).min(1))
+        .min(1)
+        .describe(
+          "Project config files that may hold the key, in merge order. Each group is looked for in every folder from the project root to the start folder.",
+        ),
+    }),
+    "A project setting that names more instruction files, read after the others.",
+  ).optional(),
   homeFolder: fact(
     z.strictObject({
       path: z.string().startsWith("~/"),

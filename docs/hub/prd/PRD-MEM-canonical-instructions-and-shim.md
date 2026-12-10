@@ -248,6 +248,11 @@ Read when the state is asked for and when a turn ends. No timer.
   also where the provider's profile sets no limit.
 - Agent decision, pending review: OpenCode's profile follows 2.x; where 1.x differs, its notes say so and the list
   can be wrong on 1.x.
+- Agent decision, pending review: "What this chat follows" lists the files `instructions` names from the project's
+  config files only. It never reads their text, so they are left out of the join page check and the
+  "provider-only text" check. A web address becomes a `remote` note.
+- Agent decision, pending review: the search for listed files stops after 100 entries or 5,000 folder entries,
+  does not let `**` walk into linked or hidden folders, and skips network share paths.
 - Agent decision, pending review: Cursor's profile describes the SDK the Hub runs, not the Cursor app or CLI.
 - Agent decision, pending review: in a chat without full access, the list shows every file as not read for a
   provider that reads none then (Cursor).
