@@ -4890,8 +4890,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
             }),
           },
-          ...(poolConfig?.sandboxes.required === "on" && {
-            pool: { sandboxes: { required: "on" } },
+          ...((poolConfig?.sandboxes.required === "on" ||
+            poolConfig?.sandboxes.default_control) && {
+            pool: {
+              sandboxes: {
+                ...(poolConfig.sandboxes.required === "on" && { required: "on" as const }),
+                ...(poolConfig.sandboxes.default_control && {
+                  default_control: poolConfig.sandboxes.default_control,
+                }),
+              },
+            },
           }),
           ...(personas && { personas: personas.capability }),
           ...(skills && { skills: { registry: true } }),

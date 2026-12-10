@@ -2874,6 +2874,11 @@ inside. Store the mode with the booking and return it only on the owner's bookin
 Existing receipts retain their stored mode after the relay disables the flag. Forward the original signed bytes when offering the booking. Never derive the mode from
 an unsigned host directive. Cancel, extend and state updates cannot change it.
 
+`pool.sandboxes.default_control` sets the mode a client books when its person has chosen and
+saved none. Send it as `pool.sandboxes.default_control` in the signed caller's capabilities; a
+relay may vary it by person. While it is absent, clients use `inside`. A host that does not offer
+the default gets the mode it does offer. Clients always send the resolved mode in the booking request.
+
 `pool.sandboxes.control` lists the relay's allowed modes. Omission allows both modes.
 A host that supports mode selection reports its own `control` list in facts, using both
 modes when its local setting is absent. A baseline report without the field offers inside

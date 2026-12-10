@@ -496,7 +496,23 @@ class Bookings:
         else:
             save(self.path, self.jobs)
 
-    def accept(self, offer, size, policy, seats):
+    def claimed_by_another(self, person, uid, records):
+        """Whether the account is also someone else's. A removed seat counts: its home keeps their sign-ins."""
+        if any(s["uid"] == uid and s["person"] != person for s in records):
+            return True
+        for owner, login in (self.config.get("runner") or {}).get("accounts", {}).items():
+            if owner == person:
+                continue
+            try:
+                if pwd.getpwnam(login).pw_uid == uid:
+                    return True
+            except KeyError:
+                continue
+        return False
+
+    def accept(self, offer, size, policy, seats, records=None):
+        """`seats` are those in service. `records` is every seat the host holds, removed ones included."""
+        records = seats if records is None else records
         key = hashlib.sha256(json.dumps([offer["id"], offer["offerId"]]).encode()).hexdigest()
         if key in self.jobs or timestamp(offer["deadline"]) <= self.now():
             return
@@ -552,17 +568,9 @@ class Bookings:
                         seat = {"name": account.pw_name, "uid": account.pw_uid}
         if seat and self.personal_owner is None and seat["name"].startswith("br-sbx-"):
             seat = None
-        if seat and self.personal_owner is None and (self.sign_ins or control == OUTSIDE):
-            other_logins = {login for owner, login in accounts.items() if owner != person}
-            other_logins.update(s["name"] for s in seats if s["person"] != person)
-            for login in other_logins:
-                try:
-                    other = pwd.getpwnam(login)
-                except KeyError:
-                    continue
-                if other.pw_uid == seat["uid"]:
-                    seat = None
-                    break
+        if (seat and self.personal_owner is None and (self.sign_ins or control == OUTSIDE)
+                and self.claimed_by_another(person, seat["uid"], records)):
+            seat = None
         queue_policy = policy.get("queuePolicy")
         local_time = seconds(cfg.get("time_limit"))
         local_idle = seconds(cfg.get("idle_limit"))
@@ -572,7 +580,7 @@ class Bookings:
         if (self.personal_owner is None and not seat and control == OUTSIDE
                 and cfg.get("noSeatBookings") == "on"
                 and policy["limits"].get("noSeatBookings") == "on"):
-            seat = throwaway.reserve(self.path.parent, cfg, size, seats)
+            seat = throwaway.reserve(self.path.parent, cfg, size, records)
             if seat is None:
                 self.reject(key, offer, size, "sandbox_account_unavailable")
                 return
@@ -644,10 +652,15 @@ class Bookings:
             facts["contention"]["freeSlots"][size] = max(0, slots-count) if cpu > 0 else 0
         facts["running"] = [j["id"] for j in self.jobs.values() if j["phase"]=="running"]
 
-    def end_accounts(self, logins):
-        """End the bookings of seats being removed. The next step cleans them up as any other."""
+    def end_accounts(self, logins, records=()):
+        """End the bookings of seats being removed, and those holding sign-ins from an account that
+        is now also someone else's. The next step cleans them up as any other."""
         for job in self.jobs.values():
-            if job.get("login") not in logins or "throwaway" in job:
+            if "login" not in job or "throwaway" in job:
+                continue
+            shared = (job.get("sign_ins") and not job.get("personal")
+                      and self.claimed_by_another(job["person"], job["uid"], records))
+            if job["login"] not in logins and not shared:
                 continue
             if job["phase"] == "offer" and job["reason"] is None:
                 job["reason"] = "member_account_missing"

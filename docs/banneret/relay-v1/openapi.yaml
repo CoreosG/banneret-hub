@@ -3951,6 +3951,7 @@ components:
             wait_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
             extension: {enum: [never, when_line_empty, always]}
             control: {$ref: '#/components/schemas/PoolControlModes'}
+            default_control: {$ref: '#/components/schemas/PoolControlMode'}
             allow_outside_collaborators:
               description: Permit callers with outside admission to request outside-mode bookings or book without a ready seat, subject to the ordinary Pool permissions and host eligibility.
               $ref: '#/components/schemas/PoolSwitch'
@@ -7424,9 +7425,12 @@ components:
             sandboxes:
               type: object
               additionalProperties: false
-              required: [required]
+              minProperties: 1
               properties:
                 required: {const: 'on'}
+                default_control:
+                  $ref: '#/components/schemas/PoolControlMode'
+                  description: The control mode for this caller's bookings while they have saved none. A relay may vary it by person.
         owners: {$ref: '#/components/schemas/CapabilityOwners'}
         sources: {type: array, items: {$ref: '#/components/schemas/CapabilitySource'}}
         pauseResource:
