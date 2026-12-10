@@ -103,10 +103,12 @@ until a new choice is saved. Pause recovery and other Hub operations remain avai
 
 ### Thread groups
 
-Thread groups are upstream's Labs feature: `group: {id, name}` on each thread, with no group table. **Agent
-decision, pending approval:** a group stays inside one workspace. A group never decides a thread's workspace;
-claims do. With no workspace set up, groups behave as upstream's
+Thread groups are upstream's Labs feature: `group: {id, name}` on each thread, with no group table. A group
+stays inside one workspace (approved: option A of the upstream sync plan, section 5.4). A group never decides a
+thread's workspace; claims do. With no workspace set up, groups behave as upstream's
 [apps/server/src/banneret/threadGroupWorkspaces.ts].
+
+**Agent decision, pending approval,** how the rule is applied:
 
 - Joining a group that another workspace's thread on the machine carries is refused. A thread created with such a
   group, or handed over with it, starts without one. A thread that arrives unassigned has no group.
