@@ -56,6 +56,18 @@ const nameRule = z.strictObject({
     ),
 });
 
+// A folder where the search for project files starts or ends. homeOrProjectRoot is the person's home
+// folder when the start folder is inside it, else the project root.
+const walkEnd = z.enum(["startFolder", "projectRoot", "filesystemRoot", "homeOrProjectRoot"]);
+
+const userRule = nameRule.extend({
+  otherwise: z
+    .array(z.string().startsWith("~/"))
+    .min(1)
+    .optional()
+    .describe("Files elsewhere, in order. The first that exists is read when no name above is."),
+});
+
 const trigger = z.enum(["read", "write", "edit"]);
 const level = z.enum(["managed", "user", "project", "local", "subdirectory"]);
 export { instructionLevels };
@@ -74,6 +86,11 @@ const sizeCap = z.strictObject({
           )
           .min(1),
         setting: text.nullable().describe("The setting that changes the limit, or null."),
+        onlyNames: z
+          .array(text)
+          .min(1)
+          .optional()
+          .describe("The file names the limit applies to. Left out when it applies to every file."),
       })
       .nullable(),
     "The size limit. Null when there is none.",
@@ -112,13 +129,16 @@ const instructions = z.strictObject({
     z.strictObject({ linux: text, macos: text, windows: text }).nullable(),
     "The instruction file an organization installs, per system. Null when there is none.",
   ),
-  user: fact(nameRule, "Personal instruction files, relative to the home folder."),
+  user: fact(
+    userRule.nullable(),
+    "Personal instruction files, relative to the home folder. Null when there are none.",
+  ),
   project: z.strictObject({
     walk: fact(
       z
         .strictObject({
-          startsAt: z.enum(["startFolder", "projectRoot", "filesystemRoot"]),
-          stopsAt: z.enum(["startFolder", "projectRoot", "filesystemRoot"]),
+          startsAt: walkEnd,
+          stopsAt: walkEnd,
         })
         .refine((w) => (w.startsAt === "startFolder") !== (w.stopsAt === "startFolder"), {
           message: "Exactly one end of the walk must be startFolder.",
@@ -151,6 +171,21 @@ const instructions = z.strictObject({
       ]),
       "Other file names, and when they are read.",
     ),
+    alsoRead: fact(
+      z
+        .array(
+          z.strictObject({
+            name: fileName,
+            in: z
+              .enum(["rootOrStartFolder", "rootToStartFolder"])
+              .describe(
+                "Only the project root, or the start folder without one. Or each folder from the root to the start folder, and none without a root.",
+              ),
+          }),
+        )
+        .min(1),
+      "Files read in some folders only.",
+    ).optional(),
   }),
   subdirectory: fact(
     z.discriminatedUnion("load", [
@@ -184,7 +219,7 @@ const instructions = z.strictObject({
   precedence: fact(
     z.strictObject({
       order: z.array(z.enum(["managed", "user", "project"])).min(1),
-      folderOrder: z.enum(["outermostFirst"]),
+      folderOrder: z.enum(["outermostFirst", "nearestFirst"]),
       onConflict: z.enum(["laterIsCloser", "notDefined"]),
     }),
     "The order files are joined in at the start, and what wins when two disagree. Nothing here replaces a file.",
@@ -194,6 +229,12 @@ const instructions = z.strictObject({
       .strictObject({
         folders: z.array(z.strictObject({ level, path: text })).min(1),
         pathScopeField: text.nullable(),
+        fileEnding: text
+          .optional()
+          .describe("The only ending a rule file may have. Left out for any Markdown file."),
+        alwaysField: text
+          .optional()
+          .describe("A rule is read at the start only when its front matter sets this to true."),
       })
       .nullable(),
     "Folders of extra rule files. The resolver does not list them yet.",
@@ -209,6 +250,10 @@ const instructions = z.strictObject({
       .nullable(),
     "Whether one instruction file can import another. Null when it cannot.",
   ),
+  fullAccessOnly: fact(
+    z.boolean(),
+    "Whether the Hub's sessions read instruction files only when the chat has full access.",
+  ).optional(),
 });
 
 const launchSwitch = z.discriminatedUnion("kind", [

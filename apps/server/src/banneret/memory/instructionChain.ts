@@ -77,9 +77,13 @@ const importTargets = (text: string) =>
   );
 
 const projectNames = (profile: ProviderProfile) => {
-  const { names, fallback } = profile.instructions.project;
+  const { names, fallback, alsoRead } = profile.instructions.project;
   const other = known(fallback);
-  return [...(known(names)?.names ?? []), ...(other && other.when !== "never" ? other.names : [])];
+  return [
+    ...(known(names)?.names ?? []),
+    ...(other && other.when !== "never" ? other.names : []),
+    ...((alsoRead && known(alsoRead)) ?? []).map(({ name }) => name),
+  ];
 };
 
 async function markdownUnder(folder: string, depth = 0): Promise<string[]> {
@@ -101,6 +105,8 @@ export interface ChainInput {
   readonly home: string;
   /** The provider's home when it was moved; undefined is the profile's, null cannot be told. */
   readonly providerHome?: string | null | undefined;
+  /** False when the chat is not in full access. Some providers read no instruction file then. */
+  readonly fullAccess?: boolean;
   readonly platform: NodeJS.Platform;
   /** Reports whether a file that is read contains this text. */
   readonly find?: string;
@@ -134,8 +140,12 @@ export async function instructionChain(input: ChainInput) {
         ? NodePath.resolve(input.providerHome)
         : homeFolder && NodePath.resolve(home, homeFolder.path.slice(2));
   const managed = known(instructions.managed)?.[system];
+  const userRule = known(instructions.user);
   const userPaths = providerHome
-    ? (known(instructions.user)?.names ?? []).map((name) => NodePath.join(providerHome, name))
+    ? [
+        ...(userRule?.names ?? []).map((name) => NodePath.join(providerHome, name)),
+        ...(userRule?.otherwise ?? []).map((path) => NodePath.join(home, path.slice(2))),
+      ]
     : [];
   // A walk through the home folder meets every provider's personal files. They are not project files.
   const personal = new Set(
@@ -247,12 +257,15 @@ export async function instructionChain(input: ChainInput) {
             : [];
       for (const place of places)
         for (const file of await markdownUnder(place)) {
+          if (rules?.fileEnding && !file.endsWith(rules.fileEnding)) continue;
           const found = await read(file);
           if (!found) continue;
           const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(found.text)?.[1] ?? "";
-          const scoped =
-            !!rules?.pathScopeField &&
-            front.split("\n").some((line) => line.startsWith(`${rules.pathScopeField}:`));
+          const fields = front.split(/\r?\n/);
+          const scoped = rules?.alwaysField
+            ? !fields.some((line) => line.trim() === `${rules.alwaysField}: true`)
+            : !!rules?.pathScopeField &&
+              fields.some((line) => line.startsWith(`${rules.pathScopeField}:`));
           add({
             path: file,
             level,
@@ -344,6 +357,15 @@ export async function instructionChain(input: ChainInput) {
     });
   }
 
+  if (input.fullAccess === false && instructions.fullAccessOnly) {
+    if (known(instructions.fullAccessOnly))
+      for (const file of files) {
+        file.state = "notLoaded";
+        file.detail = `${profile.name} reads this file only when the chat has full access.`;
+        delete file.loadedBytes;
+      }
+  }
+
   const checks: ChatInstructionCheck[] = [];
   for (const file of files) {
     if (file.state === "cut" || file.state === "skipped")
@@ -417,7 +439,8 @@ export async function instructionChain(input: ChainInput) {
 /** Marks what the provider's size limit for a level cuts or leaves out. An unknown limit marks nothing. */
 function applyLimit(profile: ProviderProfile, level: "user" | "project", files: Entry[]) {
   const cap = profile.instructions.sizeCaps[level];
-  const limit = known(cap.limit)?.amounts.find(
+  const size = known(cap.limit);
+  const limit = size?.amounts.find(
     ({ unit, when }) => !when && (unit === "bytes" || unit === "characters"),
   )?.amount;
   const counts = known(cap.counts);
@@ -426,6 +449,7 @@ function applyLimit(profile: ProviderProfile, level: "user" | "project", files: 
   let left = limit;
   for (const file of files) {
     if (file.state !== "loaded") continue;
+    if (size?.onlyNames && !size.onlyNames.includes(NodePath.basename(file.path))) continue;
     const room = counts === "allFilesTogether" ? left : limit;
     if (counts === "allFilesTogether") left = Math.max(0, left - file.bytes);
     if (file.bytes <= room) continue;

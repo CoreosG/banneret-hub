@@ -33,12 +33,25 @@
     "agents-page": {
       "url": "https://opencode.ai/docs/agents/",
       "checked": "2026-12-10"
+    },
+    "discovery-source": {
+      "url": "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/config/plugin/instruction.ts",
+      "checked": "2026-12-10"
+    },
+    "nearby-source": {
+      "url": "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/session/instructions.ts",
+      "checked": "2026-12-10"
+    },
+    "v1-source": {
+      "url": "https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/instruction.ts",
+      "checked": "2026-12-10"
     }
   },
   "instructions": {
     "agentsMd": {
       "value": "native",
-      "from": ["instructions-page"]
+      "from": ["instructions-page", "discovery-source"],
+      "note": "Measured with 2.5.1 and 1.19.6."
     },
     "nameSetting": {
       "value": {
@@ -47,104 +60,176 @@
         "honoredIn": ["opencode.json"],
         "since": null
       },
-      "from": ["instructions-page"]
+      "from": ["instructions-page", "discovery-source"],
+      "note": "Measured with 1.19.6. The Hub does not read this setting, so it does not list the files it names."
     },
     "homeFolder": {
-      "unknown": "The pages give ~/.config/opencode and do not say whether a variable moves it.",
-      "from": ["instructions-page", "config-page"]
+      "value": {
+        "path": "~/.config/opencode",
+        "env": "OPENCODE_CONFIG_DIR"
+      },
+      "from": ["config-page", "discovery-source"],
+      "note": "XDG_CONFIG_HOME moves it too. Measured with 2.5.1 and 1.19.6."
     },
     "managed": {
-      "unknown": "The pages describe a system config folder and no organization instruction file.",
-      "from": ["config-page"]
+      "value": null,
+      "from": ["discovery-source", "v1-source"],
+      "note": "No instruction file an organization installs is read. Its config file can name files in `instructions`."
     },
     "user": {
       "value": {
         "names": ["AGENTS.md"],
-        "take": "all"
+        "take": "firstExisting",
+        "otherwise": ["~/.claude/CLAUDE.md"]
       },
-      "from": ["instructions-page"],
-      "note": "Without ~/.config/opencode/AGENTS.md it reads ~/.claude/CLAUDE.md."
+      "from": ["instructions-page", "discovery-source", "v1-source"],
+      "note": "An empty AGENTS.md still stops ~/.claude/CLAUDE.md from being read. OPENCODE_DISABLE_CLAUDE_CODE_PROMPT turns that file off in 1.x. Measured with 2.5.1 and 1.19.6."
     },
     "project": {
       "walk": {
-        "unknown": "The search stops at the home folder, or at the project root outside it. The profile shape cannot say that.",
-        "from": ["instructions-page"]
+        "value": {
+          "startsAt": "startFolder",
+          "stopsAt": "homeOrProjectRoot"
+        },
+        "from": ["discovery-source"],
+        "note": "Measured with 2.5.1: inside the home folder it goes past the repository up to the home folder. 1.x stops at the repository root, and without a repository goes to the filesystem root (measured with 1.19.6)."
       },
       "root": {
-        "unknown": "The page does not say how the project root is found.",
-        "from": ["instructions-page"]
+        "value": {
+          "markers": [".git", ".hg"],
+          "markerSetting": null,
+          "withoutRoot": "startFolderOnly"
+        },
+        "from": ["discovery-source"],
+        "note": "Measured with 2.5.1 on a Git repository."
       },
       "names": {
         "value": {
           "names": ["AGENTS.md"],
-          "take": "all"
+          "take": "firstExisting"
         },
-        "from": ["instructions-page"]
+        "from": ["instructions-page", "nearby-source"],
+        "note": "An empty AGENTS.md still hides the CLAUDE.md beside it. Measured with 2.5.1."
       },
       "fallback": {
-        "unknown": "A folder without AGENTS.md reads its CLAUDE.md. The profile shape cannot say that.",
-        "from": ["instructions-page"]
+        "value": {
+          "when": "afterPrimaryNamesInEachFolder",
+          "names": ["CLAUDE.md"],
+          "setting": null
+        },
+        "from": ["discovery-source", "v1-source"],
+        "note": "Measured with 2.5.1. 1.x reads CLAUDE.md only when no folder on the way has an AGENTS.md, and also knows the old name CONTEXT.md (measured with 1.19.6)."
       }
     },
     "subdirectory": {
       "value": {
         "load": "onDemand",
         "names": {
-          "names": ["AGENTS.md"],
-          "take": "all"
+          "names": ["AGENTS.md", "CLAUDE.md"],
+          "take": "firstExisting"
         },
         "triggers": ["read"],
         "fallback": null,
         "foldersBetween": "loaded"
       },
-      "from": ["instructions-page"]
+      "from": ["instructions-page", "nearby-source", "v1-source"],
+      "note": "Added when the agent reads a file there. Measured with 2.5.1 and 1.19.6."
     },
     "sizeCaps": {
       "user": {
         "limit": {
-          "unknown": "The page names no limit."
+          "value": {
+            "amounts": [
+              {
+                "amount": 524288,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null
+          },
+          "from": ["nearby-source", "v1-source"],
+          "note": "Measured with 2.5.1: 524,288 bytes are read and 524,289 are not. 1.x has no limit (measured with 1.19.6 on 600,000 bytes)."
         },
         "counts": {
-          "unknown": "The page names no limit."
+          "value": "eachFile",
+          "from": ["nearby-source"],
+          "note": "Measured with 2.5.1."
         },
         "over": {
-          "unknown": "The page names no limit."
+          "value": "skipsFile",
+          "from": ["nearby-source"],
+          "note": "A personal file over the limit is left out whole, and ~/.claude/CLAUDE.md is read in its place. Measured with 2.5.1."
         }
       },
       "project": {
         "limit": {
-          "unknown": "The page names no limit."
+          "value": {
+            "amounts": [
+              {
+                "amount": 524288,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null
+          },
+          "from": ["nearby-source", "v1-source"],
+          "note": "Measured with 2.5.1: 524,288 bytes are read and 524,289 are not. 1.x has no limit (measured with 1.19.6 on 600,000 bytes)."
         },
         "counts": {
-          "unknown": "The page names no limit."
+          "value": "eachFile",
+          "from": ["nearby-source"],
+          "note": "Measured with 2.5.1."
         },
         "over": {
-          "unknown": "The page names no limit."
+          "value": "skipsFile",
+          "from": ["nearby-source"],
+          "note": "A file over the limit is left out whole, and the folder's CLAUDE.md is read in its place. Measured with 2.5.1."
         }
       },
       "subdirectory": {
         "limit": {
-          "unknown": "The page names no limit."
+          "value": {
+            "amounts": [
+              {
+                "amount": 524288,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null
+          },
+          "from": ["nearby-source", "v1-source"],
+          "note": "Measured with 2.5.1: 524,288 bytes are read and 524,289 are not. 1.x has no limit (measured with 1.19.6 on 600,000 bytes)."
         },
         "counts": {
-          "unknown": "The page names no limit."
+          "value": "eachFile",
+          "from": ["nearby-source"],
+          "note": "Measured with 2.5.1."
         },
         "over": {
-          "unknown": "The page names no limit."
+          "value": "skipsFile",
+          "from": ["nearby-source"],
+          "note": "A file over the limit is left out whole, and the folder's CLAUDE.md is read in its place. Measured with 2.5.1."
         }
       }
     },
     "precedence": {
-      "unknown": "Files are combined nearest folder first. The profile shape cannot say that.",
-      "from": ["instructions-page"]
+      "value": {
+        "order": ["managed", "user", "project"],
+        "folderOrder": "nearestFirst",
+        "onConflict": "notDefined"
+      },
+      "from": ["discovery-source", "v1-source"],
+      "note": "Files from `instructions` come last. Measured with 2.5.1 and 1.19.6."
     },
     "rules": {
-      "unknown": "The page describes no rules folder.",
-      "from": ["instructions-page"]
+      "value": null,
+      "from": ["discovery-source", "v1-source"],
+      "note": "There is no rules folder."
     },
     "imports": {
-      "unknown": "The page does not say whether one instruction file can import another.",
-      "from": ["instructions-page"]
+      "value": null,
+      "from": ["discovery-source", "v1-source"],
+      "note": "An @file line reaches the model as text. Measured with 2.5.1 and 1.19.6."
     }
   },
   "memory": {
@@ -459,19 +544,28 @@
   "conformance": {
     "instructionLoads": {
       "mixed": {
-        "atStart": [],
+        "atStart": [
+          "/home/ada/.claude/CLAUDE.md",
+          "/home/ada/work/acme/services/AGENTS.md",
+          "/home/ada/work/acme/AGENTS.md",
+          "/home/ada/work/AGENTS.md"
+        ],
         "onDemand": ["/home/ada/work/acme/services/payments/AGENTS.md"],
         "undetermined": [],
-        "unknownLevels": ["managed", "user", "project"]
+        "unknownLevels": []
       },
       "agentsOnly": {
-        "atStart": [],
+        "atStart": [
+          "/home/ada/.claude/CLAUDE.md",
+          "/home/ada/work/acme/AGENTS.md",
+          "/home/ada/work/AGENTS.md"
+        ],
         "onDemand": [
           "/home/ada/work/acme/services/payments/AGENTS.md",
           "/home/ada/work/acme/services/reports/AGENTS.md"
         ],
         "undetermined": [],
-        "unknownLevels": ["managed", "user", "project"]
+        "unknownLevels": []
       }
     }
   }
