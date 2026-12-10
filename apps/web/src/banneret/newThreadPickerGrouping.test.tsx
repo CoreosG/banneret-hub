@@ -4,6 +4,7 @@ import type { CommandPaletteActionItem } from "../components/CommandPalette.logi
 import {
   groupByMachine,
   notHeardFromRow,
+  notHeardFromRows,
   notHeardFromText,
   numberProjectRows,
   type PickerMachine,
@@ -84,6 +85,48 @@ describe("groupByMachine", () => {
     ]);
   });
 
+  it("lists pinned machines first, then keeps the usual order", () => {
+    const groups = group(
+      [THIS, { ...SERVER, pinned: true }, ALPHA, SILENT],
+      [...flat, notHeardFromRow(SILENT, 7_200_000)],
+    )!;
+    expect(groups.map((g) => g.label)).toEqual([
+      "Dev server",
+      "Workstation",
+      "Alpha box",
+      "Laptop",
+    ]);
+  });
+
+  it("orders pinned machines among themselves the same way, silent ones last", () => {
+    const groups = group(
+      [{ ...SILENT, pinned: true }, { ...SERVER, pinned: true }, { ...ALPHA, pinned: true }, THIS],
+      [...flat, notHeardFromRow(SILENT, 7_200_000)],
+    )!;
+    expect(groups.map((g) => g.label)).toEqual([
+      "Alpha box",
+      "Dev server",
+      "Laptop",
+      "Workstation",
+    ]);
+  });
+
+  it("numbers project rows from the pinned machine down", () => {
+    const groups = group([THIS, { ...SERVER, pinned: true }, ALPHA], flat.slice(0, -1))!;
+    expect(groups[0]!.items.map((i) => [i.title, i.shortcutCommand])).toEqual([
+      ["No project · Dev server", undefined],
+      ["api", "thread.jump.1"],
+    ]);
+  });
+
+  it("leaves out a machine that is expected to be silent: no line and no rows", () => {
+    const expected = { ...SILENT, expectedSilent: true };
+    const machines = [THIS, SERVER, ALPHA, expected];
+    const groups = group(machines, [...flat, ...notHeardFromRows(machines, 7_200_000)])!;
+    expect(groups.map((g) => g.label)).toEqual(["Workstation", "Alpha box", "Dev server"]);
+    expect(groups.flatMap((g) => g.items.map((i) => i.title))).not.toContain("old laptop project");
+  });
+
   it("gives a machine not heard from one line and no rows", () => {
     const silent = [...flat, notHeardFromRow(SILENT, 7_200_000)];
     const last = group([THIS, SERVER, ALPHA, SILENT], silent)!.at(-1)!;
@@ -125,6 +168,15 @@ describe("groupByMachine", () => {
   it("drops a machine's group when search leaves it nothing", () => {
     const groups = group([THIS, SERVER, ALPHA], [item("new-thread-in:alpha:zed", "zed")])!;
     expect(groups.map((g) => g.label)).toEqual(["Alpha box"]);
+  });
+});
+
+describe("notHeardFromRows", () => {
+  it("reports each silent machine except the ones expected to be silent", () => {
+    const often = machine("often", "Travel laptop", { silentSince: 0, expectedSilent: true });
+    expect(notHeardFromRows([THIS, SILENT, often], 60_000).map((row) => row.value)).toEqual([
+      notHeardFromRow(SILENT, 60_000).value,
+    ]);
   });
 });
 

@@ -28,6 +28,7 @@ import { CopyDetails } from "./EnterpriseWizard";
 import {
   canForget,
   cleanLogin,
+  differingRelayLabel,
   forgetNotice,
   machineEnrolment,
   peerUpdateMessage,
@@ -96,6 +97,7 @@ export function MachinesPanel(props: { readonly origin: string; readonly onClose
               view?.sharing?.share ??
               (preset === "community" ? "hidden" : preset ? "agents_only" : undefined);
             const pending = status === "Pending";
+            const relayLabel = differingRelayLabel(label, view);
             return (
               <li
                 key={environmentId}
@@ -103,7 +105,15 @@ export function MachinesPanel(props: { readonly origin: string; readonly onClose
                 className="flex items-center gap-2 px-2.5 py-2 not-last:border-b"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">{label}</p>
+                  <p className="truncate text-sm">
+                    {label}
+                    {relayLabel && (
+                      <span className="text-muted-foreground text-xs">
+                        {" "}
+                        · Joined as {relayLabel}
+                      </span>
+                    )}
+                  </p>
                   <p className="text-muted-foreground text-xs">
                     {status}
                     {update && <span className="block">Update Banneret Hub on {label}.</span>}
