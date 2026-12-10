@@ -558,13 +558,33 @@ describe("a folder and its repository claimed by two workspaces", () => {
     expect(owners([company(), solo], changed)).toEqual([null, "company"]);
   });
 
-  it.each(["solo", "company"])("moves nothing when %s saves without a change", (id) => {
+  const theirsPath = projectIdentityKeys(theirs)[1]!;
+
+  it.each([
+    ["solo", [minePath]],
+    // The company also claims the folder of the checkout it shows, and not the one Solo holds.
+    ["company", [theirsPath, repoKey]],
+  ])("moves nothing when %s saves without a change", (id, keys) => {
     for (const changes of [[], [["group", true]]] as [string, boolean][][]) {
       const changed = save(id, changes);
       expect(changed.map((entry) => entry.id)).toEqual([id]);
-      expect(changed[0]?.projectKeys).toEqual(id === "solo" ? [minePath] : [repoKey]);
+      expect(changed[0]?.projectKeys).toEqual(keys);
       expect(owners([company(), solo], changed)).toEqual(["solo", "company"]);
     }
+  });
+
+  it("does not claim a folder the company released when it saves", () => {
+    const released = withWorkspaceClaims(company(), new Map([[theirsPath, true]]), now);
+    const workspaces = resolveWorkspaces([released]);
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces[0]!,
+      groups,
+      changes: new Map(),
+      now,
+    });
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
+    expect(owners([released], changed)).toEqual(["company", null]);
   });
 
   it("releases a fully unticked row's folders and the repository with them", () => {
@@ -586,7 +606,7 @@ describe("a folder and its repository claimed by two workspaces", () => {
       changes: new Map([[theirs.id, false]]),
       now,
     });
-    expect(changed.map((entry) => entry.projectKeys)).toEqual([[repoKey]]);
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
     expect(owners([company()], changed)).toEqual(["company", null]);
   });
 

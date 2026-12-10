@@ -539,6 +539,48 @@ describe("EnterpriseWizard", () => {
     await expect.element(alpha).toBeChecked();
   });
 
+  it("says a project held by its repository is not shared until saved, and saving shares it", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    useWorkspacesStore.setState({
+      local: [
+        {
+          id: WORKSPACE_ID,
+          name: "Example Company",
+          kind: "enterprise",
+          projectKeys: ["repo:github.com/example-org/alpha"],
+          relay: { origin: ORIGIN, displayName: "Example Company" },
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    await using _screen = await render(<Harness />);
+    await server.setView({
+      state: "configured",
+      workspaceId: WORKSPACE_ID,
+      relayOrigin: ORIGIN,
+      displayName: "Example Company",
+      machineId: "m_1",
+      label: "Ada laptop",
+    });
+    const manage = () =>
+      act(() => openWorkspaceDialog({ kind: "manage", workspaceId: WORKSPACE_ID }));
+    const notice = page.getByText("Not shared with the company until saved");
+    await manage();
+    await expect.element(notice).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await vi.waitFor(() =>
+      expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([
+        "path:local:/projects/alpha",
+        "repo:github.com/example-org/alpha",
+      ]),
+    );
+    await manage();
+    await expect.element(page.getByRole("checkbox").first()).toBeChecked();
+    await expect.element(notice).not.toBeInTheDocument();
+  });
+
   it.each([
     ["declined", "A founder declined this machine. Relay sign-in: Not available."],
     ["code_expired", "The code expired before it was confirmed. Join again."],

@@ -125,9 +125,12 @@ Rules:
 - Ticking a project in a workspace claims its repository and, as an agent decision pending approval, the
   folder of each listed checkout, and removes them from every other workspace. Unticking releases the folders
   of the checkouts that workspace holds, which go to Default, and the repository claim too once it holds no
-  other checkout of that repository. A row left as it was changes no claim, so a company row ticked only by
-  its repository claims no folder until it is unticked, saved and ticked again. A row whose checkouts are in
-  different workspaces is ticked in each of them [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+  other checkout of that repository. A row left as it was changes no claim, except as below. A row whose
+  checkouts are in different workspaces is ticked in each of them
+  [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+- **Agent decision, pending approval.** Saving a company workspace with a row ticked claims the folder of each
+  checkout the row already shows there by its repository claim alone, and moves nothing. Until then the row
+  reads "Not shared with the company until saved" [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
 - A project created while a named workspace is active joins it by its folder: added, cloned (from the palette
   or a link), imported during setup or added to another machine. It does so even when another workspace claims
   its repository, and a folder that is already claimed stays where it is. An existing project never moves this
@@ -136,7 +139,7 @@ Rules:
   a company's, its folder is released in that company workspace, so the company does not get it
   [apps/web/src/banneret/claimNewProject.ts].
 - A checkout nobody has claimed or released by folder shows with its repository claim, however it arrived. A
-  company gets it only once its folder is claimed: ticked, added or taken in the company workspace.
+  company gets it only once its folder is claimed: ticked, added, taken or saved in the company workspace.
 - Starting a task in an existing folder is refused when another workspace claims the folder or its repository.
   A new checkout of the company's own repository is accepted, and its folder is claimed
   [apps/server/src/banneret/TakeDelivery.ts].
