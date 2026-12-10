@@ -44,7 +44,8 @@ import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
-import { classifyMcpRegistrations, holdWrite, sensitiveTools } from "./agents/mcp.ts";
+import { classifyMcpRegistrations, sensitiveTools } from "./agents/mcp.ts";
+import { holdWrite } from "./plugins/approvals.ts";
 import { installSensitiveWsDispatch } from "./chat/recipeSetupWs.ts";
 import { reportUpstreamReply } from "./upstreamApprovalReply.ts";
 import {

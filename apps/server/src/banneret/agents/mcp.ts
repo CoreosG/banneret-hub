@@ -17,10 +17,9 @@ import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
-import { approvalLifecycle, sensitiveMcpDispatch } from "../plugins/approvals.ts";
+import { approvalLifecycle, holdWrite, sensitiveMcpDispatch } from "../plugins/approvals.ts";
 import { knownDispatch } from "../sensitiveActions.ts";
-import { memoryOptionLifecycle } from "../memory/creationOption.ts";
-export { holdWrite } from "../plugins/approvals.ts";
+import { advertiseMemoryOption, memoryOptionLifecycle } from "../memory/creationOption.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugins/levels.ts";
 import {
@@ -47,6 +46,7 @@ import { McpSchema, McpServer, Tool } from "effect/ai";
 
 import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import { oncePerToolList } from "./mcpDiscovery.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
 import * as TurnEndMoves from "./turnEndMoves.ts";
@@ -66,6 +66,26 @@ import {
   threadToolNames,
 } from "./threadTools.ts";
 
+export const advertisingServer = (tools: Readonly<Record<string, Tool.Any>>) =>
+  Effect.map(McpServer.McpServer, (server) =>
+    McpServer.McpServer.of({
+      ...server,
+      addTool: (options) =>
+        server.addTool(
+          Object.hasOwn(tools, options.tool.name)
+            ? {
+                ...options,
+                handle: holdWrite(options),
+                tool: new McpSchema.Tool({
+                  ...options.tool,
+                  inputSchema: advertiseMemoryOption(options.tool.name, options.tool.inputSchema),
+                }),
+              }
+            : options,
+        ),
+    }),
+  );
+
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
 const levelAllows = (level: Parameters<typeof allows>[0], name: string, tool: Tool.Any) =>
@@ -84,6 +104,14 @@ const toolkitLevels = Layer.unwrap(
     const activity = yield* PreviewAgentActivity;
     const services = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     const tools = new Map(Object.entries(AgentToolkit.tools));
+    const levelForList = oncePerToolList((threadId: ThreadId) =>
+      levelFor(threadId, toolkitSource).pipe(Effect.provideContext(services)),
+    );
+    const runForList = oncePerToolList((threadId: ThreadId) =>
+      activeRun(threads, threadId).pipe(Effect.catchCause(() => Effect.undefined)),
+    );
+    const scopeForList = oncePerToolList(relays.workspaceScope);
+    const ownerPolicyForList = oncePerToolList(usesOwnerAnswerPolicy);
     const check = Effect.fn("BanneretAgentMcp.checkAccess")(
       function* ({ method, target }: McpServer.MiddlewareOptions) {
         const tool = tools.get(target);
@@ -98,14 +126,11 @@ const toolkitLevels = Layer.unwrap(
             (method !== "tools/call" || (yield* activity.active(thread.threadId)))
           );
         }
-        const level = yield* levelFor(thread.threadId, toolkitSource).pipe(
-          Effect.provideContext(services),
-        );
-        const lookup = activeRun(threads, thread.threadId);
+        const level = yield* levelForList(method, thread.threadId);
         // Discovery still works while a thread is unavailable. Invocations require its live state.
         const run = yield* method === "tools/call"
-          ? lookup
-          : lookup.pipe(Effect.catchCause(() => Effect.undefined));
+          ? activeRun(threads, thread.threadId)
+          : runForList(method, thread.threadId);
         const answering = !!run && !!answeringAsk(run.userMessageId);
         const answeringThisAsk =
           answering && target === "banneret_agent_answer" && level !== "none";
@@ -113,7 +138,7 @@ const toolkitLevels = Layer.unwrap(
           answering &&
           level === "read_write" &&
           method !== "tools/call" &&
-          !(yield* usesOwnerAnswerPolicy(thread.threadId, run.userMessageId))
+          !(yield* ownerPolicyForList(method, thread.threadId, run.userMessageId))
             ? "read"
             : level;
         // The recipe approval handler checks the action's level. Passing to the owner is always available.
@@ -153,9 +178,11 @@ const toolkitLevels = Layer.unwrap(
           yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
         );
         if (!caller?.thread) return false;
-        const checked = yield* toolFeatureAvailable(caller.thread.threadId, target).pipe(
+        const checked = yield* scopeForList(method, caller.thread.threadId).pipe(
+          Effect.flatMap(({ origin, workspaceId }) =>
+            toolsFeatureEnabled(target, origin, workspaceId),
+          ),
           Effect.provideService(Features, features),
-          Effect.provideService(AgentRelays.BanneretAgentRelays, relays),
           Effect.exit,
         );
         if (checked._tag === "Failure") {

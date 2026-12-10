@@ -6,8 +6,6 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { ServerConfig } from "../config.ts";
-import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
-import { advertiseMemoryOption } from "./memory/creationOption.ts";
 import * as Orchestrators from "../mcp/OrchestratorMcpService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { fromSendingRun } from "./dispatchingTurns.ts";
@@ -18,9 +16,11 @@ import * as Workspaces from "./Workspaces.ts";
 import { ThreadDiscovery } from "./agentWorkspaceThreads.ts";
 import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
 
-export { holdWrite, withAgentTools as tools, withSkillResources } from "./agents/transport.ts";
-export const toolSchema = (tool: Parameters<typeof advertisedJsonSchema>[0]) =>
-  advertiseMemoryOption(tool.name, advertisedJsonSchema(tool));
+export {
+  advertisingServer,
+  withAgentTools as tools,
+  withSkillResources,
+} from "./agents/transport.ts";
 
 // Peer forwarding uses the same thread list as a local caller.
 export const layer = Layer.effect(

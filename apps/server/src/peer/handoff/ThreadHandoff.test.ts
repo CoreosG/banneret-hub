@@ -721,7 +721,9 @@ it.live.each(refusalCases)(
           yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
         }
 
-        const failed = yield* attemptRefusedHandoff(a, threadId, box.environmentId, recovering);
+        const failed = yield* attemptRefusedHandoff(a, recovering)
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
         expect(failed.message).toContain(
           reason === "branch diverged"
             ? "commits the handed-off work lacks"

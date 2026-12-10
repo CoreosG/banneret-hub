@@ -5,7 +5,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SynchronizedRef from "effect/SynchronizedRef";
+import { McpCredentialState as SynchronizedRef } from "../banneret/agents/mcpCredentials.ts";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 

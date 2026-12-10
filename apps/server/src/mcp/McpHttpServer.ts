@@ -1449,7 +1449,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   E,
   R,
 >(toolkit: Toolkit.Toolkit<Tools>, registration: Effect.Effect<A, E, R>) {
-  const server = yield* McpServer.McpServer;
+  const server = yield* OrchestratorMcpService.advertisingServer(toolkit.tools);
   const tools: Record<string, Tool.Any> = toolkit.tools;
   const advertisingServer = McpServer.McpServer.of({
     ...server,
@@ -1460,10 +1460,9 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              handle: OrchestratorMcpService.holdWrite(options),
               tool: new McpSchema.Tool({
                 ...options.tool,
-                inputSchema: OrchestratorMcpService.toolSchema(tool),
+                inputSchema: advertisedJsonSchema(tool),
               }),
             },
       );
@@ -1916,9 +1915,9 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-const agentTransport = OrchestratorMcpService.tools(layerMcpTransport, toolkitRegistration);
-export const layer = agentTransport(
+export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
+    OrchestratorMcpService.tools(toolkitRegistration),
   ),
 );
