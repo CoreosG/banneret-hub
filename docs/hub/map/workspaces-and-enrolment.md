@@ -202,8 +202,8 @@ Rules:
 - _Agent decision, pending review:_ a refused pop-out closes, as upstream closes one whose thread is gone,
   instead of showing a message. The label is the native window's name; no label is drawn inside the window,
   which has no mockup.
-- The sidebar's thread, project and draft filters, New thread, and file transfers are handed the workspace of
-  the part of the app they act for, so a bound part never reads the main window's choice. A file download
+- The sidebar's thread, project and draft filters, New thread, thread groups, and file transfers are handed
+  the workspace of the part of the app they act for, so a bound part never reads the main window's choice. A file download
   started from a pop-out follows the pop-out's workspace
   [apps/web/src/banneret/workspaceScope.ts] [apps/web/src/banneret/routerWorkspace.ts].
 - Known gap: dialogs and new threads that an action in a pop-out opens in the main window still use the main

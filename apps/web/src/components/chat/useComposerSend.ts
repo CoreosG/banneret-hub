@@ -1612,7 +1612,7 @@ export function useComposerSend(input: ComposerSendInput) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
-      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId, workspaceBinding);
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {

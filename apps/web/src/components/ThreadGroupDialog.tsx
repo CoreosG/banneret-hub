@@ -1,4 +1,6 @@
 import { threadsInActiveWorkspace } from "../banneret/threadGroupScope";
+import type { WorkspaceBinding } from "../banneret/workspaces.logic";
+import { BoundWorkspaceContext } from "../banneret/workspaceScope";
 import { useWorkspaceScopedThreads } from "../banneret/useWorkspaceScopedThreads";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -34,9 +36,13 @@ import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
 
 type Thread = EnvironmentThreadShell;
-type Request =
+type Request = (
   | { kind: "add"; threads: readonly Thread[] }
-  | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
+  | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup }
+) & {
+  /** Banneret Hub: the workspace of the sidebar or menu that asked, whose groups the dialog lists. */
+  workspace: WorkspaceBinding;
+};
 
 const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
 export function openThreadGroupDialog(request: Request) {
@@ -49,7 +55,11 @@ function close() {
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? <ThreadGroupDialog request={request} /> : null;
+  return request ? (
+    <BoundWorkspaceContext value={request.workspace}>
+      <ThreadGroupDialog request={request} />
+    </BoundWorkspaceContext>
+  ) : null;
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
@@ -63,10 +73,13 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
  * The groups a menu offers for `threads`, by name: each group that does not hold all of them.
  * Null when a thread's machine has Thread groups off, so the menu has no group items.
  */
-export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
+export function joinableGroups(
+  threads: readonly Thread[],
+  workspace: WorkspaceBinding,
+): ThreadGroup[] | null {
   if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
     return null;
-  const shown = threadsInActiveWorkspace(readThreadShells());
+  const shown = threadsInActiveWorkspace(readThreadShells(), workspace);
   return [...threadGroups(filterVisibleThreadListThreads(shown)).values()]
     .map((members) => members[0]!.group!)
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id))

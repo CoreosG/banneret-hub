@@ -1082,6 +1082,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
+  const workspaceBinding = Banneret.useWorkspaceBinding();
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
@@ -2755,7 +2756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timestampFormat,
         selectedThreads[0]!.environmentId,
       );
-      const groups = joinableGroups(selectedThreads);
+      const groups = joinableGroups(selectedThreads, workspaceBinding);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
@@ -2847,7 +2848,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return;
       // Read again: a group can be renamed or removed while the menu is open.
-      const joined = joinableGroups(selectedThreads)?.find(
+      const joined = joinableGroups(selectedThreads, workspaceBinding)?.find(
         (g) => clicked.value === `group:${g.id}`,
       );
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
@@ -2855,7 +2856,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (joined)
           void setThreadGroups(selectedThreads.map((thread) => ({ thread, group: joined })));
         else if (clicked.value === "group")
-          openThreadGroupDialog({ kind: "add", threads: selectedThreads });
+          openThreadGroupDialog({
+            kind: "add",
+            threads: selectedThreads,
+            workspace: workspaceBinding,
+          });
         else void setThreadGroups(ungrouped(selectedThreads));
         return;
       }
@@ -3072,7 +3077,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
-        const groups = joinableGroups([thread]);
+        const groups = joinableGroups([thread], workspaceBinding);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3147,14 +3152,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        const joined = joinableGroups([thread])?.find((g) => clicked.value === `group:${g.id}`);
+        const joined = joinableGroups([thread], workspaceBinding)?.find(
+          (g) => clicked.value === `group:${g.id}`,
+        );
         if (joined) {
           void setThreadGroups([{ thread, group: joined }]);
           return;
         }
         switch (clicked.value) {
           case "group":
-            openThreadGroupDialog({ kind: "add", threads: [thread] });
+            openThreadGroupDialog({
+              kind: "add",
+              threads: [thread],
+              workspace: workspaceBinding,
+            });
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
@@ -3935,6 +3946,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   kind,
                                   group: outline.group,
                                   threads: members,
+                                  workspace: workspaceBinding,
                                 });
                             }}
                           />,

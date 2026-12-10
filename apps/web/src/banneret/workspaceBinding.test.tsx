@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Project } from "../types";
 import { readWorkspaceScopedProjects } from "./newThreadScope";
 import { routerWorkspaceBinding } from "./routerWorkspace";
+import { threadsInActiveWorkspace } from "./threadGroupScope";
 import { useWorkspaceScopedProjects } from "./useWorkspaceScopedProjects";
 import {
   useSidebarDraftWorkspaceFilter,
@@ -36,8 +37,10 @@ vi.mock("../state/entities", () => ({
   readProjects: () => state.projects,
 }));
 vi.mock("./scratchOwnership", () => ({
-  useScratchOwners: (select: (value: { byEnvironment: object }) => unknown) =>
-    select({ byEnvironment: {} }),
+  useScratchOwners: Object.assign(
+    (select: (value: { byEnvironment: object }) => unknown) => select({ byEnvironment: {} }),
+    { getState: () => ({ byEnvironment: {} }) },
+  ),
   scratchDraftOwner: (key: string | null | undefined) =>
     key?.startsWith("owner:") ? key.slice("owner:".length) : undefined,
 }));
@@ -135,6 +138,12 @@ describe("a part of the app bound to a workspace", () => {
     expect(bound.threads).toEqual(["in-default"]);
     expect(bound.projects).toEqual(["home", "scratch"]);
     expect(bound.drafts({ projectId: "acme-app" })).toBe(false);
+  });
+
+  it("offers thread groups from that workspace's threads only", () => {
+    expect(threadsInActiveWorkspace(threads, "globex").map((entry) => entry.id)).toEqual([
+      "in-globex",
+    ]);
   });
 
   it("scopes New thread outside React the same way", () => {
