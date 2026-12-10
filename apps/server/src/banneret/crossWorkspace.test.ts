@@ -33,6 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1736,9 +1737,15 @@ it.effect("lists no grant while policy is off, and deletes what an ended link le
     yield* seedLink("ended", "Old link", laptop);
     yield* seedLink("live", "Live link", laptop);
     yield* seedLink("expired", "Expired link", laptop);
+    yield* seedLink("lapsed", "Lapsed link", laptop);
     yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'ended'`;
-    yield* sql`UPDATE auth_sessions SET expires_at = '1969-01-01T00:00:00Z' WHERE session_id = 'expired'`;
+    const now = yield* DateTime.now;
+    const daysAgo = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
+    yield* sql`UPDATE auth_sessions SET expires_at = ${daysAgo(8)} WHERE session_id = 'expired'`;
+    yield* sql`UPDATE auth_sessions SET expires_at = ${daysAgo(6)} WHERE session_id = 'lapsed'`;
     yield* grants.grant(remoteOrchestrator, "expired");
+    yield* grants.grant(remoteOrchestrator, "lapsed");
+    const lapsed = yield* requests.ask("revoke", remoteOrchestrator, "lapsed");
     yield* grants.grant(remoteOrchestrator, "ended");
     yield* grants.grant(titled, "ended");
     yield* grants.noteLinkTitle("ended", titled, "Plan the release");
@@ -1756,14 +1763,24 @@ it.effect("lists no grant while policy is off, and deletes what an ended link le
       requests: [],
       waiting: 0,
     });
-    expect((yield* grants.listLinks).length).toBe(4);
+    expect((yield* grants.listLinks).length).toBe(5);
+    // A session that is not a person is counted only what a live link holds, and deletes nothing.
+    const agent = yield* crossWorkspaceRpcHandlers(Effect.succeed(false));
+    expect(yield* agent[CROSS_WORKSPACE_WS_METHODS.list]().pipe(withCompanyPolicy)).toMatchObject({
+      person: false,
+      waiting: 1,
+    });
+    expect((yield* grants.listLinks).length).toBe(5);
+    expect(yield* requests.state(saved)).toBe("pending");
     const result = yield* list().pipe(withCompanyPolicy);
     expect(result.grantsEnabled).toBe(true);
     expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([["live", null]]);
     expect(result.requests.map(({ id }) => id)).toEqual([live]);
     expect(result.waiting).toBe(1);
-    expect((yield* grants.listLinks).map(({ linkId }) => linkId)).toEqual(["live"]);
+    // A link that expired within the week is hidden, not deleted.
+    expect((yield* grants.listLinks).map(({ linkId }) => linkId)).toEqual(["lapsed", "live"]);
     expect(yield* requests.state(saved)).toBeUndefined();
+    expect(yield* requests.state(lapsed)).toBe("pending");
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -2483,16 +2500,51 @@ it.effect(
       expect(text).toContain("Incoming links: sessions a pairing here issued");
       expect(text).toContain("Outgoing links: this machine's links to other environments");
       expect(text).toContain("workstation  Workstation");
-      // No session can use it, so a revoke deletes it without asking anyone.
-      const revokeEnded = run("revoke", "--link", "workstation", "remote-orchestrator");
-      yield* revokeEnded;
-      expect((yield* TestConsole.logLines).at(-1)).toBe(
-        "Removed the grant for remote-orchestrator through link workstation, which has ended.",
+      // A revoke on an ended link asks nobody, and touches only that link.
+      const stored = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+        effect.pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+          Effect.scoped,
+        );
+      const grantedLinks = stored(
+        Effect.flatMap(crossWorkspaceGrants, (grants) => grants.listLinks),
+      ).pipe(Effect.map((rows) => rows.map((row) => row.linkId)));
+      const revoke = (linkId: string) => run("revoke", "--link", linkId, "remote-orchestrator");
+      yield* revoke("link-desk-1");
+      const pendingReceipt = yield* defaultReceiptPath;
+      expect(yield* fs.exists(pendingReceipt)).toBe(true);
+      yield* stored(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const now = yield* DateTime.now;
+          const daysAgo = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
+          for (const id of ["link-desk-1", "link-desk-2", "link-old"])
+            yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id)
+              VALUES (${id}, 'remote-orchestrator')`;
+          yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'link-desk-1'`;
+          yield* sql`UPDATE auth_sessions SET expires_at = ${daysAgo(1)} WHERE session_id = 'link-desk-2'`;
+          yield* sql`UPDATE auth_sessions SET expires_at = ${daysAgo(8)} WHERE session_id = 'link-old'`;
+        }),
       );
-      expect((yield* Effect.flip(revokeEnded)).message).toContain("has no grant through link");
-      const cleared = (yield* TestConsole.logLines).length;
-      yield* run("list");
-      expect((yield* TestConsole.logLines).slice(cleared).join("\n")).not.toContain("Old grant");
+      const everyGrant = ["link-desk-1", "link-desk-2", "link-old", "workstation"];
+      // A typo, or an outgoing link's id, was never a link session here.
+      for (const unknown of ["link-typo", "workstation"])
+        expect((yield* Effect.flip(revoke(unknown))).message).toContain(`No such link ${unknown}`);
+      expect(yield* grantedLinks).toEqual(everyGrant);
+      yield* revoke("link-desk-2");
+      expect((yield* TestConsole.logLines).at(-1)).toContain("Link link-desk-2 has expired");
+      expect(yield* grantedLinks).toEqual(everyGrant);
+      yield* revoke("link-desk-1");
+      expect((yield* TestConsole.logLines).at(-1)).toBe(
+        "Removed the grant for remote-orchestrator through link link-desk-1, which has ended.",
+      );
+      expect(yield* grantedLinks).toEqual(["link-desk-2", "link-old", "workstation"]);
+      expect(yield* fs.exists(pendingReceipt)).toBe(false);
+      expect((yield* Effect.flip(revoke("link-desk-1"))).message).toContain(
+        "has no grant through link",
+      );
+      yield* revoke("link-old");
+      expect(yield* grantedLinks).toEqual(["link-desk-2", "workstation"]);
       expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe(
         "CrossWorkspaceError",
       );
