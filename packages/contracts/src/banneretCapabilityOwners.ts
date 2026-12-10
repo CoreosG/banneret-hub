@@ -37,7 +37,12 @@ export interface RelaySource {
         supervisedShell?: boolean;
       }
     | { kind: "oauth" }
-    | { kind: "bearer_per_person"; help?: string };
+    | {
+        kind: "bearer_per_person";
+        help?: string;
+        /** The relay issues each person's token (relay-v1 "Relay-issued source tokens"). Absent: they paste one. */
+        issuer?: "relay";
+      };
   check: {
     state:
       | "unchecked"

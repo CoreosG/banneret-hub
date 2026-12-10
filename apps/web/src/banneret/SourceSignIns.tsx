@@ -108,6 +108,8 @@ function CheckLine({ check }: { check: SourceCheck }) {
 }
 
 const needsPerson = (row: SourceSignIn) => row.state !== "network" && row.state !== "signed_in";
+/** Signed in with a button. A relay-issued token is one too: there is nothing to paste. */
+const byButton = (row: SourceSignIn) => row.auth === "oauth" || row.issuer === "relay";
 
 /** One company server, its state and what the person can do about it. */
 function SignInCard({
@@ -178,8 +180,9 @@ function SignInCard({
             Sign out
           </Button>
         )}
-        {needsPerson(row) && row.auth === "oauth" && (
+        {needsPerson(row) && byButton(row) && (
           <>
+            {row.problem && <p className="break-words text-xs">{row.problem}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {row.authorizationUrl && (
                 <Button
@@ -223,7 +226,7 @@ function SignInCard({
             )}
           </>
         )}
-        {needsPerson(row) && row.auth === "bearer_per_person" && (
+        {needsPerson(row) && row.auth === "bearer_per_person" && !byButton(row) && (
           <form
             className="grid min-w-0 gap-1"
             onSubmit={submit((token) => ({ kind: "token", ...target, token }))}

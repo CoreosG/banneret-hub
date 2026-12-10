@@ -4,7 +4,34 @@
 
 Approved PRD · 2026-12-01. The signed document is not built. Key rotation is designed (below) and built for the
 relay's own capabilities key, which this policy does not use. One narrow company limit on permission modes is
-built (below).
+built, and so is the Hub's side of relay-issued tokens for company servers (both below).
+
+## Built: Hub side of relay-issued tokens for company servers
+
+2026-12-10, #601. A relay may set `auth.issuer: relay` on a `bearer_per_person` source. The Hub then gets,
+renews and ends each person's token through the relay, with nothing to paste
+([protocol](../../banneret/relay-v1/README.md#relay-issued-source-tokens),
+[map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). Off when absent.
+
+Limit: the Hub's secrets are files the person's own OS user can read, the machine key among them. A Full access
+shell can no longer just call the server, but an agent that deliberately reads those files can take the token or
+get its own.
+
+Rollout: Hubs update first, then servers enforce introspection, then `hub.json` switches the server to
+`issuer: relay`. Not built: the relay's side, and any company server's introspection check.
+
+- Agent decision, pending review: a new token whose server does not answer the `initialize` check is saved
+  anyway, because issuing it already ended the old one.
+- Agent decision, pending review: after a 401 the Hub gets one new token and sends the same request again; a 401
+  to that token marks the sign-in expired. Which token was the second try is kept in memory only.
+- Agent decision, pending review: after `feature_unavailable` the Hub shows the Sign in card with the relay's
+  message and asks again only when the person presses Sign in, even once the relay turns the feature on.
+- Agent decision, pending review: after `forbidden` the sign-in shows Refused with the relay's message, and only
+  Sign in asks again.
+- Agent decision, pending review: a failed token call waits `Retry-After`, or 30 s without one; an agent's
+  request waits at most 5 s for a new token and uses the old one meanwhile; Sign in ignores the wait.
+- Agent decision, pending review: a saved relay token counts as no sign-in once the source goes back to pasted
+  tokens, and a pasted one counts as none where the relay issues them.
 
 ## Built: supervised shell for network-trusting sources
 

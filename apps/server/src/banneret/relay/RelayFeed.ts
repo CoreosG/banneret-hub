@@ -1962,13 +1962,20 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (hint !== snapshotReader?.currentEtag()) wakeSnapshot();
   });
 
-  /** A heartbeat's `capabilitiesVersion` that is not the one read: reread capabilities, once at a time. */
+  /**
+   * A heartbeat's `capabilitiesVersion` that is not the one read, or an answer that showed they are out
+   * of date: reread capabilities, once at a time.
+   */
   let sectionsReader: Fiber.Fiber<void> | undefined;
+  let staleSeen = 0;
   const noticeCapabilities = Effect.gen(function* () {
     const version = yield* enrolment.capabilitiesVersion;
+    const stale = yield* enrolment.staleCapabilities ?? Effect.succeed(0);
+    const asked = stale !== staleSeen;
+    staleSeen = stale;
     const key = joined?.key;
-    if (key === undefined || version === undefined || `"${version}"` === sectionsStamp?.etag)
-      return;
+    const current = version === undefined || `"${version}"` === sectionsStamp?.etag;
+    if (key === undefined || (current && !asked)) return;
     if (sectionsReader !== undefined) {
       if (workflow?.pool) {
         invalidateSandboxPolicy();

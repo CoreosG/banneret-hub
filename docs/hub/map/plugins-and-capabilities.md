@@ -191,14 +191,28 @@ The relay names one auth kind per source. Each person signs in on their own mach
 | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `oauth`             | Sign in in the browser                                          | MCP authorization: 401 with `WWW-Authenticate: Bearer resource_metadata=…`, protected-resource and authorization-server metadata, dynamic client registration, PKCE `S256`, loopback redirect `http://127.0.0.1:<port>/banneret/sources/oauth/callback` |
 | `bearer_per_person` | Paste a personal token; the Hub checks it with one `initialize` | Answer 401 or 403 for a bad token                                                                                                                                                                                                                       |
+| … `issuer: relay`   | Nothing; the Hub gets the token from the relay                  | Ask the relay's introspect route about each token; 401 a missing or inactive one, refuse when the relay is silent, cache `active: true` for 60 s at most                                                                                                |
 | `none`              | Nothing                                                         | Know the caller from the company network                                                                                                                                                                                                                |
 
-Sources: [docs/banneret/plugins.md:71-87; docs/banneret/agents.md:166-176].
+Sources: [docs/banneret/plugins.md; docs/banneret/agents.md; docs/banneret/relay-v1/README.md, "Relay-issued source tokens"].
 
 An agent's shell is on the company network too, so a `none` server can be called around the Hub. The relay may
 mark such a source `supervisedShell`, which keeps that company's threads out of Full access (see
 [safety](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). A per-person sign-in needs no
-mark: agents never get the token.
+mark: the Hub never gives an agent the token.
+
+**Relay-issued tokens** (`auth.issuer: relay`, only with `bearer_per_person`, absent by default). The Hub asks
+the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body `{}`) when it has no token,
+including when it lists sign-ins, and again when less than 7 days of the 30 are left. It checks a new token with
+`initialize`. A 401 from the source gets one new token and one resend. Sign out sends the `DELETE` and keeps a
+signed-out record, so only the person's **Sign in** gets another. `forbidden` and `feature_unavailable` show the
+relay's message on that card; `not_found` re-reads capabilities
+[apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/Enrolment.ts].
+
+Limit: the Hub's secrets are files the person's own OS user can read, the machine key included. A Full access
+shell can no longer just call the server, but an agent that deliberately reads those files can take the token or
+get its own. Rollout: Hubs update, then servers enforce introspection, then the relay's `hub.json` switches the
+source to `issuer: relay` (#601, #602).
 
 Rules for where a sign-in goes:
 
@@ -209,20 +223,22 @@ Rules for where a sign-in goes:
 
 Saved sign-in per relay and source (persistent):
 
-| Saved state                  | Event                                                                       | Next state |
-| ---------------------------- | --------------------------------------------------------------------------- | ---------- |
-| Signed out, Expired, Refused | Sign-in finishes, or the server takes the token                             | Signed in  |
-| Signed out, Expired, Refused | Registration, consent or token refused                                      | Refused    |
-| Signed in                    | A refresh works, a new attempt is refused, or the sign-in service is silent | Signed in  |
-| Signed in                    | Refresh refused, or token ends with nothing to renew                        | Expired    |
-| Signed in                    | Server answers 401 (no retry, no refresh)                                   | Expired    |
-| Signed in                    | Server answers 403 to the first handshake                                   | Refused    |
-| Signed in                    | Server answers 403 to one call                                              | Signed in  |
-| Any                          | Sign out, new address, source dropped, or leaving the relay                 | Signed out |
-| Any                          | Hub restarts                                                                | Unchanged  |
+| Saved state                  | Event                                                                        | Next state |
+| ---------------------------- | ---------------------------------------------------------------------------- | ---------- |
+| Signed out, Expired, Refused | Sign-in finishes, or the server takes the token                              | Signed in  |
+| Signed out, Expired, Refused | Registration, consent or token refused                                       | Refused    |
+| Signed in                    | A refresh works, a new attempt is refused, or the sign-in service is silent  | Signed in  |
+| Signed in                    | Refresh refused, or token ends with nothing to renew                         | Expired    |
+| Signed in                    | Server answers 401 (no retry, no refresh; relay-issued: one new token first) | Expired    |
+| Signed in                    | Server answers 403 to the first handshake                                    | Refused    |
+| Signed in                    | Server answers 403 to one call                                               | Signed in  |
+| Any                          | Sign out, new address, source dropped, or leaving the relay                  | Signed out |
+| Any                          | Hub restarts                                                                 | Unchanged  |
 
 Expired and Refused delete the tokens. An answer about a replaced token changes nothing
-[docs/banneret/agents.md:196-213].
+[docs/banneret/agents.md:196-213]. A relay-issued record has three differences: no record means the Hub gets a
+token; Signed out is kept as a record; and the relay's `forbidden` makes it Refused, `feature_unavailable`
+Signed out. A pasted token is no sign-in on such a source.
 
 Timers: refresh about a minute before expiry, one at a time, 5-second wait; 30-second quiet period after a
 silent sign-in service (in memory); an OAuth attempt lives 10 minutes; each OAuth step times out after 10
@@ -463,6 +479,7 @@ the thread [docs/banneret/agents.md:264-286].
 | Source connection timeout                                      | safety     | 10 s                                 | Hub code           | [proxyGate.ts:25]                                        |
 | OAuth attempt lifetime                                         | safety     | 10 min                               | Hub code           | [oauth.ts:37]                                            |
 | Refresh wait; quiet period after silence                       | safety     | 5 s; 30 s                            | Hub code           | [tokens.ts:218-219]                                      |
+| Relay-issued source token: life; renewed when less is left     | mechanism  | 30 days; 7 days                      | relay; Hub code    | [relay-v1/README.md; tokens.ts]                          |
 | Provider claim retry key reuse                                 | mechanism  | 10 min                               | Hub code           | [providerLeases.ts:119]                                  |
 | Plugin contract versions accepted                              | mechanism  | 1 to 1                               | Hub code, kit      | [registry.ts; plugin kit index.ts]                       |
 | Deprecation notice window                                      | default    | 6 months                             | fork docs          | [plugin-contract-versions.md]                            |
@@ -484,6 +501,7 @@ Product code and documentation use no company-specific names. Providers and host
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
 - The relay checks no source's plugin contract version, and the Solo plugin list shows no deprecation warning on screen. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
+- A relay-issued token and the machine key are files the person's OS user can read, so an agent that deliberately reads them can use them. → [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - Company source servers reach Claude, Codex and Cursor sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions

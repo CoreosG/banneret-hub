@@ -1085,7 +1085,20 @@ export interface FakeRelay {
   readonly publishBundle: (bundleSha: string) => void;
   /** Removes a person: their machines are revoked and `staff.removed` goes to everyone. */
   readonly removeStaff: (login: string) => void;
+  /** What a source's server would learn about a token. The fake has no introspection route. */
+  readonly introspectSource: (sourceId: string, token: string) => SourceIntrospection;
 }
+
+export type SourceIntrospection =
+  | { readonly active: false }
+  | {
+      readonly active: true;
+      readonly personId: string;
+      readonly login?: string;
+      readonly expiresAt: string;
+    };
+
+const SOURCE_TOKEN_MS = 30 * 24 * 60 * 60_000;
 
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
@@ -1141,6 +1154,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
     ownershipError({ owners: next, sources });
   let pluginSources = checkedSources(options.sources);
+  const relayIssues = (sourceId: string) =>
+    pluginSources.some(
+      ({ id, auth }) => id === sourceId && auth.kind === "bearer_per_person" && !!auth.issuer,
+    );
+  /** One live token for each source and machine. */
+  const sourceTokens = new Map<string, { token: string; expiresAt: number; machineId: string }>();
+  const sourceTokenKey = (sourceId: string, machineId: string) =>
+    JSON.stringify([sourceId, machineId]);
   const {
     featureLocks: initialLocks,
     toolPolicy: initialToolPolicy,
@@ -3350,6 +3371,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     owners = nextOwners;
     pluginSources = nextSources;
     return bumpCapabilities();
+  };
+
+  const introspectSource = (sourceId: string, token: string): SourceIntrospection => {
+    for (const [key, issued] of sourceTokens) {
+      if (issued.token !== token || key !== sourceTokenKey(sourceId, issued.machineId)) continue;
+      const machine = machines.get(issued.machineId);
+      const person = machine && people.get(machine.personId);
+      if (!relayIssues(sourceId) || !person || person.removed || machine.revokedAt !== null) break;
+      if (issued.expiresAt <= Date.now()) break;
+      return {
+        active: true,
+        personId: person.id,
+        login: person.login,
+        expiresAt: iso(issued.expiresAt),
+      };
+    }
+    return { active: false };
   };
 
   const publishBundle = (bundleSha: string) =>
@@ -8678,6 +8716,35 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       throw new RelayError("not_found", "Unknown Team call.");
     }
 
+    const sourceTokenPath = /^\/sources\/([^/]+)\/token$/.exec(route);
+    if (sourceTokenPath?.[1] && (method === "POST" || method === "DELETE")) {
+      const sourceId = sourceTokenPath[1];
+      if (method === "POST") parseJson(body, "SourceTokenRequest");
+      if (caller.person.admission === "outside")
+        throw new RelayError("forbidden", "Outside collaborators cannot use this company server.");
+      if (!relayIssues(sourceId)) throw new RelayError("not_found", "No such relay-issued source.");
+      const key = sourceTokenKey(sourceId, caller.machine.id);
+      if (method === "DELETE") {
+        sourceTokens.delete(key);
+        response.writeHead(204).end();
+        return;
+      }
+      const issued = {
+        token: "rst_" + NodeCrypto.randomBytes(32).toString("base64url"),
+        expiresAt: Date.now() + SOURCE_TOKEN_MS,
+        machineId: caller.machine.id,
+      };
+      sourceTokens.set(key, issued);
+      sendJson(
+        response,
+        200,
+        "SourceToken",
+        { token: issued.token, expiresAt: iso(issued.expiresAt) },
+        { "cache-control": "no-store" },
+      );
+      return;
+    }
+
     if (method === "GET" && route === "/machines") {
       const { offset, limit } = pageParams(query);
       const all = visibleMachines(caller.person).map((machine) =>
@@ -9715,5 +9782,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     setFeatureLocks,
     publishBundle,
     removeStaff,
+    introspectSource,
   };
 };

@@ -32,6 +32,7 @@ tags:
   - name: approval-requests
   - name: snapshot
   - name: pool
+  - name: sources
 paths:
   /personas:
     parameters: &personaSigned
@@ -2633,6 +2634,79 @@ paths:
         '412': { $ref: '#/components/responses/Error' }
         '428': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /sources/{sourceId}/token:
+    parameters:
+      - { in: path, name: sourceId, required: true, schema: { $ref: "#/components/schemas/SourceId" } }
+      - $ref: "#/components/parameters/Device"
+      - $ref: "#/components/parameters/Counter"
+      - $ref: "#/components/parameters/SentAt"
+      - $ref: "#/components/parameters/Signature"
+    post:
+      tags: [sources]
+      operationId: issueSourceToken
+      summary: Get or rotate the caller's token for a relay-issued source.
+      description: |
+        For a source published with `auth.issuer: relay`. The body is exactly `{}`. A token lives 30 days.
+        There is one live token per source and machine, and issuing a new one ends the old one. An outside
+        collaborator is refused with 403 `forbidden`, and a relay that has not turned this on answers 403
+        `feature_unavailable`. An unknown source, or one the relay does not issue tokens for, is 404
+        `not_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceTokenRequest" }
+      responses:
+        "200":
+          description: The new token.
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceToken" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sources]
+      operationId: revokeSourceToken
+      summary: End the caller's token for a relay-issued source.
+      responses:
+        "204": { description: "No token is live now, whether or not there was one." }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /sources/{sourceId}/introspect:
+    post:
+      tags: [sources]
+      operationId: introspectSourceToken
+      summary: A company MCP server asks whose token it was sent.
+      description: |
+        Called by the source's own server with that source's secret, never by a Hub. The server answers 401
+        to a missing or inactive token, refuses the request when the relay does not answer, and may cache an
+        `active: true` answer for 60 seconds.
+      security: [{ sourceSecret: [] }]
+      parameters:
+        - { in: path, name: sourceId, required: true, schema: { $ref: "#/components/schemas/SourceId" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceIntrospectionRequest" }
+      responses:
+        "200":
+          description: Whether the token is live for this source, and whose it is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceIntrospection" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /capabilities:
     get:
       tags: [discovery]
@@ -3390,6 +3464,10 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
+    sourceSecret:
+      type: http
+      scheme: bearer
+      description: The secret the relay's configuration gives one source's server, at least 32 characters.
     alarmSignature:
       type: apiKey
       in: header
@@ -7068,6 +7146,11 @@ components:
       properties:
         kind: {enum: [none, oauth, bearer_per_person]}
         help: {type: string}
+        issuer:
+          const: relay
+          description: >-
+            Only with kind bearer_per_person. The relay issues each person's token
+            (POST /sources/{sourceId}/token). Absent: the person pastes one.
         supervisedShell:
           type: boolean
           description: >-
@@ -7076,8 +7159,42 @@ components:
       allOf:
         - if: {required: [help]}
           then: {properties: {kind: {const: bearer_per_person}}}
+        - if: {required: [issuer]}
+          then: {properties: {kind: {const: bearer_per_person}}}
         - if: {required: [supervisedShell]}
           then: {properties: {kind: {const: none}}}
+    SourceTokenRequest:
+      type: object
+      additionalProperties: false
+    SourceToken:
+      type: object
+      additionalProperties: false
+      required: [token, expiresAt]
+      properties:
+        token: {type: string, pattern: '^rst_[A-Za-z0-9_-]{43}$'}
+        expiresAt: {type: string, format: date-time}
+    SourceIntrospectionRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string}
+    SourceIntrospection:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [active]
+          properties:
+            active: {const: false}
+        - type: object
+          additionalProperties: false
+          required: [active, personId, expiresAt]
+          properties:
+            active: {const: true}
+            personId: {$ref: '#/components/schemas/Id'}
+            login: {type: string}
+            subject: {type: string}
+            expiresAt: {type: string, format: date-time}
     SourceToolShape:
       type: object
       additionalProperties: false

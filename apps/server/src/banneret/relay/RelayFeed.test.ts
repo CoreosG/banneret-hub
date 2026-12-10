@@ -1135,4 +1135,43 @@ describe("reshapeToday shipped", () => {
       ),
     ),
   );
+
+  it.live("asks for a source token as a signed machine, and rereads capabilities on a 404", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            yield* join(fake, relay);
+            yield* (yield* subscribe).next(isLive, "live");
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { body } = yield* device.signedSourceToken("issued", "POST");
+            const { token } = body as { token: string };
+            expect(fake.introspectSource("issued", token)).toMatchObject({ active: true });
+            expect((yield* device.signedSourceToken("issued", "DELETE")).status).toBe(204);
+            expect(fake.introspectSource("issued", token)).toEqual({ active: false });
+
+            const reread = yield* Deferred.make<void>();
+            relay.intercept = (request) => {
+              if (request.url === CAPABILITIES_PATH) Deferred.doneUnsafe(reread, Effect.void);
+              return undefined;
+            };
+            const unknown = yield* device.signedSourceToken("unknown", "POST").pipe(Effect.flip);
+            expect(unknown.code).toBe("not_found");
+            // The fake's capabilities did not change, so only the 404 can cause this read.
+            yield* Deferred.await(reread).pipe(Effect.timeout("5 seconds"));
+          }),
+        ),
+      {
+        sources: [
+          {
+            id: "issued",
+            title: "Example server",
+            url: "https://mcp.example.test/issued",
+            provides: ["search"],
+            auth: { kind: "bearer_per_person", issuer: "relay" },
+          },
+        ],
+      },
+    ),
+  );
 });

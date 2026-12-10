@@ -44,6 +44,8 @@ All under `/relay/v1`.
 | `POST /approval-requests` | Ingest an approval request for the current head of a linked change. |
 | `GET /approval-requests/{id}` | Read one visible approval request and its decision, if any. |
 | `POST /approval-requests/{id}/decide` | Record the first eligible decision on the bound head. |
+| `POST`, `DELETE` on `/sources/{sourceId}/token` | The caller's own token for a source with `auth.issuer: relay`. See "Relay-issued source tokens". |
+| `POST /sources/{sourceId}/introspect` | A source's own server asks whose token it was sent. Authenticated with that source's secret, not by a Hub. |
 
 ## Enrolment
 
@@ -2979,7 +2981,9 @@ The tools the source check looks for:
 The other capabilities keep the tool sets the Hub's plugin kit documents.
 
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
-identity (`none`). A source advertises no command, credentials or relay reader configuration.
+identity (`none`). A bearer token is one the person pastes, or one the relay issues
+([below](#relay-issued-source-tokens)). A source advertises no command, credentials or relay reader
+configuration.
 
 A source with `none` accepts any process on a member's machine, an agent's shell in Full access included,
 without the Hub's tool levels and approvals. A relay may add `auth.supervisedShell: true` to such a source.
@@ -3011,6 +3015,59 @@ Persist the last result per source, including its check time and any tool shape 
 timer is in memory and starts again on restart. In each reported capability's shape, `required` is
 `complete` or a list of missing names. The `optional` list holds the optional tool names found.
 See [an external tracker](examples/capabilities-external.json).
+
+### Relay-issued source tokens
+
+With `bearer_per_person`, each person pastes a token they made at the company's server. A relay may issue
+that token itself:
+
+```json
+{ "kind": "bearer_per_person", "issuer": "relay" }
+```
+
+The relay's configuration sets `issuer`. It is allowed only with `bearer_per_person`, and it is absent by
+default, which keeps the pasted token. Capabilities never carries a token or a secret. `supervisedShell` stays
+allowed only with `none`.
+
+A Hub asks with signed machine calls, like every enrolled call:
+
+| Call | Answer |
+|---|---|
+| `POST /sources/{sourceId}/token`, body exactly `{}` | `200 {"token": "rst_…", "expiresAt": "…"}` with `Cache-Control: no-store`. The token is `rst_` and 43 base64url characters. |
+| `DELETE /sources/{sourceId}/token` | `204`, also when there is no token. |
+
+A token lives 30 days. There is one live token per source and machine, and a new one ends the old one.
+
+| Refusal | What the Hub does |
+|---|---|
+| 401 with a signing code, such as `token_revoked` | What it does on every signed call. |
+| 403 `forbidden`: the caller is an outside collaborator | Shows the message. Asks again only when the person chooses **Sign in**. |
+| 403 `feature_unavailable`: the relay has not turned this on | Has no token and shows its **Sign in** card with the message. Asks again only when the person chooses **Sign in**. |
+| 404 `not_found`: unknown source, or not relay-issued | Reads capabilities again. |
+| 429 `rate_limited`, 503 `unavailable` | Keeps the old token and waits for `Retry-After`. |
+
+**The source's server** asks the relay whose token it was sent:
+`POST /relay/v1/sources/{sourceId}/introspect` with `Authorization: Bearer <server secret>` and the body
+`{"token": "rst_…"}`. The relay's configuration gives each source its own secret, at least 32 characters.
+
+| Answer | Meaning |
+|---|---|
+| `200 {"active": true, "personId": "…", "expiresAt": "…"}`, with optional `login` and `subject` | The token is live for this source, and this is whose it is. |
+| `200 {"active": false}` | It is not. |
+| 401 `unauthenticated` | The server's secret is wrong. |
+
+The server answers 401 to a missing or inactive token, and refuses the request when the relay does not answer.
+It may cache an `active: true` answer for 60 seconds.
+
+**What this does not stop.** The Hub's secrets are files the person's own OS user can read, the machine key
+among them. A Full access shell can no longer just call the server, but an agent that deliberately reads those
+files can take the token, or get its own.
+
+**Rollout order**, to move a server off `none` (#601; `supervisedShell`, #602, is the limit until then):
+
+1. People update their Hubs. An older Hub would ask them to paste a token.
+2. The company's servers start to enforce introspection.
+3. The relay's configuration (`hub.json`) switches the source to `issuer: relay`.
 
 ### Configurable chat limits and policy
 
