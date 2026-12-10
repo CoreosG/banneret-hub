@@ -71,6 +71,14 @@ import { setupMemoryMode } from "./mode.ts";
 import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
 import { put } from "../Workspaces.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
+
 const threadId = ThreadId.make("personal-main");
 const shell = liveThreadShell(threadId);
 const key = "release-checklist";
@@ -438,7 +446,7 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
     expect(yield* fs.exists(path.join(home, ".t3"))).toBe(false);
     expect(relayLookup).not.toHaveBeenCalled();
     expect(model).toHaveBeenCalledTimes(1);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 it.effect("captures a builder's task in the background and waits for confirmation", () =>
@@ -600,7 +608,7 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       ),
       Effect.provideService(FetchHttpClient.Fetch, model),
     );
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 const memoryModeProfile = Effect.gen(function* () {
@@ -733,7 +741,7 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       expect(yield* set({ ...personal, mode: "layered" })).toMatchObject({ mode: "layered" });
       expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
     }).pipe(Effect.provide(profile));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 const enableMemory = rpcHandlers["memory.setSetting"]({ enabled: true });
@@ -767,7 +775,7 @@ it.effect("rejects a capture provider with a known error at selection and launch
         reason: expect.stringContaining("Automatic memory capture"),
       });
     }).pipe(Effect.scoped, Effect.provide(profile));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 it.effect("records an unavailable launch when built-in memory is switched off after saving", () =>
@@ -786,7 +794,7 @@ it.effect("records an unavailable launch when built-in memory is switched off af
         reason: expect.stringContaining("Built-in memory is off"),
       });
     }).pipe(Effect.scoped, Effect.provide(profile));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 it.effect("reports an active Claude session without a launch record as unconfirmed", () =>
@@ -796,5 +804,5 @@ it.effect("reports an active Claude session without a launch record as unconfirm
       Effect.provide(profile),
     );
     expect(state).toMatchObject({ driver: "claudeAgent", session: "unconfirmed" });
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );

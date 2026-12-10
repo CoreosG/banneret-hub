@@ -6,6 +6,7 @@ import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { setLevel, pluginSource } from "./levels.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { pluginRoute } from "./proxy.ts";
+import { storedTransport } from "./transport.ts";
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 
@@ -56,6 +57,14 @@ import {
   approvalWaitTimeoutMessage,
   raiseSensitiveCard,
 } from "../sensitiveCards.ts";
+
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
 
 const templateEndpoint = process.env.BANNERET_TEMPLATE_MCP;
 const templateManifest = process.env.BANNERET_TEMPLATE_MANIFEST;
@@ -215,12 +224,16 @@ it.effect("expires saved held calls on startup and as their deadlines pass witho
     yield* Deferred.await(refused);
     yield* Queue.take(updates);
     expect(yield* approvals.list()).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(featureLayer.pipe(Layer.provideMerge(layers)))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(featureLayer.pipe(Layer.provideMerge(layers))),
+    withCompanyPolicy,
+  ),
 );
 
-it.live(
-  "installs a manifest, issues scoped servers, replaces local memory and restores it on removal",
-  () =>
+it.live.each([true, false])(
+  "installs and calls a scoped plugin with workspace approvals %s",
+  (approvalPolicy) =>
     Effect.gen(function* () {
       const headers: string[] = [];
       const writes: unknown[] = [];
@@ -318,10 +331,71 @@ it.live(
         "mcp_servers.banneret-plugin-starter",
       ]);
       expect(JSON.stringify(config)).not.toContain("demo-alice");
+      const approvalFile = (yield* workspacesFilePath).replace(
+        /workspaces\.json$/,
+        "approvals.sqlite",
+      );
+      const recovered =
+        !approvalPolicy && !templateEndpoint
+          ? yield* Effect.sync(() => {
+              const args = { task: "existing-request" };
+              const rpc = JSON.stringify({
+                jsonrpc: "2.0",
+                id: 82,
+                method: "tools/call",
+                params: { name: "delete_issue", arguments: args },
+              });
+              using db = new NodeSqlite.DatabaseSync(approvalFile);
+              const store = approvalStore(db);
+              return store.hold({
+                threadId,
+                threadTitle: "Builder",
+                turn: "turn",
+                source: pluginSource("starter"),
+                destination: JSON.stringify([thread.projectId, workspaceId, null, endpoint]),
+                name: "delete_issue",
+                sensitive: true,
+                args: JSON.stringify(args),
+                context: JSON.stringify({
+                  caller: {
+                    environmentId,
+                    requestNamespace: "test",
+                    issuedAt: 0,
+                    capabilities: ["orchestration"],
+                    thread: { threadId, providerSessionId: "session", providerInstanceId },
+                  },
+                  transport: storedTransport(
+                    new Request(endpoint, {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                    }),
+                    endpoint,
+                    rpc,
+                  ),
+                }),
+                allowAlways: false,
+              }).id;
+            })
+          : undefined;
       yield* HttpRouter.serve(Layer.merge(pluginRoute, approvalLifecycle(McpServer.McpServer)), {
         disableLogger: true,
         disableListenLog: true,
       }).pipe(Layer.build);
+      if (recovered !== undefined) {
+        using db = new NodeSqlite.DatabaseSync(approvalFile);
+        const state = db.prepare("SELECT state FROM calls WHERE id=?");
+        const approvals = yield* approvalMachine(environmentId);
+        const result = yield* approvals.updates.pipe(
+          Stream.map(() => state.get(recovered)?.state),
+          Stream.filter((value) => value !== "pending" && value !== "running"),
+          Stream.runHead,
+          Effect.timeout("5 seconds"),
+        );
+        expect(result).toMatchObject({ _tag: "Some", value: "ran" });
+        expect(writes.shift()).toMatchObject({
+          params: { arguments: { task: "existing-request" } },
+        });
+      }
       const http = yield* HttpClient.HttpClient;
       const server = config.soloPlugins?.pluginCursor?.["banneret-plugin-starter"];
       if (!server) throw new Error("Missing session plugin");
@@ -402,6 +476,13 @@ it.live(
       yield* setLevel(threadId, pluginSource("starter"), "none");
       expect(yield* (yield* call("skills_get")).text).toContain("is set to none");
       yield* setLevel(threadId, pluginSource("starter"), "read_write");
+      if (!approvalPolicy) {
+        const response = yield* call("delete_issue").pipe(Effect.timeout("5 seconds"));
+        expect(yield* response.json).toMatchObject({ result: { content: [] } });
+        expect(yield* (yield* approvalMachine(environmentId)).list()).toEqual([]);
+        if (!templateEndpoint) expect(writes).toHaveLength(1);
+        return;
+      }
       if (!templateEndpoint) {
         const approvals = yield* approvalMachine(environmentId);
         const nextCard = approvals.updates.pipe(
@@ -615,6 +696,9 @@ it.live(
       Effect.scoped,
       Effect.provide(
         Layer.merge(featureLayer.pipe(Layer.provideMerge(layers)), NodeHttpServer.layerTest),
+      ),
+      Effect.provideService(WorkspacePolicySource, () =>
+        approvalPolicy ? { approvals: true, personAuthority: true } : undefined,
       ),
     ),
 );

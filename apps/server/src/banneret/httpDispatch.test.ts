@@ -90,6 +90,14 @@ import { knownDispatch } from "./sensitiveActions.ts";
 import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
 import * as Workspaces from "./Workspaces.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  deviceConfirmation: true,
+  personAuthority: true,
+}));
+
 const observeUnderlyingRouter = (registrations: Map<HttpRouter.HttpRouter, string[]>) => {
   // Effect's public layer type hides the build hook used by serve on this version.
   const layer = HttpRouter.layer as typeof HttpRouter.layer & {
@@ -602,7 +610,14 @@ it.live("the actual routes preserve their authorization after HTTP dispatch", ()
     expect((yield* post(peerPairingPath, pairing, "link-a", proof)).status).toBe(200);
     expect((yield* post(peerPairingPath, pairing, "link-a", proof)).status).toBe(403);
     expect(issued).toBe(1);
-  }).pipe(Effect.provide(testServices)),
+    const policyOff = Effect.provideService(WorkspacePolicySource, () => undefined);
+    expect((yield* post("/api/projects/mutate", rootChange).pipe(policyOff)).status).toBe(200);
+    expect(
+      (yield* post("/api/projects/mutate", rootChange, "invalid-proof").pipe(policyOff)).status,
+    ).toBe(401);
+    expect((yield* post(peerPairingPath, pairing, "link-a").pipe(policyOff)).status).toBe(200);
+    expect(yield* Queue.size(cards)).toBe(0);
+  }).pipe(Effect.provide(testServices), withCompanyPolicy),
 );
 
 it.effect("the pairing client refuses an older peer without sending a mint request", () =>
@@ -629,5 +644,5 @@ it.effect("the pairing client refuses an older peer without sending a mint reque
     );
     expect(response.status).toBe(404);
     expect(paths).toEqual([peerPairingApprovalPath]);
-  }),
+  }).pipe(withCompanyPolicy),
 );

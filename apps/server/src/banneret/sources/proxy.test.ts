@@ -34,6 +34,13 @@ import {
 import { REQUIRED } from "./filters.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+}));
+
 interface Call {
   method: string;
   tool?: string;
@@ -168,7 +175,7 @@ describe("company sources in a thread", () => {
             "feature_unavailable",
           );
         }),
-      );
+      ).pipe(withCompanyPolicy);
     },
   );
 
@@ -263,7 +270,7 @@ describe("company sources in a thread", () => {
         // The thread's session token is never sent on, and no credential is invented.
         expect(company.state.calls.every((c) => c.authorization === undefined)).toBe(true);
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("serves a company's memory with Banneret's memory switch off", () => {
@@ -454,7 +461,7 @@ describe("company sources in a thread", () => {
         yield* approvals.decide(card.id, "once", "Member A", "");
         expect((yield* Fiber.join(held)).text).toContain("company:fixture_repoAccess_grant");
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("turns the source's 401 into a sign-in message, never a 401 for the CLI", () => {

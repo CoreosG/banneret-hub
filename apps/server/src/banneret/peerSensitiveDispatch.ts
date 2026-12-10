@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { OrchestratorMcpFailure, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,7 +10,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { isDeviceConfirmationResponse, unconfirmedPeer } from "./deviceConfirmationRefusal.ts";
 import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
-import { dispatchKind, sensitiveApprovalRequired } from "./sensitiveActions.ts";
+import { dispatchKind, knownDispatch, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import {
   peerApprovalHeader,
   PeerApprovalPhase,
@@ -60,6 +61,18 @@ const guardPeerDispatch =
     const kind = dispatchKind("peer", input.tool, input.arguments);
     if (kind === "read" || kind === "safe" || kind === "attested") return call(input);
     return Effect.gen(function* () {
+      if (!knownDispatch("peer", input.tool))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: sensitiveApprovalRequired,
+        });
+      if (
+        !(yield* resolveWorkspacePolicy("approvals", {
+          environmentId: here,
+          ...(input.sender && { threadId: input.sender.threadId }),
+        }))
+      )
+        return yield* call(input);
       const args = structuredClone(input.arguments);
       const limits = { ...input.limits };
       const { tool, environmentId } = input;

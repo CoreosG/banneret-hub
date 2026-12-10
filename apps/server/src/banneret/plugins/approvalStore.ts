@@ -155,6 +155,10 @@ export function approvalStore(
   return {
     get,
     expire,
+    release: (id: string) =>
+      db
+        .prepare("UPDATE calls SET state='running' WHERE id=? AND state='pending' AND created>?")
+        .run(id, now() - approvalWaitLimitMs).changes > 0,
     oldestPendingCreated() {
       const created = db
         .prepare("SELECT created FROM calls WHERE state='pending' ORDER BY created LIMIT 1")

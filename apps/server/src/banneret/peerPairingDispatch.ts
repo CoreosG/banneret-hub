@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { PeerLinkClientPairingRequest, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ByteSize from "effect/ByteSize";
@@ -72,16 +73,20 @@ export const admitPeerPairing = Effect.fnUntraced(function* (
 ) {
   const caller = yield* peerCaller(auth, request);
   const pairing = decodePairing(payload);
-  return (
-    Option.isSome(caller) &&
-    Option.isSome(pairing) &&
-    (yield* consumePeerWriteProof(
-      pairingBinding(here, caller.value, pairing.value),
-      request.headers[peerApprovalHeader],
-    ).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    ))
+  if (Option.isNone(caller) || Option.isNone(pairing)) return false;
+  if (
+    !(yield* resolveWorkspacePolicy("approvals", {
+      environmentId: here,
+      sessionId: caller.value.sessionId,
+    }))
+  )
+    return true;
+  return yield* consumePeerWriteProof(
+    pairingBinding(here, caller.value, pairing.value),
+    request.headers[peerApprovalHeader],
+  ).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
   );
 });
 
@@ -135,7 +140,12 @@ export const pairingTransport = Layer.effect(
     return HttpClient.transform(client, (send, request) =>
       Effect.gen(function* () {
         const url = new URL(request.url);
-        if (request.method !== "POST" || url.pathname !== peerPairingPath) return yield* send;
+        if (
+          request.method !== "POST" ||
+          url.pathname !== peerPairingPath ||
+          !(yield* resolveWorkspacePolicy("approvals"))
+        )
+          return yield* send;
         url.pathname = peerPairingApprovalPath;
         // Older peers have no preparation endpoint. Never send the mint request to one.
         const offered = yield* client.execute(HttpClientRequest.setUrl(request, url.toString()));

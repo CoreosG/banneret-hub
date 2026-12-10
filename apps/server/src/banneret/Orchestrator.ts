@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { VerifiedInputAuthor, verifiedMessageAttribution } from "./messageProvenance.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
@@ -317,7 +318,11 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   expectedHolder?: ThreadId,
 ) {
   const projectId = input.action === "set" ? input.projectId : undefined;
+  const gated = yield* resolveWorkspacePolicy("approvals", {
+    ...(input.threadId && { threadId: input.threadId }),
+  });
   if (
+    gated &&
     asker === "agent" &&
     input.action !== "get" &&
     projectId === undefined &&
@@ -327,7 +332,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return yield* unavailable(
       "Only a confirmed device of the person can change the main orchestrator.",
     );
-  if (asker === "agent" && input.action === "set" && projectId !== undefined) {
+  if (gated && asker === "agent" && input.action === "set" && projectId !== undefined) {
     const approval = yield* SensitiveCallApproval;
     if (
       approval?.name !== "banneret_orchestrator" ||
@@ -340,6 +345,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       return yield* unavailable(sensitiveApprovalRequired);
   }
   if (
+    gated &&
     asker === "agent" &&
     input.action === "set" &&
     projectId !== undefined &&

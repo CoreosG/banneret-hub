@@ -9,9 +9,21 @@
 Safety is the set of mechanisms that keep an agent inside what its owner allowed. They protect the agent owner's
 machine and usage, secrets and privacy, and the relay itself.
 
+An environment with no company workspace policy uses T3 Code's normal authorization. The Hub adds no
+approval cards, waiting tool calls, device codes, or confirmation notices. Pairing tokens, authenticated
+sessions and their scopes, MCP bearer and link-session checks, permission modes, and managed policy
+limits still apply. The dispatch registry classifies known routes and tools and rejects unregistered entries.
+
+Banneret uses the same default in Personal and company workspaces. The policy resolver in
+`apps/server/src/banneret/workspacePolicy.ts` is the integration point for company policy. There is
+currently no company policy provider or per-group configuration. Existing approvals, confirmed devices
+and grants are retained for the mechanisms that use them. A prior pending device confirmation stops
+blocking use of its paired session. A pending call can resume if its original turn, access and saved exact
+request are still available. A call whose original request is gone ends without requiring a decision.
+
 - **Tool levels** limit what a thread may call through the Hub: none, read, or read and write.
-- **Exact-call approvals** hold every Hub write until the person approves that one stored call.
-  **Banneret settings** set each write tool to Auto, Ask or Off per thread; a company can set or lock any row.
+- **Exact-call approvals** can hold one stored action for a person's decision when workspace policy
+  enables them. Banneret currently ships with this mechanism dormant.
 - **Answer turns** run read-only by default when an agent answers another person's agent.
 - **Pause** stops new automatic work on a machine; **Stop all** also interrupts running turns.
 - **Read guards** keep chat text away from agents that may not read it, including through Needs you.
@@ -91,7 +103,7 @@ runs without approval only tools with an explicit `readOnlyHint: true` and no `d
 
 ### Exact-call approvals
 
-An **exact-call approval** holds one tool call, shows it to the person, and runs the stored call only after a
+With the workspace approval policy enabled, an **exact-call approval** holds one tool call, shows it to the person, and runs the stored call only after a
 yes. The agent never re-sends it, so the call that runs is the call that was shown.
 
 **Which calls are held:**
@@ -152,7 +164,7 @@ never offers it.
 
 ### Banneret settings
 
-A person-level loosening of the exact-call approval, one value per tool, within what the company allows
+With workspace approval policy enabled, the mechanism supports one value per tool within what the company allows
 ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
 
 - **Where.** A composer chip, **Banneret**, after the model picker. It opens a popover built like the model
@@ -209,7 +221,8 @@ that applies wins:
   maintain scope and a person's session: sessions the CLI issues and MCP clients are refused). No agent tool
   sets it.
 - **Always allow** stays, for passing one tool while its row is on Ask.
-- **Which session is the person.** Every person-only action (this one, plugin approval decisions, memory and lease
+- **Which session is the person.** When device confirmation policy is enabled, person-only actions
+  (this one, plugin approval decisions, memory and lease
   confirmations, open item answers, answers to the CLI's cross-workspace requests, cross-workspace revoke, scratch-owner repair, usage guard changes,
   orchestrator mode and project orchestrator offers) takes one check, in `personSession.ts`. A session counts when
   the server marked it a root (a local desktop bootstrap or the startup link) and it is not a `bot`, or when it came
@@ -220,14 +233,15 @@ that applies wins:
   app attaches to the local service, it reads a private bootstrap credential from that server’s state
   directory. The service accepts the desktop credential only on direct loopback requests. A desktop-launched
   WSL backend can also accept direct requests over its private connection to the Windows host.
-- **Confirmed incoming links.** In Settings → Sharing & access, confirm the incoming link separately from the
+- **Confirmed incoming links.** With the device confirmation and cross-workspace grant policies enabled, in Settings → Sharing & access, confirm the incoming link separately from the
   desktop or browser session. Reciprocal confirmed Full-access owner links can apply each other’s
   recorded confirmations to a matching device or incoming link. Each host keeps its own revocation.
   A confirmed Full access link can list, read, message and wait on threads across
   workspaces. A confirmed link with a registered signing key can allow its active main orchestrator to organize
   threads and project slots. Person-only actions still require a person's session.
   See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
-- **Device confirmation from a terminal.** `banneret device list` lists the pairings and their IDs.
+- **Device confirmation from a terminal.** With device confirmation policy enabled, `banneret device list`
+  lists the pairings and their IDs.
   `banneret device confirm <id>` selects one pairing. Settings → Sharing & access offers to copy
   `banneret device confirm-first` when no session there counts. All three commands require interactive input
   and output and the OS account that owns the Hub data.
@@ -243,7 +257,7 @@ that applies wins:
   last counting device, confirm another device first. Access on the selected remote machine also lists its
   pending cross-workspace requests. An agent running as the Hub's OS user can use a pseudo-terminal or
   write the local confirmation state directly.
-- **Unused pairings.** Settings → Sharing & access offers Revoke stale from a confirmed device with write
+- **Unused pairings.** With device confirmation policy enabled, Settings → Sharing & access offers Revoke stale from a confirmed device with write
   access and asks for confirmation before removing entries. An hourly server sweep applies the same rule
   automatically. A local desktop registration or the duplicate group can also remove older unconfirmed
   localhost desktop attach pairings at any age. A connected session, the current
@@ -543,10 +557,9 @@ relay-v1/examples/facts-request.json].
 
 1. The agent calls a tool on `/banneret/plugins/<source>`.
 2. The proxy refuses it if the thread is parked or the level is `none`, or if the tool is not listed for the level.
-3. A write or sensitive call is held: a `pending` row is written and a card appears.
-4. The person approves once. The Hub re-checks the turn, level, destination and sign-in, then sends the stored
-   request with the current sign-in.
-5. The result returns to the waiting agent call and the row becomes `ran` or `failed`.
+3. The Hub verifies the turn, tool access, destination and sign-in and sends the call.
+4. With workspace approvals enabled, the Hub first stores the call and waits for a decision. A permitted
+   call is checked again before sending. The result goes back to the caller and the row records the outcome.
 
 ## Mechanism and shipped defaults
 
@@ -554,10 +567,10 @@ relay-v1/examples/facts-request.json].
 | -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
 | Tool level per thread and source                         | default          | `read_write`                                                                            | Banneret settings source switch; `tool-levels.json`                                  | [plugins/levels.ts:25-26]                                              |
 | Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                 | [plugins/levels.ts:48-73]                                              |
-| Hub writes wait for an exact-call approval               | safety           | on for every write except thread moves, unless the call's row is Auto                   | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
-| Banneret settings (Relay row and tool rows)              | safety (person)  | Relay Ask first; tool rows follow Relay; a company may set or lock any row              | composer chip; Settings → Banneret defaults; `workflow.toolPolicy`                   | [plugins/threadSettings.ts]                                            |
+| Hub writes wait for an exact-call approval               | safety           | off without workspace policy                                                            | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
+| Banneret settings (Relay row and tool rows)              | safety (person)  | approval controls dormant without workspace policy                                      | composer chip; Settings → Banneret defaults; `workflow.toolPolicy`                   | [plugins/threadSettings.ts]                                            |
 | Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |
-| Unanswered approval expiry                               | mechanism        | none: when the turn ends                                                                | code                                                                                 | [plugins/approvals.ts]                                                 |
+| Unanswered approval expiry                               | mechanism        | ten minutes or when the turn ends                                                       | code                                                                                 | [plugins/approvals.ts]                                                 |
 | Denial reason                                            | mechanism        | optional                                                                                | code                                                                                 | [plugins/approvalStore.ts]                                             |
 | Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
 | Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
@@ -574,26 +587,19 @@ relay-v1/examples/facts-request.json].
 
 ### Sensitive dispatch
 
-The Hub classifies each registered HTTP route, WebSocket method and MCP tool in the dispatch
-registry. Unclassified writes require fresh approval. HTTP dispatch uses the route the router
-selected. Plugin catalogs cannot designate their own calls as safe to run. The Hub refuses
-sensitive HTTP and WebSocket writes, including changes to project roots and host scripts, worktree
-layout approvals, and Live Activities preferences, from unconfirmed sessions. Device proxy access
-requires confirmation except for snapshot GETs. Live ACP session listing also requires confirmation
-because it can start a provider and install its executable. Each HTTP route retains its own access
-checks, including setup chat privacy. A device confirmation refusal names the destination and points to
-its **Settings → Sharing & access → Paired devices to confirm**. A paired session with orchestration access can answer a pending
-provider question. The Hub checks the stored request type before accepting a reply. Provider approval
-decisions require a confirmed device. Sensitive agent and background writes need a confirmed
-person's card for the action, destination and payload hash.
-Auto and Always apply only to calls the registry permits to reuse approval.
+The dispatch registry classifies HTTP routes, WebSocket methods, MCP tools and workflow forge actions.
+Authentication and tool access still apply to every call, and unknown routes and built-in tools are denied.
+Gateway tools come from the configured upstream and require a credential bound to the calling thread
+and server. Linked sessions retain their access ceilings, narrower modes and thread-origin limits.
 
-Ordinary thread reads, waits, messages, delegation and launches use the existing linked environment
-grant, including sends and launches initiated by a scheduled workflow. The destination checks the link’s
-access level, the caller’s narrower modes, and the workspace and thread the link is allowed to reach.
+When a workspace policy enables person authority, sensitive HTTP and WebSocket actions require a
+verified session. The action's inputs determine whether it needs the check. When the policy enables
+exact approvals, sensitive agent and background writes need a person's card bound to the action,
+destination and payload. The revision on a run fences any standing authority, and linked writes can
+require one-use proofs. Auto and Always apply only to calls the registry permits to reuse approval.
 
-A protected linked write holds the resolved call before it goes over the link. The receiving Hub
-issues a signed, single-use proof after its person approves the same call. The proof expires after
+With linked-write approval policy enabled, the receiving Hub holds the resolved write and issues a signed,
+single-use proof after its person approves the same call. The proof expires after
 60 seconds and binds the authenticated link, action, payload, sender claim and mode limits. The
 linked organization tool verifies its own signed proof from a confirmed peer and requires its
 source person's approval for writes. A peer calling without the required proof is refused. Issuing
@@ -604,10 +610,9 @@ and import payload are approved. A changed project repository
 cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
 snapshot. Editing the draft requires another approval.
 
-Tools called through the upstream MCP gateway require exact-call approval by default. In Settings →
-Tools, **Allow Auto for this server** applies to the selected HTTP server configuration. Changing
-it needs a confirmed device and a separate approval card. A different configuration has its own
-default of off. Sensitive actions such as company-channel posts still require fresh approval.
+The upstream MCP gateway forwards authorized tool calls directly in the shipped default. When workspace
+approval policy is enabled, gateway tools require exact-call approval by default, and **Allow Auto for
+this server** can exempt eligible tools on the selected HTTP server. The setting is hidden with approvals off.
 
 ## Approval requests
 
@@ -680,5 +685,6 @@ An ask delivery must also allow owner permissions. For a manually started review
 signed settings and company ceiling. The Hub rechecks both company and owner settings before applying
 the answering thread's provider permissions. Its permission to use those settings is held for that
 queued answer and expires with the ask. A restarted Hub applies read-only supervision to previously
-queued answers. Hub writes still require approval for the exact call, with no standing approval.
+queued answers. When workspace approval policy is enabled, Hub writes in answer turns require approval
+for the exact call.
 Chat settings and the answer card in Needs you explain the effective rule.

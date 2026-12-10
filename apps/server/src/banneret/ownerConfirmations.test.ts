@@ -50,6 +50,13 @@ import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { readPersonDevices } from "./personDeviceStore.ts";
 import { personDevicesHandler } from "./personSession.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  deviceConfirmation: true,
+  crossWorkspaceGrants: true,
+}));
+
 const scopes = [AuthAccessReadScope, AuthAccessWriteScope];
 const host = Effect.fnUntraced(function* (name: string) {
   const descriptor = descriptorOf(name, name);
@@ -354,7 +361,7 @@ it.live(
           environmentLabel: expect.any(String),
         }),
       ]);
-    }),
+    }).pipe(withCompanyPolicy),
 );
 
 it.live(
@@ -378,5 +385,5 @@ it.live(
       expect(yield* bind(proof(a))).toBe(false);
       expect(yield* bind(proof(b))).toBe(true);
       expect(yield* bind(proof(b, makeDpopKey()))).toBe(false);
-    }),
+    }).pipe(withCompanyPolicy),
 );

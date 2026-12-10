@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: a company's designations live on its relay (docs/banneret/relay-v1, "Orchestrator
 // designations") so the person's other machines can see where the main orchestrator is. This machine's
 // `orchestrators.json` stays what it acts on; this file keeps the two alike and never replaces a role
@@ -107,36 +108,42 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
     if (superseded && explicit?.slot !== slot) {
       const projectId = [...slotsOfProjects].find(([, candidate]) => candidate === slot)?.[0];
       const approvalContext = yield* Effect.context<Effect.Services<typeof readDesignations>>();
-      const approve = designationLock
-        .withPermits(1)(
-          Effect.gen(function* () {
-            const live = (yield* readRelayDesignations(relay))?.find(
-              (candidate) => candidate.slot === slot,
-            );
-            const roles = (yield* readDesignations)[scope.key];
-            if (
-              !roles ||
-              live?.revision !== record.revision ||
-              live.environmentId !== record.environmentId ||
-              live.previous?.environmentId !== here ||
-              live.previous.threadId !== thread
-            )
-              return false;
-            if (slot === "main") {
-              if (roles.main !== thread) return false;
-              yield* saveDesignations(scope.key, { ...roles, main: null });
-            } else {
-              if (!projectId || roles.projects[projectId] !== thread) return false;
-              yield* saveProjectDesignationLocked(scope.key, projectId, null);
-            }
-            // Settling is distinct from approving this exact role removal.
-            return true;
-          }),
-        )
-        .pipe(
-          Effect.provideContext(approvalContext),
-          Effect.orElseSucceed(() => false),
+      const apply = Effect.gen(function* () {
+        const live = (yield* readRelayDesignations(relay))?.find(
+          (candidate) => candidate.slot === slot,
         );
+        const roles = (yield* readDesignations)[scope.key];
+        if (
+          !roles ||
+          live?.revision !== record.revision ||
+          live.environmentId !== record.environmentId ||
+          live.previous?.environmentId !== here ||
+          live.previous.threadId !== thread
+        )
+          return false;
+        if (slot === "main") {
+          if (roles.main !== thread) return false;
+          yield* saveDesignations(scope.key, { ...roles, main: null });
+        } else {
+          if (!projectId || roles.projects[projectId] !== thread) return false;
+          yield* saveProjectDesignationLocked(scope.key, projectId, null);
+        }
+        // Settling is distinct from approving this exact role removal.
+        return true;
+      }).pipe(
+        Effect.provideContext(approvalContext),
+        Effect.orElseSucceed(() => false),
+      );
+      if (
+        !(yield* resolveWorkspacePolicy("approvals", {
+          environmentId: here,
+          workspaceId: scope.key,
+          threadId: thread,
+        }))
+      ) {
+        yield* apply;
+        continue;
+      }
       yield* raiseSensitiveCard(here, {
         key: sensitiveCardKey("reconcile", scope.key, slot, thread, record.revision),
         name: "orchestrator.reconcile",
@@ -148,7 +155,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
           environmentId: record.environmentId,
           revision: record.revision,
         },
-        approve,
+        approve: designationLock.withPermits(1)(apply),
       });
       continue;
     }
@@ -166,38 +173,45 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         yield* Effect.context<
           Effect.Services<typeof readDesignations | ReturnType<typeof projectSlots>>
         >();
-      yield* raiseSensitiveCard(here, {
-        key: sensitiveCardKey("publish-role", payloadHash(target)),
-        name: "orchestrator.reconcile",
-        threadId: thread,
-        target: { ...target, payloadHash: payloadHash(target) },
-        approve: designationLock
-          .withPermits(1)(
-            Effect.gen(function* () {
-              const roles = (yield* readDesignations)[scope.key];
-              const currentSlots = yield* projectSlots();
-              const live = (yield* readRelayDesignations(relay))?.find(
-                (candidate) => candidate.slot === slot,
-              );
-              if (
-                !roles ||
-                (live?.revision ?? null) !== target.revision ||
-                (slot === "main"
-                  ? roles.main !== thread
-                  : projectId === undefined ||
-                    currentSlots.get(projectId) !== slot ||
-                    roles.projects[projectId] !== thread)
-              )
-                return false;
-              yield* putRelayDesignation(relay, slot, target.revision, thread, false);
-              return true;
-            }),
-          )
-          .pipe(
-            Effect.provideContext(approvalContext),
-            Effect.orElseSucceed(() => false),
-          ),
-      });
+      const apply = Effect.gen(function* () {
+        const roles = (yield* readDesignations)[scope.key];
+        const currentSlots = yield* projectSlots();
+        const live = (yield* readRelayDesignations(relay))?.find(
+          (candidate) => candidate.slot === slot,
+        );
+        if (
+          !roles ||
+          (live?.revision ?? null) !== target.revision ||
+          (slot === "main"
+            ? roles.main !== thread
+            : projectId === undefined ||
+              currentSlots.get(projectId) !== slot ||
+              roles.projects[projectId] !== thread)
+        )
+          return false;
+        yield* putRelayDesignation(relay, slot, target.revision, thread, false);
+        return true;
+      }).pipe(
+        Effect.provideContext(approvalContext),
+        Effect.orElseSucceed(() => false),
+      );
+      if (
+        yield* resolveWorkspacePolicy("approvals", {
+          environmentId: here,
+          workspaceId: scope.key,
+          threadId: thread,
+        })
+      ) {
+        yield* raiseSensitiveCard(here, {
+          key: sensitiveCardKey("publish-role", payloadHash(target)),
+          name: "orchestrator.reconcile",
+          threadId: thread,
+          target: { ...target, payloadHash: payloadHash(target) },
+          approve: designationLock.withPermits(1)(apply),
+        });
+      } else {
+        yield* apply;
+      }
       continue;
     }
     yield* putRelayDesignation(

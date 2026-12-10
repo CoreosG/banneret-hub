@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: who may reach threads in every workspace here: a thread a person granted. `thread
 // cross-workspace` only asks (personRequests.ts); the person confirms in the app. Grants are database
 // rows, so no file an agent can place grants anything. A linked thread's grant names the link session a person here
@@ -89,12 +90,22 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
  */
 export const makeCrossWorkspaceScope = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  yield* grants.ready.pipe(
-    Effect.catch((cause) => Effect.logWarning("Could not prepare cross-workspace grants.", cause)),
-  );
-  return (caller: McpInvocationScope) => {
+  if (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
+    yield* grants.ready.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not prepare cross-workspace grants.", cause),
+      ),
+    );
+  return Effect.fnUntraced(function* (caller: McpInvocationScope) {
     if (caller.thread !== undefined) {
-      return grants
+      if (
+        !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", {
+          environmentId: caller.environmentId,
+          threadId: caller.thread.threadId,
+        }))
+      )
+        return true;
+      return yield* grants
         .has(caller.thread.threadId)
         .pipe(
           Effect.catch((cause) =>
@@ -105,6 +116,6 @@ export const makeCrossWorkspaceScope = Effect.gen(function* () {
         );
     }
     // A client with no thread is never a person here, the local CLI included: it reaches its own workspace.
-    return Effect.succeed(false);
-  };
+    return false;
+  });
 });

@@ -520,20 +520,23 @@ Passing a different `environmentId` sends the request to that machine. Supply a 
 For `banneret_orchestrator`, supply `projectId` and use `set` or `clear`. The designation result includes only
 that project slot. The project write preserves the other stored slots. Setting, clearing or creating the
 main requires a verified person session on the destination.
-Every linked write needs a fresh verified person approval for that action and destination. Planning a
+With workspace approval policy enabled, each linked organization write needs fresh person approval for
+that action and destination. Planning a
 move reads the destination. The receiving machine verifies the approval in the signed request before
 changing a role or moving or copying a thread. Setting an occupied project slot requires `replace: keep`,
 which leaves its old holder active.
 
-The origin checks the caller’s main designation and the active run’s initiating message before signing.
+The origin checks the caller’s main designation before signing. With person authority enabled, it checks
+the active run’s initiating message as well.
 The active turn must start with the person's message. A self-queued continuation follows the recorded
 sending turn back to that message. Relay, guest and linked messages are refused along the chain.
 The origin checks the run revision again before signing and before handing the approved request to the linked transport. The destination checks the signature,
 environment, expiry and write ceiling against the active incoming link. The pairing handshake binds the
-origin’s signing key to that session. A confirmed device on the destination confirms the incoming link in
-**Settings → Access**. Confirming an active incoming link lets local organization tools recognize the threads
-started by that exact pairing as the person's own, including after the link ends. Forwarded writes require
-an active confirmed link with a recorded signing key. Confirmation never counts as a person session.
+origin’s signing key to that session. With device confirmation enabled, a confirmed device on the
+destination confirms the incoming link in **Settings → Access**. Confirming an active incoming link lets local organization tools recognize the threads
+started by that exact pairing as the person's own, including after the link ends. Without device
+confirmation policy, linked organization uses the authenticated Full-access pairing and its recorded
+signing key, with the target restricted to that link's own threads.
 
 The destination checks that the thread and project belong to the same eligible workspace and that the
 thread belongs to the person on that machine. A company also needs a configured member on the destination
@@ -555,7 +558,8 @@ record on completion or if the outcome is uncertain.
 [apps/server/src/banneret/linkedOrchestratorProof.ts]
 [apps/server/src/banneret/personSession.ts]
 
-An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
+With workspace grant policy enabled, an agent's default reach is **its own workspace and No project**.
+Its workspace is the one its thread's project belongs to;
 for a No project thread, its stored workspace, with Default as the fallback. A thread of a named Solo workspace has
 none and can only use No project. `banneret_thread_move` refuses a target project of another workspace, for `plan`
 and `copy` as well as `move`, and `banneret_orchestrator` refuses another workspace, `get` included, with "Agents work
@@ -564,12 +568,17 @@ through MCP, not by a person in the app. A person's menu has no such limit. Agen
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
-An incoming link paired with Full access can resolve a named thread in its workspace, including Default and
-company No project threads. The receiving machine checks confirmation of that exact pairing or a grant for its
-authenticated calling thread. Links paired below Full access can only reach threads their own link started.
+With no workspace policy, authenticated local agents can discover eligible threads across workspaces on the
+same machine. Linked callers retain the reach conferred by their pairing and the originating link session.
+No device confirmation or cross-workspace grant is needed for those operations. The tool and target still
+have to fit the caller's runtime mode, and Enterprise actions that require relay membership still check it.
+
+The following grant and confirmed-link paths are dormant until workspace policy enables them. With those
+mechanisms enabled, a Full-access link can reach a named thread beyond its own link's threads only with the
+applicable owner confirmation or an authenticated calling-thread grant.
 [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
-Cross-workspace thread access on this machine depends on who is calling:
+Cross-workspace thread access with the grant mechanism enabled depends on who is calling:
 
 - **A thread a person granted.** `thread cross-workspace grant <thread>` asks for it; once a person confirms, that
   one thread can list, read, message and wait on threads in every workspace here, and take every other thread action

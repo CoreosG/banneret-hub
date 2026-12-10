@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import {
   ProviderSetupError,
   type OrchestrationV2ConversationMessage,
@@ -35,7 +36,12 @@ export const personProviderAuth = Effect.fn("Banneret.personProviderAuth")(funct
       change: (input: I, ...args: Args) => Effect.Effect<A, ProviderSetupError>,
     ) =>
     (input: I, ...args: Args) =>
-      person.pipe(
+      Effect.gen(function* () {
+        const gated = yield* resolveWorkspacePolicy("personAuthority", {
+          sessionId: session.sessionId,
+        });
+        return !gated || (yield* person);
+      }).pipe(
         Effect.flatMap((verified) =>
           verified
             ? change(input, ...args)
@@ -86,6 +92,8 @@ export const providerPromptAuthority = Effect.gen(function* () {
       message.context?.guest
     )
       return false;
+    if (!(yield* resolveWorkspacePolicy("personAuthority", { threadId: run.threadId })))
+      return true;
     if (instanceId === undefined) {
       return (
         (yield* effectiveWorkAuthor(run.threadId, run.id).pipe(
@@ -107,6 +115,7 @@ export const providerPromptAuthority = Effect.gen(function* () {
       key: sensitiveCardKey("provider.auth.logout", run.id, instanceId, opening?.revision ?? 0),
       threadId: run.threadId,
       name: "provider.auth.logout",
+      surface: "ws",
       run: run.id,
       target: { instanceId, runId: run.id },
       approve: Effect.gen(function* () {

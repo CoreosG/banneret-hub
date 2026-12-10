@@ -24,6 +24,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,6 +41,7 @@ import { saveDesignations } from "./OrchestratorState.ts";
 import {
   countsAsPerson,
   enableRevocationGuard,
+  firstDeviceChanges,
   guardRevocation,
   guardRevokeOthers,
   isVerifiedPersonSession,
@@ -60,6 +62,13 @@ import { approvalHandlers } from "./plugins/approvalHandlers.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
 import * as UsageGuardService from "./usageGuard/Service.ts";
+
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  deviceConfirmation: true,
+  approvals: true,
+}));
 
 const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-person-test-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -108,14 +117,14 @@ it.effect("the revocation guard is off until the Hub's server turns it on", () =
     // Upstream's own tests and the CLI run without it.
     const rows = [row("agent", "cli-issued", "bot"), row("other", "one-time-token", "desktop")];
     yield* revoke(rows, "agent", "other");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("the desktop launch and the startup link are the person's roots", () =>
   Effect.gen(function* () {
     for (const subject of ["desktop-bootstrap", "administrative-bootstrap"])
       expect(yield* as("s1", [row("s1", subject, "desktop")])).toBe(true);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect(
@@ -124,7 +133,7 @@ it.effect(
     Effect.gen(function* () {
       for (const subject of ["cloud-connect", "one-time-token"])
         expect(yield* as("s1", [row("s1", subject, "desktop")])).toBe(false);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("WebSocket sends and initial messages use verified person provenance", () =>
@@ -214,7 +223,7 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       expect(actor).toBe(expected);
       expect(personVerified).toBe(expected === "user" ? true : undefined);
     }
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it("the dev token counts only when the server runs from source", () => {
@@ -231,7 +240,7 @@ it.effect("a CLI-issued session is never a person, whatever subject it was given
     // `t3 session issue --subject desktop-bootstrap` makes a bot session with that subject.
     for (const subject of ["desktop-bootstrap", "one-time-token", "administrative-bootstrap"])
       expect(yield* as("s1", [row("s1", subject, "bot")])).toBe(false);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect(
@@ -285,7 +294,7 @@ it.effect(
         confirmed: false,
       });
       expect(yield* as("agent", rows)).toBe(false);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect(
@@ -330,7 +339,7 @@ it.effect(
           rows.filter((entry) => entry.sessionId !== "phone"),
         ),
       ).toBe(false);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("unconfirming the last confirmed device requires confirming another first", () =>
@@ -352,7 +361,7 @@ it.effect("unconfirming the last confirmed device requires confirming another fi
     const after = yield* call(fromPhone, unconfirm);
     expect(after).toMatchObject({ canConfirm: false, firstDeviceAvailable: false });
     expect(yield* as("laptop", [phone, laptop])).toBe(true);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("the device list says which devices count, and who may confirm", () =>
@@ -378,7 +387,7 @@ it.effect("the device list says which devices count, and who may confirm", () =>
       { sessionId: "cli", counts: false, confirmable: false, current: false },
     ]);
     expect((yield* call(devices("phone", rows), { action: "list" })).canConfirm).toBe(false);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("a session that does not count gets the number of waiting devices, not their names", () =>
@@ -402,7 +411,7 @@ it.effect("a session that does not count gets the number of waiting devices, not
     const mine = yield* call(devices("root", rows), { action: "list" });
     expect(mine.unconfirmed).toBe(2);
     expect(mine.devices.map((device) => device.sessionId)).toEqual(["root", "agent", "phone"]);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("only a confirmed device with write access can remove stale unconfirmed pairings", () =>
@@ -466,7 +475,7 @@ it.effect("only a confirmed device with write access can remove stale unconfirme
         reason: "manual",
       },
     ]);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect(
@@ -499,7 +508,7 @@ it.effect(
         at: at.epochMilliseconds,
         reason: "expiry",
       });
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("the session store preserves a newly active pairing when cleanup reaches its write", () =>
@@ -539,6 +548,7 @@ it.effect("the session store preserves a newly active pairing when cleanup reach
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(layer), Layer.provide(NodeCrypto.layer)),
     ),
+    withCompanyPolicy,
   ),
 );
 
@@ -576,7 +586,7 @@ it.effect("revoking another session is the person's, and never leaves no countin
       confirmed: true,
     });
     yield* revoke(rows, "phone", "agent");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("seat request decisions and feature preferences are the person's", () =>
@@ -606,7 +616,7 @@ it.effect("seat request decisions and feature preferences are the person's", () 
       action: { action: "approve", requestId: "r1" },
     });
     expect((yield* refusal(allowed)).message).not.toContain("Only a confirmed device");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("an unreadable session list is no person", () =>
@@ -617,7 +627,7 @@ it.effect("an unreadable session list is no person", () =>
         { listClientSessions: () => Effect.fail("down") as never },
       ),
     ).toBe(false);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 const notPerson = Effect.succeed(false);
@@ -692,7 +702,7 @@ it.effect("every person-only action refuses a session that is not the person's",
       expect((yield* refusal(lease["memory.setSetting"]({ enabled }))).detail).toContain(
         "Only a person can confirm or change memory",
       );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("every person-only action is wired to the confirmed-person check", () =>
@@ -720,7 +730,7 @@ it.effect("every person-only action is wired to the confirmed-person check", () 
     );
     // The orchestrator tab acts as the person only for a session that counts.
     expect(lease).toContain('is ? "person" : "agent"');
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("only a person can enter or leave outside sandbox control", () =>
@@ -756,7 +766,7 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
       refusal,
     );
     expect(yield* setting("person")({ kind: "set", control: "inside" })).toBe("inside");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("only a confirmed person can sign a connection proof for an outside sandbox", () =>
@@ -809,7 +819,7 @@ it.effect("only a confirmed person can sign a connection proof for an outside sa
       expect(probes).toBe(1);
     });
     yield* test.pipe(Effect.provide(services));
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("a desktop re-registration removes only older, unused localhost attachments", () =>
@@ -842,6 +852,7 @@ it.effect("a desktop re-registration removes only older, unused localhost attach
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(layer), Layer.provide(NodeCrypto.layer)),
     ),
+    withCompanyPolicy,
   ),
 );
 
@@ -897,5 +908,29 @@ it.effect(
           Layer.provide(NodeCrypto.layer),
         ),
       ),
+      withCompanyPolicy,
     ),
+);
+
+it.effect("an existing pending pairing needs no challenge or confirmation notice by default", () =>
+  Effect.gen(function* () {
+    const sessionId = "pending-device";
+    const paired = row(sessionId, "one-time-token", "phone");
+    yield* beginAdditionalDevice(Effect.succeed([paired]), deviceFingerprint(sessionId));
+    expect(
+      yield* firstDeviceChanges(caller(sessionId), listing([paired])).pipe(Stream.runHead),
+    ).toMatchObject({
+      _tag: "Some",
+      value: { firstDeviceAvailable: false, confirmedAt: null, challenge: null },
+    });
+    const states = yield* call(devices(sessionId, [paired]), { action: "list" });
+    expect(states).toMatchObject({
+      canConfirm: true,
+      firstDeviceAvailable: false,
+      firstDeviceCode: null,
+      unconfirmed: 0,
+    });
+    expect(yield* as(sessionId, [paired])).toBe(true);
+    expect(yield* as(sessionId, [row(sessionId, "one-time-token", "bot")])).toBe(false);
+  }).pipe(Effect.provide(layer)),
 );

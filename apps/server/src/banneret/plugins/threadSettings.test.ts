@@ -51,6 +51,13 @@ import {
 } from "./threadSettings.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  deviceConfirmation: true,
+}));
+
 const ENVIRONMENT = "env-relay-access";
 const ORIGIN = "https://relay.example.test";
 const company = ProjectId.make("company-app");
@@ -276,7 +283,11 @@ const run = <A, E>(
     return yield* Effect.gen(function* () {
       yield* workspaces;
       return yield* effect;
-    }).pipe(Effect.provideService(Features, features(policy)), Effect.provide(layer(threads, dir)));
+    }).pipe(
+      Effect.provideService(Features, features(policy)),
+      Effect.provide(layer(threads, dir)),
+      withCompanyPolicy,
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
 it.effect("Ask first is built in, and an unset tool row follows the Relay row", () =>
@@ -295,7 +306,7 @@ it.effect("Ask first is built in, and an unset tool row follows the Relay row", 
       expect(yield* decided("mine")).toBe("auto");
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a thread setting beats the Relay row, and Reset returns to it", () =>
@@ -314,7 +325,7 @@ it.effect("a thread setting beats the Relay row, and Reset returns to it", () =>
       expect(yield* decided("mine")).toBe("auto");
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect(
@@ -364,7 +375,7 @@ it.effect(
         },
         launched: { creationSource: "mcp" },
       },
-    ),
+    ).pipe(withCompanyPolicy),
 );
 
 it.effect("a company lock wins over every other layer and cannot be changed here", () =>
@@ -402,7 +413,7 @@ it.effect("a company lock wins over every other layer and cannot be changed here
         banneret_chat_post: { value: "auto", locked: false },
       },
     },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("an unreadable company policy or an unknown workspace means Ask", () =>
@@ -422,7 +433,7 @@ it.effect("an unreadable company policy or an unknown workspace means Ask", () =
     }),
     { company: { projectId: company, turn: {} }, unclaimed: { projectId: unclaimed, turn: {} } },
     null,
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a sensitive tool always asks and offers no choice", () =>
@@ -437,7 +448,7 @@ it.effect("a sensitive tool always asks and offers no choice", () =>
       expect(yield* decided("mine", "banneret_skill_delete", true)).toBe("ask");
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a tool source can be turned off for the thread and back on", () =>
@@ -453,7 +464,7 @@ it.effect("a tool source can be turned off for the thread and back on", () =>
       });
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("personStartedTurn holds only for the person's own turns", () =>
@@ -529,7 +540,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       f3: { turn: { createdBy: "agent", senderThreadId: "f4" } },
       f4: { turn: {} },
     },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a verified sender does not authorize the receiving run", () =>
@@ -549,7 +560,7 @@ it.effect("a verified sender does not authorize the receiving run", () =>
       worker: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
       lead: { turn: {} },
     },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("Auto never applies in delegated or subagent threads, even on the person's message", () =>
@@ -577,7 +588,7 @@ it.effect("Auto never applies in delegated or subagent threads, even on the pers
         },
       },
     },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a company claims a project by its repository even before the identity is cached", () =>
@@ -588,7 +599,7 @@ it.effect("a company claims a project by its repository even before the identity
     }),
     { repo: { projectId: byRepository, turn: {} } },
     { tools: { relay: { value: "ask", locked: true } } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a tool the settings do not list asks, whatever the Relay row says", () =>
@@ -603,7 +614,7 @@ it.effect("a tool the settings do not list asks, whatever the Relay row says", (
       ).toEqual({ value: "ask", source: "unavailable" });
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("only a person's session changes Banneret settings", () =>
@@ -621,7 +632,7 @@ it.effect("only a person's session changes Banneret settings", () =>
       expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
     }),
     { mine: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("an unreadable repository identity asks, even over a personal Auto", () =>
@@ -635,7 +646,7 @@ it.effect("an unreadable repository identity asks, even over a personal Auto", (
     }),
     { mine: { turn: {} }, broken: { projectId: unreadable, turn: {} } },
     { tools: {} },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 const memoryRow = (threadId: string | null, role?: string) =>
@@ -701,7 +712,7 @@ it.effect("Memory starts at each role's built-in, then follows the personal defa
       yield* forgetThreadMemorySetting(ThreadId.make("mine"));
     }),
     { mine: { turn: {} }, main: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a company's allowed boxes are the most a thread may tick", () =>
@@ -730,7 +741,7 @@ it.effect("a company's allowed boxes are the most a thread may tick", () =>
     }),
     { company: { projectId: company, turn: {} }, mine: { turn: {} } },
     { memoryScopes: { ordinary: { allowed: ["chat", "project"] } } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a company may leave Personal out of its own chats", () =>
@@ -746,7 +757,7 @@ it.effect("a company may leave Personal out of its own chats", () =>
     }),
     { company: { projectId: company, turn: {} } },
     { memoryScopes: { ordinary: { allowed: ["chat", "project", "workspace"] } } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("an unreadable company policy keeps Memory at This chat only", () =>
@@ -762,7 +773,7 @@ it.effect("an unreadable company policy keeps Memory at This chat only", () =>
     }),
     { company: { projectId: company, turn: {} } },
     null,
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("a created thread gets what it asked for, capped at its creator and its company", () =>
@@ -793,7 +804,7 @@ it.effect("a created thread gets what it asked for, capped at its creator and it
     }),
     { company: { projectId: company, turn: {} }, mine: { turn: {} } },
     { memoryScopes: { ordinary: { allowed: ["chat", "project", "workspace"] } } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 it.effect("unreadable local settings fail closed to This chat only and Ask, and refuse saves", () =>
@@ -837,7 +848,7 @@ it.effect("unreadable local settings fail closed to This chat only and Ask, and 
       expect(yield* fs.readFileString(file)).toBe("{not json");
     }),
     { main: { turn: {} } },
-  ),
+  ).pipe(withCompanyPolicy),
 );
 
 const toolIds = (threadId: string | null) =>
@@ -919,5 +930,5 @@ it.effect(
         failed: { creationSource: "mcp", createdAt: madeDuringCall },
         late: { creationSource: "mcp", createdAt: madeDuringCall },
       },
-    ),
+    ).pipe(withCompanyPolicy),
 );

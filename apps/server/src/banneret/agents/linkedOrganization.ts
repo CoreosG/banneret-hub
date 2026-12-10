@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   type EnvironmentId,
@@ -47,6 +48,7 @@ import { freshRepositoryIdentity } from "../workspaceRepositoryIdentity.ts";
 import { LinkedMoveWorkspace } from "../workspaceThreadMove.ts";
 import { recordLinkedOrganization } from "./linkedOrganizationAudit.ts";
 import { confirmedIncomingDevice } from "../personSession.ts";
+import { linkedOrchestratorDevices } from "../peerLinkEnvironment.ts";
 import { updatePersonDevices } from "../personDeviceStore.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import {
@@ -73,9 +75,7 @@ const refuse = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 const onlyMain = refuse("Only your active main orchestrator can organize a linked environment.");
 const relayDenied = refuse("This operation is unavailable in relay-started turns.");
-const linkDenied = refuse(
-  "Confirm this incoming linked device on the destination before organizing it.",
-);
+const linkDenied = refuse("This operation needs an authenticated Full-access link.");
 const targetDenied = refuse(
   "Choose a thread and project in your own workspace on the destination.",
 );
@@ -133,7 +133,12 @@ const sourceAuthority = Effect.fn("BanneretLinkedOrganization.source")(function*
   if (!run || run.id !== caller.activeRunId) return yield* onlyMain;
   if (relayMessageId(run.userMessageId)) return yield* relayDenied;
   const sql = yield* SqlClient.SqlClient;
+  const personPolicy = yield* resolveWorkspacePolicy("personAuthority", {
+    environmentId: scope.environmentId,
+    threadId: caller.id,
+  });
   if (
+    personPolicy &&
     !(yield* maySignLinkedOrganization(threads, caller.id, run.id).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.mapError(() => onlyMain),
@@ -144,8 +149,8 @@ const sourceAuthority = Effect.fn("BanneretLinkedOrganization.source")(function*
     Effect.provideService(SqlClient.SqlClient, sql),
     Effect.mapError(() => onlyMain),
   );
-  const initial = yield* authority;
-  if (!initial?.personVerified) return yield* onlyMain;
+  const initial = personPolicy ? yield* authority : undefined;
+  if (personPolicy && !initial?.personVerified) return yield* onlyMain;
   const requireApprovalAuthority = yield* LinkedWriteApprovalGuard;
   const designationContext = yield* Effect.context<Effect.Services<typeof readDesignations>>();
   const beforeWrite = Effect.fn("BanneretLinkedOrganization.recheck")(function* (
@@ -163,9 +168,14 @@ const sourceAuthority = Effect.fn("BanneretLinkedOrganization.source")(function*
       shell.handoff?.state === "departed"
     )
       return yield* onlyMain;
-    const current = yield* authority;
-    if (current?.revision !== initial.revision || current.personVerified !== initial.personVerified)
-      return yield* refuse("The main orchestrator's turn changed. Start the request again.");
+    if (initial) {
+      const current = yield* authority;
+      if (
+        current?.revision !== initial.revision ||
+        current.personVerified !== initial.personVerified
+      )
+        return yield* refuse("The main orchestrator's turn changed. Start the request again.");
+    }
   }, Effect.provideContext(designationContext));
   const { owner, main } =
     (yield* threadWorkspace(
@@ -227,7 +237,14 @@ const linkedOrganizationFrom = Effect.fn("BanneretLinkedOrganization.forward")(f
           (operation.action === "set" || operation.action === "clear"
             ? "banneret_orchestrator"
             : "banneret_thread_move");
-      if (operation.action !== "plan" && !personApproved)
+      if (
+        operation.action !== "plan" &&
+        !personApproved &&
+        (yield* resolveWorkspacePolicy("approvals", {
+          environmentId: scope.environmentId,
+          threadId: caller.id,
+        }))
+      )
         return yield* refuse(sensitiveApprovalRequired);
       const proof = yield* signLinkedOrganization(
         {
@@ -285,8 +302,13 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   const client = scope.client;
   if (scope.thread || !client?.linked || scope.linkedEnvironments !== true)
     return yield* linkDenied;
-  const unconfirmed = unconfirmedPeer(yield* localMachineLabel);
-  const link = yield* confirmedIncomingDevice(client.sessionId);
+  const policyTarget = { environmentId: scope.environmentId, sessionId: client.sessionId };
+  const confirmation = yield* resolveWorkspacePolicy("deviceConfirmation", policyTarget);
+  const unconfirmed = confirmation ? unconfirmedPeer(yield* localMachineLabel) : linkDenied;
+  if (!confirmation && client.access !== "full-access") return yield* linkDenied;
+  const pairedDevice = Effect.map(linkedOrchestratorDevices(client.sessionId), (rows) => rows[0]);
+  const checkLink = confirmation ? confirmedIncomingDevice(client.sessionId) : pairedDevice;
+  const link = yield* checkLink.pipe(Effect.mapError(() => linkDenied));
   if (!link) return yield* unconfirmed;
   if (!link.publicKey || !link.environmentId)
     return yield* refuse(
@@ -294,22 +316,25 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
     );
   const config = yield* ServerConfig;
   // Confirmation and the local write are ordered by the same device-store lock.
-  const whileConfirmed = <A, E, R>(write: Effect.Effect<A, E, R>) =>
-    updatePersonDevices(() =>
-      Effect.gen(function* () {
-        const current = yield* confirmedIncomingDevice(client.sessionId);
+  const whileConfirmed = Effect.fn("BanneretLinkedOrganization.checkPairing")(
+    function* <A, E, R>(write: Effect.Effect<A, E, R>) {
+      const checkWrite = Effect.gen(function* () {
+        const current = yield* checkLink.pipe(Effect.mapError(() => linkDenied));
         if (
           !current ||
           current.publicKey !== link.publicKey ||
           current.environmentId !== link.environmentId
         )
           return yield* unconfirmed;
-        return { value: yield* write };
-      }),
-    ).pipe(
-      Effect.provideService(ServerConfig, config),
-      Effect.mapError((error) => (isPersonDeviceError(error) ? unconfirmed : error)),
-    );
+        return yield* write;
+      });
+      return yield* confirmation
+        ? updatePersonDevices(() => Effect.map(checkWrite, (value) => ({ value })))
+        : checkWrite;
+    },
+    Effect.provideService(ServerConfig, config),
+    Effect.mapError((error) => (isPersonDeviceError(error) ? unconfirmed : error)),
+  );
   const now = yield* Clock.currentTimeMillis;
   const claims = verifyLinkedOrganization(
     proof,
@@ -334,7 +359,10 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
     !target ||
     target.deletedAt ||
     target.archivedAt ||
-    (yield* isForeignOrganizationTarget(target.id).pipe(Effect.mapError(() => targetDenied)))
+    (yield* isForeignOrganizationTarget(
+      target.id,
+      confirmation ? undefined : client.sessionId,
+    ).pipe(Effect.mapError(() => targetDenied)))
   )
     return yield* targetDenied;
   const workspace = yield* threadWorkspace(
@@ -407,7 +435,15 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
         environmentId,
       } = yield* destinationAuthority(proof);
       const { operation } = claims;
-      if (operation.action !== "plan" && claims.personApproved !== true)
+      if (
+        operation.action !== "plan" &&
+        claims.personApproved !== true &&
+        (yield* resolveWorkspacePolicy("approvals", {
+          environmentId,
+          workspaceId,
+          threadId: target.id,
+        }))
+      )
         return yield* refuse(sensitiveApprovalRequired);
       const attribution = `by ${auditLabel(claims.title, "Main orchestrator")} from ${auditLabel(device, "Linked device")}`;
       const audited = <A, E, R>(verb: string, write: Effect.Effect<A, E, R>) =>
@@ -574,8 +610,19 @@ export const linkedMoveRequest = Effect.fn("BanneretLinkedOrganization.moveReque
       moveSuccess,
     );
   }
-  const rolePlan = yield* ApprovedLinkedMovePlan;
-  if (!rolePlan) return yield* refuse(sensitiveApprovalRequired);
+  let rolePlan = yield* ApprovedLinkedMovePlan;
+  if (!rolePlan) {
+    if (yield* resolveWorkspacePolicy("approvals", { environmentId, threadId }))
+      return yield* refuse(sensitiveApprovalRequired);
+    const plan = yield* linkedOrganizationFrom(
+      environmentId,
+      { action: "plan", threadId, projectId },
+      ThreadMovePlan,
+    );
+    if (plan.mode !== "move" || !plan.rolePlan)
+      return yield* refuse(plan.reason ?? "The destination could not plan the move.");
+    rolePlan = plan.rolePlan;
+  }
   return yield* linkedOrganizationFrom(
     environmentId,
     { action, threadId, projectId, rolePlan },

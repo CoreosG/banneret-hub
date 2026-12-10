@@ -41,6 +41,14 @@ import { currentWorkAuthority } from "./workAuthority.ts";
 import { personStartedTurn } from "./plugins/threadSettings.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
+
 const threadId = ThreadId.make("authority-interleavings");
 const projectId = ProjectId.make("project");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -217,6 +225,7 @@ it.effect("a verified WebSocket send keeps its message marker and effective run 
         ),
       ),
     ),
+    withCompanyPolicy,
   ),
 );
 
@@ -237,7 +246,7 @@ it.effect("a verified schedule queues its own run behind an unverified active ru
         expect(yield* w.queued).toMatchObject({ personVerified: true });
       }),
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("a path edit during workspace prep revokes the run before the background release", () =>
@@ -275,7 +284,7 @@ it.effect("a path edit during workspace prep revokes the run before the backgrou
       expect(after).toMatchObject({ personVerified: false });
       expect(after!.revision).toBeGreaterThan(before!.revision);
     });
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
 it.effect("a direct thread write revokes the bound schedule before it fires", () =>
@@ -296,5 +305,5 @@ it.effect("a direct thread write revokes the bound schedule before it fires", ()
         expect((yield* w.latest).id).not.toBe(first.id);
       }),
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(layer), withCompanyPolicy),
 );

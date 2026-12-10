@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import { TaskLeaseError, type CallApproval, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
@@ -57,8 +58,17 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
   "plugins.approvals": (input: { threadId: ThreadId } | { workspaceId: string }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const m = yield* machine;
         const env = yield* environmentId;
+        if (
+          !(yield* resolveWorkspacePolicy("approvals", {
+            environmentId: env,
+            ...("threadId" in input
+              ? { threadId: input.threadId }
+              : { workspaceId: input.workspaceId }),
+          }))
+        )
+          return Stream.make([]);
+        const m = yield* machine;
         if ("threadId" in input)
           return m.updates.pipe(
             Stream.mapEffect(() => m.list(input.threadId)),
@@ -108,6 +118,8 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
     choice: Choice;
     reason: string;
   }) {
+    if (!(yield* resolveWorkspacePolicy("approvals")))
+      return yield* new TaskLeaseError({ reason: "refused", detail: "No approval is required." });
     if (!(yield* person))
       return yield* new TaskLeaseError({
         reason: "refused",

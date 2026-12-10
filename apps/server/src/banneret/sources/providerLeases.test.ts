@@ -73,6 +73,13 @@ import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
 import { linkFor, transition } from "./taskLink.ts";
 import { applyCredential } from "./tokens.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+}));
+
 const refOf = (key: string, tracker = "fixture_jira") => ({
   tracker,
   host: "jira.example.test",
@@ -1162,7 +1169,7 @@ describe("linking a thread to the task its agent claimed", () => {
         expect(company.writes()).toHaveLength(0);
         yield* requireNoThreadLease(threadId);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
+    ).pipe(withCompanyPolicy),
   );
 
   it.live("reports an accepted raw claim as unconfirmed when the read-back times out", () =>
@@ -1216,7 +1223,7 @@ describe("linking a thread to the task its agent claimed", () => {
         });
         expect(company.state.claimsApplied).toBe(1);
       }),
-    ),
+    ).pipe(withCompanyPolicy),
   );
 
   it.live("drops the thread's hold when a claimed answer reads back as someone else's", () =>
@@ -1240,7 +1247,7 @@ describe("linking a thread to the task its agent claimed", () => {
         ).toEqual({ status: "conflict" });
         yield* requireNoThreadLease(threadId);
       }),
-    ),
+    ).pipe(withCompanyPolicy),
   );
 
   it.live("follows the source's own claim and release answers, and nothing else", () =>
@@ -1323,7 +1330,7 @@ describe("linking a thread to the task its agent claimed", () => {
         yield* requireNoThreadLease(threadId);
       }),
       "named",
-    ),
+    ).pipe(withCompanyPolicy),
   );
 
   it("moves the link only as the state table says, from the saved links alone", () => {

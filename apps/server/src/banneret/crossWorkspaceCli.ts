@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
@@ -93,7 +94,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
     return yield* Effect.gen(function* () {
       const grants = yield* crossWorkspaceGrants;
       const requests = yield* personRequests;
-      yield* requests.ready;
+      if (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) yield* requests.ready;
       return yield* run(grants, yield* linkSessions, requests, config);
     }).pipe(
       Effect.provide(
@@ -342,6 +343,8 @@ function requestChange(
 ) {
   return withGrants(flags, (_grants, links, requests, config) =>
     Effect.gen(function* () {
+      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants")))
+        return yield* Console.log("Cross-workspace approval is disabled.");
       if (flags.cancel) {
         if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
           return yield* new CrossWorkspaceError({
@@ -407,8 +410,9 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
     withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const from = yield* decodeFrom(flags.from);
-        const local = yield* grants.list;
-        const linked = yield* grants.listLinks;
+        const grantsEnabled = yield* resolveWorkspacePolicy("crossWorkspaceGrants");
+        const local = grantsEnabled ? yield* grants.list : [];
+        const linked = grantsEnabled ? yield* grants.listLinks : [];
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
         if (local.length + linked.length === 0)

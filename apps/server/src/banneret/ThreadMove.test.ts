@@ -83,6 +83,13 @@ import {
 } from "./lease/ThreadLeaseOwnership.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+}));
+
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
 
@@ -330,7 +337,7 @@ function world(options: Options = {}) {
           relay: { origin: relayOrigin, displayName: "Company" },
         },
       ],
-    }).pipe(Effect.andThen(effect), Effect.provide(services));
+    }).pipe(Effect.andThen(effect), Effect.provide(services), withCompanyPolicy);
   const services = infra.pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

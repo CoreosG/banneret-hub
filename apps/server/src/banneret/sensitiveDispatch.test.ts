@@ -79,6 +79,14 @@ import {
   mcpAutoHandler,
 } from "./upstreamMcpApproval.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  deviceConfirmation: true,
+  personAuthority: true,
+}));
+
 const approvalDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.timeout("5 seconds"));
 
@@ -105,7 +113,7 @@ it.effect("the MCP registration check sees directly registered tools", () =>
     const rejected = yield* Layer.build(layer).pipe(Effect.exit);
     expect(rejected._tag).toBe("Failure");
     expect(String(rejected)).toContain("new_write");
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("classifies the live workflow forge operations", () =>
@@ -128,6 +136,7 @@ it.effect("classifies the live workflow forge operations", () =>
         ),
       ),
     ),
+    withCompanyPolicy,
   ),
 );
 
@@ -153,7 +162,7 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
     expect(yield* dispatchWs("banneretRelay.chat", { action: { kind: "messages" } }, false)).toBe(
       "dispatched",
     );
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("ACP session management requires confirmation even when listing", () =>
@@ -170,7 +179,7 @@ it.effect("ACP session management requires confirmation even when listing", () =
       });
       expect(yield* dispatchWs(method, session, true)).toBe("dispatched");
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("unconfirmed sessions cannot supply a project's host scripts over WebSocket", () =>
@@ -182,7 +191,7 @@ it.effect("unconfirmed sessions cannot supply a project's host scripts over WebS
       });
       expect(yield* dispatchWs("projects.mutate", input, true)).toBe("dispatched");
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("an ordinary paired session can answer a question and cannot resolve an approval", () =>
@@ -209,7 +218,7 @@ it.effect("an ordinary paired session can answer a question and cannot resolve a
         _tag: "EnvironmentAuthorizationError",
       });
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("a provider settings write and a source sign-out require a confirmed person", () =>
@@ -223,7 +232,7 @@ it.effect("a provider settings write and a source sign-out require a confirmed p
       });
       expect(yield* dispatchWs(name, args, true)).toBe("dispatched");
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect("a project root change is sensitive on both RPC and agent dispatch", () =>
@@ -236,7 +245,7 @@ it.effect("a project root change is sensitive on both RPC and agent dispatch", (
     expect(
       dispatchKind("mcp", "t3_project_update", { projectId: "designated", title: "Project" }),
     ).toBe("safe");
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 const here = EnvironmentId.make("fixture-local");
@@ -290,7 +299,7 @@ it.effect("an approval wait expires after ten minutes and a late click cannot ru
     expect(failure.message).toBe("Waiting for approval timed out after 10 minutes.");
     expect(yield* card.approve).toBe(false);
     expect(yield* card.waitEnded!).toBe(failure.message);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("ordinary own-link MCP calls skip the approval machine at the source", () =>
@@ -341,7 +350,7 @@ it.live("ordinary own-link MCP calls skip the approval machine at the source", (
         ),
       ).toEqual(result);
     }
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.live.each([
@@ -405,7 +414,7 @@ it.live.each([
     yield* Fiber.join(call).pipe(approvalDeadline);
     expect(updated).toBe(true);
     expect(yield* card.completion!.pipe(approvalDeadline)).toBe(failure);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.effect(
@@ -445,7 +454,7 @@ it.effect(
         expect(forwarded.join("")).toBe(body);
         expect(yield* outcome.completion).toBe(reason);
       }
-    }),
+    }).pipe(withCompanyPolicy),
 );
 
 it.live("a linked machine's refusal reaches both the caller and the approved card", () =>
@@ -525,7 +534,7 @@ it.live("a linked machine's refusal reaches both the caller and the approved car
       ),
     });
     expect(yield* card.completion!).toBe(refused.message);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("scheduled sends and launches use an existing peer link without a fresh approval", () =>
@@ -634,7 +643,7 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
         .pipe(approvalDeadline);
     }
     expect(calls).toEqual(["t3_thread_send", "t3_thread_launch"]);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("the receiving MCP server admits ordinary sends and protects a linked thread move", () =>
@@ -730,7 +739,17 @@ it.live("the receiving MCP server admits ordinary sends and protects a linked th
     yield* call("approved", proof).pipe(approvalDeadline);
     expect(yield* Effect.flip(call("approved", proof).pipe(approvalDeadline))).toBeDefined();
     expect(writes).toBe(1);
-  }),
+
+    const policyOff = Effect.provideService(WorkspacePolicySource, () => undefined);
+    expect((yield* call("unheld").pipe(policyOff)).isError).not.toBe(true);
+    expect(writes).toBe(2);
+    expect(
+      yield* Effect.flip(
+        call("blocked", undefined, "link", "t3_thread_import", false, "read-only").pipe(policyOff),
+      ),
+    ).toBeDefined();
+    expect(yield* Queue.size(cards)).toBe(0);
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("a recovered handoff cannot import the thread without a new approval", () =>
@@ -811,7 +830,7 @@ it.live("a recovered handoff cannot import the thread without a new approval", (
     yield* card.refuse ?? Effect.void;
     yield* Fiber.join(recovery).pipe(approvalDeadline);
     expect(remoteCalls).toBe(0);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 const upstream = {
@@ -883,6 +902,7 @@ it.live("only a verified device can approve switching on Auto for a specific ups
         ServerConfig.layerTest(process.cwd(), { prefix: "mcp-auto-approval-" }),
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
+    withCompanyPolicy,
   ),
 );
 
@@ -908,3 +928,72 @@ it("a fresh recipe approval cannot authorize other text, destinations or actions
   expect(approvalMatches(approval, approval.name, { ...args, deliveryId: "other" })).toBe(false);
   expect(approvalMatches(approval, "another_tool", args)).toBe(false);
 });
+
+it.effect("runs registered WebSocket writes without extra confirmation", () =>
+  Effect.gen(function* () {
+    expect(
+      yield* dispatchWs(
+        "projects.mutate",
+        {
+          type: "project.update",
+          workspaceRoot: "/other/root",
+        },
+        false,
+      ),
+    ).toBe("dispatched");
+    expect(yield* Effect.exit(dispatchWs("new.unknownWrite", {}, true))).toMatchObject({
+      _tag: "Failure",
+    });
+  }),
+);
+
+it.effect("runs an ordinary Hub write and an upstream tool without asking for approval", () =>
+  Effect.gen(function* () {
+    yield* registerSensitiveCards(here, () => Effect.die("Unexpected approval"));
+    const scope = {
+      environmentId: here,
+      client: undefined,
+      issuedAt: 0,
+      requestNamespace: "policy-fixture",
+      thread: {
+        threadId: ThreadId.make("fixture"),
+        providerSessionId: "fixture",
+        providerInstanceId: liveThreadShell(ThreadId.make("fixture")).providerInstanceId,
+      },
+      capabilities: new Set<"orchestration">(),
+    };
+    let dispatched = 0;
+    const call = holdWrite({
+      tool: new McpSchema.Tool({ name: "banneret_chat_post", inputSchema: { type: "object" } }),
+      annotations: Context.empty(),
+      handle: () =>
+        Effect.sync(() => {
+          dispatched++;
+          return new McpSchema.CallToolResult({ content: [] });
+        }),
+    });
+    yield* call({ text: "post" }).pipe(
+      Effect.provideService(McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpRequestContext, {
+        clientId: 1,
+        clientCapabilities: {},
+        protocolVersion: "2025-06-18",
+      }),
+    );
+    expect(dispatched).toBe(1);
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        method: "tools/call",
+        params: { name: "banneret_chat_post", arguments: { text: "post" } },
+      }),
+    );
+    expect(
+      yield* approveUpstreamCall(scope, upstream, body, () => Effect.die("Unexpected Auto lookup")),
+    ).toBe("auto");
+    expect(
+      yield* approveUpstreamCall(scope, upstream, new TextEncoder().encode("[]"), () =>
+        Effect.die("Unexpected Auto lookup"),
+      ),
+    ).toBe("refused");
+  }),
+);

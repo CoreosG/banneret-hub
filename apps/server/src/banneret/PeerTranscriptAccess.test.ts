@@ -37,6 +37,13 @@ import { PeerSenderKeys } from "./peerSenderIdentity.ts";
 import * as LinkThreadHttp from "./peerTranscriptHttp.ts";
 import { installPeerTranscriptViewer } from "./peerTranscriptViewer.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  crossWorkspaceGrants: true,
+  deviceConfirmation: true,
+}));
+
 const box = descriptorOf("remote-box", "Box", { linkThreadStream: true });
 const laptop = descriptorOf("local-laptop", "Laptop");
 const target = ThreadId.make("target-thread");
@@ -197,6 +204,7 @@ it.effect(
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+      withCompanyPolicy,
     ),
 );
 
@@ -237,6 +245,7 @@ it.effect("authorizes the target on mixed-case and percent-encoded peer paths", 
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+    withCompanyPolicy,
   ),
 );
 
@@ -282,6 +291,7 @@ it.effect.each(["grant revoked", "re-paired as Read only"] as const)(
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+      withCompanyPolicy,
     ),
 );
 
@@ -339,5 +349,5 @@ it.effect("only the verified viewer relays its configured sending identity", () 
     expect(
       yield* handlers[WS_METHODS.peerLinksThreadItem]({ ...input, itemId }).pipe(Effect.flip),
     ).toMatchObject({ reason: "thread_not_found" });
-  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest), withCompanyPolicy),
 );

@@ -397,65 +397,63 @@ it.live("redeems workspace file transfer URLs without a session", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live(
-  "device revoke uses the real server to review stale duplicates and revoke an exact pairing",
-  () =>
-    Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.promise(() => bootServer()),
-        (value) => Effect.promise(() => stopServer(value)),
+it.live("device revoke works with workspace device confirmation off", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootServer()),
+      (value) => Effect.promise(() => stopServer(value)),
+    );
+    const bearer = yield* Effect.promise(() => desktopBearer(server));
+    const pair = (label: string) =>
+      Effect.promise(async () => {
+        const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            "Content-Type": "application/json",
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
+          body: JSON.stringify({ label }),
+        });
+        const { credential } = decodePairing(await reply.json());
+        return decodeToken(await (await exchange(server, credential)).json()).access_token;
+      });
+    const phone = yield* pair("Phone");
+    const desktop = yield* pair("Desktop app on this computer");
+    const newestDesktop = yield* pair("Desktop app on this computer");
+    const protocol = yield* webSocketProtocol(server, bearer);
+    const target = yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const states = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+      return states.devices.find(({ label }) => label === "Phone")?.sessionId;
+    }).pipe(Effect.provide(protocol));
+    expect(target).toBeDefined();
+    const cli = (args: string[]) =>
+      Effect.promise(() =>
+        NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
+          NodePath.join(import.meta.dirname, "../../bin.ts"),
+          "device",
+          "revoke",
+          ...args,
+          "--base-dir",
+          server.home,
+        ]).then(({ stdout }) => stdout),
       );
-      const bearer = yield* Effect.promise(() => desktopBearer(server));
-      const pair = (label: string) =>
-        Effect.promise(async () => {
-          const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${bearer}`,
-              "Content-Type": "application/json",
-              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            },
-            body: JSON.stringify({ label }),
-          });
-          const { credential } = decodePairing(await reply.json());
-          return decodeToken(await (await exchange(server, credential)).json()).access_token;
+    const authenticated = (token: string) =>
+      Effect.promise(async () => {
+        const reply = await fetch(`${server.origin}/api/auth/session`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
         });
-      const phone = yield* pair("Phone");
-      const desktop = yield* pair("Desktop app on this computer");
-      const newestDesktop = yield* pair("Desktop app on this computer");
-      const protocol = yield* webSocketProtocol(server, bearer);
-      const target = yield* Effect.gen(function* () {
-        const client = yield* RpcClient.make(WsRpcGroup);
-        const states = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
-        return states.devices.find(({ label }) => label === "Phone")?.sessionId;
-      }).pipe(Effect.provide(protocol));
-      expect(target).toBeDefined();
-      const cli = (args: string[]) =>
-        Effect.promise(() =>
-          NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
-            NodePath.join(import.meta.dirname, "../../bin.ts"),
-            "device",
-            "revoke",
-            ...args,
-            "--base-dir",
-            server.home,
-          ]).then(({ stdout }) => stdout),
-        );
-      const authenticated = (token: string) =>
-        Effect.promise(async () => {
-          const reply = await fetch(`${server.origin}/api/auth/session`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            },
-          });
-          return reply.json();
-        });
-      expect(yield* cli(["--stale", "--yes"])).toContain("Revoked 1 pairing.");
-      expect(yield* authenticated(desktop)).toMatchObject({ authenticated: false });
-      expect(yield* authenticated(newestDesktop)).toMatchObject({ authenticated: true });
-      expect(yield* authenticated(phone)).toMatchObject({ authenticated: true });
-      expect(yield* cli([deviceFingerprint(target!), "--yes"])).toContain("Revoked 1 pairing.");
-      expect(yield* authenticated(phone)).toMatchObject({ authenticated: false });
-    }).pipe(Effect.scoped),
+        return reply.json();
+      });
+    expect(yield* cli(["--stale", "--yes"])).toContain("Revoked 0 pairings.");
+    expect(yield* authenticated(desktop)).toMatchObject({ authenticated: true });
+    expect(yield* authenticated(newestDesktop)).toMatchObject({ authenticated: true });
+    expect(yield* authenticated(phone)).toMatchObject({ authenticated: true });
+    expect(yield* cli([deviceFingerprint(target!), "--yes"])).toContain("Revoked 1 pairing.");
+    expect(yield* authenticated(phone)).toMatchObject({ authenticated: false });
+  }).pipe(Effect.scoped),
 );

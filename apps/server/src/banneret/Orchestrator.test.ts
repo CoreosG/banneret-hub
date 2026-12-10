@@ -55,6 +55,13 @@ import {
   ref,
 } from "./lease/leaseTracker.testkit.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+}));
+
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
 
@@ -356,65 +363,67 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
       ),
     )[TASK_LEASE_WS_METHODS.orchestrator];
   };
-  return world.run(
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const person = asCaller(personSession, config);
-      const unconfirmed = asCaller(agentSession, config);
-      const set = { action: "set", relayOrigin, threadId: world.parent } as const;
-      const clear = { action: "set", relayOrigin, threadId: null } as const;
-      const get = { action: "get", relayOrigin } as const;
-      const refusal = {
-        detail: "Only a confirmed device of the person can change the main orchestrator.",
-      };
+  return world
+    .run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const person = asCaller(personSession, config);
+        const unconfirmed = asCaller(agentSession, config);
+        const set = { action: "set", relayOrigin, threadId: world.parent } as const;
+        const clear = { action: "set", relayOrigin, threadId: null } as const;
+        const get = { action: "get", relayOrigin } as const;
+        const refusal = {
+          detail: "Only a confirmed device of the person can change the main orchestrator.",
+        };
 
-      expect(yield* Effect.flip(selectOrchestrator(set))).toMatchObject(refusal);
-      expect(yield* Effect.flip(unconfirmed(set))).toMatchObject(refusal);
-      expect(yield* Effect.flip(unconfirmed({ action: "create", relayOrigin }))).toMatchObject(
-        refusal,
-      );
-      expect(yield* person(get)).toMatchObject({ main: null });
-      expect(yield* person(set)).toMatchObject({ main: world.parent });
-      expect(yield* Effect.flip(unconfirmed(clear))).toMatchObject(refusal);
-      expect(yield* unconfirmed(get)).toMatchObject({ main: world.parent });
-      expect(yield* Effect.flip(unconfirmed({ ...set, projectId: world.repo }))).toMatchObject({
-        detail: expect.stringContaining("approve"),
-      });
-      expect(yield* person({ ...set, projectId: world.repo })).toMatchObject({
-        projects: { repo: world.parent },
-      });
-      const replaceProject = {
-        ...set,
-        projectId: world.repo,
-        threadId: world.replacement,
-      } as const;
-      expect(
-        yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "settle" })),
-      ).toMatchObject({
-        detail: expect.stringContaining("approve"),
-      });
-      expect(yield* unconfirmed(get)).toMatchObject({
-        main: world.parent,
-        projects: { [world.repo]: world.parent },
-      });
-      expect(yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "keep" }))).toMatchObject(
-        {
+        expect(yield* Effect.flip(selectOrchestrator(set))).toMatchObject(refusal);
+        expect(yield* Effect.flip(unconfirmed(set))).toMatchObject(refusal);
+        expect(yield* Effect.flip(unconfirmed({ action: "create", relayOrigin }))).toMatchObject(
+          refusal,
+        );
+        expect(yield* person(get)).toMatchObject({ main: null });
+        expect(yield* person(set)).toMatchObject({ main: world.parent });
+        expect(yield* Effect.flip(unconfirmed(clear))).toMatchObject(refusal);
+        expect(yield* unconfirmed(get)).toMatchObject({ main: world.parent });
+        expect(yield* Effect.flip(unconfirmed({ ...set, projectId: world.repo }))).toMatchObject({
           detail: expect.stringContaining("approve"),
-        },
-      );
-      expect(yield* person({ ...replaceProject, replace: "keep" })).toMatchObject({
-        projects: { repo: world.replacement },
-      });
-      expect(yield* person(clear)).toMatchObject({ main: null });
-      expect(world.launched).toEqual([]);
-      expect(yield* person({ action: "create", relayOrigin })).toMatchObject({
-        main: ThreadId.make("created"),
-      });
-      expect(world.launched).toEqual([
-        { projectId: world.scratch, modelSelection: defaultModelSelection },
-      ]);
-    }),
-  );
+        });
+        expect(yield* person({ ...set, projectId: world.repo })).toMatchObject({
+          projects: { repo: world.parent },
+        });
+        const replaceProject = {
+          ...set,
+          projectId: world.repo,
+          threadId: world.replacement,
+        } as const;
+        expect(
+          yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "settle" })),
+        ).toMatchObject({
+          detail: expect.stringContaining("approve"),
+        });
+        expect(yield* unconfirmed(get)).toMatchObject({
+          main: world.parent,
+          projects: { [world.repo]: world.parent },
+        });
+        expect(
+          yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "keep" })),
+        ).toMatchObject({
+          detail: expect.stringContaining("approve"),
+        });
+        expect(yield* person({ ...replaceProject, replace: "keep" })).toMatchObject({
+          projects: { repo: world.replacement },
+        });
+        expect(yield* person(clear)).toMatchObject({ main: null });
+        expect(world.launched).toEqual([]);
+        expect(yield* person({ action: "create", relayOrigin })).toMatchObject({
+          main: ThreadId.make("created"),
+        });
+        expect(world.launched).toEqual([
+          { projectId: world.scratch, modelSelection: defaultModelSelection },
+        ]);
+      }),
+    )
+    .pipe(withCompanyPolicy);
 });
 
 const exhausted = {

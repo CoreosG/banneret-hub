@@ -29,6 +29,14 @@ import {
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { currentWorkAuthority } from "./workAuthority.ts";
 
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
+
 const threadId = ThreadId.make("authority-thread");
 const runId = RunId.make("opening-run");
 const messageId = MessageId.make("opening-message");
@@ -164,7 +172,7 @@ it.effect("an unconfirmed CLI resume takes authority away from a held scheduled 
     expect(yield* authorized).toBe(false);
     yield* send(personSession, resume, released);
     expect(yield* authorized).toBe(true);
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.provide(services), withCompanyPolicy),
 );
 
 it.effect("an unconfirmed continuation cannot inherit the original provider prompt authority", () =>
@@ -186,7 +194,7 @@ it.effect("an unconfirmed continuation cannot inherit the original provider prom
     expect(yield* authorized).toBe(true);
     yield* send(cliSession, resume, continuation);
     expect(yield* authorized).toBe(false);
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.provide(services), withCompanyPolicy),
 );
 
 it.effect(
@@ -218,7 +226,7 @@ it.effect(
       yield* send(personSession, steer, accepted);
       expect(yield* authorized).toBe(true);
       expect(yield* providerCommand).toBe(true);
-    }).pipe(Effect.provide(services)),
+    }).pipe(Effect.provide(services), withCompanyPolicy),
 );
 
 it.effect("a verified edit authorizes a queued provider sign-out", () =>
@@ -247,7 +255,7 @@ it.effect("a verified edit authorizes a queued provider sign-out", () =>
     });
     if (edited?.type !== "message.updated") throw new Error("Expected the edited prompt.");
     expect(yield* decide(run, edited.payload)).toBe(true);
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.provide(services), withCompanyPolicy),
 );
 
 it.effect("an already queued schedule keeps only the revision it was dispatched with", () =>
@@ -259,7 +267,7 @@ it.effect("an already queued schedule keeps only the revision it was dispatched 
     expect(yield* authorized).toBe(false);
     yield* sql`UPDATE scheduled_tasks SET created_by = 'verified-user' WHERE task_id = ${taskId}`;
     expect(yield* authorized).toBe(false);
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.provide(services), withCompanyPolicy),
 );
 
 it.effect("an unconfirmed read receipt preserves the run revision", () =>
@@ -274,5 +282,5 @@ it.effect("an unconfirmed read receipt preserves the run revision", () =>
     );
     expect(yield* read).toEqual(before);
     expect(yield* authorized).toBe(true);
-  }).pipe(Effect.provide(services)),
+  }).pipe(Effect.provide(services), withCompanyPolicy),
 );

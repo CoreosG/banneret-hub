@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - A fresh approval has a unique, opaque card ID.
 import * as NodeCrypto from "node:crypto";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -7,7 +8,12 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type DispatchSurface, payloadHash, sensitiveAction } from "./sensitiveActions.ts";
+import {
+  type DispatchSurface,
+  knownDispatch,
+  payloadHash,
+  sensitiveAction,
+} from "./sensitiveActions.ts";
 
 const encodeKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
@@ -80,16 +86,20 @@ export const registerSensitiveCards = (environmentId: EnvironmentId, open: OpenC
       }),
   );
 
-export const raiseSensitiveCard = (environmentId: EnvironmentId, card: SensitiveCard) =>
-  Effect.suspend(() =>
-    sensitiveAction({
-      ...(card.surface === undefined ? {} : { surface: card.surface }),
-      name: card.name,
-      args: card.target,
-    })
-      ? (machines.get(environmentId)?.(card) ?? Effect.succeed(false))
-      : Effect.succeed(false),
-  );
+export const raiseSensitiveCard = Effect.fn("Banneret.dispatchSensitiveCard")(function* (
+  environmentId: EnvironmentId,
+  card: SensitiveCard,
+) {
+  const surface = card.surface ?? "local";
+  if (
+    !knownDispatch(surface, card.name) ||
+    !sensitiveAction({ surface, name: card.name, args: card.target })
+  )
+    return false;
+  if (!(yield* resolveWorkspacePolicy("approvals", { environmentId, threadId: card.threadId })))
+    return (yield* card.stillCurrent ?? Effect.succeed(true)) && (yield* card.approve);
+  return yield* machines.get(environmentId)?.(card) ?? Effect.succeed(false);
+});
 
 /** Holds one dispatch while its exact snapshot is on the person's card. */
 export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDispatch")(function* (
@@ -103,6 +113,14 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
     readonly completion?: Effect.Effect<string | null>;
   },
 ) {
+  if (action.surface !== "upstream" && !knownDispatch(action.surface, action.name)) return false;
+  if (
+    !(yield* resolveWorkspacePolicy("approvals", {
+      environmentId,
+      ...(action.threadId && { threadId: action.threadId }),
+    }))
+  )
+    return true;
   const decision = yield* Deferred.make<boolean, ApprovalWaitTimedOut>();
   const ended = yield* Deferred.make<string>();
   const stillCurrent = Deferred.isDone(decision).pipe(Effect.map((done) => !done));

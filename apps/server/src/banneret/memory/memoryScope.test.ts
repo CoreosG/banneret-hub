@@ -60,6 +60,12 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { capturedScope } from "./capture.ts";
 import { workflowHandlers } from "./workflowHandlers.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  deviceConfirmation: true,
+}));
+
 const environmentId = EnvironmentId.make("scope-test");
 const threadId = ThreadId.make("scope-chat");
 const shell = liveThreadShell(threadId);
@@ -320,7 +326,7 @@ it.effect.each(table)(
         expect(yield* Effect.flip(access.openPersonal((store) => store.list(false)))).toMatchObject(
           { code: "capability_denied" },
         );
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it("refuses a proposal for any box that is not ticked, and names the ticked ones", () => {
@@ -367,7 +373,7 @@ it.effect(
       // A workspace under a company is no different: the Personal file is not keyed by a login.
       expect(personalStoreName).toBe("personal.sqlite");
       expect(access.storeId).not.toBe("personal");
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("follows the most specific box on a key held in two, and flags it in the thread", () =>
@@ -424,7 +430,7 @@ it.effect("follows the most specific box on a key held in two, and flags it in t
     expect(settled).toContain("private repo");
     expect(settled).not.toContain("home repo");
     expect(yield* agent.open((store) => store.layerConflicts(threadId))).toHaveLength(0);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("writes chat memory every third material turn and delivers it once after a switch", () =>
@@ -469,7 +475,7 @@ it.effect("writes chat memory every third material turn and delivers it once aft
     yield* play(chat, turn(7, [{ type: "file_change" }]));
     expect(yield* chat.deliver(threadId, RunId.make("run-8"), 80)).toEqual([]);
     expect(chats.read(threadId)!.pendingTurns).toBe(0);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("gives a guest-shared thread no chat memory, and removes it with the thread", () =>
@@ -496,7 +502,7 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
     } as unknown as OrchestrationV2DomainEvent);
     expect(chats.read(threadId)).toBeNull();
     expect(yield* agentMemoryBoxes(threadId, environmentId)).toMatchObject({ boxes: ["chat"] });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 const skill = (name: string) => `---\nname: ${name}\ndescription: The ${name} steps.\n---\nDo it.`;
@@ -539,7 +545,7 @@ it.effect.each([
         .map((s) => s.name)
         .toSorted(),
     ).toEqual(["home-routine", "my-habit", "team-release"]);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("leaves out a skill the thread's tool switches turn off", () =>
@@ -563,7 +569,7 @@ it.effect("leaves out a skill the thread's tool switches turn off", () =>
     // The person's own screen still lists it.
     const person = yield* skillCatalog(threadId, environmentId, { person: true });
     expect([...person.skills.keys()]).toContain("home-routine");
-  }).pipe(Effect.scoped, Effect.provide(layers)),
+  }).pipe(Effect.scoped, Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("builds on a summary only from the same provider, or one delivered to it", () =>
@@ -591,7 +597,7 @@ it.effect("builds on a summary only from the same provider, or one delivered to 
     runs.pop();
     for (const n of [7, 8, 9]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(prompts.at(-1)).toContain("summary 2");
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("discards a summary that finishes after a hand-off to another provider", () =>
@@ -614,7 +620,7 @@ it.effect("discards a summary that finishes after a hand-off to another provider
       deliveredInstance: "claudeAgent",
       text: expect.stringContaining("summary 1"),
     });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -631,7 +637,7 @@ it.effect(
       for (const n of [2, 3, 4]) yield* play(chat, turn(n, [{ type: "file_change" }]));
       expect(prompts.at(-1)).toContain("Ask 2 on codex");
       expect(prompts.at(-1)).not.toContain("Ask 1 on");
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -665,7 +671,7 @@ it.effect(
       const { report } = yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
       expect(report?.proposalKey).toMatch(/^captured-/);
       expect(report).not.toHaveProperty("paused");
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect.each([
@@ -689,7 +695,7 @@ it.effect.each([
       expect(yield* Effect.flip(access.openPersonal((store) => store.list(false)))).toMatchObject({
         code: "capability_denied",
       });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("reads and searches honour the person's choice on a key held in two boxes", () =>
@@ -726,7 +732,7 @@ it.effect("reads and searches honour the person's choice on a key held in two bo
     yield* access.open((store) => store.settleLayers("dotfiles", "personal"));
     expect(yield* read()).toContain("private repo");
     expect(yield* search()).toEqual([expect.stringContaining("private repo")]);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -763,7 +769,7 @@ it.effect(
       yield* saveThreadMemory(threadId, ["chat", "workspace"]);
       const after = yield* rpcHandlers["memory.summary"]({ threadId });
       expect(JSON.stringify(after)).not.toContain("private repo");
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it("imports a note marked personal into the Personal store only, never another box", () => {
@@ -817,7 +823,7 @@ it.effect("a capture writes only where the boxes allow when it writes, not when 
     expect(
       capturedScope("feedback", (yield* agentMemoryBoxes(threadId, environmentId)).boxes),
     ).toBeUndefined();
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect.each([
@@ -850,7 +856,7 @@ it.effect.each([
       projects: "project" in designations ? { [shell.projectId]: designations.project } : {},
     });
     expect(yield* funnelRoute(threadId, environmentId)).toMatchObject(expected);
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -895,7 +901,7 @@ it.effect(
         expect(JSON.stringify(person)).not.toContain("Only a person");
       }
       expect(yield* as("desktop-bootstrap")["memory.dropped"]({ threadId })).toEqual([]);
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -923,7 +929,7 @@ it.effect(
       const listed = yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
       expect(listed.length).toBeGreaterThan(0);
       for (const note of listed) expect(note.place).toBe(person?.place);
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 const encodeBudget = Schema.encodeSync(MemoryBudgetResult);
@@ -955,7 +961,7 @@ it.effect("memory chip reads carry the server's person verdict on the wire", () 
       expect(encodeModels(models).person).toBe(expected);
       expect(encodeRoundup(roundup).person).toBe(expected);
     }
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("an agent gets the roundup count without the proposed notes", () =>
@@ -989,7 +995,7 @@ it.effect("an agent gets the roundup count without the proposed notes", () =>
       count: 1,
       items: [],
     });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -1055,7 +1061,7 @@ it.effect(
           }),
         ),
       ).toBeDefined();
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("does not offer or accept Personal for a proposal that points at a project file", () =>
@@ -1114,7 +1120,7 @@ it.effect("does not offer or accept Personal for a proposal that points at a pro
       version: unbound.version,
       scope: "personal",
     });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -1166,7 +1172,7 @@ it.effect(
       expect(
         (yield* as("desktop-bootstrap")["memory.held"]({ threadId })).map((c) => c.key),
       ).toEqual(["mine"]);
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect("reads this chat's own summary for the Memory page, and nothing for another chat", () =>
@@ -1201,7 +1207,7 @@ it.effect("reads this chat's own summary for the Memory page, and nothing for an
     expect(
       yield* Effect.flip(as("cli-issued-session")["memory.chatSummary"]({ threadId })),
     ).toMatchObject({ detail: expect.stringContaining("Only a person") });
-  }).pipe(Effect.provide(layers)),
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -1236,7 +1242,7 @@ it.effect(
       expect(listed.length).toBeGreaterThan(0);
       expect(listed.every((note) => !note.funnel?.changeTo)).toBe(true);
       expect(yield* rpcHandlers["memory.dropped"]({ threadId })).toEqual([]);
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
 it.effect(
@@ -1274,5 +1280,5 @@ it.effect(
       expect(
         yield* Effect.flip(rpcHandlers["memory.undoDelete"]({ threadId, undoId: gone.undoId })),
       ).toBeDefined();
-    }).pipe(Effect.provide(layers)),
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
 );

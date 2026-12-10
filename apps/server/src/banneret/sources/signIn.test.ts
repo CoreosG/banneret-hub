@@ -44,6 +44,14 @@ import {
   transitionCredential,
 } from "./tokens.ts";
 
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
+
+const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: true,
+  personAuthority: true,
+  deviceConfirmation: true,
+}));
+
 const hub = makeHub(McpServer.McpServer);
 
 interface Seen {
@@ -409,7 +417,7 @@ describe("signing in to a company source", () => {
           ).toBe(true);
         }),
       ),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("refreshes before a call, once for many requests, and keeps the new token", () => {

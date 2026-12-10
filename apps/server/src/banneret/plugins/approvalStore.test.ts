@@ -381,3 +381,16 @@ test("an Always decision for one linked environment cannot approve another linke
     authorized: "",
   });
 });
+
+test("releasing an unexpired hold claims it once without recording a person's approval", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  let now = 0;
+  const store = approvalStore(db, undefined, () => now);
+  const old = store.hold(call);
+  now = approvalWaitLimitMs;
+  const current = store.hold({ ...call, args: "{}" });
+  expect(store.release(old.id)).toBe(false);
+  expect(store.release(current.id)).toBe(true);
+  expect(store.release(current.id)).toBe(false);
+  expect(store.get(current.id)).toMatchObject({ state: "running", authorized: "", actor: "" });
+});

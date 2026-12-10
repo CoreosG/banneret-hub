@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
   WS_METHODS,
@@ -22,7 +23,12 @@ import {
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
-import { dispatchKind, runtimeQuestionTarget, sensitiveAction } from "../sensitiveActions.ts";
+import {
+  dispatchKind,
+  knownDispatch,
+  runtimeQuestionTarget,
+  sensitiveAction,
+} from "../sensitiveActions.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
@@ -162,7 +168,11 @@ export function installSensitiveWsDispatch(
           ? runtimeQuestionTarget(input)
           : undefined;
       const authorize = Effect.gen(function* () {
-        if (yield* person) return;
+        if (
+          knownDispatch("ws", name) &&
+          (!(yield* resolveWorkspacePolicy("personAuthority")) || (yield* person))
+        )
+          return;
         if (question && (yield* isRuntimeQuestion(question.threadId, question.requestId))) return;
         return yield* new EnvironmentAuthorizationError({
           message: deviceConfirmationRefusal(machine).message,

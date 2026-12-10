@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -147,6 +148,10 @@ const dispatchRouter = Layer.effect(
             return yield* authenticationFailure(result.failure, request);
           const session = result.success;
           if (
+            (yield* resolveWorkspacePolicy("personAuthority", {
+              environmentId: here,
+              sessionId: session.sessionId,
+            })) &&
             !(yield* isVerifiedPersonSession(session, auth).pipe(
               Effect.provideContext(personServices),
             ))

@@ -1,3 +1,4 @@
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - Hash the exact bytes that the gateway forwards.
 import * as NodeCrypto from "node:crypto";
 import {
@@ -38,8 +39,10 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
         Object.hasOwn(value.mcpServers, server) ? value.mcpServers[server]?.transport : undefined,
       );
       const transport = yield* getTransport;
-      const canChange = transport?.type === "http" && (yield* person);
       if (transport?.type !== "http") return { allowAuto: false, canChange: false };
+      if (!(yield* resolveWorkspacePolicy("approvals")))
+        return { allowAuto: true, canChange: false };
+      const canChange = yield* person;
       const fingerprint = payloadHash(transport);
       const current = yield* upstreamMcpAuto(server, fingerprint);
       if (allowAuto === undefined) return { allowAuto: current, canChange };
@@ -147,6 +150,13 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
   const action = gatewayAction(body);
   if (action.kind === "read") return "read" as const;
   if (action.kind === "invalid" || body === undefined) return "refused" as const;
+  if (
+    !(yield* resolveWorkspacePolicy("approvals", {
+      environmentId: scope.environmentId,
+      threadId: scope.thread.threadId,
+    }))
+  )
+    return "auto" as const;
   const { name, transport } = upstream;
   const fingerprint = payloadHash(transport);
   if (!action.fixed && (yield* allowsAuto(name, fingerprint))) return "auto" as const;

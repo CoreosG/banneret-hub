@@ -47,9 +47,11 @@ export const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (
 /** A confirmed incoming link establishes ownership of its threads, independently of caller authority. */
 export const isForeignOrganizationTarget = Effect.fn("BanneretAgents.foreignTarget")(function* (
   id: ThreadId,
+  pairedSession?: string,
 ) {
   const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(id, []);
   if (thread.guestShare || thread.delegatedFrom) return true;
+  if (pairedSession !== undefined) return thread.linkOrigin?.sessionId !== pairedSession;
   return (
     !!thread.linkOrigin &&
     isLinkedThread(thread) &&
