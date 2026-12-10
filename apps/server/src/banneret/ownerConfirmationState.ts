@@ -359,6 +359,27 @@ export const applyOwnerConfirmations = Effect.fn("BanneretOwnerConfirmation.appl
   };
 });
 
+/**
+ * A confirmed session that turns out to be a withdrawn device loses its confirmation: the withdrawal
+ * arrived while nothing here said which device the session was.
+ */
+export const withoutWithdrawnDevice = (
+  state: PersonDeviceRecord,
+  sessionId: string,
+  thumbprint: string,
+): PersonDeviceRecord => {
+  if (!state.confirmed.includes(sessionId) || !state.denied?.includes(devicePrefix + thumbprint))
+    return state;
+  const applied = { ...state.verifiedApplied };
+  delete applied[sessionId];
+  return {
+    ...state,
+    confirmed: state.confirmed.filter((id) => id !== sessionId),
+    verifiedApplied: applied,
+    revision: NodeCrypto.randomUUID(),
+  };
+};
+
 export const retainedOwnerDecisions = (
   state: PersonDeviceRecord,
   rows: ReadonlyArray<Identity>,
