@@ -689,6 +689,8 @@ granted link's calls match. A live peer bearer issued without a registry entry r
 authenticates, using its original session ID. It has no recorded environment or signing key. Active peer sessions
 renew on authenticated use and keep their session ID, confirmation and grants. Revocation or inactivity past the
 credential's expiry requires linking again and confirming the replacement.
+Re-pairing ends the previous session on the serving machine before replacing the local credential. If the previous
+session cannot be ended, the replacement fails.
 [apps/server/src/banneret/peerLinkEnvironment.ts]
 [apps/server/src/banneret/crossWorkspacePeers.ts]
 
