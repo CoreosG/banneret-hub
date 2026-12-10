@@ -224,6 +224,21 @@ describe("CrossWorkspaceAccess", () => {
     expect(container.textContent).not.toContain("cross-workspace");
   });
 
+  it("keeps the way to remove a device confirmation while grants are off", async () => {
+    grantsOff();
+    mocks.devices.mockResolvedValue(
+      AsyncResult.success({
+        canConfirm: true,
+        unconfirmed: 0,
+        devices: [{ sessionId: "tablet", label: "Tablet", confirmedOn: "Laptop" }],
+      }),
+    );
+    await render();
+    expect(Array.from(container.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "Remove confirmation here",
+    ]);
+  });
+
   it("says nothing when no device waits", async () => {
     mocks.list.mockResolvedValue(
       AsyncResult.success({

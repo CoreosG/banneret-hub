@@ -623,8 +623,9 @@ The view reads the thread title and host from the server or its confirmed Full-a
 known names. A grant or request whose link has ended and whose thread has no known title is not listed; one on a live
 link with no title shows its host and thread ID. Without a workspace policy that turns grants on, Settings shows no
 Cross-workspace access section; saved grants are kept [apps/server/src/banneret/crossWorkspacePeers.ts].
-**Agent decision.** On mobile, where that section also carries device confirmation, a device waiting for
-confirmation still shows, headed **Device confirmation**, when grants are off: device confirmation has its own policy.
+**Agent decision.** On mobile, where that section also carries device confirmation, its device notes and
+**Remove confirmation here** still show when grants are off, headed **Device confirmation**: device confirmation has
+its own policy.
 A linked grant needs a verified title and a live link before it can be confirmed. A confirmation is held back, and the request stays pending,
 when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
 **Agent decision.** An agent that can read and write the server's database can still edit the grants table

@@ -169,10 +169,14 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     loadedSnapshot?.environmentId === environmentId ? loadedSnapshot.value : undefined;
   const grantsOff = answered?.kind === "ready" && !answered.grantsEnabled;
   // Device confirmation has its own policy, and the server reports none of these while it is off.
-  const devicesWait =
-    deviceState !== null &&
-    (deviceState.firstDeviceAvailable || waiting > 0 || !!deviceState.firstDeviceCode);
-  if (!canRead || !answered || (grantsOff && !devicesWait)) return null;
+  const hasDeviceRows =
+    confirmedAt != null ||
+    (deviceState !== null &&
+      (deviceState.firstDeviceAvailable ||
+        waiting > 0 ||
+        !!deviceState.firstDeviceCode ||
+        deviceState.devices.some((device) => device.confirmedOn)));
+  if (!canRead || !answered || (grantsOff && !hasDeviceRows)) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
     const key = grantKey(grant);
