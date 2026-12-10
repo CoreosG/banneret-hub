@@ -330,9 +330,9 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].
 - Health values (memory only): `healthy`, `unreachable`, `outside_check_pending`, `clock_wrong`, `refused`,
   `unknown_machine`, `forbidden`, `invalid_reply` [packages/contracts/src/banneretRelay.ts:90-100].
-- A 403 to a call about one item (a source token, a chat, a role, another machine, a sandbox, an approval)
-  refuses only that item and leaves health alone. `network_identity_mismatch`, this machine's own removal and
-  calls about no one item, such as the heartbeat, set `forbidden` [apps/server/src/banneret/relay/Enrolment.ts].
+- A 403 sets `forbidden` only when it is about the connection: `network_identity_mismatch` on any call, the
+  capabilities read, the heartbeat, a setup call, or this machine's own removal. Any other 403 goes to whoever
+  asked and leaves health alone [apps/server/src/banneret/relay/Enrolment.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s
