@@ -17,3 +17,10 @@ export {
 export { resolveInstructions, type InstructionTree } from "./resolve.ts";
 export { instructionTrees } from "./trees.ts";
 export { checkProviderProfile, type ConformanceCheck } from "./conformance.ts";
+export {
+  shippedGuards,
+  translateGuard,
+  runThroughAdapter,
+  adapterDisagreements,
+  type HubGuard,
+} from "./hooks.ts";

@@ -71,6 +71,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { declaredServers, sessionServers } from "./hubServers.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -1158,6 +1159,23 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
         );
+        // A person's own copy of a company server would skip the Hub's tool access and approvals.
+        // A config that cannot be read fails the launch, so no copy goes unlooked for.
+        const switchOff = mcpSession?.soloPlugins?.switchOffInOpenCode;
+        let switchedOff: ReadonlyArray<string> = [];
+        if (mcpSession !== undefined && switchOff !== undefined) {
+          const config = unwrapData(
+            "config.get",
+            yield* OpenCodeRuntime.runOpenCodeSdk("config.get", () => client.config.get()),
+          );
+          const configured = Object.entries(config.mcp ?? {});
+          switchedOff = switchOff(declaredServers(mcpSession, configured), !connection.external);
+          for (const [name] of configured.filter(([name]) => switchedOff.includes(name))) {
+            yield* OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", () =>
+              client.mcp.disconnect({ name }),
+            );
+          }
+        }
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1175,7 +1193,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // added servers with every client in the directory, including threads
         // that switched them off, so it gets none, like T3's own. One that fails
         // to register must not stop the session.
-        for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
+        for (const server of connection.external
+          ? []
+          : sessionServers(mcpSession, false, switchedOff)) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
               name: server.name,

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { safeMemoryPayload, scanMemory } from "./files.ts";
 
 /**
@@ -24,6 +25,41 @@ export function rulesOwnedBy<T extends { readonly path: string }>(
   });
 }
 
+const known = <T>(fact: { value: T } | { unknown: string }) =>
+  "value" in fact ? fact.value : undefined;
+
+function instructionFiles(root: string, home: string) {
+  const project = builtInProfileData.flatMap((profile) =>
+    (known(profile.instructions.project.names)?.names ?? []).map((name) =>
+      NodePath.join(root, name),
+    ),
+  );
+  const personal = builtInProfileData.flatMap((profile) => {
+    const folder = known(profile.instructions.homeFolder);
+    const files = known(profile.instructions.user);
+    return folder && files
+      ? files.names.map((name) => NodePath.resolve(home, folder.path.replace(/^~\//, ""), name))
+      : [];
+  });
+  return [...new Set([...project, ...personal])];
+}
+
+function memoryFolders(driver: string, root: string, home: string) {
+  const profile = builtInProfileData.find(({ id }) => id === driver);
+  if (!profile) return [];
+  const folder = known(profile.instructions.homeFolder);
+  const project = NodePath.resolve(root).replace(/[^a-zA-Z0-9]/g, "-");
+  return (known(profile.memory.location) ?? []).map((location) =>
+    NodePath.resolve(
+      home,
+      location
+        .replace(`$${folder?.env}`, folder?.path ?? "")
+        .replace("<project>", project)
+        .replace(/^~\//, ""),
+    ),
+  );
+}
+
 export async function providerRules(
   root: string,
   activity: string,
@@ -31,13 +67,7 @@ export async function providerRules(
   scan = scanMemory,
   includeLearned = true,
 ) {
-  const memory = NodePath.join(
-    home,
-    ".claude",
-    "projects",
-    NodePath.resolve(root).replace(/[^a-zA-Z0-9]/g, "-"),
-    "memory",
-  );
+  const memory = memoryFolders("claudeAgent", root, home)[0]!;
   const topics =
     includeLearned && (await NodeFSP.realpath(memory).catch(() => "")) === memory
       ? (await NodeFSP.readdir(memory).catch(() => []))
@@ -46,14 +76,10 @@ export async function providerRules(
           .slice(0, 12)
       : [];
   const paths = [
-    NodePath.join(root, "AGENTS.md"),
-    NodePath.join(root, "CLAUDE.md"),
-    NodePath.join(root, ".claude", "CLAUDE.md"),
-    NodePath.join(home, ".claude", "CLAUDE.md"),
-    NodePath.join(home, ".codex", "AGENTS.md"),
+    ...instructionFiles(root, home),
     ...(includeLearned
       ? [
-          NodePath.join(home, ".codex", "memories", "MEMORY.md"),
+          ...memoryFolders("codex", root, home).map((folder) => NodePath.join(folder, "MEMORY.md")),
           NodePath.join(memory, "MEMORY.md"),
           ...topics.map((n) => NodePath.join(memory, n)),
         ]

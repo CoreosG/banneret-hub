@@ -19,7 +19,14 @@ import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { threadWorkspace } from "./workspace.ts";
 import { readPlugins } from "./registry.ts";
-import { forgetLaunch, markCompanyEntry } from "../sources/ownCopies.ts";
+import {
+  forgetLaunch,
+  hasCompanyEntry,
+  markCompanyEntry,
+  ownOpenCodeCopies,
+  recordLaunch,
+  type OwnServer,
+} from "../sources/ownCopies.ts";
 import { sourcesFor, type ThreadSource } from "../sources/ThreadSources.ts";
 
 export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
@@ -140,14 +147,29 @@ export const McpSessionRegistry = Effect.gen(function* () {
           codex: standsFor({ url, http_headers: headers }),
         };
       });
+      const claude = Object.fromEntries(servers.map((s) => [s.name, s.claude]));
       return {
         config: {
           ...session,
           soloPlugins: {
-            pluginClaude: Object.fromEntries(servers.map((s) => [s.name, s.claude])),
+            pluginClaude: claude,
             pluginCodex: Object.fromEntries(servers.map((s) => ["mcp_servers." + s.name, s.codex])),
-            pluginCursor: Object.fromEntries(servers.map((s) => [s.name, s.claude])),
+            pluginCursor: claude,
+            pluginOpenCode: claude,
             companyWorkspace,
+            ...(hasCompanyEntry(claude)
+              ? {
+                  switchOffInOpenCode: (own: ReadonlyArray<OwnServer>, canSwitchOff: boolean) => {
+                    const found = ownOpenCodeCopies(claude, own);
+                    recordLaunch(
+                      request.threadId,
+                      "OpenCode",
+                      found.copies.map((copy) => ({ ...copy, off: canSwitchOff })),
+                    );
+                    return canSwitchOff ? found.names : [];
+                  },
+                }
+              : {}),
           },
         },
       };
