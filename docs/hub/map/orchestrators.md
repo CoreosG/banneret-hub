@@ -623,9 +623,9 @@ The view reads the thread title and host from the server or its confirmed Full-a
 known names. A grant or request with no title shows its host and thread ID. Once a link is revoked or expires, the
 app stops listing its grants and pending requests. A person reading the list there deletes them, with their withdrawal
 receipt files, once the link is revoked. **Agent decision.** An expired link's are deleted only a week after the
-expiry, so a host clock that jumps ahead and is set back within that week loses no grant. `revoke --link` follows the
-same rule for the link it names, without a confirmation, and refuses an id that no incoming link session has. A grant
-or request is listed, in the app and by `thread cross-workspace list`, only while workspace policy turns grants on for
+expiry, so a host clock that jumps less than a week past it and is then set back loses no grant. `revoke --link`
+follows the same rule for the link it names, without a confirmation, and refuses an id that no incoming link session
+has. A grant or request is listed, in the app and by `thread cross-workspace list`, only while workspace policy turns grants on for
 its thread or link. When the app lists nothing and policy does not turn them on for the machine, Settings shows no
 Cross-workspace access section; grants on live links are kept
 [apps/server/src/banneret/crossWorkspacePeers.ts].
