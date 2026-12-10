@@ -33,9 +33,8 @@ export function RecipeDraft({
       refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not do that.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   return (

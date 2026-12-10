@@ -1,7 +1,8 @@
 # Banneret Hub: runs the fork-owned server tests (relay enrolment, workspaces, the real-server wiring
 # check), the identity check and brand rewrite tests (including the built server's identity), the
-# contracts they share with the web app, the web app's fork-owned unit tests, the desktop app's
-# fork-owned and startup tests, and the server, web, desktop, contracts and scripts typechecks.
+# contracts they share with the web app, the web app's fork-owned unit tests and React Compiler
+# coverage, the desktop app's fork-owned and startup tests, and the server, web, desktop, contracts
+# and scripts typechecks.
 # Upstream CI is disabled here. Browser tests run in banneret-web-tests.yml.
 name: Banneret server tests
 
@@ -145,9 +146,13 @@ jobs:
       - name: Brand rewrite tests
         run: vp test run --project root scripts/banneret/
 
+      # Also two tests outside src/banneret/ that fork changes can break: every web file must pass
+      # React Compiler, and the add-project flow carries a fork hook.
       - name: Web fork-owned unit tests
         working-directory: apps/web
-        run: vp test run --project unit src/banneret/
+        run: >-
+          vp test run --project unit src/banneret/
+          src/reactCompilerCoverage.test.ts src/lib/addProjectToMachine.test.ts
 
   report-main-typecheck:
     name: Report main typecheck failure

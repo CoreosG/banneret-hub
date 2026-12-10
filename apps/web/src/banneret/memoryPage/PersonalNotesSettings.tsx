@@ -24,13 +24,8 @@ export function PersonalNotesSettings({ environmentId }: { environmentId: Enviro
     async () => (granted ? call({ kind: "read" }) : undefined),
     `${environmentId}:${granted}:${revision}`,
   );
-  const mutate = async (input: Exclude<PersonalNotesRequest, { kind: "read" }>) => {
-    try {
-      return await call(input);
-    } finally {
-      refresh((n) => n + 1);
-    }
-  };
+  const mutate = (input: Exclude<PersonalNotesRequest, { kind: "read" }>) =>
+    call(input).finally(() => refresh((n) => n + 1));
   if (!granted || read.value?.person === false)
     return (
       <p className="px-3 text-sm text-muted-foreground">
