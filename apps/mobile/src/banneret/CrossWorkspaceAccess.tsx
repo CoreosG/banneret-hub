@@ -15,7 +15,9 @@ import {
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
+  makeOwnerDecision,
   personDeviceIdentityUrl,
+  type PersonDeviceRequest,
   FIRST_DEVICE_CHANGES_WS_METHOD,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
@@ -82,8 +84,27 @@ async function signPairingIdentity(url: string) {
   );
 }
 
+const askDevices = (environmentId: EnvironmentId, input: PersonDeviceRequest) =>
+  runAtomCommand(appAtomRegistry, peerGrantCommands.devices, { environmentId, input });
+
+async function readOwnerDevices(environmentId: EnvironmentId) {
+  let reply = await askDevices(environmentId, { action: "list" });
+  if (!AsyncResult.isSuccess(reply)) return null;
+  if (reply.value.identityChallenge) {
+    const proof = await signPairingIdentity(
+      personDeviceIdentityUrl(environmentId, reply.value.identityChallenge),
+    );
+    if (proof) {
+      const bound = await askDevices(environmentId, { action: "identify", proof });
+      if (AsyncResult.isSuccess(bound)) reply = bound;
+    }
+  }
+  return reply.value;
+}
+
 export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const environmentLabel = useRemoteConnections().connectedEnvironments.find(
+  const { connectedEnvironments } = useRemoteConnections();
+  const environmentLabel = connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
   )?.environmentLabel;
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
@@ -112,28 +133,10 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   useEffect(() => {
     if (!canSeeDevices) return;
     let current = true;
-    void runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
-      environmentId,
-      input: { action: "list" },
-    }).then(async (reply) => {
-      if (current && AsyncResult.isSuccess(reply) && reply.value.identityChallenge) {
-        const proof = await signPairingIdentity(
-          personDeviceIdentityUrl(environmentId, reply.value.identityChallenge),
-        );
-        if (proof && current) {
-          const bound = await runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
-            environmentId,
-            input: { action: "identify", proof },
-          });
-          if (AsyncResult.isSuccess(bound)) reply = bound;
-        }
-      }
-      // A count that cannot be read shows nothing: it is a hint, not a state.
-      if (current && AsyncResult.isSuccess(reply))
+    void readOwnerDevices(environmentId).then((devices) => {
+      if (current && devices)
         setDeviceState(
-          confirmation?.challenge === null
-            ? { ...reply.value, firstDeviceCode: null }
-            : reply.value,
+          confirmation?.challenge === null ? { ...devices, firstDeviceCode: null } : devices,
         );
     });
     return () => {
@@ -206,17 +209,91 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     );
   };
 
-  const removeConfirmation = async (
-    sessionId: PersonDeviceStates["devices"][number]["sessionId"],
-  ) => {
+  const removeConfirmation = async ({
+    sessionId,
+    confirmationIdentity,
+    pairingKey,
+  }: PersonDeviceStates["devices"][number]) => {
     setRevoking(sessionId);
     setProblem(null);
-    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
-      environmentId,
-      input: { action: "confirm", sessionId, confirmed: false },
+    const host = deviceState?.confirmationHost;
+    const decision =
+      confirmationIdentity && host
+        ? await makeOwnerDecision(
+            {
+              origin: environmentId,
+              host,
+              identity: confirmationIdentity,
+              confirmed: false,
+            },
+            signPairingIdentity,
+          )
+        : undefined;
+    const reply = await askDevices(environmentId, {
+      action: "confirm",
+      sessionId,
+      confirmed: false,
+      ...(decision && { decision }),
     });
-    if (AsyncResult.isSuccess(reply)) setDeviceState(reply.value);
-    else setProblem(failure(reply, "Could not remove confirmation."));
+    if (AsyncResult.isSuccess(reply)) {
+      setDeviceState(reply.value);
+      let authorization = reply.value.shellAuthorization;
+      if (decision && host && !authorization && reply.value.shellKey) {
+        const enrollment = await makeOwnerDecision(
+          {
+            origin: environmentId,
+            host,
+            identity: reply.value.shellKey,
+            confirmed: true,
+          },
+          signPairingIdentity,
+        );
+        if (enrollment) {
+          const enrolled = await askDevices(environmentId, {
+            action: "apply-confirmation",
+            decision: enrollment,
+          });
+          if (AsyncResult.isSuccess(enrolled)) {
+            setDeviceState(enrolled.value);
+            authorization = enrolled.value.shellAuthorization;
+          }
+        }
+      }
+      if (decision && host)
+        void Promise.all(
+          connectedEnvironments.map(async (candidate) => {
+            const other = candidate.environmentId;
+            if (other === environmentId || candidate.connectionState !== "connected") return;
+            const remote = await readOwnerDevices(other);
+            if (!remote?.canConfirm) return;
+            if (authorization)
+              await askDevices(other, { action: "apply-confirmation", decision: authorization });
+            if (remote.shellAuthorization)
+              await askDevices(environmentId, {
+                action: "apply-confirmation",
+                decision: remote.shellAuthorization,
+              });
+            if (!pairingKey) {
+              await askDevices(other, { action: "apply-confirmation", decision });
+              return;
+            }
+            for (const match of remote.devices) {
+              if (match.pairingKey !== pairingKey || !match.confirmationIdentity) continue;
+              const applicable = await makeOwnerDecision(
+                {
+                  origin: environmentId,
+                  host,
+                  identity: match.confirmationIdentity,
+                  confirmed: false,
+                },
+                signPairingIdentity,
+              );
+              if (applicable)
+                await askDevices(other, { action: "apply-confirmation", decision: applicable });
+            }
+          }),
+        );
+    } else setProblem(failure(reply, "Could not remove confirmation."));
     setRevoking(null);
   };
 
@@ -314,10 +391,10 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             </Text>
             <ListActionRow
               icon="xmark"
-              label="Remove confirmation here"
+              label="Remove confirmation"
               tone="danger"
               disabled={revoking !== null}
-              onPress={() => void removeConfirmation(device.sessionId)}
+              onPress={() => void removeConfirmation(device)}
             />
           </View>
         ))}

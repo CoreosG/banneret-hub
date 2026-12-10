@@ -170,19 +170,34 @@ Open **Settings → Sharing & access** and select a connected machine. The machi
 confirm or revoke pairings, including when it attaches to the local background service. The list groups
 unconfirmed pairings by name and shows each device’s OS, IP address and last activity when available.
 
-| State or action                   | Behaviour                                                                                                                                                                                                                                                            |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Confirm on this machine           | Authorizes the exact pairing. Another machine the owner has confirmed at Full access can apply the confirmation to a pairing with the same device proof key or the same incoming link signing key and environment.                                                   |
-| Applied from another machine      | Shows **Confirmed on &lt;host&gt;, applied here**. An applied confirmation grants the same device or link authority on this machine. A host can share an applied confirmation through another confirmed Full-access link. The record carries the original host name. |
-| Remove confirmation here          | Withdraws that authority on this machine and prevents the same identity from being confirmed again through sync. The person can confirm it here again.                                                                                                               |
-| Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                                                           |
-| Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected.                                            |
+| State or action                   | Behaviour                                                                                                                                                                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirm on this machine           | Confirms the exact pairing on this host. A device confirmation can also apply to pairings with the same device proof key. An agent link requires a decision for its exact pairing.                                        |
+| Applied from another machine      | Shows **Confirmed on &lt;host&gt;, applied here** and grants the matching pairing the same authority as a local confirmation.                                                                                             |
+| Remove confirmation               | Permanently withdraws the device identity or agent pairing. A new device key or agent pairing can receive a new confirmation.                                                                                             |
+| Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                |
+| Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected. |
 
-A device signs a session-specific proof to identify an existing bearer pairing. A key-bound pairing already
-has its device proof. Hosts exchange confirmations only through reciprocal, active, confirmed Full-access
-links. Each side proves possession of the host signing key registered during pairing. A newly connected host
-can import existing confirmations through the same links. The host checks for updates every 30 seconds.
-[apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/personDeviceIdentity.ts]
+A paired device proves its signing key to the host. An agent link signs a fresh challenge for the destination
+and binds it to the OAuth pairing. An already-confirmed incoming link can also prove its key with a challenge
+bound to its current credential. A public key or an environment label alone grants no authority. Without the
+device confirmation policy, no host asks for this proof: linked organization uses the key the pairing named,
+and confirmations are neither signed nor exchanged.
+
+Hosts apply decisions in receipt order after checking each signature against the owner keys they currently
+trust. A relay preserves the signed record and carries no authority to approve it. A withdrawal takes effect
+before the next record in the batch is checked. A withdrawal is final for its identity regardless of when a
+confirmation was signed.
+
+The owner’s app delivers signed decisions automatically over its confirmed sessions. Linked hosts also exchange
+deltas every 30 seconds. A confirmed one-way link can carry updates in both directions. Each exchange carries
+up to 64 records and has a 1 MiB body limit. Hosts retain signed withdrawals and decisions for their own
+pairings. A relay keeps up to 128 other confirmations in memory and forwards the original signed bytes.
+
+A decision signed by a verified owner device can authorize the host’s shell key to sign withdrawals. Each
+receiving host checks that authorization against its own trusted owner keys. A terminal withdrawal is saved
+before the local credential is revoked.
+[apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/ownerConfirmationState.ts]
 
 When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access shows
 which host requested it and the selected device’s code. Mobile shows the waiting count, the code and the

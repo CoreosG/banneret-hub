@@ -38,12 +38,12 @@ it.effect("admits an agent assertion signed by the paired host for this request"
       session_id TEXT PRIMARY KEY, client_label TEXT, scopes TEXT, expires_at TEXT, revoked_at TEXT
     )`;
     yield* sql`INSERT INTO auth_sessions VALUES (${link.sessionId}, 'Origin', '[]', '2999-01-01', NULL)`;
-    const redirectUri = yield* pairingRedirect(
+    const { redirectUri } = yield* pairingRedirect(
       "http://127.0.0.1/t3code-peer-link",
       { getDescriptor: Effect.succeed(source) },
       secrets,
       Effect.fail,
-    );
+    )("https://destination.invalid");
     yield* bindPeerLinkEnvironment(link.sessionId, { peerLink: true, redirectUri });
     const body = JSON.stringify({ method: "tools/call", params: { name: "t3_thread_read" } });
     const request = HttpClientRequest.post("https://destination.invalid/mcp").pipe(

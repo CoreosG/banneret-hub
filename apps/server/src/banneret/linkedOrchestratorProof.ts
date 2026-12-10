@@ -33,27 +33,75 @@ const privateKey = (seed: Uint8Array) =>
 const signingSeed = (secrets: ServerSecretStore["Service"]) =>
   secrets.getOrCreateRandom(keyName, 32);
 
-export const pairingRedirect = Effect.fn("Banneret.pairingRedirect")(function* <E, R>(
+const hostPublicKey = (seed: Uint8Array) =>
+  NodeCrypto.createPublicKey(privateKey(seed))
+    .export({ format: "der", type: "spki" })
+    .toString("base64url");
+
+export const ownerShellKey = Effect.map(
+  Effect.flatMap(ServerSecretStore, signingSeed),
+  hostPublicKey,
+);
+
+const pairingPayload = (environmentId: string, key: string, resource: string, challenge: string) =>
+  JSON.stringify(["banneret-peer-pairing", environmentId, key, resource, challenge]);
+
+export const pairingRedirect = <E, R>(
   redirectUri: string,
   environment: Pick<ServerEnvironment["Service"], "getDescriptor">,
   secrets: ServerSecretStore["Service"],
   failStorage: (error: Effect.Error<ReturnType<typeof signingSeed>>) => Effect.Effect<never, E, R>,
-) {
-  const seed = yield* signingSeed(secrets).pipe(Effect.catch(failStorage));
-  const url = new URL(redirectUri);
-  url.searchParams.set("environment", (yield* environment.getDescriptor).environmentId);
-  const key = NodeCrypto.createPublicKey(privateKey(seed)).export({
-    format: "der",
-    type: "spki",
+) =>
+  Effect.fn("Banneret.pairingRedirect")(function* (origin: string) {
+    const seed = yield* signingSeed(secrets).pipe(Effect.catch(failStorage));
+    const url = new URL(redirectUri);
+    const { environmentId } = yield* environment.getDescriptor;
+    const key = hostPublicKey(seed);
+    const nonce = NodeCrypto.randomBytes(16);
+    const signature = NodeCrypto.sign(
+      null,
+      Buffer.from(pairingPayload(environmentId, key, `${origin}/mcp`, nonce.toString("base64url"))),
+      privateKey(seed),
+    );
+    // PKCE commits the recipient's single-use OAuth code to this private proof.
+    const verifier = Buffer.concat([nonce, signature]).toString("base64url");
+    url.searchParams.set("environment", environmentId);
+    url.searchParams.set("orchestratorKey", key);
+    return { redirectUri: url.href, verifier };
   });
-  url.searchParams.set("orchestratorKey", key.toString("base64url"));
-  return url.href;
-});
 
-const publicKeyPattern = /^[A-Za-z0-9_-]{59}$/;
+export const hostPublicKeyPattern = /^[A-Za-z0-9_-]{59}$/;
 export const linkOrchestratorKeyOf = (redirectUri: string) => {
   const key = URL.parse(redirectUri)?.searchParams.get("orchestratorKey");
-  return key && publicKeyPattern.test(key) ? key : undefined;
+  return key && hostPublicKeyPattern.test(key) ? key : undefined;
+};
+export const verifiedPairingKey = (
+  redirectUri: string,
+  environmentId: string,
+  resource: string | undefined,
+  challenge: string | undefined,
+  verifier: string | undefined,
+) => {
+  const key = URL.parse(redirectUri)?.searchParams.get("orchestratorKey");
+  if (
+    !resource ||
+    !challenge ||
+    !key ||
+    !hostPublicKeyPattern.test(key) ||
+    !verifier ||
+    !/^[A-Za-z0-9_-]{107}$/.test(verifier) ||
+    NodeCrypto.createHash("sha256").update(verifier).digest("base64url") !== challenge
+  )
+    return;
+  const proof = Buffer.from(verifier, "base64url");
+  if (proof.toString("base64url") !== verifier) return;
+  return verifyHostPayload(
+    pairingPayload(environmentId, key, resource, proof.subarray(0, 16).toString("base64url")),
+    proof.subarray(16).toString("base64url"),
+    key,
+  )
+    ? key
+    : undefined;
 };
 
 const move = Schema.Struct({

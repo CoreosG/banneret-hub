@@ -616,12 +616,12 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
   Default and company workspaces. The sending Hub signs the request and its thread assertion with the host
-  key recorded at pairing. The receiver checks the signature and confirms the incoming link. Reciprocal,
-  confirmed Full-access links can share
-  confirmation of another incoming link with the same environment and signing key. Desktop and browser
-  confirmations apply only to matching device proof keys. The Hub rechecks sends under the
-  thread write lock. A linked wait checks its grant immediately before releasing the result. Unassigned scratch
-  and private setup threads stay hidden.
+  key recorded at pairing, and the receiver checks the signature and confirms the incoming link. Confirmation
+  belongs to the exact incoming link: a
+  [signed owner decision](machines-and-environments.md#confirmed-devices) applies to that pairing, and the link
+  proves possession of its signing key. Desktop and browser confirmations apply to matching device proof keys.
+  The Hub rechecks sends under the thread write lock. A linked wait checks its grant immediately before releasing
+  the result. Unassigned scratch and private setup threads stay hidden.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
 the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each

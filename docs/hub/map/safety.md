@@ -233,9 +233,11 @@ that applies wins:
   app attaches to the local service, it reads a private bootstrap credential from that server’s state
   directory. The service accepts the desktop credential only on direct loopback requests. A desktop-launched
   WSL backend can also accept direct requests over its private connection to the Windows host.
-- **Confirmed incoming links.** With the device confirmation and cross-workspace grant policies enabled, in Settings → Sharing & access, confirm the incoming link separately from the
-  desktop or browser session. Reciprocal confirmed Full-access owner links can apply each other’s
-  recorded confirmations to a matching device or incoming link. Each host keeps its own revocation.
+- **Confirmed incoming links.** With the device confirmation and cross-workspace grant policies enabled, in
+  Settings → Sharing & access, confirm the incoming link separately from the desktop or browser session. The
+  agent link proves possession of its signing key before it can establish ownership of threads.
+  [Signed owner decisions](machines-and-environments.md#confirmed-devices) can confirm or withdraw a matching
+  device or exact incoming pairing across linked hosts.
   A confirmed Full access link can list, read, message and wait on threads across
   workspaces. A confirmed link with a registered signing key can allow its active main orchestrator to organize
   threads and project slots. Person-only actions still require a person's session.
