@@ -84,7 +84,7 @@ const machine = (monitor: "healthy" | "unavailable") =>
         ),
       } as never),
     }),
-    Layer.mock(ServiceLauncherClient)({ managed: true }),
+    Layer.mock(ServiceLauncherClient)({ managed: true, protocol: undefined }),
     ServerConfig.layerTest(process.cwd(), { prefix: "restart-impact-" }),
   ).pipe(Layer.provideMerge(NodeServices.layer));
 

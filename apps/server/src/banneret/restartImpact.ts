@@ -138,9 +138,13 @@ class ProcessesUnreadable extends Schema.TaggedError<ProcessesUnreadable>()(
 export type RestartImpactHere = BanneretRestartImpactResult["here"];
 
 const makeCount = Effect.gen(function* () {
-  const threads = yield* ThreadManagementService;
-  const terminals = yield* TerminalManager.TerminalManager;
-  const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
+  const threads = Option.getOrUndefined(yield* Effect.serviceOption(ThreadManagementService));
+  const terminals = Option.getOrUndefined(
+    yield* Effect.serviceOption(TerminalManager.TerminalManager),
+  );
+  const telemetry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ResourceTelemetry.ResourceTelemetry),
+  );
   const config = yield* ServerConfig.ServerConfig;
   const agentScope = yield* AgentScope;
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
@@ -150,6 +154,11 @@ const makeCount = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // A host without these cannot count, which reads as unknown.
+  if (!threads || !terminals || !telemetry) {
+    return (_restart: BanneretRestartKind): Effect.Effect<RestartImpactHere> =>
+      Effect.succeed(null);
+  }
 
   const readFile = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
 

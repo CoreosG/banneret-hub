@@ -2113,12 +2113,10 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 60_000,
       refreshIntervalMs: 5 * 60_000,
     }),
-    /** What a restart or update would stop. Never cached, because the counts go stale in seconds. */
-    restartImpact: createEnvironmentRpcQueryAtomFamily(runtime, {
+    /** What a restart or update would stop. A command, so each confirmation reads it afresh. */
+    restartImpact: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:restart-impact",
       tag: BANNERET_RESTART_IMPACT_WS_METHOD,
-      staleTimeMs: 0,
-      idleTtlMs: 0,
     }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
