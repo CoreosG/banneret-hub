@@ -451,7 +451,8 @@ class PoolKit(unittest.TestCase):
         self.write("quota-i", "#1234 4 0 0 00 [------]")
         self.write("etc/banneret-pool.json", json.dumps(self.config))
         def cli(*args):
-            return [KIT/"banneret", "pool", *args, "--root", self.root, "--apply"]
+            # This interpreter has the dependencies; the shebang's system Python may not.
+            return [sys.executable, KIT/"banneret", "pool", *args, "--root", self.root, "--apply"]
         joining = subprocess.Popen(cli("join"), stdout=subprocess.PIPE, text=True)
         self.addCleanup(stop, joining)
         url, code = line(joining).split()[-2:]
