@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { answerRpc, PROJECT_ID, type FakeDriver } from "../../test/fakeEnvironment";
+import { answerRpc, ENVIRONMENT_ID, PROJECT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { AppRoot } from "../AppRoot";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -56,16 +56,19 @@ const shell = (id: ProjectId, title: string): OrchestrationProjectShell => ({
   updatedAt: "2026-03-17T19:12:28.000Z",
 });
 const SCRATCH_ID = ProjectId.make("project-scratch");
+const ADDED_ROOT = "/workspace/added";
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const emptyState = () => button("Start without a project");
 const switchQuestion = () => page.getByText(/Switch workspace\?/);
 
-it("a new Solo workspace shows its empty state and New thread stays in it", async () => {
+it("a new workspace keeps the chat it takes; an empty one keeps New thread and Add project", async () => {
   using stack = new DisposableStack();
   stack.use(keepBrowserStorage());
   // The machine has one Default project and no No project home yet; asking for one adds it.
   const scratchAsked = Deferred.makeUnsafe<void>();
+  const projectAdded = Deferred.makeUnsafe<ProjectId>();
+  const addedIds: ProjectId[] = [];
   stack.use(
     answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
       Stream.make(
@@ -82,10 +85,19 @@ it("a new Solo workspace shows its empty state and New thread stays in it", asyn
         { kind: "synchronized" as const },
       ).pipe(
         Stream.concat(
+          Stream.fromEffect(Deferred.await(projectAdded)).pipe(
+            Stream.map((id) => ({
+              kind: "project.updated" as const,
+              sequence: 2,
+              project: shell(id, "added"),
+            })),
+          ),
+        ),
+        Stream.concat(
           Stream.fromEffect(Deferred.await(scratchAsked)).pipe(
             Stream.map(() => ({
               kind: "project.updated" as const,
-              sequence: 2,
+              sequence: 3,
               project: shell(SCRATCH_ID, "scratch"),
             })),
           ),
@@ -97,6 +109,26 @@ it("a new Solo workspace shows its empty state and New thread stays in it", asyn
   stack.use(
     answerRpc(WS_METHODS.projectsEnsureScratch, () =>
       Deferred.succeed(scratchAsked, undefined).pipe(Effect.as({ projectId: SCRATCH_ID })),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.filesystemBrowse, () =>
+      Effect.succeed({ parentPath: "/workspace", entries: [] }),
+    ),
+  );
+  stack.use(
+    answerRpc(
+      WS_METHODS.projectsMutate,
+      (input: { projectId: ProjectId; workspaceRoot: string }) => {
+        addedIds.push(input.projectId);
+        return Deferred.succeed(projectAdded, input.projectId).pipe(
+          Effect.as({
+            ...shell(input.projectId, "added"),
+            workspaceRoot: input.workspaceRoot,
+            deletedAt: null,
+          }),
+        );
+      },
     ),
   );
   stack.use(
@@ -117,14 +149,51 @@ it("a new Solo workspace shows its empty state and New thread stays in it", asyn
   await using _screen = await render(<AppRoot router={router} />, { router: false });
   stack.defer(installChatRouteCommands(router));
   const path = () => router.state.location.pathname;
+  const openDraft = () =>
+    useComposerDraftStore.getState().getDraftSession(DraftId.make(path().slice("/draft/".length)));
   // Home opens a draft in the Default workspace's project.
   await expect.poll(path, { timeout: 10_000 }).toMatch(/^\/draft\//);
+  const defaultChat = path();
+  const projectDraft = page.getByRole("heading", { name: /What should we build in/ });
+  await expect.element(projectDraft).toBeVisible();
 
-  await button("Switch workspace").click();
-  await page.getByRole("menuitem", { name: "New workspace…" }).click();
-  await page.getByRole("textbox", { name: "Name" }).fill("Side projects");
-  await button("Create workspace").click();
-  const solo = useWorkspacesStore.getState().activeId;
+  const createWorkspace = async (name: string, project?: RegExp) => {
+    await button("Switch workspace").click();
+    await page.getByRole("menuitem", { name: "New workspace…" }).click();
+    await page.getByRole("textbox", { name: "Name" }).fill(name);
+    if (project) await page.getByRole("checkbox", { name: project }).click();
+    await button("Create workspace").click();
+    await expect.element(button("Create workspace")).not.toBeInTheDocument();
+    return useWorkspacesStore.getState().activeId;
+  };
+
+  // A workspace that takes the open chat's project keeps that chat on screen.
+  const visited: string[] = [];
+  const stopWatching = router.history.subscribe(({ location }) => visited.push(location.pathname));
+  expect(await createWorkspace("Work", /render/)).not.toBeNull();
+  await expect.element(projectDraft).toBeVisible();
+  expect(visited).toEqual([]);
+  expect(path()).toBe(defaultChat);
+  await expect.element(switchQuestion()).not.toBeInTheDocument();
+  stopWatching();
+
+  // Add project, the empty state's main button, adds it to the workspace on screen.
+  const client = await createWorkspace("Client");
+  await button("Add project").click();
+  await page.getByRole("option", { name: /Local folder/ }).click();
+  const folder = page.getByRole("combobox");
+  await folder.fill(ADDED_ROOT);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(path, { timeout: 10_000 }).toMatch(/^\/draft\//);
+  expect(addedIds).toEqual([openDraft()?.projectId]);
+  expect(
+    useWorkspacesStore.getState().local.find((workspace) => workspace.id === client)?.projectKeys,
+  ).toEqual([`path:${ENVIRONMENT_ID}:${ADDED_ROOT}`]);
+  await expect.element(projectDraft).toBeVisible();
+  await expect.element(switchQuestion()).not.toBeInTheDocument();
+  expect(useWorkspacesStore.getState().activeId).toBe(client);
+
+  const solo = await createWorkspace("Side projects");
   expect(solo).not.toBeNull();
   await expect.element(emptyState()).toBeVisible();
   await expect.element(switchQuestion()).not.toBeInTheDocument();
@@ -140,17 +209,20 @@ it("a new Solo workspace shows its empty state and New thread stays in it", asyn
   await noProject.click();
 
   await expect.poll(path, { timeout: 10_000 }).toMatch(/^\/draft\//);
-  const draft = useComposerDraftStore
-    .getState()
-    .getDraftSession(DraftId.make(path().slice("/draft/".length)));
+  const draft = openDraft();
   expect(draft?.projectId).toBe(SCRATCH_ID);
   expect(scratchDraftOwner(draft?.logicalProjectKey)).toBe(solo);
   expect(useWorkspacesStore.getState().activeId).toBe(solo);
   await expect.element(page.getByText("What should we work on?")).toBeVisible();
   await expect.element(switchQuestion()).not.toBeInTheDocument();
 
-  // With that draft open, New thread keeps to it instead of going back to Default.
+  // With text in that draft, New thread opens a second one, still in this workspace.
+  const first = path();
+  useComposerDraftStore.getState().setPrompt(DraftId.make(first.slice("/draft/".length)), "Notes");
   await button("New thread").click();
+  await expect.poll(path, { timeout: 10_000 }).not.toBe(first);
+  expect(scratchDraftOwner(openDraft()?.logicalProjectKey)).toBe(solo);
+  await expect.element(page.getByText("What should we work on?")).toBeVisible();
   await expect.element(switchQuestion()).not.toBeInTheDocument();
   expect(useWorkspacesStore.getState().activeId).toBe(solo);
 });

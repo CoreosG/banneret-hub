@@ -271,6 +271,8 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import * as Palette from "../banneret/workspacePaletteItems";
+import { claimNewProject } from "../banneret/claimNewProject";
+import { useWorkspacesStore } from "../banneret/workspacesStore";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -637,6 +639,8 @@ function OpenCommandPaletteDialog(props: {
           });
     return {
       pathname: router.latestLocation.pathname,
+      // The workspace the project is being added in, however long creating it takes.
+      workspaceId: useWorkspacesStore.getState().activeId,
       claim: () => {
         latestProjectOpen.set(draftId, request);
       },
@@ -677,14 +681,15 @@ function OpenCommandPaletteDialog(props: {
     created: Project,
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
-    // Project defaults read the synced record, but a lagging shell must not strand the draft.
-    const project =
-      addProjectDraftId === null
+    const added = { ...created, environmentId: projectRef.environmentId };
+    const claimed = claimNewProject(projectOpen.workspaceId, added);
+    // Project defaults read the synced record, but a lagging shell must not strand the draft. A
+    // claimed project waits for it too: until it loads, its draft reads as Default's.
+    const synced =
+      addProjectDraftId === null && !claimed
         ? null
-        : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
-            ...created,
-            environmentId: projectRef.environmentId,
-          });
+        : await waitForProject(projectRef, 3_000).catch(() => null);
+    const project = addProjectDraftId === null ? synced : (synced ?? added);
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
@@ -2396,7 +2401,10 @@ function OpenCommandPaletteDialog(props: {
           name: newProjectName,
           publishTo: newProjectPublishes ? newProjectPublishTarget : null,
         },
-        (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
+        (projectRef, project) => {
+          claimNewProject(projectOpen.workspaceId, project);
+          return openSyncedProject(projectRef, project, projectOpen);
+        },
       ),
     );
     newProjectSubmittingRef.current = false;
@@ -2576,10 +2584,11 @@ function OpenCommandPaletteDialog(props: {
     const flowGeneration = cloneLookupGeneration.current;
     using projectOpen = captureProjectOpen();
     setIsRemoteProjectCloning(true);
+    const requestedProjectId = newProjectId();
     const startResult = await startProjectClone({
       environmentId: addProjectCloneFlow.environmentId,
       input: {
-        projectId: newProjectId(),
+        projectId: requestedProjectId,
         title: inferProjectTitleFromPath(destinationPath),
         createdAt: new Date().toISOString(),
         remoteUrl: addProjectCloneFlow.remoteUrl,
@@ -2603,6 +2612,13 @@ function OpenCommandPaletteDialog(props: {
       addProjectCloneFlow.environmentId,
       addProjectCloneFlow.remoteUrl,
     );
+    // Another id means the server cloned for a project that already had this folder.
+    if (startResult.value.projectId === requestedProjectId) {
+      claimNewProject(projectOpen.workspaceId, {
+        environmentId: addProjectCloneFlow.environmentId,
+        workspaceRoot: startResult.value.cwd,
+      });
+    }
     const palette = useCommandPaletteStore.getState();
     if (
       palette.session !== paletteAtStart.session ||

@@ -65,7 +65,6 @@ import {
   openWorkspaceDialog,
   loadEnvironmentWorkspaces,
   saveWorkspaces,
-  setActiveWorkspace,
   useAllWorkspaces,
   useWorkspacesStore,
 } from "./workspacesStore";
@@ -109,6 +108,7 @@ function JoinForm(props: {
   readonly onRelay: (origin: string) => void;
 }) {
   const id = useId();
+  const switchWorkspace = useSwitchWorkspace();
   const environments = useEnvironmentIdentities();
   const environmentLabel =
     environments.find((entry) => entry.environmentId === props.environmentId)?.label ?? "";
@@ -140,7 +140,7 @@ function JoinForm(props: {
     if (existing !== undefined && alreadyJoined(existing)) {
       // Joined already: say so and open that company's workspace; joining: show where it stands.
       if (existing.state === "configured") {
-        setActiveWorkspace(existing.workspaceId);
+        switchWorkspace(existing.workspaceId);
         setJoinedAlready(existing.displayName ?? result.value.displayName);
       } else props.onRelay(existing.relayOrigin);
       return;

@@ -8,7 +8,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/en
 import { selectWorkspaceTab } from "./tabs/workspaceTabsActions";
 import { useThreadTargetProject } from "./useRouteProject";
 import type { ActiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaceRouteDecision } from "./WorkspacesHost";
+import { readRouteWorkspaceId } from "./WorkspacesHost";
 import { setActiveWorkspace } from "./workspacesStore";
 
 export function useSwitchWorkspace() {
@@ -16,9 +16,10 @@ export function useSwitchWorkspace() {
   const connected = useConnectedEnvironmentIds();
   const primary = usePrimaryEnvironmentId();
   const { shownTarget } = useShownThreadRouteTarget();
-  const { targetId } = useWorkspaceRouteDecision(useThreadTargetProject(shownTarget));
+  const routed = useThreadTargetProject(shownTarget);
   return (next: ActiveWorkspaceId) => {
-    if (shownTarget && targetId !== next) {
+    // Asked now, not at render: the caller may have just moved the chat's project into `next`.
+    if (shownTarget && readRouteWorkspaceId(routed) !== next) {
       void selectWorkspaceTab(router, next, { primary, connected }, { homeFallback: true }).catch(
         (error: unknown) => console.error("Could not switch workspace", error),
       );
