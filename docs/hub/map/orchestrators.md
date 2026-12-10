@@ -503,8 +503,9 @@ slot. An inactive main is retained and reported as offline. A single three-secon
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
 orchestrator in time." When only a remote company main is designated, `get` returns its thread ID as `main` and
 its environment as `mainEnvironmentId`. A local main takes precedence. Main setup starts with a person,
-and main set and clear require that person's authorization even under Auto or Always. With workspace
-approvals off, agents can set and clear project orchestrators in their own workspace without a card.
+and main set and clear require that person's authorization even under Auto or Always. The person can
+ask from their authenticated session or authorize an exact change relayed by their agent. Device confirmation
+applies when workspace policy requires it. With workspace approvals off, agents can set and clear project orchestrators in their own workspace without a card.
 With approvals enabled, these changes require exact-call approval. A `set` call has five seconds to check
 access, obtain any required approval and execute. On restart, the Hub revalidates pending project designations
 that can proceed with approvals off. A set that starts executing also has a five-second execution deadline.

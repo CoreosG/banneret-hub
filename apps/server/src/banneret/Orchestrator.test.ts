@@ -58,11 +58,6 @@ import {
 import { isForeignOrganizationTarget, orchestratorHandler } from "./agents/threadHandlers.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 
-const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
-}));
-
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
 
@@ -473,7 +468,13 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
         ]);
       }),
     )
-    .pipe(withCompanyPolicy);
+    .pipe(
+      Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
+        workspaceId === "company"
+          ? { approvals: true, personAuthority: true, deviceConfirmation: true }
+          : undefined,
+      ),
+    );
 });
 
 const exhausted = {

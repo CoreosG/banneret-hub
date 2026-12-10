@@ -78,6 +78,8 @@ test(
       expect(result.worktree).not.toMatch(PERSON_ONLY);
       expect(result.main).not.toMatch(PERSON_ONLY);
     }
+    expect(answers.cli.main).toBe("Ask your person to make this main orchestrator change.");
+    expect(answers.paired.main).toBe(answers.person.main);
     expect(answers.cli.confirm).toMatch(PERSON_ONLY);
     expect(answers.paired.confirm).not.toMatch(PERSON_ONLY);
 

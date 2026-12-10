@@ -1,5 +1,13 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
-import { VerifiedInputAuthor, verifiedMessageAttribution } from "./messageProvenance.ts";
+import {
+  policyTargetOf,
+  resolveWorkspacePolicy,
+  WorkspacePolicyContext,
+} from "./workspacePolicy.ts";
+import {
+  inputAuthor,
+  VerifiedInputAuthor,
+  verifiedMessageAttribution,
+} from "./messageProvenance.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import { DEFAULT_WORKSPACE_LABEL, scratchThreadWorkspaceId } from "@t3tools/contracts";
@@ -36,6 +44,7 @@ import {
   designationView,
   emptyDesignations,
   handoffIsStarting,
+  mainOrchestratorRequestRequired,
   readDesignations,
   saveDesignations,
   saveProjectDesignationLocked,
@@ -311,9 +320,17 @@ export const threadDesignation = (
       ),
     );
 
+type OrchestratorRequester = "person" | "agent" | Effect.Effect<boolean>;
+
+const configureRefusal = () =>
+  new TaskLeaseError({
+    reason: "refused",
+    detail: "Only the person at the app can change orchestrator settings.",
+  });
+
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
-  asker: "person" | "agent",
+  requester: OrchestratorRequester,
   session?: MoveSession,
   expectedHolder?: ThreadId,
 ) {
@@ -331,11 +348,19 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     : undefined;
   const scope = scopes.find((candidate) => candidate.relayOrigin === relayOrigin);
   if (!scope) return yield* unavailable("Choose a company workspace.");
-  const gated = yield* resolveWorkspacePolicy("approvals", {
+  const target = {
+    ...(yield* WorkspacePolicyContext),
+    ...policyTargetOf(input),
     workspaceId: scope.key,
-    ...(projectId && { projectId }),
-    ...(input.action === "set" && input.threadId && { threadId: input.threadId }),
-  });
+  };
+  const asker =
+    typeof requester === "string"
+      ? requester
+      : (yield* requester.pipe(Effect.provideService(WorkspacePolicyContext, target)))
+        ? "person"
+        : "agent";
+  if (input.action === "configure" && asker !== "person") return yield* configureRefusal();
+  const gated = yield* resolveWorkspacePolicy("approvals", target);
   if (
     asker === "agent" &&
     input.action !== "get" &&
@@ -343,9 +368,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     (input.action !== "set" ||
       (yield* ConfirmedMainChange) !== (input.threadId === null ? "clear" : "set"))
   )
-    return yield* unavailable(
-      "Only a confirmed device of the person can change the main orchestrator.",
-    );
+    return yield* unavailable(yield* mainOrchestratorRequestRequired(target));
   if (gated && asker === "agent" && input.action === "set" && projectId !== undefined) {
     const approval = yield* SensitiveCallApproval;
     if (
@@ -488,8 +511,17 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
           );
       }
     }
-    if (!(yield* valid(id, input.projectId)))
-      yield* moveLocked({ threadId: id, projectId: null }, scope.key, session);
+    if (!(yield* valid(id, input.projectId))) {
+      const sessionMove = session && typeof requester !== "string";
+      const move = moveLocked(
+        { threadId: id, projectId: null },
+        scope.key,
+        sessionMove ? { ...session, verifiedPerson: Effect.succeed(asker === "person") } : session,
+      );
+      yield* sessionMove
+        ? move.pipe(Effect.provideService(VerifiedInputAuthor, inputAuthor(asker === "person")))
+        : move;
+    }
     ({ currentProjects, main } = yield* read());
   }
   if (input.action === "set") {
@@ -577,23 +609,19 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
 
 export const selection = (
   input: OrchestratorSelection,
-  asker: "person" | "agent" = "agent",
+  requester: OrchestratorRequester = "agent",
   session?: MoveSession,
   expectedHolder?: ThreadId,
 ) => {
-  // The session handler supplies the caller classification from isVerifiedPersonSession.
-  if (input.action === "configure" && asker !== "person")
-    return Effect.fail(
-      new TaskLeaseError({
-        reason: "refused",
-        detail: "Only the person at the app can change orchestrator settings.",
-      }),
-    );
+  if (input.action === "configure" && requester === "agent") return Effect.fail(configureRefusal());
   return designationLock
-    .withPermits(1)(select(input, asker, session, expectedHolder))
+    .withPermits(1)(select(input, requester, session, expectedHolder))
     .pipe(
       Effect.mapError((error) =>
-        isNoModel(error) || (isTaskLeaseError(error) && error.reason === "feature_unavailable")
+        isNoModel(error) ||
+        (isTaskLeaseError(error) &&
+          (error.reason === "feature_unavailable" ||
+            (input.action === "configure" && error.reason === "refused")))
           ? error
           : unavailable(error.message),
       ),

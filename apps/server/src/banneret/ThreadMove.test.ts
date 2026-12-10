@@ -994,7 +994,7 @@ it.effect("an agent's orchestrator tool acts in its own workspace, named by its 
       expect(
         yield* Effect.flip(asCompany({ action: "set", workspace: companyWorkspaceId })),
       ).toMatchObject({
-        message: "Only a confirmed device of the person can change the main orchestrator.",
+        message: "Ask your person to make this main orchestrator change.",
       });
       expect(
         yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }),
@@ -1477,10 +1477,7 @@ it.effect(
               }),
             ),
           ),
-        ).toHaveProperty(
-          "message",
-          "Only a confirmed device of the person can change the main orchestrator.",
-        );
+        ).toHaveProperty("message", "Ask your person to make this main orchestrator change.");
         expect(
           yield* Effect.flip(moveThread({ threadId: id("in-personal"), projectId: company })),
         ).toHaveProperty("message", "This session cannot move threads between those workspaces.");

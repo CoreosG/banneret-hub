@@ -3,7 +3,7 @@ import {
   resolveWorkspacePolicy,
   type WorkspacePolicyTarget,
 } from "../workspacePolicy.ts";
-import { ConfirmedMainChange } from "../OrchestratorState.ts";
+import { ConfirmedMainChange, mainOrchestratorRequestRequired } from "../OrchestratorState.ts";
 import { mainChangeAction } from "../usageGuard/toolGate.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { isLinkedThread } from "../linkedThread.ts";
@@ -632,7 +632,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             const mainChange = mainChangeAction(row.name, args);
             if (mainChange && row.authorized !== "person")
               return yield* error(
-                "A confirmed device of the person must approve this main orchestrator change.",
+                yield* mainOrchestratorRequestRequired({ ...target, ...policyTargetOf(args) }),
               );
             let toolArgs = args;
             let approvedMovePlan: LinkedMoveRolePlan | undefined;

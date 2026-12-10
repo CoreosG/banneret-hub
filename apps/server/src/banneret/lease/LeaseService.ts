@@ -1,3 +1,4 @@
+import { WorkspacePolicyContext } from "../workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { outsideChatEnabled } from "../sandbox/OutsideThread.ts";
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
@@ -2196,11 +2197,8 @@ export const sessionHandlers = (
       ),
 
     [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
-      Effect.flatMap(person, (is) =>
-        Orchestrator.selection(input, is ? "person" : "agent", {
-          ...session,
-          verifiedPerson: Effect.succeed(is),
-        }).pipe(Effect.provideService(VerifiedInputAuthor, inputAuthor(is))),
+      Orchestrator.selection(input, person, session).pipe(
+        Effect.provideService(WorkspacePolicyContext, { sessionId: session.sessionId }),
       ),
     // Where a task goes is the person's call, and a take is marked the person's only when this session is.
     [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (
