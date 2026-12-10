@@ -19,6 +19,8 @@ export type PauseAction = typeof PauseAction.Type;
 const CompanyPauseInput = Schema.Struct({ relayOrigin: Schema.String, paused: Schema.Boolean });
 export type CompanyPauseInput = typeof CompanyPauseInput.Type;
 
+const PauseRun = Schema.Struct({ threadId: ThreadId, runId: RunId, title: Schema.String });
+
 export const PauseStatus = Schema.Struct({
   paused: Schema.Boolean,
   held: Schema.Number,
@@ -50,7 +52,9 @@ export const PauseStatus = Schema.Struct({
       canChange: Schema.Boolean,
     }),
   ),
-  running: Schema.Array(Schema.Struct({ threadId: ThreadId, runId: RunId, title: Schema.String })),
+  running: Schema.Array(PauseRun),
+  /** Runs that ignored Stop and were force stopped, since the last resume. */
+  forceStopped: Schema.optionalKey(Schema.Array(PauseRun)),
 });
 export type PauseStatus = typeof PauseStatus.Type;
 export class PauseError extends Schema.TaggedError<PauseError>()("PauseError", {

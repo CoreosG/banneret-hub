@@ -556,7 +556,9 @@ who can see them. In Personal and Solo, the switch applies to the current machin
 pause notice say **Your agents are paused**.
 
 Running turns can finish. **Stop all** also interrupts running turns on the machine where you press it. Use
-**Stop** to interrupt just one turn there. You can still start a turn or run a scheduled task by hand.
+**Stop** to interrupt just one turn there. A turn still running 30 seconds later is force stopped, which can
+end its agent process. Resume within those 30 seconds to cancel that. You can still start a turn or run a
+scheduled task by hand.
 A company pause also holds automatic work in that company workspace, including scheduled tasks, project
 workflows, chat wakes and asks.
 
