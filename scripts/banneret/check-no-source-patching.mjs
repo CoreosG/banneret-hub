@@ -183,7 +183,7 @@ if (import.meta.main) {
     console.error(violations.join("\n"));
     console.error(
       "Upstream source must not be patched at build or test time. Add a one-line call in the " +
-        "upstream source file and put the implementation in a banneret/ file. The hook budget allows up to 900 lines.",
+        "upstream source file and put the implementation in a banneret/ file.",
     );
     process.exitCode = 1;
   }

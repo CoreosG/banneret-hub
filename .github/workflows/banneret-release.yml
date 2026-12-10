@@ -76,6 +76,7 @@ jobs:
 
       - name: Summarize the upstream patch
         id: patch
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -89,7 +90,8 @@ jobs:
               refs+=("+refs/tags/$prior_tag:refs/upstream-tags/$prior_tag")
             fi
           fi
-          git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "${refs[@]}"
+          git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "${refs[@]}" ||
+            echo 'Could not fetch upstream tags for the patch report.' >&2
           node scripts/banneret/hook-budget.mjs
           summary="$(node scripts/banneret/hook-budget.mjs --summary "$previous")"
           echo "$summary" >> "$GITHUB_STEP_SUMMARY"

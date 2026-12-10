@@ -4,6 +4,9 @@
 
 Approved decision · 2026-12-01
 
+The [upstream patch report](../map/updates-and-releases.md#upstream-patch-report) replaces the
+line-count enforcement described in this decision. The identity rules still apply.
+
 Kept as a record because it is hard to reverse: the home folder, app id, link scheme and service names
 are written into every installed machine's data paths and OS registrations; changing them later strands that
 state.

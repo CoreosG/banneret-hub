@@ -21,7 +21,7 @@ and release sources, and CI scans every build for upstream destinations.
 | Version number                       | `scripts/banneret/next-version.mjs`                                                                                     |
 | Sync job                             | `.github/workflows/banneret-sync.yml`                                                                                   |
 | Release job                          | `.github/workflows/banneret-release.yml` (builds through upstream's `release-desktop.yml`)                              |
-| Patch-layer budget                   | `scripts/banneret/hook-budget.mjs`                                                                                      |
+| Patch-layer report                   | `scripts/banneret/hook-budget.mjs`                                                                                      |
 | Egress rewrite and checks            | `scripts/banneret/egress/brand.mjs`, `bundles.mjs`, `runtime.mjs`, `probe.cjs`; `.github/workflows/banneret-egress.yml` |
 | Installer generator                  | `scripts/banneret/make-install-scripts.mjs`                                                                             |
 | Desktop updater                      | `apps/desktop/src/updates/DesktopUpdates.ts` (electron-updater)                                                         |
@@ -63,7 +63,7 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 
 1. **Resolve version:** given, or `next-version.mjs`; must match `^[0-9]+\.[0-9]+\.[0-9]+$`; an existing tag
    fails [banneret-release.yml:57-75].
-2. **Patch budget:** fetch the upstream tag and run `hook-budget.mjs` [banneret-release.yml:77-96].
+2. **Patch report.** Fetch the upstream tag and report the changed lines with `hook-budget.mjs` [banneret-release.yml:77-96].
 3. **Bundle:** check shipped identity, including bare `t3` launcher names, across app and package source
    (including fork-owned `banneret/` directories) and release scripts. Build with empty Clerk and relay
    keys, then scan the bundle for upstream destinations [banneret-release.yml:98-170].
@@ -77,20 +77,20 @@ unsigned and unofficial [banneret-release.yml:77-96, 302-310].
 
 `banneret-sync.yml` runs daily at 06:17 UTC, or by hand with a tag [.github/workflows/banneret-sync.yml:12-20].
 
-| Step                                                                                                            | On failure                                                    |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Pick the newest upstream `vX.Y.Z`; stop if not newer than `UPSTREAM_TAG` [sync.yml:52-74]                       |                                                               |
-| Merge; conflicts only in brand assets or `routeTree.gen.ts` keep the fork's side [sync.yml:124-136]             | other conflicts open a `sync/<tag>` PR                        |
-| Write `UPSTREAM_TAG`, install, regenerate the route tree [sync.yml:138-160]                                     | PR                                                            |
-| `check-identity.mjs` [sync.yml:162-166]                                                                         | PR "upstream added official T3 Code identity…"                |
-| `hook-budget.mjs` [sync.yml:168-173]                                                                            | PR "our changes to upstream files grew past the hook budget." |
-| Push `main`, disable any upstream workflow that is not `banneret-*` or `release-desktop.yml` [sync.yml:175-190] |                                                               |
-| Call `banneret-release.yml` with only `ref` [sync.yml:192-201]                                                  |                                                               |
+| Step                                                                                                            | On failure                                     |
+| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Pick the newest upstream `vX.Y.Z`; stop if not newer than `UPSTREAM_TAG` [sync.yml:52-74]                       |                                                |
+| Merge; conflicts only in brand assets or `routeTree.gen.ts` keep the fork's side [sync.yml:124-136]             | other conflicts open a `sync/<tag>` PR         |
+| Write `UPSTREAM_TAG`, install, regenerate the route tree [sync.yml:138-160]                                     | PR                                             |
+| `check-identity.mjs` [sync.yml:162-166]                                                                         | PR "upstream added official T3 Code identity…" |
+| `hook-budget.mjs` reports changed upstream lines [sync.yml:168]                                                 | Warning, then sync continues                   |
+| Push `main`, disable any upstream workflow that is not `banneret-*` or `release-desktop.yml` [sync.yml:175-190] |                                                |
+| Call `banneret-release.yml` with only `ref` [sync.yml:192-201]                                                  |                                                |
 
 The sync needs a `SYNC_TOKEN` with Contents, Pull requests and Workflows write [sync.yml:9-10]. Upstream's own
 workflows stay disabled [maintaining.md:136].
 
-### Patch layer and hook budget
+### Upstream patch report
 
 Rules for fork changes [maintaining.md:7-15]:
 
@@ -102,9 +102,9 @@ Rules for fork changes [maintaining.md:7-15]:
 exist upstream [scripts/banneret/hook-budget.mjs:36-77]. It leaves out brand icons, `banneret-*` workflows,
 `docs/banneret/`, `scripts/banneret/`, lock files and `routeTree.gen.ts` [hook-budget.mjs:10-19].
 
-The budget fails above 900 changed lines. PR CI measures the PR head. Releases and upstream sync measure the
-revision they are about to ship. The script prints the totals without recording them. For the release delta,
-it measures the previous release tag against that release's pinned upstream tag.
+PR CI reports the proposed merge into main. Main pushes, releases and upstream sync report their own revision.
+The script exits successfully after printing the measurement or a warning when the measurement is unavailable.
+For a release delta, it compares the previous release with that release's pinned upstream tag.
 [hook-budget.mjs](../../../scripts/banneret/hook-budget.mjs) · [PR workflow](../../../.github/workflows/banneret-egress.yml)
 
 ### No traffic to T3's servers
@@ -199,7 +199,6 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 | Setting or rule        | Kind                 | Shipped value                                       | Where it is set          | Source                    |
 | ---------------------- | -------------------- | --------------------------------------------------- | ------------------------ | ------------------------- |
 | Sync schedule          | default              | daily 06:17 UTC                                     | `banneret-sync.yml` cron | [sync.yml:13-14]          |
-| Hook budget ceiling    | mechanism            | 900 lines                                           | `hook-budget.mjs`        | [hook-budget.mjs:25]      |
 | Product analytics      | fixed rule (privacy) | off, not switchable in releases                     | build rewrite            | [egress/brand.mjs:48-50]  |
 | T3 Connect             | fixed rule (privacy) | off in releases; opt-in only in a source build      | build env                | [mobile.md:7]             |
 | Update source          | default              | the fork's GitHub releases (`CoreosG/banneret-hub`) | build rewrite            | [egress/brand.mjs:51-67]  |

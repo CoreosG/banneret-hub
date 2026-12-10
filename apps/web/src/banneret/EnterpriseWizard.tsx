@@ -66,6 +66,7 @@ import {
   saveWorkspaces,
   setActiveWorkspace,
   useAllWorkspaces,
+  useWorkspacesStore,
 } from "./workspacesStore";
 
 const MACHINE_KINDS: ReadonlyArray<{ readonly kind: BanneretMachineKind; readonly label: string }> =
@@ -356,9 +357,11 @@ function ExpiredStep(props: {
   const renew = async () => {
     const renewal = renewalOf(props.view);
     if (renewal === null) return;
+    const renewingDialog = useWorkspacesStore.getState().dialog;
     setBusy(true);
     setError(null);
     const result = await enrolmentRpc.start(props.target.environmentId, renewal);
+    if (useWorkspacesStore.getState().dialog !== renewingDialog) return;
     setBusy(false);
     if (!result.ok) {
       setError(result.message);
@@ -696,6 +699,7 @@ export function EnterpriseWizard(props: {
       </DialogHeader>
       <DialogPanel>
         <div className="flex flex-col gap-4">
+          <WorkspaceKindChoice kind="enterprise" />
           <Select
             value={environmentId}
             onValueChange={(id) => {
@@ -718,7 +722,6 @@ export function EnterpriseWizard(props: {
               ))}
             </SelectPopup>
           </Select>
-          {step === "address" ? <WorkspaceKindChoice kind="enterprise" /> : null}
           {environmentId === null ? (
             <p className="text-muted-foreground text-sm">Connect to an environment first.</p>
           ) : step === "address" || target === null || view === null ? (

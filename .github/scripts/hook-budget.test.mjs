@@ -44,7 +44,7 @@ function withRepository(run) {
   }
 }
 
-NodeTest.test("checks the committed patch against the cap without recording a total", () => {
+NodeTest.test("reports patch sizes above and below 900 lines", () => {
   withRepository(({ cwd, git, write, commit, check }) => {
     write("fork.txt", "fork only\n".repeat(901));
 
@@ -55,7 +55,7 @@ NodeTest.test("checks the committed patch against the cap without recording a to
       );
       commit(`patch with ${lines} changed lines`);
       const result = check("--by-file");
-      NodeAssert.equal(result.status, lines > 900 ? 1 : 0, result.stderr);
+      NodeAssert.equal(result.status, 0, result.stderr);
       NodeAssert.match(result.stdout, new RegExp(`1 files touched, ${lines} lines changed`));
       NodeAssert.equal(git("status", "--porcelain"), "");
       NodeAssert.equal(
@@ -76,19 +76,18 @@ NodeTest.test("checks the committed patch against the cap without recording a to
   });
 });
 
-NodeTest.test("checks the result of merging the PR into freshly fetched main", () => {
+NodeTest.test("reports the result of merging the PR into freshly fetched main", () => {
   withRepository(({ cwd, git, write, commit, check }) => {
     const remotePath = NodePath.join(cwd, ".git", "fixture-origin");
     git("init", "--bare", "-q", remotePath);
     const remote = NodeURL.pathToFileURL(remotePath).href;
     git("remote", "add", "origin", remote);
     git("config", `url.${remote}.insteadOf`, "https://github.com/pingdotgg/t3code.git");
-    const output = NodePath.join(cwd, ".git", "github-output");
     const run = (script) =>
       NodeChildProcess.spawnSync(
         "bash",
         [NodeURL.fileURLToPath(new URL(script, import.meta.url))],
-        { cwd, encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } },
+        { cwd, encoding: "utf8" },
       );
 
     write("upstream.txt", "upstream\n" + "fork main\n".repeat(800));
@@ -98,12 +97,11 @@ NodeTest.test("checks the result of merging the PR into freshly fetched main", (
 
     git("switch", "-qc", "feature");
     write("another-upstream.txt", "upstream\n" + "fork PR\n".repeat(60));
-    commit("PR comfortably within budget on its own");
+    commit("PR touching an upstream file");
     const pr = git("rev-parse", "HEAD");
     const before = run("./check-hook-budget.sh");
     NodeAssert.equal(before.status, 0, before.stderr);
     NodeAssert.match(before.stdout, /860 lines changed/);
-    NodeAssert.equal(NodeFS.existsSync(output), false);
 
     git("switch", "-q", "main");
     write("upstream.txt", "upstream\n" + "fork main\n".repeat(850));
@@ -119,14 +117,15 @@ NodeTest.test("checks the result of merging the PR into freshly fetched main", (
     NodeAssert.equal(git("show", "-s", "--format=%P", "HEAD"), `${latestMain} ${pr}`);
 
     const combined = run("./check-hook-budget.sh");
-    NodeAssert.equal(combined.status, 1, combined.stderr);
+    NodeAssert.equal(combined.status, 0, combined.stderr);
     NodeAssert.match(combined.stdout, /910 lines changed/);
-    NodeAssert.equal(NodeFS.readFileSync(output, "utf8"), "over-budget=true\n");
-
-    NodeFS.unlinkSync(output);
     git("push", "-q", "origin", ":refs/tags/v0.1.13");
+    git("update-ref", "-d", "refs/upstream-tags/v0.1.13");
     const unavailable = run("./check-hook-budget.sh");
-    NodeAssert.notEqual(unavailable.status, 0);
-    NodeAssert.equal(NodeFS.existsSync(output), false);
+    NodeAssert.equal(unavailable.status, 0, unavailable.stderr);
+    NodeAssert.match(unavailable.stderr, /Upstream patch report unavailable.*Missing/);
+    const summary = check("--summary");
+    NodeAssert.equal(summary.status, 0, summary.stderr);
+    NodeAssert.equal(summary.stdout.trim(), "Upstream patch size unavailable.");
   });
 });
