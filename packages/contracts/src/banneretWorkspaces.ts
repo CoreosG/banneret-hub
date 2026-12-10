@@ -107,15 +107,25 @@ export function withWorkspaceClaims(
   };
 }
 
-export function workspaceOwnersByKey(workspaces: readonly BanneretWorkspace[]) {
+/** A client's resolved list drops deleted workspaces but keeps the folders they claimed. */
+type ClaimSource = BanneretWorkspace & { readonly releasedFolderKeys?: ReadonlyArray<string> };
+
+/** The newest live claimant of each key, with what that alone does not tell. */
+export function workspaceOwnersByKey(workspaces: ReadonlyArray<ClaimSource>) {
   const owners = new Map<string, BanneretWorkspace>();
   const timestamps = new Map<string, string>();
+  /** Folder keys any workspace ever claimed, removed and deleted claims included. */
+  const claimedFolders = new Set<string>();
+  /** Keys more than one workspace claims now. */
+  const contested = new Set<string>();
   for (const workspace of workspaces) {
-    if (workspace.deleted) continue;
+    for (const key of workspace.releasedFolderKeys ?? []) claimedFolders.add(key);
     for (const [key, claim] of Object.entries(claimsOf(workspace))) {
-      if (claim.removed) continue;
+      if (key.startsWith("path:")) claimedFolders.add(key);
+      if (workspace.deleted || claim.removed) continue;
       const previous = owners.get(key);
       const time = timestamps.get(key);
+      if (previous && previous.id !== workspace.id) contested.add(key);
       if (
         !previous ||
         !time ||
@@ -127,24 +137,37 @@ export function workspaceOwnersByKey(workspaces: readonly BanneretWorkspace[]) {
       }
     }
   }
-  return owners;
+  return Object.assign(owners, { claimedFolders, contested });
+}
+
+type WorkspaceOwners = ReturnType<typeof workspaceOwnersByKey>;
+
+/**
+ * The workspace a project shows in, from its folder key and repository key. The folder's claim wins.
+ * A repository claim applies only to a folder nobody ever claimed, so a folder that was given up goes
+ * to Default, never to the repository's claimant. No claim times are compared.
+ */
+export function workspaceOwnerOfKeys(
+  owners: WorkspaceOwners,
+  keys: ReadonlyArray<string>,
+): BanneretWorkspace | undefined {
+  const folder = keys.find((key) => key.startsWith("path:"));
+  const byFolder = folder === undefined ? undefined : owners.get(folder);
+  if (byFolder || (folder !== undefined && owners.claimedFolders.has(folder))) return byFolder;
+  return keys.flatMap((key) => owners.get(key) ?? [])[0];
 }
 
 /**
- * The one workspace a project belongs to, from every key it matches by. A folder claimed before its
- * repository was known can name a second workspace: the earlier claim keeps the project.
+ * {@link workspaceOwnerOfKeys} for anything that acts for or reports to a company: null as soon as
+ * two workspaces claim the project, whichever of them would show it.
  */
-export function workspaceOwnerOfKeys(
-  owners: ReadonlyMap<string, BanneretWorkspace>,
+export function uncontestedWorkspaceOwnerOfKeys(
+  owners: WorkspaceOwners,
   keys: ReadonlyArray<string>,
-): BanneretWorkspace | undefined {
-  return keys
-    .flatMap((key) => {
-      const workspace = owners.get(key);
-      return workspace ? [{ workspace, at: claimsOf(workspace)[key]!.updatedAt }] : [];
-    })
-    .sort((a, b) => a.at.localeCompare(b.at) || a.workspace.id.localeCompare(b.workspace.id))[0]
-    ?.workspace;
+): BanneretWorkspace | null | undefined {
+  const claimants = new Set(keys.flatMap((key) => owners.get(key)?.id ?? []));
+  if (claimants.size > 1 || keys.some((key) => owners.contested.has(key))) return null;
+  return workspaceOwnerOfKeys(owners, keys);
 }
 
 /**

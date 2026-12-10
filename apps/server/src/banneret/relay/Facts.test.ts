@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { type FakeRelay, loadSpec } from "@t3tools/banneret-relay-fake";
 import {
   type BanneretWorkspace,
+  workspaceOwnerOfKeys,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -754,27 +755,56 @@ describe("Facts", () => {
     }) satisfies BanneretWorkspace;
   const repoKey = `repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`;
 
-  it("a project a folder claim and a repository claim disagree on stays with the earlier", () => {
+  it("reports no company for a project two workspaces claim, or one Solo gave up", () => {
+    const folderKey = `path:${ENVIRONMENT}:${ENTERPRISE.workspaceRoot}`;
     const solo: BanneretWorkspace = {
       id: "solo",
       name: "Mine",
       kind: "solo",
-      projectKeys: [`path:${ENVIRONMENT}:${ENTERPRISE.workspaceRoot}`],
+      projectKeys: [folderKey],
       updatedAt: "2026-11-26T11:00:00.000Z",
     };
     const input = { projects: [ENTERPRISE], relayOrigin, environmentId: ENVIRONMENT };
-    expect(Facts.enterpriseProjects({ ...input, workspaces: [enterprise([repoKey])] }).size).toBe(
-      1,
-    );
+    const reported = (workspaces: BanneretWorkspace[]) => ({
+      facts: Facts.enterpriseProjects({ ...input, workspaces }).size,
+      relay: Facts.enterpriseRelayOf({
+        workspaces,
+        project: ENTERPRISE,
+        environmentId: ENVIRONMENT,
+      })?.origin,
+      owner: Facts.ownerOf(Facts.ownersByKey(workspaces), ENTERPRISE, ENVIRONMENT),
+    });
+    expect(reported([enterprise([repoKey])])).toMatchObject({ facts: 1, relay: relayOrigin });
+    // Whichever claim is older, the folder's workspace shows it and no company hears of it.
+    for (const company of [
+      enterprise([repoKey]),
+      enterprise([repoKey], "2026-11-26T12:00:00.000Z"),
+    ]) {
+      const workspaces = [company, solo];
+      expect(reported(workspaces)).toEqual({ facts: 0, relay: undefined, owner: null });
+      expect(workspaceOwnerOfKeys(Facts.ownersByKey(workspaces), [repoKey, folderKey])?.id).toBe(
+        "solo",
+      );
+    }
+    // Two workspaces on the same key is a conflict too.
     expect(
-      Facts.enterpriseProjects({ ...input, workspaces: [enterprise([repoKey]), solo] }).size,
-    ).toBe(1);
-    expect(
-      Facts.enterpriseProjects({
-        ...input,
-        workspaces: [enterprise([repoKey], "2026-11-26T12:00:00.000Z"), solo],
-      }).size,
-    ).toBe(0);
+      reported([
+        enterprise([repoKey], "2026-11-26T12:00:00.000Z"),
+        { ...solo, projectKeys: [repoKey] },
+      ]),
+    ).toEqual({ facts: 0, relay: undefined, owner: null });
+    // Solo deleted: the folder goes to Default, not to the company that claims the repository.
+    const deleted: BanneretWorkspace = {
+      ...solo,
+      projectKeys: [],
+      projectClaims: { [folderKey]: { updatedAt: solo.updatedAt, removed: true } },
+      deleted: true,
+    };
+    expect(reported([enterprise([repoKey]), deleted])).toEqual({
+      facts: 0,
+      relay: undefined,
+      owner: undefined,
+    });
     // Another relay's Enterprise workspace, or a deleted one, does not count.
     expect(
       Facts.enterpriseProjects({

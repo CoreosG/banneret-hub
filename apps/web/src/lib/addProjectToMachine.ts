@@ -183,6 +183,7 @@ export async function addProjectToMachine(
     claimNewProject(workspaceId, {
       environmentId: input.target.environmentId,
       workspaceRoot: started.value.cwd,
+      remoteUrl: input.remoteUrl,
     });
   } else if (reads.length > 0) {
     setFileCopy(copyKey, { phase: "copying" });

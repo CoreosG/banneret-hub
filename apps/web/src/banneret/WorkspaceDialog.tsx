@@ -22,10 +22,10 @@ import { LeavePanel, MachinesPanel } from "./MachinesDialog";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { deleteWorkspace, effectiveWorkspaceId, notSignedInWorkspaces } from "./workspaces.logic";
 import {
-  ownerOfGroup,
   ProjectChecklist,
   usePickableProjectGroups,
   WorkspaceKindChoice,
+  workspaceIdsOfGroup,
   workspaceWithProjects,
 } from "./WorkspaceProjectPicker";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
@@ -33,7 +33,6 @@ import {
   currentWorkspaces,
   openWorkspaceDialog,
   saveWorkspaces,
-  setActiveWorkspace,
   useAllWorkspaces,
   useWorkspaces,
   useWorkspacesStore,
@@ -81,7 +80,9 @@ function NotSignedInRows() {
                     variant="destructive"
                     onClick={() => {
                       setConfirming(null);
-                      void saveWorkspaces([deleteWorkspace(workspace, new Date().toISOString())]);
+                      void saveWorkspaces(
+                        deleteWorkspace(workspace, currentWorkspaces(), new Date().toISOString()),
+                      );
                     }}
                   >
                     Remove
@@ -136,23 +137,22 @@ function WorkspaceEditor(props: {
     props.dialog.kind === "manage"
       ? (workspaces.find((workspace) => workspace.id === selectedId) ?? null)
       : null;
-  const ownerOf = (group: SidebarProjectSnapshot) => ownerOfGroup(group, workspaces);
-  const initialSelection = (workspace: BanneretWorkspace | null) =>
-    new Set(
-      workspace === null
-        ? []
-        : groups
-            .filter((group) => ownerOf(group) === workspace.id)
-            .map((group) => group.projectKey),
-    );
   const [name, setName] = useState(editing?.name ?? "");
-  const [selection, setSelection] = useState(() => initialSelection(editing));
+  // Only the rows the person touched: the rest follow the workspaces, also when they load late.
+  const [changes, setChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const held = (group: SidebarProjectSnapshot) =>
+    editing !== null && workspaceIdsOfGroup(group, workspaces).includes(editing.id);
+  const selection = new Set(
+    groups
+      .filter((group) => changes.get(group.projectKey) ?? held(group))
+      .map((group) => group.projectKey),
+  );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const selectWorkspace = (workspace: BanneretWorkspace) => {
     setSelectedId(workspace.id);
     setName(workspace.name);
-    setSelection(initialSelection(workspace));
+    setChanges(new Map());
     setConfirmingDelete(false);
   };
 
@@ -196,7 +196,7 @@ function WorkspaceEditor(props: {
         workspaces,
         workspace: { ...workspace, name: trimmedName },
         groups,
-        selection,
+        changes,
         now,
       }),
     );
@@ -211,8 +211,10 @@ function WorkspaceEditor(props: {
   };
   const remove = () => {
     if (editing === null) return;
-    void saveWorkspaces([deleteWorkspace(editing, new Date().toISOString())]);
-    if (useWorkspacesStore.getState().activeId === editing.id) setActiveWorkspace(null);
+    void saveWorkspaces(deleteWorkspace(editing, currentWorkspaces(), new Date().toISOString()));
+    switchWorkspace(
+      effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces()),
+    );
     props.onClose();
   };
 
@@ -270,12 +272,7 @@ function WorkspaceEditor(props: {
               editingId={editing?.id ?? null}
               selection={selection}
               onToggle={(projectKey, checked) =>
-                setSelection((previous) => {
-                  const next = new Set(previous);
-                  if (checked) next.add(projectKey);
-                  else next.delete(projectKey);
-                  return next;
-                })
+                setChanges((previous) => new Map(previous).set(projectKey, checked))
               }
             />
           </div>

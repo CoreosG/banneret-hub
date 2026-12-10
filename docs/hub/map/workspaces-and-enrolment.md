@@ -6,10 +6,19 @@
 
 A workspace's project claims merge by claim key. Each claim records its own update time and removal marker.
 Editing workspace metadata or assigning a different folder preserves the times of untouched claims.
-The newest live claim wins a key, with workspace id breaking ties. When a project's folder key and its
-repository key belong to different workspaces, the earlier claim keeps the project, with workspace id
-breaking ties. This happens when a folder is claimed before its repository is known. The web app and the
-server use the same rule.
+The newest live claim wins a key, with workspace id breaking ties.
+[packages/contracts/src/banneretWorkspaces.ts]
+
+Nothing is reported to a company relay unless the person put that checkout in the company workspace. A
+project matches by two keys, its folder and its repository, and claim times never decide between them:
+
+- A folder claim beats a repository claim.
+- A repository claim applies only to a folder no workspace has ever claimed, removed claims and deleted
+  workspaces included. A folder that was claimed and then given up is in Default.
+- The web app shows a project by those two rules. The server is stricter: when two workspaces claim a project,
+  by folder and repository or by the same key, it has no owner. Nothing about it is reported to any company,
+  and hand-off, thread move, file transfer and the other workspace checks treat it as disputed.
+
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 
 ## What it is
@@ -107,14 +116,21 @@ Rules:
   sends it the records it lacks or holds older [workspacesStore.ts:147-162, 164-176; workspaces.logic.ts:181-190].
 - A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
   [workspacesStore.ts:33-47].
-- A project belongs to at most one workspace. Assigning projects removes them from every other workspace
-  [workspaces.logic.ts:135-157]. When two claims for a key disagree, the newest claim keeps the project
-  [workspaces.logic.ts:38-57]. A project that is taken out of a workspace loses its keys in every other
-  one too, so it goes to Default [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
-- A project created while a named workspace is active joins it: added, cloned (from the palette or a link),
-  imported during setup or added to another machine. An existing project never moves this way
-  [apps/web/src/banneret/claimNewProject.ts].
-- Deleting a workspace leaves a tombstone; its projects go back to Default [workspaces.logic.ts:159-162].
+- Ticking a project in a workspace claims its repository and the folder of each listed checkout, and removes
+  them from every other workspace. Unticking releases only the folders of the checkouts that workspace holds:
+  its repository claim stays, and those checkouts are in Default. A row left as it was changes no claim. A row
+  whose checkouts are in different workspaces is ticked in each of them
+  [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+- A project created while a named workspace is active joins it by its folder: added, cloned (from the palette
+  or a link), imported during setup or added to another machine. It does so even when another workspace claims
+  its repository, and a folder that is already claimed stays where it is. When it is created in Default and its
+  repository is known to be a company's, its folder is released, so the company does not get it. An existing
+  project never moves this way [apps/web/src/banneret/claimNewProject.ts].
+- A checkout nobody has claimed or released by folder follows its repository claim, however it arrived.
+- Starting a task in an existing folder is refused when another workspace claims the folder or its repository
+  [apps/server/src/banneret/TakeDelivery.ts].
+- Deleting a workspace leaves a tombstone; its projects go to Default, never to another workspace that also
+  claims them [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any

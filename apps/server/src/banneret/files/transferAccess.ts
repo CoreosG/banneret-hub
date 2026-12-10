@@ -27,7 +27,7 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
   ) {
     const matches = ownersFor(absolutePath);
     const [owner] = matches;
-    if (matches.size > 1)
+    if (matches.size > 1 || owner === null)
       return yield* new WorkspaceFilesError({
         failure: "feature_unavailable",
         message: "Cannot resolve a single workspace for this path.",

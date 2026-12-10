@@ -5,6 +5,7 @@ import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import {
   CommandId,
   ProjectId,
+  repositoryGroupingKeyOf,
   TaskLeaseError,
   withWorkspaceClaims,
   type OrchestrationProjectShell,
@@ -22,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import {
   launchThread,
@@ -81,15 +83,22 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     if (!shell) return yield* refuse("invalid", "That project is not on this machine.");
     return yield* belongsHere(shell);
   });
-  // A folder no workspace claims yet may join this one; a folder another workspace claims may not.
-  const freeToClaim = (root: string) => {
+  // A folder no workspace claims yet may join this one. One whose folder or repository another
+  // workspace claims may not.
+  const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
+    const repositoryIdentity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(
+      root,
+    );
     const owner = ownerOf(
       owners,
-      { id: ProjectId.make("take-place"), workspaceRoot: root },
+      { id: ProjectId.make("take-place"), workspaceRoot: root, repositoryIdentity },
       environmentId,
     );
-    return owner === undefined || owner?.id === scope.key;
-  };
+    const repository = repositoryIdentity
+      ? owners.get(`repo:${repositoryGroupingKeyOf(repositoryIdentity)}`)
+      : undefined;
+    return owner !== null && [owner, repository].every((claim) => !claim || claim.id === scope.key);
+  });
   // The folder as the disk has it: ownership is judged on this path, never on an alias of it, and the
   // folder itself may not be a link.
   const canonical = Effect.fn("TakeDelivery.canonical")(function* (given: string, what: string) {
@@ -123,7 +132,7 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     const real = yield* canonical(place.path, "The folder");
     const existing = yield* projectAt(real);
     if (existing) return yield* belongsHere(existing);
-    if (!freeToClaim(real))
+    if (!(yield* freeToClaim(real)))
       return yield* refuse("refused", "That folder belongs to another workspace.");
     return { kind: "create", root: real, title: path.basename(real), named: false } as const;
   }

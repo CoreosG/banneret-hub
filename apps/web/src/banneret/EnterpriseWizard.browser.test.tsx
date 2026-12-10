@@ -484,6 +484,7 @@ describe("EnterpriseWizard", () => {
     await userEvent.click(page.getByRole("button", { name: "Save projects" }));
     await vi.waitFor(() =>
       expect(server.stored().find((entry) => entry.id === WORKSPACE_ID)?.projectKeys).toEqual([
+        expect.stringMatching(/^path:.*\/projects\/alpha$/),
         "repo:github.com/example-org/alpha",
       ]),
     );

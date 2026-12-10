@@ -253,7 +253,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     }
     // Another id means the server cloned for a project that already had this folder.
     if (result.value.projectId === requestedProjectId) {
-      claimNewProject(workspaceId, { environmentId, workspaceRoot: result.value.cwd });
+      claimNewProject(workspaceId, { environmentId, workspaceRoot: result.value.cwd, remoteUrl });
     }
     void suggestAppAccessForRemote(
       environmentId,

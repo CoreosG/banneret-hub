@@ -2617,6 +2617,7 @@ function OpenCommandPaletteDialog(props: {
       claimNewProject(projectOpen.workspaceId, {
         environmentId: addProjectCloneFlow.environmentId,
         workspaceRoot: startResult.value.cwd,
+        remoteUrl: addProjectCloneFlow.remoteUrl,
       });
     }
     const palette = useCommandPaletteStore.getState();

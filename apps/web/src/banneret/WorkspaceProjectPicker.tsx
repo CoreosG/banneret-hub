@@ -1,6 +1,6 @@
 // Banneret Hub: the project picker a workspace and the Enterprise wizard share. Projects are listed
 // once per repository across every connected environment, the key a workspace stores.
-import type { BanneretWorkspace } from "@t3tools/contracts";
+import { withWorkspaceClaims, type BanneretWorkspace } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 
 import { Button } from "../components/ui/button";
@@ -45,52 +45,56 @@ export function usePickableProjectGroups(): SidebarProjectSnapshot[] {
     .toSorted((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
-const groupKeys = (group: SidebarProjectSnapshot) => [
-  ...new Set(group.memberProjects.map(workspaceProjectKey)),
-];
+/** Every workspace that holds one of a row's checkouts; checkouts of one repository can differ. */
+export function workspaceIdsOfGroup(
+  group: SidebarProjectSnapshot,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      group.memberProjects.flatMap((member) => workspaceIdForProject(member, workspaces) ?? []),
+    ),
+  ];
+}
 
 /**
- * The workspace with exactly the picked projects; other workspaces give them up. Keys of projects
- * on environments that are not connected now stay as they were. Every key a listed project matches
- * by counts as known, so an old path key is dropped when it is unchecked. A project that joins or
- * leaves takes its keys out of every other workspace, so no later claim picks it up.
+ * The records to save for the rows the person ticked (true) or unticked (false). A row not listed, or
+ * left as it was, keeps every claim. Ticking claims each checkout's repository and folder, and other
+ * workspaces give them up. Unticking releases only the folders of the checkouts this workspace holds:
+ * its repository claim stays, and a released folder shows in Default.
  */
 export function workspaceWithProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
   readonly workspace: BanneretWorkspace;
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly selection: ReadonlySet<string>;
+  readonly changes: ReadonlyMap<string, boolean>;
   readonly now: string;
 }): BanneretWorkspace[] {
-  const identityKeys = (group: SidebarProjectSnapshot) =>
-    group.memberProjects.flatMap(projectIdentityKeys);
-  const known = new Set(input.groups.flatMap(identityKeys));
-  const kept = input.workspace.projectKeys.filter((key) => !known.has(key));
-  const pickedGroups = input.groups.filter((group) => input.selection.has(group.projectKey));
-  const picked = pickedGroups.flatMap((group) => groupKeys(group));
-  const moved = input.groups.filter(
-    (group) =>
-      input.selection.has(group.projectKey) !==
-      (ownerOfGroup(group, input.workspaces) === input.workspace.id),
-  );
-  return assignProjects({
+  const claimed: string[] = [];
+  const taken: string[] = [];
+  const released = new Map<string, boolean>();
+  for (const group of input.groups) {
+    const ticked = input.changes.get(group.projectKey);
+    const held = workspaceIdsOfGroup(group, input.workspaces).includes(input.workspace.id);
+    if (ticked === undefined || ticked === held) continue;
+    for (const member of group.memberProjects) {
+      const folder = workspaceProjectKey({ ...member, repositoryIdentity: null });
+      if (ticked) {
+        claimed.push(workspaceProjectKey(member), folder);
+        taken.push(...projectIdentityKeys(member));
+      } else if (workspaceIdForProject(member, input.workspaces) === input.workspace.id) {
+        released.set(folder, true);
+      }
+    }
+  }
+  const [workspace, ...others] = assignProjects({
     workspaces: input.workspaces,
     workspace: input.workspace,
-    projectKeys: [...kept, ...picked],
-    claimedKeys: moved.flatMap(identityKeys),
+    projectKeys: [...input.workspace.projectKeys, ...claimed],
+    claimedKeys: taken,
     now: input.now,
   });
-}
-
-export function ownerOfGroup(
-  group: SidebarProjectSnapshot,
-  workspaces: ReadonlyArray<BanneretWorkspace>,
-): string | null {
-  return (
-    group.memberProjects
-      .map((member) => workspaceIdForProject(member, workspaces))
-      .find((owner) => owner != null) ?? null
-  );
+  return [withWorkspaceClaims(workspace!, released, input.now), ...others];
 }
 
 /** One row per repository; a row another workspace owns says it moves. */
@@ -111,11 +115,11 @@ export function ProjectChecklist(props: {
   return (
     <div className="max-h-72 overflow-y-auto rounded-md border">
       {props.groups.map((group) => {
-        const owner = ownerOfGroup(group, props.workspaces);
+        const owners = workspaceIdsOfGroup(group, props.workspaces);
         const ownerName =
-          owner !== null && owner !== props.editingId
-            ? props.workspaces.find((workspace) => workspace.id === owner)?.name
-            : undefined;
+          props.editingId !== null && owners.includes(props.editingId)
+            ? undefined
+            : props.workspaces.find((workspace) => workspace.id === owners[0])?.name;
         return (
           <label
             key={group.projectKey}

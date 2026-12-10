@@ -8,7 +8,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   hasProviderIntegration,
-  workspaceOwnerOfKeys,
+  uncontestedWorkspaceOwnerOfKeys,
   workspaceOwnersByKey,
   type BanneretWorkspace,
   ManagedPolicyDocument,
@@ -151,9 +151,12 @@ export const ownersByKey = workspaceOwnersByKey;
 export const projectPathKey = (environmentId: string, root: string) =>
   `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
-/** The one workspace a project belongs to, undefined when unclaimed. */
+/**
+ * The one workspace a project belongs to, undefined when unclaimed, null when two workspaces claim it.
+ * Every server check uses this, so a disputed project is reported to no company.
+ */
 export const ownerOf = (
-  owner: ReadonlyMap<string, BanneretWorkspace>,
+  owner: ReturnType<typeof ownersByKey>,
   project: FactsProject,
   environmentId: string,
 ) => {
@@ -162,13 +165,13 @@ export const ownerOf = (
     projectPathKey(environmentId, project.workspaceRoot),
     ...(identity === null ? [] : [`repo:${repositoryGroupingKeyOf(identity)}`]),
   ];
-  return workspaceOwnerOfKeys(owner, keys);
+  return uncontestedWorkspaceOwnerOfKeys(owner, keys);
 };
 
 /**
  * The projects of this relay's Enterprise workspace, with their `projectKey`. Claims resolve as the
- * web's `resolveWorkspaces` does (newest workspace wins a key). A project another workspace owns,
- * or with no hashable git remote, is left out: when in doubt, nothing is reported.
+ * web's `resolveWorkspaces` does (newest workspace wins a key). A project any other workspace also
+ * claims, or with no hashable git remote, is left out: when in doubt, nothing is reported.
  */
 export function enterpriseProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
@@ -197,7 +200,7 @@ export function enterpriseProjects(input: {
 
 /**
  * The relay of the Enterprise workspace a project belongs to, by the same claims as `enterpriseProjects`.
- * Undefined for a Solo project, or one no workspace claims.
+ * Undefined for a Solo project, or one that no workspace or more than one claims.
  */
 export function enterpriseRelayOf(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;

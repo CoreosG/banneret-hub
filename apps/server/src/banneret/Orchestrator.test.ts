@@ -35,6 +35,7 @@ import {
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -103,6 +104,9 @@ it.effect(
       Layer.mock(ProjectService)({
         listShells: () => Effect.succeed([project]),
         getShell: () => Effect.succeedNone,
+      }),
+      Layer.mock(ProjectEnrichmentService)({
+        readRepositoryIdentity: () => Effect.succeed(null),
       }),
       Layer.mock(ManagedProjectFolders)({
         namedProjectsRoot: "/projects",

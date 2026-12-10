@@ -255,7 +255,10 @@ export const make = Effect.gen(function* () {
     if (projects.length === 0) return yield* features.enabled("worktreeHousekeeping");
     for (const project of projects) {
       const owner = ownerOf(owners, project, id);
-      if (!(yield* features.enabled("worktreeHousekeeping", owner?.relay?.origin, owner?.id)))
+      if (
+        owner === null ||
+        !(yield* features.enabled("worktreeHousekeeping", owner?.relay?.origin, owner?.id))
+      )
         return false;
     }
     return true;

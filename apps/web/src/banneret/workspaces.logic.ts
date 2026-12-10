@@ -39,31 +39,46 @@ export function projectIdentityKeys(project: ProjectIdentity): string[] {
   return project.repositoryIdentity ? [workspaceProjectKey(project), path] : [path];
 }
 
-/** Each project goes to the one workspace that claims it newest; the rest lose that key. */
-function resolveOwnership(live: ReadonlyArray<BanneretWorkspace>): BanneretWorkspace[] {
+/**
+ * Each key goes to the one workspace that claims it newest; the rest lose it. The folders deleted
+ * workspaces claimed travel with the list, so no repository claim picks them up.
+ */
+function resolveOwnership(
+  live: ReadonlyArray<BanneretWorkspace>,
+  releasedFolderKeys: ReadonlyArray<string>,
+): BanneretWorkspace[] {
   const owners = workspaceOwnersByKey(live);
   return live
     .map((workspace) => {
       const projectKeys = workspace.projectKeys.filter(
         (key) => owners.get(key)?.id === workspace.id,
       );
-      return projectKeys.length === workspace.projectKeys.length
-        ? workspace
-        : {
-            ...withWorkspaceClaims(workspace, new Map(), workspace.updatedAt),
-            projectKeys,
-          };
+      const resolved =
+        projectKeys.length === workspace.projectKeys.length
+          ? workspace
+          : {
+              ...withWorkspaceClaims(workspace, new Map(), workspace.updatedAt),
+              projectKeys,
+            };
+      return releasedFolderKeys.length ? { ...resolved, releasedFolderKeys } : resolved;
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-const liveWorkspaces = (lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>) =>
-  mergeBanneretWorkspaces(...lists).filter((workspace) => !workspace.deleted);
+function mergedWorkspaces(lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>) {
+  const merged = mergeBanneretWorkspaces(...lists);
+  const released = merged
+    .filter((workspace) => workspace.deleted)
+    .flatMap((workspace) => Object.keys(workspace.projectClaims ?? {}))
+    .filter((key) => key.startsWith("path:"));
+  return { live: merged.filter((workspace) => !workspace.deleted), released };
+}
 
 export function resolveWorkspaces(
   ...lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>
 ): BanneretWorkspace[] {
-  return resolveOwnership(liveWorkspaces(lists));
+  const { live, released } = mergedWorkspaces(lists);
+  return resolveOwnership(live, released);
 }
 
 /**
@@ -75,7 +90,8 @@ export function resolveJoinedWorkspaces(
   enrolments: Parameters<typeof joinedWorkspaces>[1],
   copies?: EnvironmentWorkspaces,
 ): BanneretWorkspace[] {
-  return resolveOwnership(joinedWorkspaces(liveWorkspaces(lists), enrolments, copies));
+  const { live, released } = mergedWorkspaces(lists);
+  return resolveOwnership(joinedWorkspaces(live, enrolments, copies), released);
 }
 
 export function workspaceIdForProject(
@@ -289,9 +305,24 @@ export function assignProjects(input: {
   return [withWorkspaceClaims(input.workspace, changes, input.now), ...others];
 }
 
-/** Deleting leaves a tombstone; its projects go back to Personal. */
-export function deleteWorkspace(workspace: BanneretWorkspace, now: string): BanneretWorkspace {
-  return {
+/**
+ * Deleting leaves a tombstone, and its projects go back to Default: another claim on a key it owned in
+ * `workspaces` goes too. Returns the records that changed, the tombstone first.
+ */
+export function deleteWorkspace(
+  workspace: BanneretWorkspace,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+  now: string,
+): BanneretWorkspace[] {
+  const owned = workspaces.find((entry) => entry.id === workspace.id)?.projectKeys ?? [];
+  const [, ...others] = assignProjects({
+    workspaces,
+    workspace,
+    projectKeys: workspace.projectKeys,
+    claimedKeys: owned,
+    now,
+  });
+  const tombstone = {
     ...withWorkspaceClaims(
       workspace,
       new Map(
@@ -304,6 +335,7 @@ export function deleteWorkspace(workspace: BanneretWorkspace, now: string): Bann
     projectKeys: [],
     deleted: true,
   };
+  return [tombstone, ...others];
 }
 
 /** The workspace a routed thread would switch to after confirmation. */

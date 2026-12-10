@@ -50,7 +50,8 @@ export const prepareMcpThreadLaunch = Effect.fnUntraced(function* (
       owners.keys().some((key) => key.startsWith("repo:")),
     );
     if (identified === undefined) return undefined;
-    return ownerOf(owners, identified, scope.environmentId) ?? null;
+    const owner = ownerOf(owners, identified, scope.environmentId);
+    return owner === null ? undefined : (owner ?? null);
   }).pipe(Effect.provide(NodePath.layer), Effect.mapError(unavailable));
   if (targetWorkspace === undefined || !(yield* localCliWorkspaceAllowed(targetWorkspace)))
     return yield* unavailableProject();
