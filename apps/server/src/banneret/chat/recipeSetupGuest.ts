@@ -5,7 +5,7 @@ import {
   OrchestratorProjectionError,
   OrchestratorV2,
 } from "../../orchestration-v2/Orchestrator.ts";
-import { isRecipeSetupThread } from "./recipeSetupPrivacy.ts";
+import { isPrivateThread } from "./recipeSetupPrivacy.ts";
 
 const privateGuestThreads = Layer.effect(
   OrchestratorV2,
@@ -14,7 +14,7 @@ const privateGuestThreads = Layer.effect(
     return OrchestratorV2.of({
       ...threads,
       getThreadRecords: Effect.fn("RecipeSetup.guestThreadRecords")((id, fields, options) =>
-        isRecipeSetupThread(id)
+        isPrivateThread(id)
           ? Effect.fail(new OrchestratorProjectionError({ threadId: id }))
           : threads.getThreadRecords(id, fields, options),
       ),

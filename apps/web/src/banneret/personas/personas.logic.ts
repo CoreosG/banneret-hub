@@ -12,6 +12,8 @@ import type {
 } from "@t3tools/contracts";
 
 export interface PersonaAbilities {
+  /** Chat with a persona privately, on one's own usage. */
+  readonly use: boolean;
   /** Assume, release and work the queue. */
   readonly assume: boolean;
   /** Decide requests and grants in Needs you. */
@@ -23,7 +25,12 @@ export interface PersonaAbilities {
 export function personaAbilities(feature: PersonaFeature | undefined): PersonaAbilities | null {
   if (feature === undefined) return null;
   const has = (name: PersonaFeature["permissions"][number]) => feature.permissions.includes(name);
-  return { assume: has("assume"), approve: has("approve"), reports: has("reports") };
+  return {
+    use: has("use"),
+    assume: has("assume"),
+    approve: has("approve"),
+    reports: has("reports"),
+  };
 }
 
 export type DutyTone = "good" | "warn" | "muted";
@@ -56,14 +63,17 @@ export function dutyHint(item: PersonaHubItem): string {
   return "Only the person on duty reads the queue and the hand-off note.";
 }
 
-export type LeadAction = "assume" | "reload" | null;
+export type LeadAction = "assume" | "reload" | "chat" | null;
 
-/** The page header's one primary action. */
+/**
+ * The page header's one primary action: taking or repairing the duty when there is one to take,
+ * otherwise a personal chat.
+ */
 export function leadAction(item: PersonaHubItem, abilities: PersonaAbilities): LeadAction {
-  if (!abilities.assume || !item.ready) return null;
-  if (item.duty.kind === "unheld") return "assume";
-  if (item.duty.kind === "you" && item.duty.stale) return "reload";
-  return null;
+  if (!item.ready) return null;
+  if (abilities.assume && item.duty.kind === "unheld") return "assume";
+  if (abilities.assume && item.duty.kind === "you" && item.duty.stale) return "reload";
+  return abilities.use ? "chat" : null;
 }
 
 export const holdsDuty = (item: PersonaHubItem) => item.duty.kind === "you";
@@ -118,6 +128,8 @@ export function refusalMessage(result: PersonaHubResult): string | null {
       return "Someone else already decided this.";
     case "conditionFailed":
       return "A condition for this grant no longer holds.";
+    case "noProvider":
+      return "No provider on this machine runs that model. Choose another.";
     case "unavailable":
       return "The company relay could not be reached. Try again.";
     default:

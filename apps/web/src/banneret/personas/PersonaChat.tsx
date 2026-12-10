@@ -1,0 +1,107 @@
+// Banneret Hub: what a personal persona chat adds to an ordinary thread: the line saying only the
+// person reads it, and "Share to persona reports" after each reply.
+import { isPersonaChatThread, type PersonaHubChat, type ScopedThreadRef } from "@t3tools/contracts";
+import { LockIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { useQuietThreadProjection } from "../../state/entities";
+import type { TimelineCard } from "../timelineCards";
+import { ShareDialog } from "./PersonaDialogs";
+import { personaRpc } from "./personasStore";
+
+const NONE: { readonly footer: ReactNode; readonly cards: ReadonlyArray<TimelineCard> } = {
+  footer: null,
+  cards: [],
+};
+
+export function usePersonaChat(thread: ScopedThreadRef) {
+  const isChat = isPersonaChatThread(thread.threadId);
+  const projection = useQuietThreadProjection(isChat ? thread : null)?.projection;
+  const [chat, setChat] = useState<PersonaHubChat | null>(null);
+  const { environmentId, threadId } = thread;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this chat's persona and shared replies from its server when it opens
+  useEffect(() => {
+    if (!isChat) return;
+    let current = true;
+    // The chat knows its own relay, so none is named here.
+    void personaRpc
+      .run({ environmentId, relayOrigin: "" }, { kind: "chat", threadId })
+      .then((result) => {
+        if (current && result.kind === "chat") setChat(result.chat);
+      });
+    return () => {
+      current = false;
+    };
+  }, [isChat, environmentId, threadId]);
+  if (!isChat) return NONE;
+  const mine = chat?.threadId === threadId ? chat : null;
+  // The last finished reply of each turn is the one that can be shared.
+  const replies = new Map(
+    (projection?.messages ?? []).flatMap((message) =>
+      message.role === "assistant" && !message.streaming && message.runId
+        ? [[message.runId, message.id] as const]
+        : [],
+    ),
+  );
+  return {
+    footer: (
+      <p className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+        <LockIcon aria-hidden className="size-3.5 shrink-0" />
+        {mine ? `Personal session with ${mine.personaName}` : "Personal persona session"} · Only you
+        can read this chat
+      </p>
+    ),
+    cards: mine
+      ? [...replies].map(([turn, messageId]): TimelineCard => ({
+          turn,
+          content: (
+            <ShareReply
+              key={messageId}
+              thread={thread}
+              messageId={messageId}
+              shared={mine.shared.includes(messageId)}
+              onShared={setChat}
+            />
+          ),
+        }))
+      : [],
+  };
+}
+
+function ShareReply(props: {
+  readonly thread: ScopedThreadRef;
+  readonly messageId: string;
+  readonly shared: boolean;
+  readonly onShared: (chat: PersonaHubChat) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (props.shared)
+    return <p className="text-muted-foreground text-xs">Shared to persona reports</p>;
+  return (
+    <>
+      <button
+        type="button"
+        className="self-start text-muted-foreground text-xs underline underline-offset-3 hover:text-foreground"
+        onClick={() => setOpen(true)}
+      >
+        Share to persona reports
+      </button>
+      {open && (
+        <ShareDialog
+          onClose={() => setOpen(false)}
+          onShare={async () => {
+            const result = await personaRpc.run(
+              { environmentId: props.thread.environmentId, relayOrigin: "" },
+              { kind: "shareReply", threadId: props.thread.threadId, messageId: props.messageId },
+            );
+            if (result.kind === "shared") {
+              setOpen(false);
+              props.onShared(result.chat);
+            }
+            return result;
+          }}
+        />
+      )}
+    </>
+  );
+}
