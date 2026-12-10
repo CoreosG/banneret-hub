@@ -380,7 +380,7 @@ it.effect(
 
       // Queued messages, agent steers, and scheduled steers leave the pending card open;
       // promoting the queued message to a user steer dismisses it immediately.
-      const promotedCard = TurnItemId.make("turn-item:secret:promoted");
+      const promotedCard = TurnItemId.make("turn-item:card:promoted");
       yield* seeded.record("open:promoted", seeded.rootNodeId, promotedCard);
       assert.isNotNull(
         (yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest,
@@ -436,7 +436,7 @@ it.effect(
       assert.isNull((yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest);
 
       // Direct active user steer dismisses the card and `awaitActiveSteerDelivery` waits until settled.
-      const directCard = TurnItemId.make("turn-item:secret:direct");
+      const directCard = TurnItemId.make("turn-item:card:direct");
       yield* seeded.record("open:direct", seeded.rootNodeId, directCard);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -467,7 +467,7 @@ it.effect(
       yield* Fiber.join(waiter);
 
       // Interrupt-restart steer dismisses pending cards before the worker runs.
-      const restartCard = TurnItemId.make("turn-item:secret:restart");
+      const restartCard = TurnItemId.make("turn-item:card:restart");
       yield* seeded.record("open:restart", seeded.rootNodeId, restartCard);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -484,7 +484,7 @@ it.effect(
 
       // `run.interrupt` (Stop or interrupt-then-queue restart) also dismisses pending cards.
       const interrupted = yield* seedRunningTurn("secret-interrupt-dismiss");
-      const interruptCard = TurnItemId.make("turn-item:secret:interrupt");
+      const interruptCard = TurnItemId.make("turn-item:card:interrupt");
       yield* interrupted.record("open:interrupt", interrupted.rootNodeId, interruptCard);
       yield* orchestrator.dispatch({
         type: "run.interrupt",

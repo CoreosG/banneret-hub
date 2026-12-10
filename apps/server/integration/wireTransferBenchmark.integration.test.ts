@@ -1512,6 +1512,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           }),
         }),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          // The bench client has no session row, so Hub treats it as an unverified caller.
+          listClientSessions: () => Effect.succeed([]),
           getDescriptor: () =>
             Effect.succeed({
               policy: "loopback-browser",

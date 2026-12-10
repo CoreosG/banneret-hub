@@ -2487,7 +2487,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ...scope,
           ],
           onSpawn,
-        });
+        }).pipe(
+          // Removing a nested workspace's last file removes its folder, where later commands run.
+          Effect.andThen(recreateWorkspace),
+        );
         yield* restoreAll;
         // restore writes and removes in one pass in index order, so on a case-insensitive volume
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
