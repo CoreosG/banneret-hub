@@ -23,7 +23,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { crossWorkspaceLabels } from "./crossWorkspaceLabels.ts";
 import { localMachineLabel } from "./deviceConfirmationRefusal.ts";
-import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { crossWorkspaceGrants, grantsOnFor } from "./crossWorkspace.ts";
 import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
 import { personRequests, type PersonRequest } from "./personRequests.ts";
@@ -106,13 +106,6 @@ export const makePeerReach = Effect.gen(function* () {
 });
 
 const failed = (message: string) => () => new BanneretCrossWorkspaceError({ message });
-
-/** Whether policy turns grants on for one grant or request. A thread here calls through no link. */
-const grantsOnFor = ({ threadId, linkId }: Pick<PersonRequest, "threadId" | "linkId">) =>
-  resolveWorkspacePolicy("crossWorkspaceGrants", {
-    threadId,
-    ...(linkId !== null && { sessionId: linkId }),
-  });
 
 const isoOf = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
@@ -240,6 +233,13 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
       function* () {
         // Policy can turn grants on for one thread or link alone, so each row is asked about itself.
         const governed = yield* hasWorkspacePolicy;
+        if (governed)
+          yield* requests.ready.pipe(
+            Effect.andThen(requests.pruneEndedLinks),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not delete the grants of ended links.", cause),
+            ),
+          );
         const open = governed
           ? yield* Effect.filter(
               yield* requests.ready.pipe(Effect.andThen(requests.pending())),
@@ -278,13 +278,6 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         );
         const requestRows = yield* described(open);
         const incoming = yield* sessions.all;
-        const liveLinks = new Set(incoming.map(({ linkId }) => linkId));
-        // A row on an ended link that nothing can name tells the person nothing.
-        const nameable = (linkId: string, title: string | null) =>
-          liveLinks.has(linkId) || !!title?.trim();
-        const visibleRequests = requestRows.filter(
-          ({ linkId, threadTitle }) => linkId === null || nameable(linkId, threadTitle),
-        );
         const listed = rows.map((row): BanneretPeerGrant => {
           const session = linked.get(row.linkId);
           const environmentId = session?.environmentId ?? null;
@@ -304,10 +297,10 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         return {
           grantsEnabled,
           person: true,
-          grants: listed.filter(({ linkId, title }) => nameable(linkId, title)),
-          requests: visibleRequests,
+          grants: listed,
+          requests: requestRows,
           incoming,
-          waiting: visibleRequests.length,
+          waiting: requestRows.length,
         };
       },
       Effect.mapError(failed("Could not read the cross-workspace grants.")),

@@ -316,12 +316,13 @@ it.effect(
       expect(
         (yield* person.grants).map(({ linkId, threadId, title }) => [linkId, threadId, title]),
       ).toEqual([["peer", remote, null]]);
-      // Its link has ended and nothing names the thread: not listed, still stored.
+      yield* person.revokeGrant("peer", remote);
+      expect(yield* person.grants).toEqual([]);
+      // A grant whose link has ended is deleted when the list is read.
+      const stored = yield* crossWorkspaceGrants;
+      yield* stored.grant(remote, "peer");
       yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'peer'`;
       expect(yield* person.grants).toEqual([]);
-      const stored = yield* crossWorkspaceGrants;
-      expect(yield* stored.hasLink("peer", remote)).toBe(true);
-      yield* person.revokeGrant("peer", remote);
       expect(yield* stored.hasLink("peer", remote)).toBe(false);
     }).pipe(
       Effect.provide(live),

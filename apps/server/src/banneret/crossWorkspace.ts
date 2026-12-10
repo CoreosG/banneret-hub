@@ -17,6 +17,23 @@ export interface LinkGrant {
   readonly title: string | null;
 }
 
+/**
+ * Whether the lists show one grant or request: policy for its thread and link, if it has one. A call is
+ * checked against the thread it reaches, which no row stores, so policy on for that thread alone
+ * enforces a grant the lists leave out.
+ */
+export const grantsOnFor = ({
+  threadId,
+  linkId,
+}: {
+  readonly threadId: ThreadId;
+  readonly linkId: string | null;
+}) =>
+  resolveWorkspacePolicy("crossWorkspaceGrants", {
+    threadId,
+    ...(linkId !== null && { sessionId: linkId }),
+  });
+
 /** Each change is one statement, so a reported revoke is never undone by a concurrent grant. */
 export const crossWorkspaceGrants = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
