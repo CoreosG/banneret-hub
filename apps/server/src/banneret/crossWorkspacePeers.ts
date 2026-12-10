@@ -227,21 +227,13 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   return {
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
-        if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants")))
-          return {
-            person: yield* personSession,
-            grants: [],
-            requests: [],
-            incoming: [],
-            waiting: 0,
-          };
-        yield* grants.ready;
-        yield* requests.ready;
-        const open = yield* requests.pending();
+        const open = (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
+          ? yield* requests.ready.pipe(Effect.andThen(requests.pending()))
+          : [];
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
           return { person: false, grants: [], requests: [], incoming: [], waiting: open.length };
-        const rows = yield* grants.listLinks;
+        const rows = yield* grants.ready.pipe(Effect.andThen(grants.listLinks));
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
         const labels = yield* labelsFor(
@@ -287,7 +279,10 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
     [CROSS_WORKSPACE_WS_METHODS.act]: Effect.fn("Banneret.peerGrantAct")(function* (
       input: BanneretPeerGrantAct,
     ) {
-      if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId: input.threadId })))
+      if (
+        input.kind !== "revoke" &&
+        !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId: input.threadId }))
+      )
         return null;
       if (!(yield* personSession))
         return yield* new BanneretCrossWorkspaceError({

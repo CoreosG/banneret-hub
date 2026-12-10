@@ -840,104 +840,118 @@ const searchHit = (threadId: ThreadId, source: "title" | "user") => ({
   title: threadId,
   source,
 });
-it.live("keeps workspace search scoped when the HTTP request supplies a search service", () =>
-  Effect.gen(function* () {
-    yield* ownWorkspaces;
-    const search = ThreadSearch.of({
-      searchThreads: () =>
-        Effect.succeed({
-          matches: [searchHit(companyThread, "title"), searchHit(personalThread, "title")],
+it.live.each([true, false])(
+  "uses the workspace policy (%s) when HTTP supplies a search service",
+  (grantsEnabled) =>
+    Effect.gen(function* () {
+      yield* ownWorkspaces;
+      const search = ThreadSearch.of({
+        searchThreads: () =>
+          Effect.succeed({
+            matches: [searchHit(companyThread, "title"), searchHit(personalThread, "title")],
+          }),
+        search: () => Effect.succeed({ matches: [] }),
+        searchOlderSettled: () => Effect.succeed([]),
+      });
+      const toolkit = Toolkit.make(
+        Tool.make("t3_thread_search", {
+          parameters: Schema.Struct({ query: Schema.String }),
+          success: Schema.Struct({ matches: Schema.Array(ThreadId) }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: [ThreadSearch],
         }),
-      search: () => Effect.succeed({ matches: [] }),
-      searchOlderSettled: () => Effect.succeed([]),
-    });
-    const toolkit = Toolkit.make(
-      Tool.make("t3_thread_search", {
-        parameters: Schema.Struct({ query: Schema.String }),
-        success: Schema.Struct({ matches: Schema.Array(ThreadId) }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-        dependencies: [ThreadSearch],
-      }),
-    );
-    const registrations = McpHttpServer.toolkitRegistration(
-      toolkit,
-      McpToolAccess.toLayer(toolkit, {
-        t3_thread_search: McpToolAccess.reads(({ query }) =>
-          Effect.gen(function* () {
-            const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
-              Effect.mapError(
-                () =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: "Search could not be completed.",
-                  }),
-              ),
-            );
-            return { matches: matches.map(({ threadId }) => threadId) };
+      );
+      const registrations = McpHttpServer.toolkitRegistration(
+        toolkit,
+        McpToolAccess.toLayer(toolkit, {
+          t3_thread_search: McpToolAccess.reads(({ query }) =>
+            Effect.gen(function* () {
+              const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
+                Effect.mapError(
+                  () =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: "Search could not be completed.",
+                    }),
+                ),
+              );
+              return { matches: matches.map(({ threadId }) => threadId) };
+            }),
+          ),
+        }),
+      ).pipe(Layer.provide(scopedThreads));
+      const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
+        Layer.provide(threadMocks),
+        Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+        Layer.provide(Layer.succeed(ThreadSearch, search)),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry)({
+            resolve: () =>
+              Effect.succeed({
+                ...orchestratorCaller,
+                thread: orchestratorCaller.thread!,
+              }),
           }),
         ),
-      }),
-    ).pipe(Layer.provide(scopedThreads));
-    const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
-      Layer.provide(threadMocks),
-      Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
-      Layer.provide(Layer.succeed(ThreadSearch, search)),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(
-        Layer.mock(McpSessionRegistry)({
-          resolve: () =>
-            Effect.succeed({
-              ...orchestratorCaller,
-              thread: orchestratorCaller.thread!,
-            }),
+      );
+      yield* Layer.build(
+        HttpRouter.serve(routes, {
+          disableListenLog: true,
+          disableLogger: true,
+          middleware: (effect) =>
+            effect.pipe(
+              Effect.provideService(ThreadSearch, search),
+              Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+                grantsEnabled && threadId === orchestratorCaller.thread?.threadId
+                  ? { crossWorkspaceGrants: true }
+                  : undefined,
+              ),
+            ),
         }),
-      ),
-    );
-    yield* Layer.build(
-      HttpRouter.serve(routes, {
-        disableListenLog: true,
-        disableLogger: true,
-        middleware: (effect) => Effect.provideService(effect, ThreadSearch, search),
-      }),
-    );
-    const client = yield* HttpClient.HttpClient;
-    const send = (method: string, params: object, sessionId?: string) =>
-      client.post("/mcp", {
-        headers: {
-          authorization: "Bearer fixture",
-          accept: "application/json, text/event-stream",
-          ...(sessionId === undefined
-            ? {}
-            : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
-        },
-        body: HttpBody.jsonUnsafe({
-          jsonrpc: "2.0",
-          ...(method === "notifications/initialized" ? {} : { id: 1 }),
-          method,
-          params,
-        }),
+      );
+      const client = yield* HttpClient.HttpClient;
+      const send = (method: string, params: object, sessionId?: string) =>
+        client.post("/mcp", {
+          headers: {
+            authorization: "Bearer fixture",
+            accept: "application/json, text/event-stream",
+            ...(sessionId === undefined
+              ? {}
+              : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
+          },
+          body: HttpBody.jsonUnsafe({
+            jsonrpc: "2.0",
+            ...(method === "notifications/initialized" ? {} : { id: 1 }),
+            method,
+            params,
+          }),
+        });
+      const initial = yield* send("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "search-fixture", version: "1" },
       });
-    const initial = yield* send("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "search-fixture", version: "1" },
-    });
-    const sessionId = initial.headers["mcp-session-id"];
-    expect(initial.status).toBe(200);
-    expect(yield* initial.json).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
-    expect(sessionId).toBeDefined();
-    yield* send("notifications/initialized", {}, sessionId);
-    const result = yield* send(
-      "tools/call",
-      { name: "t3_thread_search", arguments: { query: "work" } },
-      sessionId,
-    );
-    expect(result.status).toBe(200);
-    expect(yield* result.json).toMatchObject({
-      result: { structuredContent: { matches: [personalThread] } },
-    });
-  }).pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped),
+      const sessionId = initial.headers["mcp-session-id"];
+      expect(initial.status).toBe(200);
+      expect(yield* initial.json).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+      expect(sessionId).toBeDefined();
+      yield* send("notifications/initialized", {}, sessionId);
+      const result = yield* send(
+        "tools/call",
+        { name: "t3_thread_search", arguments: { query: "work" } },
+        sessionId,
+      );
+      expect(result.status).toBe(200);
+      expect(yield* result.json).toMatchObject({
+        result: {
+          structuredContent: {
+            matches: grantsEnabled ? [personalThread] : [companyThread, personalThread],
+          },
+        },
+      });
+    }).pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped),
 );
 
 const searchMatch = (threadId: ThreadId) => ({
@@ -2178,6 +2192,13 @@ it.effect(
             Effect.scoped,
           );
         });
+      const withoutPolicy = Effect.provideService(WorkspacePolicySource, () => undefined);
+      yield* run("grant", "no-policy").pipe(withoutPolicy);
+      expect((yield* TestConsole.logLines).at(-1)).toBe("Cross-workspace approval is disabled.");
+      yield* run("list").pipe(withoutPolicy);
+      expect(yield* TestConsole.logLines).toContain(
+        "Local agents can reach threads in every local workspace.",
+      );
       const listed0 = (yield* TestConsole.logLines).length;
       yield* run("grant", "withdraw-me");
       const defaultPath = yield* defaultReceiptPath;
@@ -2290,7 +2311,7 @@ it.effect(
         "Waiting for confirmation in the app",
       );
       yield* run("list");
-      expect(yield* TestConsole.logLines).toContain("No thread reaches other workspaces.");
+      expect(yield* TestConsole.logLines).toContain("No cross-workspace grants.");
       yield* answerAll("decline");
       yield* run("list");
       expect(yield* TestConsole.logLines).not.toContain(orchestrator);

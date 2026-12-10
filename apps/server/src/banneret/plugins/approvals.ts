@@ -630,7 +630,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             if (!knownDispatch("mcp", row.name)) return yield* error(sensitiveApprovalRequired);
             yield* requireAuthority;
             const mainChange = mainChangeAction(row.name, args);
-            if (gated && mainChange && row.authorized !== "person")
+            if (mainChange && row.authorized !== "person")
               return yield* error(
                 "A confirmed device of the person must approve this main orchestrator change.",
               );

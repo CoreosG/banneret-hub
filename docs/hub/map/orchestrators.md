@@ -502,17 +502,12 @@ the full designation view for their workspace. It returns `main: null` for an em
 slot. An inactive main is retained and reported as offline. A single three-second deadline
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
 orchestrator in time." When only a remote company main is designated, `get` returns its thread ID as `main` and
-its environment as `mainEnvironmentId`. A local main takes precedence. The `set`, `clear` and `create` actions
-go through exact-call approval. Main set and clear require personal approval even under Auto or Always. A `set` call has five seconds to check access, obtain approval and execute.
-A pending set approval expires with the call or when the Hub restarts. A set that starts executing also has a
-five-second execution deadline.
-Linked or shared
-threads receive `capability_denied` when they try to change a designation or use the thread move tool.
-**Agent decision, pending approval.** Linked and shared reads return `isMainOrchestrator`,
-`isProjectOrchestrator`, and `projectOrchestratorThreadId` for the caller's own thread and project. The project
-thread ID is null for an empty slot or when the holder is the host's Default main. Restricting the read to the
-caller's project protects the host's Default main thread ID and other projects' designations.
-[apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
+its environment as `mainEnvironmentId`. A local main takes precedence. Main setup starts with a person,
+and main set and clear require that person's authorization even under Auto or Always. With workspace
+approvals off, agents can set and clear project orchestrators in their own workspace without a card.
+With approvals enabled, these changes require exact-call approval. A `set` call has five seconds to check
+access, obtain any required approval and execute. On restart, the Hub revalidates pending project designations
+that can proceed with approvals off. A set that starts executing also has a five-second execution deadline.
 
 #### Organization across linked environments
 
@@ -574,6 +569,8 @@ Full-access link can reach eligible threads by ID across workspaces, including t
 can reach only the threads they started.
 No device confirmation or cross-workspace grant is needed for those operations. The tool and target still
 have to fit the caller's runtime mode, and Enterprise actions that require relay membership still check it.
+No project threads stay hidden from agents while their ownership is unreadable. A person can list and remove
+saved grants in Settings while grant enforcement is off.
 
 The following grant and confirmed-link paths are dormant until workspace policy enables them. With those
 mechanisms enabled, a Full-access link can reach a named thread beyond its own link's threads only with the

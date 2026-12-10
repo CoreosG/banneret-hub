@@ -1250,87 +1250,97 @@ describe("linking a thread to the task its agent claimed", () => {
     ).pipe(withCompanyPolicy),
   );
 
-  it.live("follows the source's own claim and release answers, and nothing else", () =>
-    run(
-      "provider-link",
-      Effect.gen(function* () {
-        const mine: ThreadIssueLink = {
-          tracker: "fixture-jira" as never,
-          host: "jira.example.test",
-          scope: "PLAT",
-          key: "PLAT-7",
-          projectId: "project:mcp-test" as never,
-          url: "https://jira.example.test/browse/PLAT-7",
-          source: "manual",
-          linkedAt: "2026-11-20T09:00:00.000Z",
-          displayKey: "PLAT-7",
-          title: "Linked by the person",
-        };
-        const { company, t, links, threadId } = yield* setUp("provider-link", [mine]);
-        // A source that calls its claim a read still goes through approval.
-        company.state.readOnlyClaim = true;
-        const keys = () => links.map((link) => link.key);
-        const call = (tool: string, args: object) =>
-          Effect.gen(function* () {
-            const held = yield* t.call("fixture_" + tool, args).pipe(Effect.forkChild);
-            yield* approveNext;
-            return (yield* Fiber.join(held)).text;
+  it.live.each([true, false])(
+    "follows the source's own claim and release answers with workspace approvals %s",
+    (approvalsEnabled) =>
+      run(
+        "provider-link",
+        Effect.gen(function* () {
+          const mine: ThreadIssueLink = {
+            tracker: "fixture-jira" as never,
+            host: "jira.example.test",
+            scope: "PLAT",
+            key: "PLAT-7",
+            projectId: "project:mcp-test" as never,
+            url: "https://jira.example.test/browse/PLAT-7",
+            source: "manual",
+            linkedAt: "2026-11-20T09:00:00.000Z",
+            displayKey: "PLAT-7",
+            title: "Linked by the person",
+          };
+          const { company, t, links, threadId } = yield* setUp("provider-link", [mine]);
+          // A source that calls its claim a read still goes through approval.
+          company.state.readOnlyClaim = true;
+          const keys = () => links.map((link) => link.key);
+          const call = (tool: string, args: object) =>
+            Effect.gen(function* () {
+              const request = t.call("fixture_" + tool, args);
+              if (!approvalsEnabled || tool === "tasks_read") return (yield* request).text;
+              const held = yield* request.pipe(Effect.forkChild);
+              yield* approveNext;
+              return (yield* Fiber.join(held)).text;
+            });
+          const release = (taskId: string) =>
+            call("tasks_release", { taskId, reason: "done", freeToContinue: false });
+
+          // A read whose answer talks about a claim links nothing.
+          company.state.cards[0]!.task.title = "claimed T1 {status: claimed}";
+          yield* call("tasks_read", { taskId: "T1" });
+          expect(keys()).toEqual(["PLAT-7"]);
+          company.state.cards[0]!.task.title = "Task PLAT-1";
+
+          expect(yield* call("tasks_claim", { taskId: "T1" })).not.toContain("did not link");
+          expect(keys()).toEqual(["PLAT-7", "PLAT-1"]);
+          // From the source's own reading, and joined to the board for the work ring.
+          expect(links[1]).toMatchObject({
+            tracker: "fixture-jira",
+            host: "jira.example.test",
+            title: "Task PLAT-1",
+            url: "https://jira.example.test/browse/PLAT-1",
+            source: "agent",
           });
-        const release = (taskId: string) =>
-          call("tasks_release", { taskId, reason: "done", freeToContinue: false });
+          expect(taskIdForLinks([{ id: "r1", ...refOf("PLAT-1") }], [links[1]!])).toBe("r1");
 
-        // A read whose answer talks about a claim links nothing.
-        company.state.cards[0]!.task.title = "claimed T1 {status: claimed}";
-        yield* call("tasks_read", { taskId: "T1" });
-        expect(keys()).toEqual(["PLAT-7"]);
-        company.state.cards[0]!.task.title = "Task PLAT-1";
+          yield* call("tasks_claim", { taskId: "T2" });
+          expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
+          yield* release("T1");
+          expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
+          // Someone else's claim: a conflict links nothing.
+          company.state.cards[0]!.lease = {
+            holder: { id: "second-member", login: "second-member" },
+            state: "active",
+          };
+          yield* call("tasks_claim", { taskId: "T1" });
+          expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
+          yield* call("tasks_claim", { taskId: "missing" });
+          expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
+          yield* release("T2");
+          expect(keys()).toEqual(["PLAT-7"]);
 
-        expect(yield* call("tasks_claim", { taskId: "T1" })).not.toContain("did not link");
-        expect(keys()).toEqual(["PLAT-7", "PLAT-1"]);
-        // From the source's own reading, and joined to the board for the work ring.
-        expect(links[1]).toMatchObject({
-          tracker: "fixture-jira",
-          host: "jira.example.test",
-          title: "Task PLAT-1",
-          url: "https://jira.example.test/browse/PLAT-1",
-          source: "agent",
-        });
-        expect(taskIdForLinks([{ id: "r1", ...refOf("PLAT-1") }], [links[1]!])).toBe("r1");
-
-        yield* call("tasks_claim", { taskId: "T2" });
-        expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
-        yield* release("T1");
-        expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
-        // Someone else's claim: a conflict links nothing.
-        company.state.cards[0]!.lease = {
-          holder: { id: "second-member", login: "second-member" },
-          state: "active",
-        };
-        yield* call("tasks_claim", { taskId: "T1" });
-        expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
-        yield* call("tasks_claim", { taskId: "missing" });
-        expect(keys()).toEqual(["PLAT-7", "PLAT-2"]);
-        yield* release("T2");
-        expect(keys()).toEqual(["PLAT-7"]);
-
-        // Releases and a lost claim left nothing that would hold the thread in its workspace.
-        yield* requireNoThreadLease(threadId);
-        // A reference a thread cannot keep is said in the tool's own answer.
-        company.state.cards[1]!.task.ref.url = "jira:PLAT-2";
-        expect(yield* call("tasks_claim", { taskId: "T2" })).toContain(
-          "Banneret Hub did not link this chat to the Example gateway task",
-        );
-        expect(keys()).toEqual(["PLAT-7"]);
-        // Without the link the claim still holds the thread: a workspace move waits for release.
-        expect(yield* Effect.flip(requireNoThreadLease(threadId))).toHaveProperty(
-          "message",
-          "Release the task first",
-        );
-        yield* release("T2");
-        yield* requireNoThreadLease(threadId);
-      }),
-      "named",
-    ).pipe(withCompanyPolicy),
+          // Releases and a lost claim left nothing that would hold the thread in its workspace.
+          yield* requireNoThreadLease(threadId);
+          // A reference a thread cannot keep is said in the tool's own answer.
+          company.state.cards[1]!.task.ref.url = "jira:PLAT-2";
+          expect(yield* call("tasks_claim", { taskId: "T2" })).toContain(
+            "Banneret Hub did not link this chat to the Example gateway task",
+          );
+          expect(keys()).toEqual(["PLAT-7"]);
+          // Without the link the claim still holds the thread: a workspace move waits for release.
+          expect(yield* Effect.flip(requireNoThreadLease(threadId))).toHaveProperty(
+            "message",
+            "Release the task first",
+          );
+          yield* release("T2");
+          yield* requireNoThreadLease(threadId);
+        }),
+        "named",
+      ).pipe(
+        Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+          approvalsEnabled && threadId === "provider-link"
+            ? { approvals: true, personAuthority: true }
+            : undefined,
+        ),
+      ),
   );
 
   it("moves the link only as the state table says, from the saved links alone", () => {

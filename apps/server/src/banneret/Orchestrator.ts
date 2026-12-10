@@ -337,7 +337,6 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     ...(input.action === "set" && input.threadId && { threadId: input.threadId }),
   });
   if (
-    gated &&
     asker === "agent" &&
     input.action !== "get" &&
     projectId === undefined &&
