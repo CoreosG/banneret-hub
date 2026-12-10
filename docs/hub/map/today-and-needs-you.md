@@ -419,6 +419,7 @@ Flow, opening Today:
 - The relay's own web pages still store one last-visit time per person (`visits` table), and the GitHub poll reads the oldest one. → [PRD-RELAY-no-visit-records](../prd/PRD-RELAY-no-visit-records.md).
 - Needs classes, stuck rules and the relay's built-in health lines are fixed in code. → PRD-PLUG-neutral-1-provider-seams (see [providers](providers.md)).
 - Pool requests reach Needs only for holders of the role template named `founder` (a role name used as a power); critical alarms default to the same role name. → PRD-PLUG-neutral-1-provider-seams.
+- Planned, not built: Focus mode, one view across the workspaces a person opts in. → [Focus mode issue](https://github.com/CoreosG/banneret-hub/issues/590).
 
 ## Decisions
 

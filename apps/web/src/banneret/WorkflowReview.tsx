@@ -6,16 +6,17 @@ import { SettingsRow } from "../components/settings/settingsLayout";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useQuietThreadShell } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
-import { useRelayFeedStore } from "./relayFeedStore";
+import { useRelayFeedStore, watchFeed } from "./relayFeedStore";
 import { randomUUID } from "../lib/utils";
 import { chatRpc, chatSecretNotice, conversations, useChatRead } from "./chat/client";
+import { feedbackDraftUrl } from "./workflowFeedback.logic";
 
 const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Workflow review",
@@ -101,8 +102,11 @@ export function WorkflowResult({
   act,
   target,
   openProposal,
+  feedbackUrl,
 }: {
   report: WorkflowReport;
+  /** The company's `feedback.url`: absent keeps the default, empty hides the button. */
+  feedbackUrl?: string | undefined;
   openProposal?: ((key: string) => void) | undefined;
   target?: RelayTarget | undefined;
   act: (action: "dismiss" | "setup" | "rule" | "propose") => void;
@@ -128,6 +132,7 @@ export function WorkflowResult({
                 body: "A rule reminder was contested. Show why the rule was selected and how to adjust it.",
               }
             : null;
+  const issueUrl = draft && feedbackDraftUrl(feedbackUrl, draft);
   return (
     <article
       aria-label="Workflow review result"
@@ -192,17 +197,11 @@ export function WorkflowResult({
           >
             Copy draft
           </button>
-          <button
-            onClick={() =>
-              window.open(
-                "https://github.com/CoreosG/banneret-hub/issues/new?" + new URLSearchParams(draft),
-                "_blank",
-                "noopener,noreferrer",
-              )
-            }
-          >
-            Open draft as a public issue
-          </button>
+          {issueUrl && (
+            <button onClick={() => window.open(issueUrl, "_blank", "noopener,noreferrer")}>
+              {feedbackUrl ? "Open draft as an issue" : "Open draft as a public issue"}
+            </button>
+          )}
           {target && (
             <CompanyDraft
               key={JSON.stringify([target, report.created, draft])}
@@ -250,6 +249,14 @@ export function WorkflowReview({
       thread?.latestRun?.status,
     ].join(":"),
   );
+  const relayOrigin = state.value?.relayOrigin;
+  const feed = useRelayFeedStore((s) =>
+    relayOrigin ? s.feeds[relayKey({ environmentId, relayOrigin })] : undefined,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the server's relay feed, which carries the company's feedback address
+  useEffect(() => {
+    if (relayOrigin) return watchFeed({ environmentId, relayOrigin });
+  }, [environmentId, relayOrigin]);
   async function act(action: Action) {
     setBusy(true);
     try {
@@ -288,11 +295,9 @@ export function WorkflowReview({
         <WorkflowResult
           openProposal={openProposal}
           report={state.value.report}
-          target={
-            state.value.relayOrigin
-              ? { environmentId, relayOrigin: state.value.relayOrigin }
-              : undefined
-          }
+          target={relayOrigin ? { environmentId, relayOrigin } : undefined}
+          // Until a company's settings are read, it may have turned the public button off.
+          feedbackUrl={relayOrigin && !feed?.sectionsKnown ? "" : feed?.feedbackUrl}
           act={act}
         />
       )}

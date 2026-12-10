@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { useState } from "react";
 import {
   AuthEnvironmentMaintainScope,
+  CHAT_POLICY_FLAG,
   RolesResponse,
   type ChannelAction,
   type PermissionKey,
@@ -336,7 +337,7 @@ function RoleEditor({
               <Button type="button" variant="outline" onClick={duplicate}>
                 Duplicate
               </Button>
-              {role.template ? (
+              {role.template && (
                 <Button
                   type="button"
                   variant="outline"
@@ -344,7 +345,8 @@ function RoleEditor({
                 >
                   Reset to template
                 </Button>
-              ) : (
+              )}
+              {(!role.template || enterprise.feed.chatFlags?.includes(CHAT_POLICY_FLAG)) && (
                 <Button
                   type="button"
                   variant="destructive"

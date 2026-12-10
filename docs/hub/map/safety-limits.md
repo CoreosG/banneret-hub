@@ -12,14 +12,14 @@ these ship on. The main page is [safety.md](safety.md).
 
 ## Parts
 
-| Part                           | Where                                                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Chat limits served to clients  | relay `internal/hub/chat/store.go:291-307`; contract `ChatLimits` [relay-v1/README.md:1182; examples/chat-limits.json] |
-| Agent posting and chain checks | relay `chat/handles.go:315-350`, `chat/asks.go:77-103, 650-825`, `chat/asks_person.go:60-75`                           |
-| Channel caps                   | relay `chat/conversations.go:162-168, 416`, `chat/requests.go:13, 39, 136`, `chat/dms.go:16-21`                        |
-| Request body caps              | relay `enrolment/server.go:30`, `enrolment/signed.go:63-68`                                                            |
-| Secret scans                   | Hub `apps/server/src/banneret/safety/patterns.json`, relay `internal/hub/secretscan/patterns.json`                     |
-| Hub secret checks              | app server `agents/handlers.ts:60-64` (answers), `memory/files.ts:11-24` (memory notes)                                |
+| Part                           | Where                                                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Chat limits served to clients  | relay `internal/hub/chat/store.go:291-307`; contract `ChatLimits` [relay-v1/README.md:1182; examples/chat-limits.json]                |
+| Agent posting and chain checks | relay `chat/handles.go:315-350`, `chat/asks.go:77-103, 650-825`, `chat/asks_person.go:60-75`                                          |
+| Channel caps                   | relay `chat/conversations.go:162-168, 416`, `chat/requests.go:13, 39, 136`, `chat/dms.go:16-21`                                       |
+| Request body caps              | relay `enrolment/server.go:30`, `enrolment/signed.go:63-68`                                                                           |
+| Secret scans                   | Hub `apps/server/src/banneret/safety/patterns.json`, relay `internal/hub/secretscan/patterns.json`                                    |
+| Hub secret checks              | app server `chat/AgentChat.ts` (agent writes and answers), `memory/access.ts` (memory notes), `safety/approvalSecrets.ts` (approvals) |
 
 ## Behaviour
 
@@ -76,7 +76,7 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 | Hub agent chat writes                                                                 | Posts, asks, replies and progress updates fail with `secret_detected` and the same message. The Hub checks progress before holding an update for later.                                                                |
 | Hub agent answers                                                                     | The Hub replaces matches in answer text and choice with `[redacted]` before the write.                                                                                                                                 |
 | Hub posts from chat to a tracker                                                      | The Hub checks the text again before posting a message to an issue or posting a review.                                                                                                                                |
-| Hub private memory                                                                    | A matching proposal, edit, import or Git copy is refused.                                                                                                                                                              |
+| Hub private memory                                                                    | A matching proposal, edit, import or Git copy is refused. A company workspace uses its relay's effective list.                                                                                                         |
 | Relay chat writes                                                                     | The relay refuses matching content before storage and events, with HTTP 400 `secret_detected`. The Hub uses the same notice and keeps the draft. The write is attempted once.                                          |
 | Relay task-thread text, work actions, persona memory, approval requests and decisions | The relay refuses matching content using the same effective list.                                                                                                                                                      |
 
@@ -170,8 +170,6 @@ control which actions are available.
 
 - A company cannot loosen the fixed limits:
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md).
-- The Hub composer warning and shared pattern integration for Hub answers and memory are pending:
-  [PRD-SAFE-chat-secret-scan](../prd/PRD-SAFE-chat-secret-scan.md).
 - The relay-v1 contract says hop and pair counts are read from stored rows [relay-v1/README.md:1574]; the relay
   resets the posting, hop and pair windows on restart. No PRD covers this.
 

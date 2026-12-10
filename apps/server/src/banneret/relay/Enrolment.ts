@@ -2044,7 +2044,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const cancel = locked(
     Effect.gen(function* () {
       if (current.state === "approved") {
-        // The relay already approved this machine, so it stays listed until a founder removes it.
+        // The relay already approved this machine, so it stays listed until a company admin removes it.
         yield* toNone("forgotten");
         return view();
       }
@@ -2173,7 +2173,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     ).pipe(Effect.result);
     if (Result.isSuccess(outcome) || outcome.failure.status === 404) return;
     if (outcome.failure.status === 403) {
-      return yield* fail("Only the machine's owner or a founder can remove it.");
+      return yield* fail("Only the machine's owner or a company admin can remove it.");
     }
     return yield* plainFailure(outcome.failure, from.displayName);
   });
@@ -2333,7 +2333,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       let body;
       if (action.kind === "meeting") {
         if (!("role" in from.me) || !from.me.permissions.includes("relay.admin"))
-          return yield* fail("Only founders can edit meeting links.");
+          return yield* fail("Only company admins can edit meeting links.");
         if (action.meetingUrl !== null && !officeMeetingUrlValid(action.meetingUrl))
           return yield* fail("Enter a valid HTTPS meeting link.");
         if (action.board !== null && !/^[a-zA-Z0-9_-]{1,64}$/.test(action.board))

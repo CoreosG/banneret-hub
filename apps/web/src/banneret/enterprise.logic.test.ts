@@ -96,7 +96,7 @@ describe("lastResultMessage", () => {
   });
   it.each([
     ["cancelled", "Joining was cancelled."],
-    ["declined", "A founder declined this machine. Relay sign-in: Not available."],
+    ["declined", "An approver declined this machine. Relay sign-in: Not available."],
     ["not_staff", "That account is not on the company's staff list. Relay sign-in: Not available."],
     [
       "network_identity_mismatch",
@@ -108,12 +108,15 @@ describe("lastResultMessage", () => {
     ],
     ["code_expired", "The code expired before it was confirmed. Join again."],
     ["too_many_attempts", "Too many wrong codes were typed. Join again."],
-    ["approval_expired", "No founder approved this machine within 7 days. Join again."],
+    ["approval_expired", "No approver approved this machine in time. Join again."],
     ["not_found", "The relay no longer knows this request. Join again."],
     ["token_lost", "Approved, but this Hub lost the token. Join again."],
     ["key_lost", "This Hub lost its machine key. Join again."],
     ["left", "You left the company. This machine is no longer joined."],
-    ["forgotten", "This machine was forgotten here. A founder must still remove it on the relay."],
+    [
+      "forgotten",
+      "This machine was forgotten here. A company admin must still remove it on the relay.",
+    ],
   ])("says why for %s", (reason, message) => {
     expect(lastResultMessage(at({ state: "none", reason }))).toBe(message);
   });
@@ -207,7 +210,7 @@ describe("enrolmentLine", () => {
       "warn",
       "Waiting for sign-in · code ABCD2345",
     ],
-    [{ state: "awaiting_approval" }, "warn", "Waiting for a founder to approve"],
+    [{ state: "awaiting_approval" }, "warn", "Waiting for an approver"],
     [{ state: "approved" }, "muted", "Finishing setup…"],
     [{ health: "healthy" }, "ok", "Signed in as ada-example \u00b7 Founder"],
     [
@@ -335,7 +338,7 @@ describe("helpers", () => {
   ] as const)("explains forgetting while %s", (health, opening) => {
     const notice = forgetNotice(joined({ health }));
     expect(notice?.startsWith(opening)).toBe(true);
-    expect(notice).toContain("a founder must then remove it on the relay");
+    expect(notice).toContain("a company admin must then remove it on the relay");
   });
 
   it("says nothing about forgetting while healthy", () => {

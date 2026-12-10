@@ -387,8 +387,9 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
 - The network identity check is on unless set to `none`, and the browser pages and approval need a Tailscale
   login even then. [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
-- Shared-machine pairing [enrolment/browser.go:160; store/relay.go:345] and screen text use the role name
-  "founder"; approval itself checks `relay.admin` [enrolment/server.go:232-233].
+- Shared-machine pairing [enrolment/browser.go:160; store/relay.go:345] and the relay page's text use the role
+  name "founder"; approval itself checks `relay.admin` [enrolment/server.go:232-233]. The Hub's join screens say
+  "an approver" or "a company admin", and show the approval deadline only when the relay sends one.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md).
 - Staff are keyed by GitHub id and sign in with GitHub OAuth; the identity source is not a seam yet.
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
