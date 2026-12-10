@@ -1,4 +1,6 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  activeAgentThread,
   threadIssueKeysEqual,
   type BanneretActiveThread,
   type BanneretBoardTask,
@@ -24,6 +26,34 @@ export type WorkingRowItem = Omit<RelayWorkingItem, "person"> & {
   readonly person?: RelayWorkingItem["person"];
   readonly threadTitle?: string;
 };
+
+/**
+ * Active threads on connected environments, read from the shells the sidebar draws: a thread with
+ * a live run, or one the sidebar shows as working because its task runs on another machine. The
+ * shell's sync status does not matter, since the sidebar shows these rows while it resynchronizes.
+ */
+export function directActiveAgents(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
+): ReadonlyArray<ActiveAgent> {
+  const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
+  return threads.flatMap((thread) => {
+    if (thread.connectionPhase !== "connected") return [];
+    const active =
+      activeAgentThread(thread.source) ??
+      (thread.remoteWorking && thread.archivedAt === null
+        ? {
+            threadId: thread.id,
+            title: thread.title,
+            issues: thread.source.issues ?? [],
+            state: "working" as const,
+          }
+        : null);
+    if (active === null) return [];
+    const { environmentId } = thread;
+    return [{ ...active, environmentId, label: labels.get(environmentId) ?? "" }];
+  });
+}
 
 /** A directly observed thread takes precedence over a copy from another host or the relay. */
 export function uniqueActiveAgents(agents: ReadonlyArray<ActiveAgent>): ActiveAgent[] {

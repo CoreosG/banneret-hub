@@ -109,9 +109,11 @@ The relay holds at most 20 items per block (`TodayBlockMax`) [relay internal/hub
 The Hub keeps at most 20 relay items per block and 32 not-measured lines
 [apps/server/src/banneret/relay/RelayFeed.ts:351-357].
 
-**Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. Queued and
-ended runs add no row. The Hub reads the live shell of each directly connected environment, including threads
-hidden by sidebar tag filters. A confirmed client gets activity from the Hub's outgoing links through
+**Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. A thread
+the sidebar shows as working because its delegated task runs on another connected environment appears too. Other
+queued and ended runs add no row. The Hub reads each connected environment's threads as the sidebar does, also
+while the thread list resynchronizes, and includes threads hidden by sidebar tag filters. A confirmed client gets
+activity from the Hub's outgoing links through
 `banneretRelay.linkedAgentActivity`. The server shares a poll across subscribers and refreshes it every 10 seconds
 while at least one subscribes. Each peer read times out after 4 seconds. The peer authenticates the link and
 shows the work it started that it can see through thread discovery. Confirmed Full access links use the

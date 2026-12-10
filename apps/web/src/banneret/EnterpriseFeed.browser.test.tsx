@@ -1,3 +1,4 @@
+import { RegistryProvider } from "@effect/atom-react";
 import { useFeatureChoices } from "./featuresStore";
 import { chatRpc } from "./chat/client";
 import appCss from "../index.css?inline";
@@ -40,7 +41,6 @@ import { closeSetupCard, useSetupCard } from "./orchestratorSetupStore";
 import { feedRpc, refreshToday, useRelayFeedStore } from "./relayFeedStore";
 import { FILTER_MEMORY_KEY } from "./filterMemory";
 import { TodayPage } from "./TodayPage";
-import { useAgentActivity } from "./useAgentActivity";
 import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
@@ -63,7 +63,20 @@ vi.mock("./orchestratorSurface/inWorkspace", () => ({
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("./CallApprovals", { spy: true });
-vi.mock("./useAgentActivity", { spy: true });
+const threadShells = vi.hoisted(() => ({ current: [] as ReadonlyArray<unknown> }));
+vi.mock(import("../state/threads"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const threads = await original();
+  return {
+    ...threads,
+    environmentThreadShells: {
+      ...threads.environmentThreadShells,
+      threadShellsAtom: Atom.make(
+        () => threadShells.current as ReadonlyArray<EnvironmentThreadShell>,
+      ),
+    },
+  };
+});
 
 const LOCAL = EnvironmentId.make("local");
 const WORKSPACE_ID = "ent-0123456789abcdef";
@@ -1264,7 +1277,7 @@ it.each([
   await expect.element(row).toBeVisible();
 });
 
-it("shows a live Hub run when the relay has no activity", async () => {
+it("shows the threads the sidebar shows as working when the relay has no activity", async () => {
   using stack = new DisposableStack();
   await prepareScreen(stack);
   const { emit, server } = setup();
@@ -1273,26 +1286,48 @@ it("shows a live Hub run when the relay has no activity", async () => {
     fetchedAt: "2026-11-26T10:00:00.000Z",
     value: { ...TODAY, working: { ...TODAY.working, items: [] } },
   };
-  vi.mocked(useAgentActivity).mockReturnValue({
-    agents: [
-      {
-        environmentId: LOCAL,
-        threadId: ThreadId.make("active-orchestrator"),
-        title: "Plan the release",
-        label: "Local",
-        state: "working",
-        issues: [],
-      },
-    ],
-    knownHosts: new Set([LOCAL]),
+  const shell = (
+    environmentId: string,
+    id: string,
+    title: string,
+    run: string | null,
+    remoteWorking = false,
+  ) => ({
+    environmentId,
+    id,
+    title,
+    connectionPhase: "connected",
+    remoteWorking,
+    archivedAt: null,
+    source: {
+      id,
+      title,
+      activeRunId: run,
+      pendingRuntimeRequest: null,
+      archivedAt: null,
+      deletedAt: null,
+    },
   });
-  stack.defer(() => vi.mocked(useAgentActivity).mockRestore());
+  threadShells.current = [
+    // Its own run ended; its task still runs on the linked environment.
+    shell(LOCAL, "orchestrator", "Plan the release", null, true),
+    shell("linked", "builder", "Build the release", "run"),
+    shell(LOCAL, "idle", "Old notes", null),
+  ];
+  stack.defer(() => void (threadShells.current = []));
   const router = createFeedRouter("/today");
-  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  // A fresh registry, so the shells above are read rather than an earlier test's cached list.
+  await using screen = await render(
+    <RegistryProvider>
+      <RouterProvider router={router} />
+    </RegistryProvider>,
+    { router: false },
+  );
   await emit(snapshot(["today"], 4));
   const rows = screen.getByRole("list", { name: "Working now items" });
   await expect.element(rows.getByText("Plan the release")).toBeVisible();
-  await expect.element(rows.getByText("Agent working", { exact: false })).toBeVisible();
+  await expect.element(rows.getByText("Build the release")).toBeVisible();
+  expect(rows.element().children).toHaveLength(2);
 });
 
 forEachViewport("Today lays out its two columns", async (at) => {

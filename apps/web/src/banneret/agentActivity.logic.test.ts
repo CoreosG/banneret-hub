@@ -1,13 +1,28 @@
 import {
+  PrimaryConnectionTarget,
+  type EnvironmentConnectionPhase,
+} from "@t3tools/client-runtime/connection";
+import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
+import {
   EnvironmentId,
   IssueTrackerKind,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
   type BanneretBoardTask,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
+import { resolveThreadStatusPill } from "../components/Sidebar.logic";
 import {
   agentWorkOnTasks,
   collectAgentActivity,
+  directActiveAgents,
   uniqueActiveAgents,
   workingAgentRows,
   type ActiveAgent,
@@ -158,4 +173,125 @@ it("clears ended and disconnected host activity without reviving stale relay rec
       peerReportsAreCurrent: false,
     }),
   );
+});
+
+const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const providerInstanceId = ProviderInstanceId.make("provider");
+const shell = (
+  id: string,
+  changes: Partial<OrchestrationV2ThreadShell> = {},
+): OrchestrationV2ThreadShell => ({
+  id: ThreadId.make(id),
+  projectId: ProjectId.make("project"),
+  title: id,
+  providerInstanceId,
+  modelSelection: { instanceId: providerInstanceId, model: "model" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+  createdBy: "user",
+  creationSource: "web",
+  latestRunId: null,
+  activeRunId: null,
+  status: "idle",
+  pendingRuntimeRequest: null,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  hasActionableProposedPlan: false,
+  itemCount: 0,
+  visibleItemCount: 0,
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+  ...changes,
+});
+const running = {
+  latestRunId: RunId.make("run"),
+  activeRunId: RunId.make("run"),
+  status: "running",
+  activityRunStatus: "running",
+} as const;
+const finished = { latestRunId: RunId.make("run"), status: "completed" } as const;
+
+it("lists every thread the sidebar shows as working, here and on a linked environment", () => {
+  const here = EnvironmentId.make("local");
+  const there = EnvironmentId.make("linked");
+  const environments = [
+    { environmentId: here, label: "This machine" },
+    { environmentId: there, label: "Build host" },
+  ];
+  const phase = Atom.family((_: EnvironmentId) =>
+    Atom.make<EnvironmentConnectionPhase>("connected"),
+  );
+  const snapshot = Atom.family((_: EnvironmentId) =>
+    Atom.make<OrchestrationV2ShellSnapshot | null>(null),
+  );
+  const shells = createEnvironmentThreadShellAtoms({
+    catalogValueAtom: Atom.make({
+      isReady: true,
+      entries: new Map(
+        environments.map(({ environmentId, label }) => [
+          environmentId,
+          {
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label,
+              httpBaseUrl: "https://example.test",
+              wsBaseUrl: "wss://example.test",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          },
+        ]),
+      ),
+    }),
+    connectionPhaseAtom: phase,
+    snapshotAtom: snapshot,
+    hiddenThreadTagsAtom: () => Atom.make(null),
+  });
+  const registry = AtomRegistry.make();
+  const show = (environmentId: EnvironmentId, threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+    registry.set(snapshot(environmentId), { threads } as unknown as OrchestrationV2ShellSnapshot);
+  const today = () =>
+    directActiveAgents(registry.get(shells.threadShellsAtom), environments).map(
+      (agent) => `${agent.label}: ${agent.threadId}`,
+    );
+  const sidebar = () =>
+    registry
+      .get(shells.threadShellsAtom)
+      .filter((thread) => resolveThreadStatusPill({ thread })?.pulse === true)
+      .map((thread) => thread.id);
+  const task = shell("builder", {
+    ...running,
+    delegatedFrom: { environmentId: here, threadId: ThreadId.make("orchestrator") },
+  } as Partial<OrchestrationV2ThreadShell>);
+
+  show(here, [shell("orchestrator", running), shell("ordinary", running), shell("idle", finished)]);
+  show(there, [task]);
+  expect(today()).toEqual([
+    "This machine: orchestrator",
+    "This machine: ordinary",
+    "Build host: builder",
+  ]);
+
+  // The orchestrator's own run ends while its task still runs on the other machine.
+  show(here, [shell("orchestrator", finished), shell("ordinary", finished)]);
+  expect(sidebar()).toEqual(["orchestrator", "builder"]);
+  expect(today()).toEqual(["This machine: orchestrator", "Build host: builder"]);
+
+  show(there, [shell("builder", finished)]);
+  expect(today()).toEqual([]);
+
+  show(there, [task]);
+  registry.set(phase(there), "reconnecting");
+  expect(today()).toEqual([]);
+  registry.dispose();
 });

@@ -4,11 +4,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   environmentConnectionAtom,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  activeAgentThread,
-  BANNERET_RELAY_FEED_WS_METHODS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BANNERET_RELAY_FEED_WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -18,7 +14,12 @@ import { environmentSummaries } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
-import { collectAgentActivity, type ActiveAgent, type AgentActivity } from "./agentActivity.logic";
+import {
+  collectAgentActivity,
+  directActiveAgents,
+  type ActiveAgent,
+  type AgentActivity,
+} from "./agentActivity.logic";
 
 const linkedActivity = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:linked-agent-activity",
@@ -36,14 +37,11 @@ const connectedSession = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-const localActivity = Atom.make((get): ReadonlyArray<ActiveAgent> =>
-  get(environmentSummaries.identitiesAtom).flatMap(({ environmentId, label }) => {
-    if (!get(liveShellEnvironmentIdsAtom).has(environmentId)) return [];
-    return get(environmentThreadShells.environmentThreadsAtom(environmentId)).flatMap((thread) => {
-      const active = activeAgentThread(thread);
-      return active === null ? [] : [{ ...active, environmentId, label }];
-    });
-  }),
+const localActivity = Atom.make((get) =>
+  directActiveAgents(
+    get(environmentThreadShells.threadShellsAtom),
+    get(environmentSummaries.identitiesAtom),
+  ),
 ).pipe(Atom.withEquality((before, after) => JSON.stringify(before) === JSON.stringify(after)));
 const noLocalActivity = Atom.make<ReadonlyArray<ActiveAgent>>([]);
 
