@@ -23,7 +23,10 @@ if (testPath?.endsWith("/src/hooks/useHandleNewThread.test.ts")) {
   vi.doMock(import("../scratchOwnership"), async () => {
     const { deriveLogicalProjectKeyFromSettings } =
       await import("@t3tools/client-runtime/state/project-grouping");
-    return { deriveDraftProjectKey: deriveLogicalProjectKeyFromSettings };
+    return {
+      deriveDraftProjectKey: (project, settings) =>
+        deriveLogicalProjectKeyFromSettings(project, settings),
+    };
   });
   // No workspaces, so every project is in scope.
   vi.doMock(import("../useWorkspaceScopedProjects"), () => ({

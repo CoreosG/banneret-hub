@@ -31,7 +31,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
-import { effectiveWorkspaceId } from "./workspaces.logic";
+import { effectiveWorkspaceId, type WorkspaceBinding } from "./workspaces.logic";
 import { currentWorkspaces, useWorkspaces } from "./workspacesStore";
 import { readScopedWorkspaceChoice, useScopedWorkspaceChoice } from "./workspaceScope";
 
