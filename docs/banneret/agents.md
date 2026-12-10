@@ -213,9 +213,11 @@ and uses the old token while it lasts. The Hub waits 5 seconds for it, inside th
 Requests that waited share that answer. After a silence the Hub does not ask again for 30 seconds. This pause is
 kept in memory only, and any change to your sign-in ends it. **Sign out** removes the sign-in from this machine and stops the next call.
 It does not end your session at the company. For a token the relay issues, **Sign out** also asks the relay to
-end it, and the Hub gets no new one until you choose **Sign in**, whether or not the relay answered. The Hub also
-signs you out when the relay stops naming the server or moves it to another address, and when the machine leaves
-the relay.
+end it, and the Hub gets no new one until you choose **Sign in**, whether or not the relay answered. If the relay
+did not confirm, the Hub remembers that on this machine and asks again once the relay answers it, after any wait
+the relay named. Until then the token can still work, for up to 30 days. Choosing **Sign in** first sends the
+sign-out, then asks for a new token, which also ends the old one. The Hub also signs you out when the relay stops
+naming the server or moves it to another address, and when the machine leaves the relay.
 
 The Hub keeps one saved sign-in for each relay and server. Signed out means there is none, or, for a token the
 relay issues, a record that says you signed out.
@@ -238,7 +240,8 @@ When a sign-in becomes Expired or Refused, the Hub deletes its tokens. An answer
 been replaced changes nothing.
 
 A token the relay issues follows these rows too, with these differences. Expired, Refused and Signed out stay
-until you choose **Sign in**, the server is dropped or moves, or the machine leaves the relay.
+until you choose **Sign in**, the server is dropped or moves, or the machine leaves the relay. While a sign-out
+is unconfirmed, the saved record stays through all of those except a **Sign in** that gets a token.
 
 | Saved state                  | Event                                                          | Next state |
 | ---------------------------- | -------------------------------------------------------------- | ---------- |

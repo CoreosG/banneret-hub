@@ -15,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { McpServer } from "effect/ai";
+import { TestClock } from "effect/testing";
 
 import * as Secrets from "../../auth/ServerSecretStore.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
@@ -22,12 +23,19 @@ import { RelayCallError } from "../relay/RelayClient.ts";
 import { inThread, makeHub, ORIGIN, startTurn, TOOLS } from "./company.testkit.ts";
 import { ownedSources } from "./ownership.ts";
 import { signInHandlers, signInRows } from "./signInHandlers.ts";
-import { readCredential, signInKey, sourceAccess } from "./tokens.ts";
+import {
+  applyCredential,
+  readCredential,
+  retrySignOuts,
+  signInKey,
+  signOutThroughRelay,
+  sourceAccess,
+} from "./tokens.ts";
 
 const hub = makeHub(McpServer.McpServer);
 const DAY = 86_400_000;
 /** The testkit's source, and others so tests do not share what the Hub keeps in memory. */
-const IDS = ["fixture-gw", "renew", "busy", "unasked"] as const;
+const IDS = ["fixture-gw", "renew", "busy", "unasked", "offline"] as const;
 
 /** A fake relay with this machine joined, and a company server that checks tokens with it. */
 const company = async () => {
@@ -116,11 +124,13 @@ const company = async () => {
     calls: [] as string[],
     /** Answers the next calls instead of the relay. */
     failure: undefined as RelayCallError | undefined,
+    /** Limits `failure` to one method. */
+    only: undefined as "POST" | "DELETE" | undefined,
   };
   const signedSourceToken: RelayEnrolment["signedSourceToken"] = (sourceId, method) =>
     Effect.suspend(() => {
       relay.calls.push(`${method} ${sourceId}`);
-      if (relay.failure) return Effect.fail(relay.failure);
+      if (relay.failure && (relay.only ?? method) === method) return Effect.fail(relay.failure);
       return Effect.promise(() =>
         client.send(key, method, `/relay/v1/sources/${sourceId}/token`, {
           token: machine.token,
@@ -206,6 +216,22 @@ const saved = (sourceId: string) =>
   Effect.map(readCredential(ORIGIN, sourceId), (credential) =>
     credential?.status === "signed_in" ? credential.token : credential?.status,
   );
+
+/** Whether the Hub still has a sign-out to send. */
+const owed = (sourceId: string) =>
+  Effect.map(
+    readCredential(ORIGIN, sourceId),
+    (credential) => !!credential && "revokePending" in credential,
+  );
+
+const unreachable = (retryAfterMs: number) =>
+  new RelayCallError({
+    status: 0,
+    code: "network",
+    message: "The relay could not be reached.",
+    retryable: true,
+    retryAfterMs,
+  });
 
 const write = Effect.fn("Test.write")(function* (sourceId: string, record: object) {
   const store = yield* Secrets.make;
@@ -305,14 +331,102 @@ describe("relay-issued tokens", () => {
         expect((yield* onlyRow(threadId)).state).toBe("signed_in");
 
         // A relay that does not answer the DELETE still leaves the person signed out.
-        fixture.relay.failure = new RelayCallError({
-          status: 0,
-          code: "network",
-          message: "The relay could not be reached.",
-          retryable: true,
-        });
+        // No wait, so the later tests of this source are not held back.
+        fixture.relay.failure = unreachable(0);
         yield* act({ kind: "sign_out", ...target });
         expect(yield* saved("fixture-gw")).toBe("signed_out");
+        expect(yield* owed("fixture-gw")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("sends a sign-out the relay missed once it answers again, after its wait", () =>
+    withCompany("offline", (fixture) =>
+      Effect.gen(function* () {
+        const source = fixture.source("offline");
+        yield* sourceAccess(ORIGIN, source);
+        const token = (yield* saved("offline"))!;
+        const active = () => fixture.state.fake!.introspectSource("offline", token).active;
+        const retry = retrySignOuts(ORIGIN, fixture, [source.id]);
+
+        fixture.relay.failure = unreachable(60_000);
+        yield* signOutThroughRelay(ORIGIN, source);
+        expect(yield* saved("offline")).toBe("signed_out");
+        expect(yield* owed("offline")).toBe(true);
+        expect(active()).toBe(true);
+
+        // Not before the wait the relay asked for.
+        yield* retry;
+        expect(fixture.relay.calls).toEqual(["POST offline", "DELETE offline"]);
+
+        // The company moves or drops the server: still no new token, and the sign-out is still owed.
+        const moved = { ...source, url: source.url + "-moved" };
+        expect(yield* sourceAccess(ORIGIN, moved)).toEqual({ state: "signed_out" });
+        yield* applyCredential(ORIGIN, source.id, { type: "signed_out" });
+        expect(yield* sourceAccess(ORIGIN, source)).toEqual({ state: "signed_out" });
+        expect(yield* owed("offline")).toBe(true);
+        expect(fixture.relay.calls).toHaveLength(2);
+
+        fixture.relay.failure = undefined;
+        yield* TestClock.adjust("1 minute");
+        yield* retry;
+        expect(active()).toBe(false);
+        expect(yield* owed("offline")).toBe(false);
+        expect(yield* saved("offline")).toBe("signed_out");
+        yield* retry;
+        expect(fixture.relay.calls).toEqual(["POST offline", "DELETE offline", "DELETE offline"]);
+      }),
+    ),
+  );
+
+  it.live("sends the missed sign-out before a new Sign in, which works even if that fails", () =>
+    withCompany("pending", (fixture, threadId) =>
+      Effect.gen(function* () {
+        yield* joinedHub(threadId, fixture);
+        yield* onlyRow(threadId);
+        const first = (yield* saved("fixture-gw"))!;
+        fixture.relay.failure = unreachable(60_000);
+        yield* act({ kind: "sign_out", ...target });
+
+        // The relay is still away: nothing is lost, and the Hub asks for no token on its own.
+        fixture.relay.calls.length = 0;
+        yield* refusal({ kind: "start", ...target });
+        expect(fixture.relay.calls).toEqual(["DELETE fixture-gw", "POST fixture-gw"]);
+        expect((yield* onlyRow(threadId)).state).toBe("signed_out");
+        expect(yield* owed("fixture-gw")).toBe(true);
+        expect(fixture.relay.calls).toHaveLength(2);
+
+        fixture.relay.only = "DELETE";
+        yield* act({ kind: "start", ...target });
+        expect(fixture.relay.calls.slice(2)).toEqual(["DELETE fixture-gw", "POST fixture-gw"]);
+        const second = (yield* saved("fixture-gw"))!;
+        expect(yield* owed("fixture-gw")).toBe(false);
+        expect(fixture.state.fake!.introspectSource("fixture-gw", first).active).toBe(false);
+
+        // Nothing is left to send, so the new token is not ended later.
+        fixture.relay.failure = undefined;
+        yield* retrySignOuts(ORIGIN, fixture, ["fixture-gw"]);
+        expect(fixture.relay.calls).toHaveLength(4);
+        expect(fixture.state.fake!.introspectSource("fixture-gw", second).active).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("stops sending a sign-out the relay answers `not_found`", () =>
+    withCompany("not-found", (fixture) =>
+      Effect.gen(function* () {
+        // The company's relay no longer issues for this source.
+        yield* write("retired", {
+          url: fixture.url("retired"),
+          status: "signed_out",
+          issuer: "relay",
+          revokePending: true,
+        });
+        yield* retrySignOuts(ORIGIN, fixture, ["retired"]);
+        expect(yield* owed("retired")).toBe(false);
+        expect(yield* saved("retired")).toBe("signed_out");
+        yield* retrySignOuts(ORIGIN, fixture, ["retired"]);
+        expect(fixture.relay.calls).toEqual(["DELETE retired"]);
       }),
     ),
   );

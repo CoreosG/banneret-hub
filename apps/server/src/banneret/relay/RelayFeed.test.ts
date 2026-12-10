@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import { signOutThroughRelay } from "../sources/tokens.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { Features } from "../Features.ts";
 import requestExample from "../../../../../docs/banneret/relay-v1/examples/approval-request.json" with { type: "json" };
@@ -1162,6 +1163,71 @@ describe("reshapeToday shipped", () => {
           }),
         ),
       {
+        sources: [
+          {
+            id: "issued",
+            title: "Example server",
+            url: "https://mcp.example.test/issued",
+            provides: ["search"],
+            auth: { kind: "bearer_per_person", issuer: "relay" },
+          },
+        ],
+      },
+    ),
+  );
+
+  it.live("sends a sign-out the relay missed after a later heartbeat, once Retry-After ends", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            yield* join(fake, relay);
+            yield* (yield* subscribe).next(isLive, "live");
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { body } = yield* device.signedSourceToken("issued", "POST");
+            const { token } = body as { token: string };
+            const deletes = () => relay.requests.filter((request) => request.method === "DELETE");
+
+            relay.intercept = (request) =>
+              request.method === "DELETE"
+                ? {
+                    status: 429,
+                    headers: { "retry-after": "1" },
+                    body: JSON.stringify({
+                      error: { code: "rate_limited", message: "Wait.", retryable: true },
+                    }),
+                  }
+                : undefined;
+            yield* signOutThroughRelay(relay.origin, {
+              id: "issued",
+              url: "https://mcp.example.test/issued",
+              auth: "bearer_per_person",
+              issuer: "relay",
+            });
+            expect(fake.introspectSource("issued", token)).toMatchObject({ active: true });
+
+            relay.intercept = undefined;
+            yield* Effect.promise(() =>
+              expect
+                .poll(() => fake.introspectSource("issued", token).active, { timeout: 8000 })
+                .toBe(false),
+            );
+            // Heartbeats run every 150 ms here: only one retry means the wait was kept.
+            expect(deletes()).toHaveLength(2);
+          }),
+        ),
+      {
+        owners: {
+          tasks: { owner: "banneret", leases: "banneret" },
+          skills: { owner: "banneret" },
+          memory: { owner: "banneret" },
+          search: { owner: "external", source: "issued" },
+          chat: { owner: "off" },
+          health: { owner: "off" },
+          changes: { owner: "banneret" },
+          identity: { owner: "banneret" },
+          repoAccess: { owner: "banneret" },
+        },
         sources: [
           {
             id: "issued",
