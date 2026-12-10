@@ -9,9 +9,11 @@ import * as NodeCrypto from "node:crypto";
 import {
   allBoardCards,
   checkReleaseComment,
+  DELEGATED_RELEASE_TOOL,
   LEASE_TAKEOVER_TOOL,
   offeredReleaseReasons,
   TaskLeaseError,
+  type TaskLeaseDelegatedRelease,
   type TaskLeaseRef,
   type TaskLeaseReleaseInput,
   type TaskLeaseResult,
@@ -116,6 +118,27 @@ type Person = Effect.Success<ReturnType<typeof personFor>>;
 const mayRelease = (person: Pick<Person, "login">, holder: string) =>
   person.login.toLowerCase() === holder.toLowerCase();
 
+/** The relay's half of releasing someone else's claim. The source has the other half. */
+const mayReleaseOthers = (person: Person) =>
+  person.permissions.includes(
+    person.namedPermissions?.includes("leases.releaseOthers")
+      ? "leases.releaseOthers"
+      : "relay.admin",
+  );
+
+/** The claim this person may release for its holder: the relay's grant and the source's yes, both. */
+const delegatedClaim = (
+  { lease }: ProviderCard,
+  person: Person,
+): TaskLeaseDelegatedRelease | undefined =>
+  lease?.releaseAllowed === true &&
+  lease.claim &&
+  lease.holder.id &&
+  !mayRelease(person, lease.holder.login) &&
+  mayReleaseOthers(person)
+    ? { claim: lease.claim, holderId: lease.holder.id }
+    : undefined;
+
 const isCurrentClaim = (
   card: ProviderCard | undefined,
   claim: string,
@@ -146,9 +169,10 @@ const statusOf = (
   card: ProviderCard,
   person: Person,
   busy: boolean,
-  offersTakeover = false,
+  offers: { readonly takeover?: boolean; readonly delegatedRelease?: boolean } = {},
 ): TaskLeaseStatus => {
   const { lease, lastRelease } = card;
+  const delegated = offers.delegatedRelease ? delegatedClaim(card, person) : undefined;
   return {
     availability: "available",
     // The plugin contract does not report the account its credential signs in as.
@@ -162,13 +186,14 @@ const statusOf = (
         }
       : null,
     lastRelease: lastRelease ? { ...lastRelease, by: lastRelease.by.login } : null,
-    ...(offersTakeover && lease?.takeover && { takeover: lease.takeover }),
+    ...(offers.takeover && lease?.takeover && { takeover: lease.takeover }),
     actions: {
       take: !lease,
       release: lease !== undefined && mayRelease(person, lease.holder.login),
       finish: false,
       withdraw: false,
-      ...(offersTakeover && canTakeover(card) && { takeover: true }),
+      ...(offers.takeover && canTakeover(card) && { takeover: true }),
+      ...(delegated && { delegatedRelease: delegated }),
     },
     busy,
   };
@@ -220,12 +245,10 @@ export const check = Effect.fn("BanneretProviderLeases.check")(function* (
     const card = yield* findTask(session, task.id, task.ref);
     const allowed = (yield* WorkflowDocuments).get(input.relayOrigin)?.leaseTakeover !== undefined;
     return card
-      ? statusOf(
-          card,
-          person,
-          running.has(writeKey(input.relayOrigin, person, source, task.id)),
-          allowed && session.offers(LEASE_TAKEOVER_TOOL),
-        )
+      ? statusOf(card, person, running.has(writeKey(input.relayOrigin, person, source, task.id)), {
+          takeover: allowed && session.offers(LEASE_TAKEOVER_TOOL),
+          delegatedRelease: session.offers(DELEGATED_RELEASE_TOOL),
+        })
       : off("no-permission", notShown(source));
   }).pipe(
     Effect.catch((error) => {
@@ -247,6 +270,11 @@ export const check = Effect.fn("BanneretProviderLeases.check")(function* (
 type Change =
   | { readonly tool: "tasks_claim"; readonly args: object }
   | { readonly tool: "tasks_release"; readonly args: object }
+  | {
+      readonly tool: typeof DELEGATED_RELEASE_TOOL;
+      readonly claim: TaskLeaseDelegatedRelease;
+      readonly args: object;
+    }
   | { readonly tool: typeof LEASE_TAKEOVER_TOOL; readonly args: object };
 
 const activeHandoffs = new Set<string>();
@@ -288,7 +316,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
   yield* requireWrite(threadId, source);
   const enrolment = yield* BanneretEnrolment;
   const admit =
-    change.tool === "tasks_release"
+    change.tool === "tasks_release" || change.tool === DELEGATED_RELEASE_TOOL
       ? Effect.void
       : Effect.flatMap(enrolment.relay(relayOrigin), (relay) =>
           requireSandboxAdmission("board" in target ? target.board : undefined, relay),
@@ -338,6 +366,20 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       (!session.offers(LEASE_TAKEOVER_TOOL) || (!canTakeover(card) && entry !== earlier))
     )
       return yield* refused("You cannot request a takeover on this claim.");
+    if (change.tool === DELEGATED_RELEASE_TOOL) {
+      const offered = delegatedClaim(card, person);
+      const same =
+        offered?.claim === change.claim.claim && offered.holderId === change.claim.holderId;
+      // A repeat of an unanswered press goes through: the source answers it with the first outcome.
+      if (
+        !session.offers(DELEGATED_RELEASE_TOOL) ||
+        !mayReleaseOthers(person) ||
+        (!same && entry !== earlier)
+      )
+        return yield* refused(
+          "You cannot release this claim. It may have changed, so open the task again.",
+        );
+    }
     yield* beforeSend;
     if (!options?.key) pending.set(id, entry);
     const handoff = options?.handoff;
@@ -441,14 +483,20 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         ? ["claimed", "conflict"]
         : change.tool === LEASE_TAKEOVER_TOOL
           ? ["pending", "refused"]
-          : ["released", "not_holder"];
+          : change.tool === DELEGATED_RELEASE_TOOL
+            ? ["released", "claim_changed", "refused"]
+            : ["released", "not_holder"];
     if (typeof status !== "string" || !known.includes(status))
       return yield* failed(
         `${source.title} answered in a way the Hub does not understand. Your ${verb} may have gone through.`,
       );
     pending.delete(id);
     if (status === "conflict") yield* undo;
-    if (change.tool === "tasks_release") yield* forget;
+    if (
+      change.tool === "tasks_release" ||
+      (change.tool === DELEGATED_RELEASE_TOOL && status === "released")
+    )
+      yield* forget;
     const after = yield* openSource(relayOrigin, source).pipe(
       Effect.flatMap((again) => readTask(again, card.task.id)),
       Effect.orElseSucceed(() => undefined),
@@ -618,7 +666,7 @@ export const takeover = Effect.fn("BanneretProviderLeases.takeover")(function* (
   return {
     outcome: "takeover_pending",
     status: after
-      ? statusOf(after, person, false, true)
+      ? statusOf(after, person, false, { takeover: true })
       : unread(source, "Your takeover notice was accepted."),
   } satisfies TaskLeaseResult;
 });
@@ -642,21 +690,26 @@ export const release = Effect.fn("BanneretProviderLeases.release")(function* (
   ]
     .filter(Boolean)
     .join("\n");
+  const args = {
+    reason: input.reason,
+    freeToContinue: input.freeToContinue,
+    ...(reasonText ? { reasonText } : {}),
+    ...(note ? { note } : {}),
+  };
+  const claim = input.delegatedRelease;
   const { status, repeated, person, after } = yield* write(
     input.relayOrigin,
     source,
     { board: input },
-    {
-      tool: "tasks_release",
-      args: {
-        reason: input.reason,
-        freeToContinue: input.freeToContinue,
-        ...(reasonText ? { reasonText } : {}),
-        ...(note ? { note } : {}),
-      },
-    },
+    claim
+      ? { tool: DELEGATED_RELEASE_TOOL, claim, args: { ...claim, ...args } }
+      : { tool: "tasks_release", args },
     threadId,
   );
+  if (status === "claim_changed")
+    return yield* refused(`${source.title} says that claim has changed. Open the task again.`);
+  if (status === "refused")
+    return yield* refused(`${source.title} did not let you release this claim.`);
   if (status === "not_holder")
     return yield* refused(
       `${source.title} says you do not hold this task.${repeated ? " An earlier try may have released it." : ""}`,
@@ -682,7 +735,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
   relayOrigin: string,
   source: CompanySource,
   threadId: ThreadId,
-  tool: Exclude<Change["tool"], typeof LEASE_TAKEOVER_TOOL>,
+  tool: "tasks_claim" | "tasks_release",
   args: Readonly<Record<string, unknown>>,
   beforeSend?: Effect.Effect<unknown, TaskLeaseError>,
 ) {

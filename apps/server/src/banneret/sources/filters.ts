@@ -1,6 +1,6 @@
 // Banneret Hub: which of a company source's tools a thread's agent gets, read from the naming convention
 // `<prefix><capability>_<verb>` (docs/banneret/agents.md). No per-source tool list.
-import type { RelayCapability } from "@t3tools/contracts";
+import { DELEGATED_RELEASE_TOOL, type RelayCapability } from "@t3tools/contracts";
 
 import type { CompanySource } from "./ownership.ts";
 
@@ -16,8 +16,14 @@ const CAPABILITIES: ReadonlyArray<RelayCapability> = [
   "repoAccess",
 ];
 
-/** `memory_person_*` is the person's own button press. No agent gets it, whatever the prefix or owner. */
-export const isPersonTool = (name: string) => name.toLowerCase().includes("memory_person_");
+/**
+ * A person's own button press: `memory_person_*`, and releasing someone else's claim. No agent gets
+ * these, whatever the prefix or owner.
+ */
+export const isPersonTool = (name: string) => {
+  const lower = name.toLowerCase();
+  return lower.includes("memory_person_") || lower.endsWith(DELEGATED_RELEASE_TOOL);
+};
 
 /**
  * A tool name split at the source's prefix. `contract` is the name without the prefix, its capability part

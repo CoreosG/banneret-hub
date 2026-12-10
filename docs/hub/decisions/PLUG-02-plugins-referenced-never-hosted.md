@@ -16,7 +16,7 @@ run inside the app or the relay, and the project must not carry or answer for it
   and a released conformance checker.
 - Community plugins may be listed in the public fork as references only: name, description, repository or
   installer link, publisher and version. The fork never hosts, vendors or builds their code
-  ([PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md)).
+  ([community listing](../map/plugins-and-capabilities.md#community-listing)).
 - The contract is tolerant by shape. The external plugin contract carries a declared version and a deprecation
   policy; it is the only versioned contract
   ([PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md)). Before public launch no

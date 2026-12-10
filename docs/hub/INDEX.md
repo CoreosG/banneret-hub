@@ -227,7 +227,6 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [PRD-ORCH-move-thread-to](prd/PRD-ORCH-move-thread-to.md)                                         | move a thread, and designate, replace, retire and archive orchestrators                 |
 | [PRD-ORCH-onboarding](prd/PRD-ORCH-onboarding.md)                                                 | first-time main orchestrator setup                                                      |
 | [PRD-ORCH-personas](prd/PRD-ORCH-personas.md)                                                     | company personas                                                                        |
-| [PRD-PLUG-community-plugin-listing](prd/PRD-PLUG-community-plugin-listing.md)                     | Community plugin listing                                                                |
 | [PRD-PLUG-neutral-1-provider-seams](prd/PRD-PLUG-neutral-1-provider-seams.md)                     | Provider seams, company workflow document and named permissions                         |
 | [PRD-PLUG-plugin-contract-versioning](prd/PRD-PLUG-plugin-contract-versioning.md)                 | Plugin contract version and deprecation policy                                          |
 | [PRD-PLUG-provider-adapters](prd/PRD-PLUG-provider-adapters.md)                                   | Integrations for the most popular agent providers                                       |

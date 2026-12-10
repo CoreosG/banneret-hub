@@ -69,7 +69,7 @@ import {
   shellOf,
 } from "./company.testkit.ts";
 import * as ProviderLeases from "./providerLeases.ts";
-import { REQUIRED } from "./filters.ts";
+import { offeredToThread, REQUIRED } from "./filters.ts";
 import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
 import { linkFor, transition } from "./taskLink.ts";
 import { applyCredential } from "./tokens.ts";
@@ -150,6 +150,14 @@ const tracker = Effect.gen(function* () {
         state.claimsApplied += 1;
         answer = { status: "claimed" };
       }
+    } else if (name === "tasks_release_delegated") {
+      const lease = card.lease as { claim?: string; holder: { id: string } } | undefined;
+      if (lease?.claim !== args.claim || lease?.holder.id !== args.holderId)
+        answer = { status: "claim_changed" };
+      else {
+        delete card.lease;
+        answer = { status: "released" };
+      }
     } else if (name === "tasks_takeover") {
       card.lease = {
         ...card.lease,
@@ -227,7 +235,7 @@ const tracker = Effect.gen(function* () {
                   : "member-a",
             );
             if (name === "tasks_claim") state.afterClaim?.();
-            if (state.silent > 0 && (name === "tasks_claim" || name === "tasks_release")) {
+            if (state.silent > 0 && /^tasks_(claim|release)/.test(name)) {
               state.silent -= 1;
               return;
             }
@@ -873,6 +881,79 @@ describe("take and release against a company's tracker", () => {
         expect(sent).toEqual([{ threadId: "started", projectId: repo }]);
       }),
       "named",
+    ),
+  );
+
+  it.live("releases another's claim only when the source and the relay both allow it", () =>
+    run(
+      "provider-delegated",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-delegated");
+        const hold = (claim: string, releaseAllowed = true) => {
+          company.state.cards[0]!.lease = {
+            holder: { id: "other", login: "other" },
+            state: "active",
+            claim,
+            releaseAllowed,
+          };
+        };
+        const delegatedRelease = { claim: "claim-1", holderId: "other" };
+        const release = rpcHandlers[TASK_LEASE_WS_METHODS.release]({
+          ...releaseOf("r1"),
+          delegatedRelease,
+        });
+        const granted = enrolledAs("member-a", ["leases.releaseOthers"], ["leases.releaseOthers"]);
+        const ungranted = enrolledAs("member-a", [], ["leases.releaseOthers"]);
+        const base = company.state.offers;
+        const offering = [...base, "tasks_release_delegated"];
+        for (const [offers, allowed, enrolment] of [
+          [base, true, granted],
+          [offering, false, granted],
+          [offering, true, ungranted],
+        ] as const) {
+          company.state.offers = offers;
+          hold("claim-1", allowed);
+          const as = Effect.provideService(BanneretEnrolment, enrolment);
+          expect((yield* rpc.check("r1").pipe(as)).actions.delegatedRelease).toBeUndefined();
+          expect((yield* Effect.flip(release.pipe(as))).message).toContain(
+            "You cannot release this claim",
+          );
+        }
+        const as = Effect.provideService(BanneretEnrolment, granted);
+        company.state.offers = offering;
+
+        // The holder claimed again after the person looked.
+        hold("claim-2");
+        expect((yield* Effect.flip(release.pipe(as))).message).toContain("It may have changed");
+        expect(company.writes()).toHaveLength(0);
+
+        // Applied but never answered, then claimed again: the repeat carries the same key.
+        hold("claim-1");
+        expect((yield* rpc.check("r1").pipe(as)).actions).toMatchObject({
+          release: false,
+          delegatedRelease,
+        });
+        const limit = SOURCE_TIMEOUTS.exchangeMs;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = 300)),
+          () => Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = limit)),
+        );
+        company.state.silent = 2;
+        expect((yield* Effect.flip(release.pipe(as))).message).toContain("a repeat is safe");
+        hold("claim-2");
+        expect((yield* release.pipe(as)).outcome).toBe("released");
+        expect(company.holder("T1")).toBe("other");
+        const writes = company.writes();
+        expect(writes.map((call) => call.name)).toEqual(Array(3).fill("tasks_release_delegated"));
+        expect(writes[0]!.args).toMatchObject({ taskId: "T1", ...delegatedRelease });
+        expect(new Set(writes.map((call) => call.args.idempotencyKey)).size).toBe(1);
+        expect(
+          offeredToThread("fixture_tasks_release_delegated", {
+            prefix: "fixture_",
+            owns: ["tasks"],
+          }),
+        ).toBe(false);
+      }),
     ),
   );
 

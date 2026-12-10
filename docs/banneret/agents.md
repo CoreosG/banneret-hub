@@ -239,8 +239,9 @@ assignee or label, and its lease clocks do not apply.
 - **Only a task the source shows you.** Before every write the Hub reads the task with your sign-in and
   compares its reference with the board's. If the source does not show it to you, nothing is written. The Hub
   tries the board's task id first, then looks through your boards at the source.
-- **The holder can release.** Release for plugin-owned claims is available to the holder. Delegated
-  release requires a capability in the plugin contract.
+- **The holder can release.** Someone else can release the claim only where the source offers
+  [delegated release](plugins.md#release-someone-elses-claim), allows it for that person, and the relay
+  grants them `leases.releaseOthers`. Agents cannot. The Hub's screens have no button for it yet.
 - **Take sends work to your orchestrator.** Choose **Just claim it** to keep the claim without sending.
   Hand-off offers, Finish and Withdraw are for built-in claims.
 - **Other relays.** If a relay names a company source for tasks without `leases: provider`, the Hub offers no
