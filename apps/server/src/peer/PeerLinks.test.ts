@@ -169,6 +169,21 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       const relink = yield* b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" });
       yield* a.links.link({ url: b.url, pairingCode: relink.credential, access: "auto" });
       yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([other.url])}`;
+      const [previous] = yield* linkedSessions(b);
+      const replacement = yield* b.auth.issuePairingCredential();
+      const refusedReplacement = yield* a.links
+        .link({
+          url: b.url,
+          pairingCode: replacement.credential,
+          access: "read-only",
+          expectedEnvironmentId: box.environmentId,
+        })
+        .pipe(Effect.flip);
+      expect(refusedReplacement.message).toContain("Could not end the previous link");
+      expect((yield* linkedSessions(b)).map(({ sessionId }) => sessionId)).toEqual([
+        previous?.sessionId,
+      ]);
+      expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.access).toBe("auto");
       expect(yield* a.links.unlink(box.environmentId)).toEqual({
         removed: true,
         endedThere: false,

@@ -1,6 +1,6 @@
 // Banneret Hub: cross-workspace grants for threads calling through a peer link. A linked peer
-// reaches a thread by ID outside the threads its own link started only with a grant here, at any
-// access. A grant names the link session a person here approved and the thread calling through it;
+// reaches a thread by ID outside the threads its own link started only with Full access and a grant.
+// A grant names the link session a person here approved and the thread calling through it;
 // the environment a link says it comes from is only a label (peerLinkEnvironment.ts).
 import {
   BanneretCrossWorkspaceError,
@@ -63,6 +63,10 @@ export const makePeerReach = Effect.gen(function* () {
   ) {
     if (target.linkOrigin?.sessionId === link.sessionId) return true;
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
+    if (link.access !== "full-access") {
+      yield* Effect.logInfo("Denied cross-workspace access", fields);
+      return false;
+    }
     const lookup = yield* grantedSender(link).pipe(Effect.result);
     if (lookup._tag === "Failure") {
       yield* Effect.logWarning("Denied cross-workspace access: the grants could not be read", {

@@ -48,7 +48,7 @@ const proof = { ...claim, "x-api-key": credential };
 const input = { environmentId: box.environmentId, threadId: target };
 const itemId = TurnItemId.make("fixture-item");
 
-const fixture = Effect.gen(function* () {
+const fixture = Effect.fnUntraced(function* (access: "full-access" | "read-only" = "full-access") {
   const owner = yield* Ref.make<string | undefined>(undefined);
   const served = yield* Ref.make(0);
   const disableNextRead = yield* Ref.make(false);
@@ -121,7 +121,7 @@ const fixture = Effect.gen(function* () {
   );
   const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
   const links = Context.get(linking, PeerLinks);
-  yield* linkTo(links, peer, "read-only");
+  yield* linkTo(links, peer, access);
   const { sessionId } = (yield* peer.linkedSessions)[0]!;
   const digest = yield* Effect.promise(() =>
     crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential)),
@@ -147,7 +147,7 @@ const codes = (
   Effect.forEach(routes, (route) =>
     Effect.scoped(
       Effect.flatMap(HttpClient.HttpClient, (client) =>
-        client
+        HttpClient.withScope(client)
           .get(
             `${url}${route}?${new URLSearchParams({ thread, cursor: "cursor", item: itemId })}`,
             {
@@ -174,7 +174,7 @@ it.effect(
   "uses the same 404 for an unknown thread, no grant, a forged sender, and a revoked grant on all transcript routes",
   () =>
     Effect.gen(function* () {
-      const { peer, token, sessionId, grants, owner, served, disableNextRead } = yield* fixture;
+      const { peer, token, sessionId, grants, owner, served, disableNextRead } = yield* fixture();
       const denied = [404, 404, 404];
       expect(yield* codes(peer.url, "invalid", {})).toEqual([401, 401, 401]);
       expect(yield* codes(peer.url, token, {})).toEqual(denied);
@@ -200,9 +200,24 @@ it.effect(
     ),
 );
 
+it.effect("a Read only link can read transcripts only for threads it started", () =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, grants, owner, served } = yield* fixture("read-only");
+    yield* grants.grant(sender, sessionId);
+    yield* Ref.set(owner, "other-pairing");
+    expect(yield* codes(peer.url, token, proof)).toEqual([404, 404, 404]);
+    expect(yield* Ref.get(served)).toBe(0);
+    yield* Ref.set(owner, sessionId);
+    expect(yield* codes(peer.url, token, {})).toEqual([200, 200, 200]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+  ),
+);
+
 it.effect("authorizes the target on mixed-case and percent-encoded peer paths", () =>
   Effect.gen(function* () {
-    const { peer, token, sessionId, grants, owner, served } = yield* fixture;
+    const { peer, token, sessionId, grants, owner, served } = yield* fixture();
     const mixedCase = paths.map((path) => path.replace("/thread/", "/ThReAd/"));
     const encoded = paths.map((path) => path.replace("/thread/", "/%74%68read/"));
     for (const routes of [mixedCase, encoded]) {
@@ -225,40 +240,54 @@ it.effect("authorizes the target on mixed-case and percent-encoded peer paths", 
   ),
 );
 
-it.effect("ends an open, idle transcript stream when its sender grant is revoked", () =>
-  Effect.gen(function* () {
-    const { peer, token, sessionId, grants } = yield* fixture;
-    yield* grants.grant(sender, sessionId);
-    const firstItem = yield* Deferred.make<void>();
-    const response = yield* HttpClient.get(
-      `${peer.url}${PEER_LINK_THREAD_STREAM_ROUTE}?${new URLSearchParams({ thread: target })}`,
-      { headers: { authorization: `Bearer ${token}`, ...proof } },
-    );
-    expect(response.status).toBe(200);
-    const reader = yield* response.stream.pipe(
-      Stream.decodeText,
-      Stream.splitLines,
-      Stream.filter((line) => line.startsWith("data: ")),
-      Stream.tap(() => Deferred.succeed(firstItem, undefined)),
-      Stream.runCollect,
-      Effect.forkScoped,
-    );
-    yield* Deferred.await(firstItem);
-    expect(reader.pollUnsafe()).toBeUndefined();
-    yield* grants.revoke(sender, sessionId);
-    yield* TestClock.adjust("30 seconds");
-    const items = yield* Fiber.join(reader);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toContain(target);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
-  ),
+it.effect.each(["grant revoked", "re-paired as Read only"] as const)(
+  "ends an open, idle transcript stream when %s",
+  (change) =>
+    Effect.gen(function* () {
+      const { peer, linking, token, sessionId, grants, owner } = yield* fixture();
+      yield* Ref.set(owner, "other-pairing");
+      yield* grants.grant(sender, sessionId);
+      const firstItem = yield* Deferred.make<void>();
+      const response = yield* HttpClient.get(
+        `${peer.url}${PEER_LINK_THREAD_STREAM_ROUTE}?${new URLSearchParams({ thread: target })}`,
+        { headers: { authorization: `Bearer ${token}`, ...proof } },
+      );
+      expect(response.status).toBe(200);
+      const reader = yield* response.stream.pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.filter((line) => line.startsWith("data: ")),
+        Stream.tap(() => Deferred.succeed(firstItem, undefined)),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(firstItem);
+      expect(reader.pollUnsafe()).toBeUndefined();
+      if (change === "grant revoked") {
+        yield* grants.revoke(sender, sessionId);
+      } else {
+        const links = Context.get(linking, PeerLinks);
+        yield* linkTo(links, peer, "read-only");
+        const sessions = yield* peer.linkedSessions;
+        expect(sessions).toHaveLength(1);
+        expect(sessions[0]?.sessionId).not.toBe(sessionId);
+        const replacement = yield* links.resolve(box.environmentId);
+        expect(replacement.link.access).toBe("read-only");
+        expect(yield* codes(peer.url, replacement.token, {})).toEqual([404, 404, 404]);
+      }
+      yield* TestClock.adjust("30 seconds");
+      const items = yield* Fiber.join(reader);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toContain(target);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+    ),
 );
 
 it.effect("only the verified viewer relays its configured sending identity", () =>
   Effect.gen(function* () {
-    const { linking, sessionId, grants } = yield* fixture;
+    const { linking, sessionId, grants } = yield* fixture();
     yield* grants.grant(sender, sessionId);
     const relay = Context.get(
       yield* Layer.build(
