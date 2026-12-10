@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,7 +18,15 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentId, ProjectId, type OrchestrationProjectShell } from "@t3tools/contracts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Workspaces from "../banneret/Workspaces.ts";
+import { issueAssetUrl } from "../assets/AssetAccess.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as NativeAppIconResolver from "../assets/NativeAppIconResolver.ts";
+import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
+import { layerAssetRoute } from "../http.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DirectoryProjects from "../banneret/files/DirectoryProjects.ts";
@@ -156,13 +165,46 @@ const layerFileRpcRoute = HttpRouter.add(
   ),
 );
 
+// Upstream's own download link, signed as `assets.createUrl` signs it for a draft's file.
+const layerAssetUrlRoute = HttpRouter.add(
+  "POST",
+  "/test-asset-url",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const { cwd, relativePath } = (yield* request.json) as { cwd: string; relativePath: string };
+    return HttpServerResponse.jsonUnsafe(
+      yield* issueAssetUrl({
+        resource: {
+          _tag: "draft-workspace-file",
+          cwd,
+          path: relativePath,
+          disposition: "attachment",
+        },
+      }),
+    );
+  }),
+);
+
+// What upstream's asset route needs beyond the transfer's own services.
+const layerAssetServices = Layer.mergeAll(
+  NodeHttpPlatform.layer,
+  WorkspacePreviewRevisions.layer,
+  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
+  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+  Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({}),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+);
+
 const app = HttpRouter.toWebHandler(
   Layer.mergeAll(
     layerRpcRoute,
     layerFileRpcRoute,
+    layerAssetUrlRoute,
+    layerAssetRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
-  ).pipe(Layer.provideMerge(layerServices)),
+  ).pipe(Layer.provideMerge(layerAssetServices), Layer.provideMerge(layerServices)),
   { disableLogger: true },
 );
 
@@ -326,6 +368,32 @@ describe("a company's file transfer lock", () => {
         failure: "feature_unavailable",
       });
       expect((await app.handler(new Request(base + signed.result!.relativeUrl))).status).toBe(403);
+    } finally {
+      reset();
+    }
+  });
+
+  it("covers upstream's download link, which is stock without a company lock", async () => {
+    const signUrl = async (input: { cwd: string; relativePath: string }) => {
+      const signed = await app.handler(
+        new Request(base + "/test-asset-url", { method: "POST", body: JSON.stringify(input) }),
+      );
+      const { relativeUrl } = (await signed.json()) as { relativeUrl: string };
+      return () => app.handler(new Request(base + relativeUrl));
+    };
+    try {
+      const download = await signUrl(await signIn());
+      write("own.txt", "personal work");
+      const downloadOwn = await signUrl({ cwd, relativePath: "own.txt" });
+
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await (await download()).text()).toBe("company work");
+      companyTransfersOn = false;
+      expect((await download()).status).toBe(404);
+      // A file no company workspace owns, then a locked one on the person's own machine.
+      expect(await (await downloadOwn()).text()).toBe("personal work");
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await (await download()).text()).toBe("company work");
     } finally {
       reset();
     }
