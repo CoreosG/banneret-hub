@@ -57,10 +57,16 @@ export function resolveInstructions(
 
   const homeFolder = known(instructions.homeFolder);
   const userRule = known(instructions.user);
-  if (homeFolder === undefined || userRule === undefined || tree.providerHome === null)
+  if (userRule === null) atStart.user = [];
+  else if (homeFolder === undefined || userRule === undefined || tree.providerHome === null)
     unknownLevels.add("user");
-  else
-    atStart.user = pick(tree.providerHome ?? join(tree.home, homeFolder.path.slice(2)), userRule);
+  else {
+    const own = pick(tree.providerHome ?? join(tree.home, homeFolder.path.slice(2)), userRule);
+    const otherwise = (userRule.otherwise ?? [])
+      .map((path) => join(tree.home, path.slice(2)))
+      .filter((path) => files.has(path));
+    atStart.user = own.length ? own : otherwise.slice(0, 1);
+  }
 
   // A walk through the home folder meets the personal files again. They are not project files.
   const notProject = new Set([...(atStart.managed ?? []), ...(atStart.user ?? [])]);
@@ -70,31 +76,41 @@ export function resolveInstructions(
   const walk = known(instructions.project.walk);
   const names = known(instructions.project.names);
   const fallback = known(instructions.project.fallback);
+  const chain = ancestors(tree.startFolder);
+  const root = known(instructions.project.root);
+  const rootAt = root
+    ? chain.findLastIndex((folder) =>
+        root.markers.some((marker) =>
+          tree.files.some(
+            (p) => p === join(folder, marker) || p.startsWith(`${join(folder, marker)}/`),
+          ),
+        ),
+      )
+    : -1;
+  const alsoRead = instructions.project.alsoRead && known(instructions.project.alsoRead);
+  const alsoIn = (folder: string) =>
+    (alsoRead ?? [])
+      .filter((also) =>
+        also.in === "rootToStartFolder"
+          ? rootAt !== -1 && chain.indexOf(folder) >= rootAt
+          : folder === (chain[rootAt] ?? tree.startFolder),
+      )
+      .map(({ name }) => join(folder, name))
+      .filter((path) => files.has(path) && !notProject.has(path));
   let fallbackOnWalk: boolean | undefined;
   if (walk && names && fallback) {
     const outer = walk.startsAt === "startFolder" ? walk.stopsAt : walk.startsAt;
+    const homeAt = chain.indexOf(tree.home);
     let folders: string[] | undefined;
-    if (outer === "filesystemRoot") folders = ancestors(tree.startFolder);
-    else {
-      const root = known(instructions.project.root);
-      if (root) {
-        const chain = ancestors(tree.startFolder);
-        const at = chain.findLastIndex((folder) =>
-          root.markers.some((marker) =>
-            tree.files.some(
-              (p) => p === join(folder, marker) || p.startsWith(`${join(folder, marker)}/`),
-            ),
-          ),
-        );
-        folders = at === -1 ? [tree.startFolder] : chain.slice(at);
-      }
-    }
+    if (outer === "filesystemRoot") folders = chain;
+    else if (outer === "homeOrProjectRoot" && homeAt !== -1) folders = chain.slice(homeAt);
+    else if (root) folders = rootAt === -1 ? [tree.startFolder] : chain.slice(rootAt);
     if (folders) {
       const hasPrimary = folders.some(
         (folder) => projectPick(folder, { names: names.names, take: "all" }).length > 0,
       );
       fallbackOnWalk = fallback.when === "noPrimaryFileOnTheWalk" && !hasPrimary;
-      atStart.project = folders.flatMap((folder) => {
+      const inFolder = (folder: string) => {
         if (fallback.when === "afterPrimaryNamesInEachFolder") {
           return projectPick(folder, {
             names: [...names.names, ...fallback.names],
@@ -104,7 +120,12 @@ export function resolveInstructions(
         return fallbackOnWalk && fallback.when === "noPrimaryFileOnTheWalk"
           ? projectPick(folder, { names: fallback.names, take: "all" })
           : projectPick(folder, names);
-      });
+      };
+      const nearestFirst = known(instructions.precedence)?.folderOrder === "nearestFirst";
+      atStart.project = (nearestFirst ? [...folders].reverse() : folders).flatMap((folder) => [
+        ...inFolder(folder),
+        ...alsoIn(folder),
+      ]);
     }
   }
   if (!atStart.project) unknownLevels.add("project");

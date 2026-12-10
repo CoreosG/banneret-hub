@@ -87,6 +87,52 @@ source at tag `rust-v0.175.0` (`core/src/agents_md.rs`, `codex-home/src/instruct
 | Cap on the personal file  | None (a 100,000 byte file was read whole). It does not use the project budget                                          |
 | Imports or includes       | None. An `@file` line reaches the model as text, in `AGENTS.md` and in `AGENTS.override.md`                            |
 
+## What OpenCode does
+
+Checked on 2026-12-10 with OpenCode 2.5.1 and 1.19.6, each run in a throwaway home against a local stand-in for the
+model, and read in their source at tags `v2.5.1` (`core/src/config/plugin/instruction.ts`,
+`core/src/session/instructions.ts`) and `v1.19.6` (`opencode/src/session/instruction.ts`). The profile follows 2.x.
+**Measured** means it was seen in the prompt a run sent; **from docs** means the documentation or the source says it.
+
+| Question            | 2.x                                                                                                                 | 1.x                                                                                  | Known by            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------- |
+| Personal file       | `~/.config/opencode/AGENTS.md`, else `~/.claude/CLAUDE.md`. An empty first file still counts                        | The same                                                                             | Measured            |
+| Moving the folder   | `OPENCODE_CONFIG_DIR`                                                                                               | The same                                                                             | Measured            |
+|                     | `XDG_CONFIG_HOME` moves it too                                                                                      | The same                                                                             | From docs (source)  |
+| Organization file   | None; its config file can name files in `instructions`                                                              | The same                                                                             | From docs (source)  |
+| Project files       | In each folder, `AGENTS.md`, else `CLAUDE.md`. An empty `AGENTS.md` hides the `CLAUDE.md` beside it                 | Every `AGENTS.md`; `CLAUDE.md` files only when no folder has one (then `CONTEXT.md`) | Measured            |
+| How far up          | To the home folder, past the repository. Outside home, to the repository root, or the start folder only without one | To the repository root; without one, to the filesystem root                          | Measured            |
+| Order               | Personal file, then project files nearest folder first, then `instructions` files                                   | The same                                                                             | Measured            |
+| `instructions`      | Paths, globs and URLs in `opencode.json`                                                                            | The same                                                                             | Measured (one path) |
+| Folders below       | A folder's file is added when the agent reads a file there                                                          | The same                                                                             | Measured            |
+| Size cap            | 524,288 bytes per file. A larger file is left out whole, and the next name is read in its place                     | None (600,000 bytes were read)                                                       | Measured            |
+| Imports or includes | None. An `@file` line reaches the model as text                                                                     | The same                                                                             | Measured            |
+| Rules folder        | None                                                                                                                | None                                                                                 | From docs (source)  |
+
+## What Cursor does
+
+This is Cursor as the Hub runs it: `@cursor/sdk` 1.5.5, not the Cursor app or CLI. Measured on 2026-12-10 by running
+the SDK in a throwaway home against a local stand-in for Cursor's backend and reading the rules it sends. The
+documentation is [Rules](https://docs.grok.com/build/agents-window/rules), where cursor.com now redirects.
+
+| Question                     | Answer                                                                                                            | Known by  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------- |
+| When it reads any file       | Only with the SDK's `project` setting source, which the Hub gives in a chat with full access                      | Measured  |
+| Personal file                | None. `~/.cursor/rules` is read only when the home folder is above the chat's folder                              | Measured  |
+| User Rules and Team Rules    | Set in the app and in the dashboard, not in files                                                                 | From docs |
+| Project files                | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.cursor/rules/**/*.mdc`, all of them, in each folder             | Measured  |
+| How far up                   | To the filesystem root, with or without a repository                                                              | Measured  |
+| Also read                    | The repository root's `.cursorrules` (the start folder's without one); a repository's `.claude/CLAUDE.md` files   | Measured  |
+| A plain `.md` in the rules   | Ignored                                                                                                           | Measured  |
+| A rule without `alwaysApply` | Sent as a rule for matching paths, one the agent asks for by description, or one named by hand                    | Measured  |
+| Folders below                | In a repository, every instruction file in it is sent at the start. Without one, nothing below is read            | Measured  |
+|                              | A nested `AGENTS.md` applies when the agent works with files in its folder                                        | From docs |
+| Order                        | Nearest folder first without a repository; in one, the root and above come before the folders inside it           | Measured  |
+|                              | Team rules win over project rules, and project rules over user rules                                              | From docs |
+| Size cap                     | 102,400 bytes for each `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`: the rest is cut. Rule files have none seen | Measured  |
+|                              | No limit is named                                                                                                 | From docs |
+| Imports or includes          | None. An `@file` line reaches the model as text                                                                   | Measured  |
+
 ## Shim spec
 
 To be built after the mockup. It covers the personal level only; the Hub writes nothing a repository tracks (R5).
@@ -100,7 +146,8 @@ Decided from its profile, never from its name (R10).
 | The profile says                       | Shim        | Written to                     | What is written                                  |
 | -------------------------------------- | ----------- | ------------------------------ | ------------------------------------------------ |
 | It imports files                       | Import shim | Its personal file              | The three lines below                            |
-| It cannot import (Codex)               | Copy block  | `AGENTS.md` in its home folder | The source's text between two marker lines       |
+| It cannot import (Codex, OpenCode)     | Copy block  | `AGENTS.md` in its home folder | The source's text between two marker lines       |
+| It reads no personal file (Cursor)     | None        | Nothing                        | The screen says there is no file to write        |
 | Imports or the home folder are unknown | None        | Nothing                        | The screen says the profile does not know enough |
 
 ```markdown
@@ -177,6 +224,15 @@ Read when the state is asked for and when a turn ends. No timer.
   the folders holding its personal agent and MCP files.
 - Agent decision, pending review: Memory matches notes against at most the first 64 KiB of an instruction file,
   also where the provider's profile sets no limit.
+- Agent decision, pending review: OpenCode's profile follows 2.x; where 1.x differs, its notes say so and the list
+  can be wrong on 1.x.
+- Agent decision, pending review: Cursor's profile describes the SDK the Hub runs, not the Cursor app or CLI.
+- Agent decision, pending review: in a chat without full access, the list shows every file as not read for a
+  provider that reads none then (Cursor).
+- Agent decision, pending review: Cursor's files below the chat's folder count as on demand, as its documentation
+  says, although the SDK sends them all at the start.
+- Agent decision, pending review: a provider with no personal file (Cursor) gets no shim, and the switch notice
+  names no personal file for it.
 
 ## Folds into
 

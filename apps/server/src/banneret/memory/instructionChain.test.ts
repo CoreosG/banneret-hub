@@ -25,12 +25,13 @@ const write = async (files: Record<string, string>) => {
 const relative = (path: string) => NodePath.relative(base, path).replaceAll("\\", "/");
 
 /** The chain for a chat in `folder`, naming only files this test made. */
-async function chain(driver: string, folder = "repo", providerHome?: string) {
+async function chain(driver: string, folder = "repo", providerHome?: string, fullAccess = true) {
   const result = await instructionChain({
     driver,
     startFolder: NodePath.join(base, folder),
     home: NodePath.join(base, "home"),
     providerHome,
+    fullAccess,
     platform: "linux",
     find: "banneret://join",
   });
@@ -169,15 +170,108 @@ describe("Claude Code", () => {
   });
 });
 
-describe("a provider whose profile says less", () => {
-  it("shows its files as unknown and names what it cannot answer", async () => {
-    await write({ "repo/AGENTS.md": "Rules.", "repo/CLAUDE.md": "Other." });
-    const { files, unknownLevels } = await chain("opencode");
-    expect(states(files)).toEqual(["repo/AGENTS.md unknown", "repo/CLAUDE.md notLoaded"]);
-    expect(unknownLevels).toEqual(["managed", "user", "project"]);
+describe("OpenCode, as measured with 2.5.1", () => {
+  it("reads nearest folder first, past the repository up to the home folder", async () => {
+    await write({
+      "AGENTS.md": "Above the home folder.",
+      "home/.config/opencode/AGENTS.md": "Personal.",
+      "home/.claude/CLAUDE.md": "Not read beside it.",
+      "home/AGENTS.md": "Home.",
+      "home/code/.git/HEAD": "",
+      "home/code/AGENTS.md": "Root.",
+      "home/code/CLAUDE.md": "Hidden.",
+      "home/code/a/CLAUDE.md": "Stands in.",
+      "home/code/a/b/AGENTS.md": "Start.\n@extra.md\n",
+      "home/code/a/b/extra.md": "Never read.",
+    });
+    const { files, unknownLevels } = await chain("opencode", "home/code/a/b");
+    expect(states(files)).toEqual([
+      "home/.config/opencode/AGENTS.md loaded",
+      "home/code/a/b/AGENTS.md loaded",
+      "home/code/a/CLAUDE.md loaded",
+      "home/code/AGENTS.md loaded",
+      "home/AGENTS.md loaded",
+      "home/.claude/CLAUDE.md notLoaded",
+      "AGENTS.md notLoaded",
+      "home/code/CLAUDE.md notLoaded",
+    ]);
+    expect(unknownLevels).toEqual([]);
   });
 
-  it("lists nothing for a provider with no profile", async () => {
+  it("falls back to Claude's personal file, and outside home stops at the repository", async () => {
+    await write({
+      "home/.claude/CLAUDE.md": "Personal.",
+      "AGENTS.md": "Above the repository.",
+      "repo/AGENTS.md": "Root.",
+    });
+    expect(states((await chain("opencode")).files)).toEqual([
+      "home/.claude/CLAUDE.md loaded",
+      "repo/AGENTS.md loaded",
+      "AGENTS.md notLoaded",
+    ]);
+  });
+
+  it("leaves out a file over 512 KiB", async () => {
+    await write({ "repo/AGENTS.md": "a".repeat(524_288), "repo/a/AGENTS.md": "b".repeat(524_289) });
+    expect(states((await chain("opencode", "repo/a")).files)).toEqual([
+      "repo/a/AGENTS.md skipped",
+      "repo/AGENTS.md loaded",
+    ]);
+  });
+});
+
+describe("Cursor, as measured with @cursor/sdk 1.5.5", () => {
+  it("reads every folder upwards, root-only files and .mdc rules, and no personal file", async () => {
+    await write({
+      "AGENTS.md": "Above the repository.",
+      "home/.cursor/rules/mine.mdc": "Not above the chat's folder.",
+      "repo/.cursorrules": "Old rules.",
+      "repo/AGENTS.md": "Root.",
+      "repo/.claude/CLAUDE.md": "Also read.",
+      "repo/a/CLAUDE.md": "Claude's.",
+      "repo/a/AGENTS.md": "Start.",
+      "repo/a/.cursorrules": "Only the root's is read.",
+      "repo/.cursor/rules/always.mdc": "---\nalwaysApply: true\n---\nShort.",
+      "repo/.cursor/rules/asked.mdc": "---\ndescription: Releases\n---\nTag it.",
+      "repo/.cursor/rules/plain.md": "Ignored.",
+    });
+    const { files, unknownLevels } = await chain("cursor", "repo/a");
+    expect(states(files)).toEqual([
+      "repo/a/CLAUDE.md loaded",
+      "repo/a/AGENTS.md loaded",
+      "repo/AGENTS.md loaded",
+      "repo/.cursorrules loaded",
+      "repo/.claude/CLAUDE.md loaded",
+      "AGENTS.md loaded",
+      "repo/.cursor/rules/always.mdc loaded",
+      "repo/.cursor/rules/asked.mdc onDemand",
+      "repo/a/.cursorrules notLoaded",
+    ]);
+    expect(unknownLevels).toEqual([]);
+  });
+
+  it("cuts a long AGENTS.md at 100 KiB and leaves a rule file whole", async () => {
+    await write({
+      "repo/AGENTS.md": "a".repeat(150_000),
+      "repo/.cursor/rules/big.mdc": `---\nalwaysApply: true\n---\n${"b".repeat(150_000)}`,
+    });
+    const { files } = await chain("cursor");
+    expect(states(files)).toEqual(["repo/AGENTS.md cut", "repo/.cursor/rules/big.mdc loaded"]);
+    expect(files[0]).toMatchObject({ loadedBytes: 102_400 });
+  });
+
+  it("reads no instruction file when the chat lacks full access", async () => {
+    await write({ "repo/AGENTS.md": "Read banneret://join first." });
+    const { files, found } = await chain("cursor", "repo", undefined, false);
+    expect(files).toMatchObject([
+      { state: "notLoaded", detail: "Cursor reads this file only when the chat has full access." },
+    ]);
+    expect(found).toBe(false);
+  });
+});
+
+describe("a provider with no profile", () => {
+  it("lists nothing", async () => {
     await write({ "repo/AGENTS.md": "Rules." });
     const { files, unknownLevels } = await chain("someNewProvider");
     expect(files).toEqual([]);

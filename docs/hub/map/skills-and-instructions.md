@@ -149,7 +149,8 @@ shows it yet.
 
 1. **Instruction files** the chat's provider reads for the chat's folder, from its
    [profile](../../banneret/provider-profiles.md): the organization's file, the personal files, then project files
-   outermost first. Imported files follow the file that imports them; rule folders follow their level.
+   in the provider's order (outermost or nearest folder first). Imported files follow the file that imports them;
+   rule folders follow their level.
 2. **Memory rules**: the confirmed rules of the note boxes the chat reads, in the order the index sends them, then
    path rules. It also says whether the Hub asked the provider's own memory to stay off.
 3. **Company rules**, in a company workspace: the relay's tool and memory policy, and whether a loaded file sends
@@ -161,7 +162,7 @@ shows it yet.
 | `cut`       | Over the provider's size limit: only its start is read     |
 | `skipped`   | Over the limit: not read                                   |
 | `empty`     | Picked, but holds nothing                                  |
-| `onDemand`  | A rule file waiting for a matching path                    |
+| `onDemand`  | A rule file that is not read at the start                  |
 | `notLoaded` | On disk, but this provider does not read it from here      |
 | `unknown`   | The profile cannot say. The level is also named as unknown |
 
@@ -174,8 +175,11 @@ Read-only checks on any machine:
 | `notLoaded`        | The provider does not read a file from the chat's folder or above                 |
 | `differ`           | A provider's main file and the `AGENTS.md` beside it differ, without importing it |
 
-- A provider whose profile lacks a fact gets less: Cursor and OpenCode files show as `unknown`, and a provider
-  with no profile shows none.
+- A provider whose profile lacks a fact gets less: its files show as `unknown`. A provider with no profile shows
+  none.
+- Cursor reads instruction files only in a chat with full access; otherwise each one shows as `notLoaded`.
+- OpenCode's list follows 2.x, and does not include files its `instructions` setting names. What each provider was
+  measured to do is in [PRD-MEM](../prd/PRD-MEM-canonical-instructions-and-shim.md#what-opencode-does).
 - Folders below the chat's folder are not searched. Limits are each provider's default; its settings files are
   not read, so a changed limit or an added fallback name is not seen.
 - Notes held back because the provider's file already says them are still listed.
