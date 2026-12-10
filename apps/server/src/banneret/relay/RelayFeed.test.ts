@@ -864,6 +864,30 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live("shows why the relay refused one item, or says it is not allowed", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const service = yield* feed;
+          const refused = (error: Record<string, string>) => {
+            relay.intercept = (request) =>
+              request.url === "/relay/v1/tasks/task-1"
+                ? { status: 403, body: JSON.stringify({ error }) }
+                : undefined;
+            return Effect.map(service.task("task-1"), (read) => read.problem?.message);
+          };
+          expect(
+            yield* refused({ code: "forbidden", message: "This task is in another project." }),
+          ).toBe("This task is in another project. Relay account: ada-example.");
+          expect(yield* refused({ code: "forbidden" })).toBe(
+            "Example Company does not allow this.",
+          );
+        }),
+      ),
+    ),
+  );
+
   it.live("fetches the head on explicit Retry in a Today-only workspace", () =>
     withFake((fake, relay) =>
       onFreshHub(

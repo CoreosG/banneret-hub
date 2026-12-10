@@ -35,6 +35,8 @@ export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayC
   retryable: Schema.Boolean,
   retryAfterMs: Schema.optional(Schema.Number),
   details: Schema.optional(Schema.Unknown),
+  /** The relay said why, so `message` is its own wording rather than ours. */
+  relayExplained: Schema.optional(Schema.Boolean),
 }) {}
 
 export const invalidCapabilities = () =>
@@ -393,5 +395,6 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     retryable,
     ...(retryAfter === undefined ? {} : { retryAfterMs: retryAfter }),
     ...(fields.details === undefined ? {} : { details: fields.details }),
+    ...(fields.message?.trim() ? { relayExplained: true } : {}),
   });
 });
