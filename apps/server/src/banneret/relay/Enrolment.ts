@@ -408,23 +408,23 @@ const badReply = (reply: RelayReply) =>
 const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
 
-/** Calls about one item, named by an id in the path. */
-const ITEM_PATH =
-  /^\/relay\/v1\/(?:sources|machines|personas|approval-requests|tasks|roles|staff|orchestrators|memory\/notes|snapshot\/files|pool\/sandboxes|team\/rooms|chat\/(?:conversations|requests|messages|threads|tasks|asks|handoffs|handles|deliveries|pause))\/[^/?]/;
-/** Writes about one item that the body names, or that has no id. */
-const ITEM_WRITE =
-  /^\/relay\/v1\/(?:leases\/takeover|pool\/(?:sandboxes|workspaces)|team\/office|chat\/(?:conversations|messages|asks|handoffs|read))$/;
+const FACTS_PATH = "/relay/v1/facts";
 
 /**
- * A 403 about one item refuses only that, and whoever asked says so: it says nothing about this
- * machine's connection. A refused network identity does, and so does a refusal to let this machine
- * leave, which is what offers Forget.
+ * Whether a 403 is about this machine's connection: a refused network identity, a refused heartbeat,
+ * or a refusal to let this machine leave, which is what offers Forget. Any other 403 refuses only
+ * what was asked, and whoever asked says so. A refused capabilities read counts too, and
+ * `readCapabilities` records it.
  */
-const isItemRefusal = (machineId: string, method: string, target: string, error: RelayCallError) =>
-  error.status === 403 &&
-  error.code !== "network_identity_mismatch" &&
-  target !== `/relay/v1/machines/${encodeURIComponent(machineId)}` &&
-  (ITEM_PATH.test(target) || (method !== "GET" && ITEM_WRITE.test(target)));
+const refusesConnection = (
+  machineId: string,
+  method: string,
+  target: string,
+  error: RelayCallError,
+) =>
+  error.code === "network_identity_mismatch" ||
+  target === FACTS_PATH ||
+  (method === "DELETE" && target === `/relay/v1/machines/${encodeURIComponent(machineId)}`);
 
 /** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
 const proofOf = (from: Enrolled): CapabilitiesProof => {
@@ -1391,7 +1391,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
-      !isItemRefusal(from.machineId, method, target, error) &&
+      (error.status !== 403 || refusesConnection(from.machineId, method, target, error)) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
@@ -1903,7 +1903,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       },
       signedPolicy === undefined ? collected : { ...collected, policyFingerprint: signedPolicy },
     );
-    const outcome = yield* signedCall(from, "POST", "/relay/v1/facts", undefined, body).pipe(
+    const outcome = yield* signedCall(from, "POST", FACTS_PATH, undefined, body).pipe(
       Effect.result,
     );
     if (Result.isFailure(outcome)) {
