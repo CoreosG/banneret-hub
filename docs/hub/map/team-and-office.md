@@ -40,8 +40,8 @@ them. A company with none turned on sees an office of rooms, people and agents a
 ### Team section and flags
 
 - The relay advertises Team version 2 with the flags of the features the company turned on (`presence`, `status`,
-  `sharing`, `meeting_links`), possibly none, plus `team {preset, stoppedKeptSeconds}` in capabilities
-  [docs/banneret/relay-v1/README.md:770-772]. The Hub shows a feature only when its flag is there: no presence
+  `sharing`, `meeting_links`, `wake`, `usage`), possibly none, plus `team {preset, stoppedKeptSeconds}` in
+  capabilities [docs/banneret/relay-v1/README.md#team]. The Hub shows a feature only when its flag is there: no presence
   dot or status line, no "My presence…" part, no machine list, no meeting link or room menu entry otherwise
   [apps/web/src/banneret/offices/TeamView.tsx:216-221] [apps/web/src/banneret/WorkspaceSwitcher.tsx:72-80].
 - The relay advertises the list in its `teamFeatures` setting in `hub.json`, in that order. Absent or empty
@@ -190,6 +190,25 @@ heading and no count; a room whose file cannot be read is one quiet line with **
 sits in the header, since the tab's own × shows only on hover. Agent facts only: nothing on it says when a person was last active
 [apps/web/src/banneret/offices/PersonPanel.tsx:151-267]. A canvas next to the docked panel refits to the space left.
 
+### Wake and usage for one person (server only)
+
+The app server answers `server.banneretTeamPerson {relayOrigin, action}`. No screen calls it yet
+[apps/server/src/banneret/relay/TeamPerson.ts].
+
+| Action                 | Answer                                                            |
+| ---------------------- | ----------------------------------------------------------------- |
+| `read {personId}`      | `controls {canWake, usage?}`; both empty when neither is offered  |
+| `wake {personId, key}` | `sent`, or `refused {message, code?}`. Confirmed like a chat post |
+
+- **Wake** is offered when the relay's team section has `wake`, its chat reaches agents by direct message, Team
+  office and Team chat are on in the workspace, the viewer's role has `agents.dm` and `agents.wakeOthers` (neither
+  for their own), and the relay's per-person read names the agent. It is then one direct message to that person's
+  main orchestrator with fixed text; the relay decides the wake as for any message
+  ([chat.md](chat.md)).
+- **Usage** is offered when the team section has `usage`, Usage display and Team office are on, and the viewer is
+  that person or holds `usage.seeShared`. It is a percentage per provider window, never tokens or cost.
+- With neither flag the Hub makes no call, and the panel is as before.
+
 ## Interactions
 
 Team session rows carry the provider driver kind from the machine's activity fact.
@@ -200,6 +219,7 @@ Team session rows carry the provider driver kind from the machine's activity fac
 | Snapshot `team`, `team.people`, `team.room.<board>`, `team.hallway`                          | 50 boards / 64 KiB; 500 people / 160 KiB; 300 sessions / 96 KiB each | [docs/banneret/relay-v1/README.md:774-782]                                                            |
 | `GET /team/people`, `/team/rooms/{board}/sessions`, `/team/hallway/sessions`, `/team/agents` | cursor, `limit` 1–100 (default 100)                                  | [docs/banneret/relay-v1/README.md:792-796]                                                            |
 | `GET /team/heartbeats?sessions=a,b`                                                          | at most 50 ids; read every 15 s only while visible                   | [docs/banneret/relay-v1/README.md:819-820]                                                            |
+| `GET /team/people/{personId}`, only with `wake` or `usage`                                   | `{id, wake?: {handleId}, usage?: UsageFact[]}`                       | [docs/banneret/relay-v1/README.md#one-person-wake-and-usage]                                          |
 | `PUT /team/me`                                                                               | `{presence?, status?, seatBoard?}`                                   | [relay internal/hub/enrolment/server.go:205] [docs/banneret/relay-v1/examples/team-presence.json]     |
 | `PUT /team/office`, `PUT /team/rooms/{board}`                                                | `{meetingUrl}`                                                       | [relay internal/hub/enrolment/server.go:206-207]                                                      |
 | `team.changed`, `team.rooms_changed`                                                         | live only, no replay id                                              | [docs/banneret/relay-v1/README.md:800, 809] [docs/banneret/relay-v1/examples/event-team-changed.json] |
@@ -221,9 +241,9 @@ Team session rows carry the provider driver kind from the machine's activity fac
 
 ## Known gaps
 
-- The person panel has no **Wake** button: waking an agent is a chat message that mentions it, which belongs to chat
-  ([chat.md](chat.md)), and the relay has no wake call of its own. → PRD R9 (Wake).
-- Usage sharing (a person's percentage of a provider window) is not drawn: the relay has no flag for it. → PRD R13.
+- The person panel draws no **Wake** button and no usage: the server half is built, no mockup of the controls is in
+  the repository, and the real relay serves neither flag yet. → PRD R9, R13.
+- The sharing checkbox that also controls usage reads only "Share stopped-agent reasons". → PRD Agent decision 16.
 - Sizes of the people and their position at the desk: a person seated behind the desk shows the size step mostly in
   head and shoulders. → no PRD.
 - The preset name decides default sharing, the presence reminder and machine visibility. → no PRD.

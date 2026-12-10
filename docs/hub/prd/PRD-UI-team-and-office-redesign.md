@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built, except R9's Wake and R13 (see Agent decisions).
+Approved PRD · 2026-12-01. Built, except the panel controls for R9's Wake and R13: their server and relay
+contract halves are built, the controls are not drawn, and the real relay serves neither yet (see Agent decisions).
 
 ## Current behaviour (the known gap)
 
@@ -136,10 +137,11 @@ Each is an agent decision pending approval, not an approved decision. They were 
 1. **Size steps are 1.0, 1.35, 1.7 and 2.0**, not R6's 1.0, 1.25, 1.5 and 1.75. Basis: at 900 × 700 the narrower
    steps drew within a few pixels of each other. The steps are still none, 1, 2 to 3, and 4 or more working agents,
    and each step is drawn in whole art pixels (a merged step grows by one art pixel) so no two merge.
-2. **Wake is unbuilt** (R9). Waking an agent is a chat message that mentions it, which CHAT owns and this PRD puts
-   out of scope; the relay has no wake call of its own.
-3. **The usage percentage is unbuilt** (R13). The relay advertises no flag for it, so there is nothing to turn on.
-   It needs a relay flag first.
+2. **Wake wakes the person's main orchestrator** (R9, which says each agent). Agent decision, pending review: one
+   Wake per person, on their main orchestrator, sent as a fixed direct message so CHAT's consent, role and pause
+   rules decide it; the relay gets no wake call.
+3. **The usage percentage waits for the relay and the panel** (R13). Agent decision, pending review: it shows to
+   the person themself and to a role with `usage.seeShared`, from the machines that report `shareUsage`.
 4. **R10's setting is `teamFeatures`**, a top-level list in `hub.json`, not `team.features`. Absent or empty
    advertises none, so a new relay starts with all four off. Basis: the relay keeps its other Today and Team
    settings as top-level keys (`stuckFoldSeconds`, `criticalRecipients`).
@@ -156,6 +158,18 @@ Each is an agent decision pending approval, not an approved decision. They were 
    launch.
 10. **`/team?person=<login>` opens the person's panel**, in either view, and sets no filter, so a search result
     in a company of two to four people leaves nothing hidden that the page offers no way to clear.
+11. Agent decision, pending review: Wake and usage are two relay flags, `wake` and `usage`, each off until the
+    company lists it in `teamFeatures`.
+12. Agent decision, pending review: the Hub reads them one person at a time (`GET /team/people/{personId}`), so the
+    shared team files carry no usage and nothing viewer-specific.
+13. Agent decision, pending review: waking another person needs both `agents.dm` and `agents.wakeOthers`; one's own
+    orchestrator needs neither.
+14. Agent decision, pending review: the wake message is "Wake: please check what is waiting for you and continue
+    your work.", with no field for the sender to type in.
+15. Agent decision, pending review: a person's usage per provider window is the highest figure among their sharing
+    machines, because heartbeats name no account.
+16. Agent decision, pending review: no panel control is drawn until a mockup with Wake and usage is in the
+    repository; that change must also widen the sharing checkbox "Share stopped-agent reasons" to name usage.
 
 ## Folds into
 
