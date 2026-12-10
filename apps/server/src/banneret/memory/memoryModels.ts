@@ -1,7 +1,7 @@
-// Banneret Hub: the ordered list of memory models (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19).
-// Memory work (repeat finding, summaries, reminders) runs on the first entry that can answer; the chat's
-// own model never stands in. The person's list is `<state>/banneret/memory-models.json`; what work found out
-// (active entry, last fallback, warning) is `memory-models-status.json`, so work never writes the list.
+// Banneret Hub: the ordered list of memory models (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19). Memory
+// work runs on the first entry that can answer, never on the chat's own model unless it is listed; with no
+// entry, on the small model of the provider read. `memory-models.json` is the person's list; work writes only
+// `memory-models-status.json` (active entry, last fallback, warning), so it never rewrites the list.
 import {
   ProviderInstanceId,
   type MemoryModelEntry,
@@ -41,7 +41,10 @@ const StoredStatus = Schema.fromJsonString(
 );
 type Status = typeof StoredStatus.Type;
 
-/** Before the person sets a list, nothing runs: adding a provider to the list is their permission for it. */
+/**
+ * No entry listed: only the shipped entry runs (see `shippedEntry`), so no chat text goes to a provider
+ * that has not seen it until the person adds one to the list.
+ */
 const emptyList: List = { entries: [], sameProviderOnly: true };
 const emptyStatus: Status = { active: null, lastFallback: null, warning: null };
 
@@ -58,13 +61,24 @@ export interface EntryInfo {
   readonly unavailable: string | null;
 }
 
+/** The provider whose chat is read: its instance, driver and small text model when it has one. */
+export interface ChatProvider {
+  readonly instanceId: string;
+  readonly driver: string;
+  readonly model: string | undefined;
+}
+
 /** The provider side, installed once the memory watcher runs. */
 export interface MemoryModelAccess {
   readonly info: (entry: MemoryModelInput) => Effect.Effect<EntryInfo>;
-  /** The provider instance and driver a thread runs on, when it has one. */
+  /**
+   * The provider a thread runs on, or `instance` when the text to read came from another one (a summary
+   * refreshed at a switch reads the provider before it).
+   */
   readonly own: (
     thread: ThreadId,
-  ) => Effect.Effect<{ readonly instanceId: string; readonly driver: string } | undefined>;
+    instance?: ProviderInstanceId,
+  ) => Effect.Effect<ChatProvider | undefined>;
   /** Asks one entry for structured output; fails when it cannot answer. */
   readonly ask: <A>(
     entry: MemoryModelInput,
@@ -131,6 +145,10 @@ export function placeEntries(input: {
   });
 }
 
+/** The one entry the list ships with: the small text model of the provider whose chat is read. */
+const shippedEntry = (own: ChatProvider | undefined): ReadonlyArray<MemoryModelInput> =>
+  own?.model ? [{ instanceId: ProviderInstanceId.make(own.instanceId), model: own.model }] : [];
+
 const failed = (e: { message: string }) =>
   new TaskLeaseError({ reason: "failed", detail: e.message });
 
@@ -181,10 +199,10 @@ const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
 /** Looks every entry up and places them for the chat's own driver. */
 const place = Effect.fn("BanneretMemory.models.place")(function* (
   list: List,
+  entries: ReadonlyArray<MemoryModelInput>,
   ownDriver: string | undefined,
   mode: "work" | "view",
 ) {
-  const entries = list.entries as ReadonlyArray<MemoryModelInput>;
   const infoOf = yield* Effect.forEach(entries, (entry) =>
     access ? access.info(entry) : Effect.succeed(notRunning),
   );
@@ -206,7 +224,8 @@ export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function
   const list = yield* readList;
   const status = yield* readStatus;
   const own = thread && access ? yield* access.own(thread) : undefined;
-  const { entries, placed } = yield* place(list, own?.driver, thread ? "work" : "view");
+  const entries = list.entries as ReadonlyArray<MemoryModelInput>;
+  const { placed } = yield* place(list, entries, own?.driver, thread ? "work" : "view");
   return {
     entries: entries.map((entry, i) => ({ ...entry, ...placed[i]! })),
     sameProviderOnly: list.sameProviderOnly,
@@ -247,36 +266,67 @@ const sameList = (a: List, b: List) =>
   a.entries.length === b.entries.length &&
   a.entries.every((e, i) => entryId(e) === entryId(b.entries[i]!));
 
+/** The entries memory work may use for a chat, placed: the person's list, or the shipped entry. */
+const forWork = Effect.fn("BanneretMemory.models.forWork")(function* (
+  thread: ThreadId | undefined,
+  source: ProviderInstanceId | undefined,
+) {
+  const list = yield* readList;
+  const own = thread && access ? yield* access.own(thread, source) : undefined;
+  const shipped = list.entries.length === 0;
+  const entries = shipped ? shippedEntry(own) : (list.entries as ReadonlyArray<MemoryModelInput>);
+  const { placed } = yield* place(list, entries, own?.driver, "work");
+  return { list, shipped, entries, placed, driver: own?.driver };
+});
+
+/** The entry that would be asked first for this chat, without asking it. */
+export const nextMemoryModel = Effect.fn("BanneretMemory.models.next")(function* (
+  thread: ThreadId,
+  source?: ProviderInstanceId,
+) {
+  const { entries, placed } = yield* forWork(thread, source);
+  return entries[placed.findIndex((p) => p.status === "active")];
+});
+
 /**
  * Runs `use` on the first entry that can answer for the chat, moving down the list when one fails. Records
  * the fallback, or the warning when no entry can answer; the chat's own model is never used. Returns
  * undefined when memory work has to be skipped, including when the entry that answered was taken out of the
  * list meanwhile.
  */
-export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function* <A>(
+export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function* <A, R = never>(
   thread: ThreadId | undefined,
   use: (
     ask: MemoryModelAccess["ask"],
     entry: MemoryModelInput,
+    rules: { readonly sameProviderOnly: boolean; readonly driver: string | undefined },
   ) => Effect.Effect<A, TaskLeaseError | Schema.SchemaError>,
+  options: {
+    /** The provider whose turns are read, when it is not the one the thread runs on now. */
+    readonly source?: ProviderInstanceId | undefined;
+    /** True stops the work before this entry is asked, with nothing recorded. */
+    readonly hold?: (entry: MemoryModelInput) => Effect.Effect<boolean, never, R>;
+  } = {},
 ) {
-  const list = yield* readList;
-  const own = thread && access ? yield* access.own(thread) : undefined;
-  const { entries, placed } = yield* place(list, own?.driver, "work");
+  const { list, shipped, entries, placed, driver } = yield* forWork(thread, options.source);
   let result: { readonly value: A; readonly entry: MemoryModelInput } | undefined;
   const failures = new Map<string, string>();
   for (const [i, entry] of entries.entries()) {
     const placement = placed[i]!;
     if (placement.status !== "active" && placement.status !== "standby") continue;
     if (!access) break;
-    const attempt = yield* use(access.ask, entry).pipe(Effect.result);
+    if (options.hold && (yield* options.hold(entry))) return undefined;
+    const attempt = yield* use(access.ask, entry, {
+      sameProviderOnly: list.sameProviderOnly,
+      driver,
+    }).pipe(Effect.result);
     if (attempt._tag === "Success") {
       result = { value: attempt.success, entry };
       break;
     }
     failures.set(placement.id, "It did not answer.");
   }
-  const kept = yield* record(list, entries, placed, failures, result?.entry).pipe(
+  const kept = yield* record(list, shipped, entries, placed, failures, result?.entry).pipe(
     Effect.orElseSucceed(() => false),
   );
   // An answer from an entry the person removed while it was working is not used.
@@ -286,6 +336,7 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
 /** Writes what work found out, and only the status: never the list. Returns whether the list was unchanged. */
 const record = Effect.fn("BanneretMemory.models.record")(function* (
   list: List,
+  shipped: boolean,
   entries: ReadonlyArray<MemoryModelInput>,
   placed: ReadonlyArray<Placement>,
   failures: ReadonlyMap<string, string>,
@@ -300,7 +351,8 @@ const record = Effect.fn("BanneretMemory.models.record")(function* (
       const activeId = used ? entryId(used) : null;
       const previous = status.active;
       let lastFallback = status.lastFallback;
-      if (previous !== null && previous !== activeId) {
+      // The shipped entry differs from one chat's provider to another's, which is not a fallback.
+      if (!shipped && previous !== null && previous !== activeId) {
         const index = entries.findIndex((entry) => entryId(entry) === previous);
         const was = index < 0 ? undefined : placed[index];
         // A chat of another provider moving past a skipped entry is not a fallback; the entry itself failing is.

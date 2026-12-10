@@ -567,16 +567,31 @@ Notes already on that machine are never replaced; differing ones wait for your r
 **Turn off** pauses copying. **Remove relay copy** deletes the notes from the relay; relay
 backups may keep encrypted copies until they expire.
 
-To enable rule reminders, open **Memory preferences** for an orchestrator, select
-a configured text generator, enter its model ID and enable **Rule reminders**.
-The watcher defaults to off. When a note key, scope or path matches, the selected
-generator receives a short activity excerpt and candidate note excerpts. Choose
-a local generator if these must stay on the machine. The Hub quotes matching
-confirmed, trusted or pinned notes with their source. It skips checks that take
-over 1.5 seconds and delivers at most two reminders per turn. A rule can repeat
-within ten minutes if a later tool call violates it again. Mute individual keys
-in preferences or turn off reminders for the chat. Orchestrators acknowledge a
-rule with `banneret_memory_use` or contest it with `banneret_memory_flag`.
+To enable rule reminders, open **Memory preferences** for an orchestrator and enable
+**Rule reminders**. The watcher defaults to off. When a note key, scope or path matches, a
+memory model receives a short activity excerpt and candidate note excerpts. The Hub quotes
+matching confirmed, trusted or pinned notes with their source. It gives a check before a
+turn 1.5 seconds and a check on running work 20 seconds, runs one at a time per chat and
+delivers at most two reminders per turn. A rule can repeat within ten minutes if a later
+tool call violates it again. Mute individual keys in preferences or turn off reminders for
+the chat. Orchestrators acknowledge a rule with `banneret_memory_use` or contest it with
+`banneret_memory_flag`.
+
+## Memory models
+
+Chat summaries, rule reminders, repeat finding and idle learning run on the ordered list in
+**Settings → Memory**. With no entry listed they use the small text model of the provider
+whose chat is read. **Same provider only** (on by default) keeps chat text with that provider;
+entries from other providers and model APIs are used only when you turn it off. When no entry
+can answer, the work is skipped and the card says so.
+
+Two settings are files in the Hub state directory, under `banneret/`:
+
+- `memory-capture.json`. `"idleLearning": true` lets a memory model read a chat once it has
+  been idle for `idleMinutes` (30) and propose notes through the usual review. It is off by
+  default, and waits while the usage guard shows the model's account running low.
+- `memory-fade.json`. An unused note reads as stale after `staleDays` (45) and as archived
+  after `archiveDays` (90). Skills use `skillStaleDays` (90) and `skillArchiveDays` (180).
 
 ## Workspace skills
 

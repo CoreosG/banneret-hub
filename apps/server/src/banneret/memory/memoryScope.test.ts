@@ -12,6 +12,7 @@ import {
   MEMORY_BUDGET_WS_METHOD,
   MEMORY_MODELS_WS_METHOD,
   MEMORY_ROUNDUP_WS_METHOD,
+  ProviderInstanceId,
   MemoryBudgetResult,
   MemoryModelsView,
   MemoryRoundupView,
@@ -58,6 +59,9 @@ import { funnelRoute } from "./funnel.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { capturedScope } from "./capture.ts";
+import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
+import { setupMemoryModels } from "./memoryModelAccess.ts";
+import { memoryModelsView, setMemoryModels } from "./memoryModels.ts";
 import { workflowHandlers } from "./workflowHandlers.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
@@ -79,6 +83,8 @@ let guestShare = false;
 let running: { id: RunId; userMessageId: string; providerInstanceId: string } | null = null;
 const summaries: string[] = [];
 const prompts: string[] = [];
+/** The provider instance and model each summary was asked of. */
+const askedOf: string[] = [];
 /** Runs inside the summary model call, to stand in for something that happens meanwhile. */
 let duringSummary: (() => void) | undefined;
 
@@ -156,21 +162,26 @@ const layers = Layer.mergeAll(
   }),
   Layer.mock(ProjectEnrichmentService)({ readRepositoryIdentity: () => Effect.succeed(null) }),
   Layer.mock(ProviderInstanceRegistry)({
-    getInstance: () =>
+    getInstance: (instanceId) =>
       Effect.succeed({
+        instanceId,
         snapshot: {
           getSnapshot: Effect.succeed({
-            driver: "codex",
-            enabled: true,
+            driver: instanceId === "claudeAgent" ? "claudeAgent" : "codex",
+            enabled: instanceId !== "switched-off",
             installed: true,
             status: "ready",
             auth: { status: "authenticated" },
           }),
         },
         textGeneration: {
-          runStructured: (request: { prompt: string }) =>
+          runStructured: (request: {
+            prompt: string;
+            modelSelection: { instanceId: string; model: string };
+          }) =>
             Effect.sync(() => {
               duringSummary?.();
+              askedOf.push(`${request.modelSelection.instanceId}:${request.modelSelection.model}`);
               prompts.push(request.prompt);
               summaries.push(`summary ${summaries.length + 1}`);
               return {
@@ -189,7 +200,14 @@ const layers = Layer.mergeAll(
   Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
   Layer.mock(BanneretRelayFeed)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "memory-scope-" }),
-).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
+).pipe(
+  (base) => TextGenerators.layer.pipe(Layer.provideMerge(base)),
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeCrypto.layer),
+);
+
+/** Chat memory with the memory models behind it, as the watcher sets them up. */
+const chatWithModels = Effect.andThen(setupMemoryModels, setupChatMemory);
 
 /** A Solo workspace, the thread in `role`, a project fact, a workspace fact and a Personal rule. */
 const world = (role: MemoryRole) =>
@@ -201,6 +219,7 @@ const world = (role: MemoryRole) =>
     duringSummary = undefined;
     summaries.length = 0;
     prompts.length = 0;
+    askedOf.length = 0;
     yield* put({
       workspaces: [
         {
@@ -436,7 +455,7 @@ it.effect("follows the most specific box on a key held in two, and flags it in t
 it.effect("writes chat memory every third material turn and delivers it once after a switch", () =>
   Effect.gen(function* () {
     yield* world("ordinary");
-    const chat = yield* setupChatMemory;
+    const chat = yield* chatWithModels;
     const chats = chatMemory(yield* chatMemoryDir);
     yield* play(chat, turn(1, [{ type: "file_change" }]));
     yield* play(chat, turn(2, [{ type: "assistant_message", text: "Done." }]));
@@ -478,10 +497,41 @@ it.effect("writes chat memory every third material turn and delivers it once aft
   }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
+it.effect("writes the summary with the listed memory model, never the chat's own", () =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    const chat = yield* chatWithModels;
+    const chats = chatMemory(yield* chatMemoryDir);
+    yield* setMemoryModels({
+      entries: [
+        { instanceId: ProviderInstanceId.make("switched-off"), model: "first" },
+        { instanceId: ProviderInstanceId.make("codex-memory"), model: "second" },
+      ],
+      sameProviderOnly: true,
+    });
+    for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
+    // The first entry cannot answer, so the next one writes it.
+    expect(askedOf).toEqual(["codex-memory:second"]);
+    expect(chats.read(threadId)).toMatchObject({ provider: "codex", writer: "codex" });
+    // With Same provider only on, a Claude chat's text never goes to a Codex entry.
+    for (const n of [4, 5, 6]) yield* play(chat, turn(n, [{ type: "file_change" }], "claudeAgent"));
+    expect(askedOf).toHaveLength(1);
+    expect((yield* memoryModelsView(undefined)).warning?.text).toContain("memory work is skipped");
+    // The person allows it, and the same turns are summarised.
+    yield* setMemoryModels({
+      entries: [{ instanceId: ProviderInstanceId.make("codex-memory"), model: "second" }],
+      sameProviderOnly: false,
+    });
+    yield* play(chat, turn(7, [{ type: "file_change" }], "claudeAgent"));
+    expect(askedOf).toEqual(["codex-memory:second", "codex-memory:second"]);
+    expect(prompts.at(-1)).toContain("Ask 7 on claudeAgent");
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
+);
+
 it.effect("gives a guest-shared thread no chat memory, and removes it with the thread", () =>
   Effect.gen(function* () {
     yield* world("ordinary");
-    const chat = yield* setupChatMemory;
+    const chat = yield* chatWithModels;
     const chats = chatMemory(yield* chatMemoryDir);
     guestShare = true;
     for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
@@ -575,7 +625,7 @@ it.effect("leaves out a skill the thread's tool switches turn off", () =>
 it.effect("builds on a summary only from the same provider, or one delivered to it", () =>
   Effect.gen(function* () {
     yield* world("ordinary");
-    const chat = yield* setupChatMemory;
+    const chat = yield* chatWithModels;
     for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(summaries).toEqual(["summary 1"]);
     // Another provider that was never handed the codex summary starts fresh from its own turns.
@@ -603,7 +653,7 @@ it.effect("builds on a summary only from the same provider, or one delivered to 
 it.effect("discards a summary that finishes after a hand-off to another provider", () =>
   Effect.gen(function* () {
     yield* world("ordinary");
-    const chat = yield* setupChatMemory;
+    const chat = yield* chatWithModels;
     const chats = chatMemory(yield* chatMemoryDir);
     for (const n of [1, 2, 3]) yield* play(chat, turn(n, [{ type: "file_change" }]));
     expect(chats.read(threadId)!.text).toContain("summary 1");
@@ -628,7 +678,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* world("ordinary");
-      const chat = yield* setupChatMemory;
+      const chat = yield* chatWithModels;
       guestShare = true;
       const first = turn(1, [{ type: "file_change" }]);
       yield* chat.afterTurn(started(first));

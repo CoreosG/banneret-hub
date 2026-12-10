@@ -7,7 +7,7 @@ import type { MemoryContradiction, MemoryReviewNote } from "@t3tools/contracts";
 
 export const reminderTables = `
 create table if not exists contradictions(thread text, project text, id text, event text, a text, b text, resolved integer default 0, primary key(thread,project,id));
-create table if not exists watchers(thread text primary key, generator text, model text);
+create table if not exists watchers(thread text primary key);
 create table if not exists mutedRules(thread text,key text, primary key(thread,key));
 create table if not exists reminders(thread text,run text,event text,key text,at integer,response text,version text,primary key(thread,event,key));
 create index if not exists reminder_window on reminders(thread,key,at);
@@ -19,26 +19,22 @@ export function reminderStore(
   now: number,
   project: string,
 ) {
-  const setting = () => {
-    const row = db.prepare("select generator,model from watchers where thread=?").get(thread);
-    return row ? { generator: String(row.generator), model: String(row.model) } : null;
-  };
+  /** Rule reminders are on for a thread that has a row. The memory models do the checking. */
+  const enabled = () => !!db.prepare("select 1 from watchers where thread=?").get(thread);
   const muted = () =>
     db
       .prepare("select key from mutedRules where thread=? order by key")
       .all(thread)
       .map((r) => String(r.key));
   return {
-    setting,
+    enabled,
     muted,
-    configure(generator: string, model: string, enabled: boolean) {
-      if (enabled && generator && model.trim())
-        db.prepare("insert or replace into watchers values(?,?,?)").run(
-          thread,
-          generator,
-          model.trim(),
-        );
-      else db.prepare("delete from watchers where thread=?").run(thread);
+    configure(on: boolean) {
+      db.prepare(
+        on
+          ? "insert or ignore into watchers(thread) values(?)"
+          : "delete from watchers where thread=?",
+      ).run(thread);
     },
     mute(key: string, value: boolean) {
       db.prepare(
@@ -139,7 +135,7 @@ export function reminderStore(
     },
     fire(run: string, event: string, note: MemoryReviewNote, repeatedViolation: boolean) {
       if (
-        !setting() ||
+        !enabled() ||
         muted().includes(note.key) ||
         this.remaining(run) <= 0 ||
         (this.recent(note.key) && !repeatedViolation) ||
@@ -229,9 +225,17 @@ export function selectedNotes(
 export function quote(note: { key: string; text: string; source: string }) {
   return `Rule reminder [${note.key}]\n${note.text}\nSource: ${note.source}\nAcknowledge with banneret_memory_use or contest with banneret_memory_flag.`;
 }
-export function failOpen<A, E, R>(check: Effect.Effect<A[], E, R>) {
+/** A check before a turn holds the turn, so it gets little time. */
+export const turnCheckLimit = "1500 millis";
+/** A check on work already running holds nothing, so a model that starts a CLI has time to answer. */
+export const activityCheckLimit = "20 seconds";
+
+export function failOpen<A, E, R>(
+  check: Effect.Effect<A[], E, R>,
+  limit: typeof turnCheckLimit | typeof activityCheckLimit = turnCheckLimit,
+) {
   return check.pipe(
-    Effect.timeout("1500 millis"),
+    Effect.timeout(limit),
     Effect.catchCause(() => Effect.succeed([] as A[])),
   );
 }

@@ -1,12 +1,21 @@
 // Banneret Hub: connects the memory-model list to the provider instances (S14-S19). Installed with the
 // memory watcher; the list itself, its placement and its fallback are in `memoryModels.ts`.
-import { type MemoryModelInput, TaskLeaseError, type ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  type MemoryModelInput,
+  type ProviderInstanceId,
+  TaskLeaseError,
+  textGeneratorForSelection,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { installRepeatJudge } from "./funnel.ts";
 import { mayCaptureWithProvider } from "./captureSettings.ts";
 import {
@@ -26,16 +35,30 @@ export const setupMemoryModels = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry;
   const gate = yield* ProviderInstallationGate;
   const threads = yield* ThreadManagementService;
+  const generators = yield* TextGenerators.TextGenerators;
+  const settings = yield* ServerSettingsService;
   const { stateDir } = yield* ServerConfig;
   const info = Effect.fn("BanneretMemory.models.info")(
     function* (entry: MemoryModelInput): Effect.fn.Return<EntryInfo> {
       const instance = yield* registry.getInstance(entry.instanceId);
-      if (!instance)
+      if (!instance) {
+        // A model API from Settings → Providers. It counts as remote: its address can point anywhere.
+        const generator = yield* settings.getSettings.pipe(
+          Effect.map((all) => textGeneratorForSelection(all, entry.instanceId)),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (!generator)
+          return {
+            driver: undefined,
+            local: false,
+            unavailable: "That provider is no longer set up.",
+          };
         return {
-          driver: undefined,
+          driver: generator.kind,
           local: false,
-          unavailable: "That provider is no longer set up.",
+          unavailable: generator.enabled ? null : "That text generator is off.",
         };
+      }
       const provider = yield* instance.snapshot.getSnapshot;
       if (!instance.textGeneration.runStructured || !mayCaptureWithProvider(provider))
         return {
@@ -55,18 +78,20 @@ export const setupMemoryModels = Effect.gen(function* () {
       unavailable: "That provider could not be reached.",
     })),
   );
-  const own: MemoryModelAccess["own"] = (thread: ThreadId) =>
-    threads.getThreadRecords(thread, ["providerThreads"]).pipe(
-      Effect.map(({ thread: row, providerThreads }) => {
-        const provider = providerThreads.find(
-          (p) => p.providerInstanceId === row.providerInstanceId,
-        );
-        return provider
-          ? { instanceId: String(provider.providerInstanceId), driver: provider.driver }
-          : undefined;
-      }),
-      Effect.orElseSucceed(() => undefined),
-    );
+  const own: MemoryModelAccess["own"] = Effect.fn("BanneretMemory.models.own")(
+    function* (thread: ThreadId, source?: ProviderInstanceId) {
+      const instanceId = source ?? (yield* threads.getThreadShell(thread))?.providerInstanceId;
+      const instance = instanceId ? yield* registry.getInstance(instanceId) : undefined;
+      if (!instanceId || !instance) return undefined;
+      const { driver } = yield* instance.snapshot.getSnapshot;
+      return {
+        instanceId: String(instanceId),
+        driver: String(driver),
+        model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver],
+      };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
   const refused = () =>
     new TaskLeaseError({ reason: "unavailable", detail: "That memory model did not answer." });
   const ask = Effect.fn("BanneretMemory.models.ask")(function* <A>(
@@ -74,18 +99,18 @@ export const setupMemoryModels = Effect.gen(function* () {
     request: { readonly prompt: string; readonly schema: Schema.Codec<A> },
   ) {
     const instance = yield* registry.getInstance(entry.instanceId);
-    const runner = instance?.textGeneration.runStructured;
-    if (!instance || !runner) return yield* refused();
-    return yield* gate.execute(
-      instance.instanceId,
-      runner({
-        operation: "generateThreadTitle",
-        cwd: stateDir,
-        modelSelection: { instanceId: instance.instanceId, model: entry.model },
-        outputSchema: request.schema,
-        prompt: request.prompt,
-      }),
-    );
+    const generator = instance ? undefined : yield* generators.runner(entry.instanceId);
+    const runner = generator ?? instance?.textGeneration.runStructured;
+    if (!runner) return yield* refused();
+    const generate = runner({
+      operation: "generateThreadTitle",
+      cwd: stateDir,
+      modelSelection: { instanceId: entry.instanceId, model: entry.model },
+      outputSchema: request.schema,
+      prompt: request.prompt,
+    });
+    // The install gate holds work while a provider's CLI is being updated; a model API has none.
+    return yield* generator ? generate : gate.execute(entry.instanceId, generate);
   }, Effect.mapError(refused));
   yield* installMemoryModelAccess({ info, own, ask });
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof judgeSameRules>>>();

@@ -17,6 +17,7 @@ import { setupWatcher } from "./memory/watcher.ts";
 import { nudge } from "./memory/nudge.ts";
 import { setupMemoryMode } from "./memory/mode.ts";
 import { setupCapture } from "./memory/capture.ts";
+import { setupIdleLearning } from "./memory/idleLearning.ts";
 import { forgetDeletedThread } from "./memory/chatSummary.ts";
 import * as Schema from "effect/Schema";
 import {
@@ -129,6 +130,7 @@ export const lifecycle = Layer.effectDiscard(
     const orchestrator = yield* OrchestratorV2;
     const afterTool = yield* setupWatcher;
     const capture = yield* setupCapture;
+    const learnFromIdle = yield* setupIdleLearning;
     yield* readScratchOwners.pipe(Effect.ignoreCause({ log: true }));
     yield* setupMemoryMode;
     yield* registerWorkflow;
@@ -143,6 +145,10 @@ export const lifecycle = Layer.effectDiscard(
       Effect.forkScoped,
     );
     yield* sweepOrphanedScratchFolders.pipe(Effect.forkScoped);
+    yield* Stream.tick("1 minute").pipe(
+      Stream.runForEach(() => learnFromIdle),
+      Effect.forkScoped,
+    );
     yield* orchestrator.streamDomainEvents.pipe(
       Stream.runForEach((event) =>
         event.type === "thread.deleted"
