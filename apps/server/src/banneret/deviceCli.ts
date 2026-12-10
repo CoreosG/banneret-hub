@@ -1,4 +1,5 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { installStoredWorkspacePolicy } from "./safeguards.ts";
+import { anyWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - confirms ownership of the local state before opening the database.
 import * as NodeFS from "node:fs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -120,7 +121,8 @@ const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
         : ownsDeviceTerminal({ stdin: yes || stdin, stdout: yes || stdout, uid, owner });
     if (!ownsState)
       return yield* userError("Run this as the OS account that owns the Hub data directory.");
-    return yield* run.pipe(
+    return yield* Effect.andThen(installStoredWorkspacePolicy(config.stateDir), run).pipe(
+      Effect.scoped,
       Effect.provide(
         EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(ServerConfig.layer(config))),
       ),
@@ -134,7 +136,7 @@ const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
 );
 
 const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint?: string) {
-  if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) {
+  if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) {
     yield* Console.log("Paired devices are ready to use.");
     return;
   }
@@ -201,7 +203,7 @@ const list = Command.make("list", authLocationFlags).pipe(
       Effect.gen(function* () {
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
         const rows = yield* terminalDevices(auth.listSessions());
-        const confirmation = yield* resolveWorkspacePolicy("deviceConfirmation");
+        const confirmation = yield* anyWorkspacePolicy("deviceConfirmation");
         if (rows.length === 0) return yield* Console.log("No paired devices.");
         for (const { row, counts } of rows) {
           const { sessionId, client } = row;

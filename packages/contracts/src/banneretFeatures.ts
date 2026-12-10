@@ -81,22 +81,6 @@ const lockSupport = Schema.decodeUnknownOption(
   }),
 );
 const decodeLocks = Schema.decodeUnknownOption(LockAdvertisement);
-/**
- * Deprecated: `featureLocks.workspaceRelayAllow`, the lock older relays used for the Relay row. Off
- * still means Ask first, locked, so a relay that has not moved to `toolPolicy` loosens nothing.
- */
-const decodeLegacyRelayAllow = Schema.decodeUnknownOption(
-  Schema.Struct({
-    workflow: Schema.Struct({
-      featureLocks: Schema.Struct({ workspaceRelayAllow: FeatureLock }),
-    }),
-  }),
-);
-const legacyRelayLocked = (body: unknown) => {
-  const legacy = decodeLegacyRelayAllow(body);
-  return legacy._tag === "Some" && !legacy.value.workflow.featureLocks.workspaceRelayAllow.enabled;
-};
-
 /** Undefined means unsupported. Null means advertised policy with no readable snapshot. */
 export function readBanneretFeaturePolicy(
   body: unknown,
@@ -116,9 +100,12 @@ export function readBanneretFeaturePolicy(
     )
       return null;
   }
-  const tools: CompanyToolPolicy | undefined = legacyRelayLocked(body)
-    ? { ...workflow.toolPolicy, relay: { value: "ask", locked: true } }
-    : workflow.toolPolicy;
+  // Only Off is read: what asks first is set per role in safeguards.
+  const tools: CompanyToolPolicy | undefined =
+    workflow.toolPolicy &&
+    Object.fromEntries(
+      Object.entries(workflow.toolPolicy).filter(([, rule]) => rule.value === "off"),
+    );
   return {
     ...workflow.featureLocks,
     ...(tools !== undefined && { tools }),

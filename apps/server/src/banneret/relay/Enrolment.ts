@@ -25,6 +25,8 @@ import { featureEnabled, type FeatureService } from "../Features.ts";
 import {
   BanneretFeaturePolicy,
   readBanneretFeaturePolicy,
+  BanneretSafeguards,
+  readBanneretSafeguards,
   RelayMe,
   CAPABILITIES_PATH,
   CapabilitiesStamp,
@@ -193,6 +195,7 @@ const Held = {
   held: Schema.optional(
     Schema.Struct({
       featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+      safeguards: Schema.optionalKey(BanneretSafeguards),
       ...SandboxesRequired,
       signingRequired: Schema.optional(Schema.Literal(true)),
     }),
@@ -254,6 +257,7 @@ const Persisted = Schema.Union([
     sharing: Schema.optional(OfficeSharing),
     me: CachedMe,
     featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+    safeguards: Schema.optionalKey(BanneretSafeguards),
     replacedLabel: Schema.optional(Schema.String),
     lastOkAt: Schema.optional(Schema.String),
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
@@ -278,6 +282,39 @@ type Approved = Extract<Persisted, { state: "approved" }>;
 const PersistedJson = Schema.fromJsonString(Persisted);
 const decodePersisted = Schema.decodeUnknownEffect(PersistedJson);
 const encodePersisted = Schema.encodeEffect(PersistedJson);
+
+/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
+export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = path.join(stateDir, "banneret", "relays");
+  const names = yield* fs
+    .readDirectory(dir)
+    .pipe(
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.die(error),
+      ),
+    );
+  const found: Array<BanneretSafeguards> = [];
+  for (const name of names) {
+    if (!/^[0-9a-f]{16}\.json$/.test(name)) continue;
+    const state = Option.getOrUndefined(
+      yield* fs
+        .readFileString(path.join(dir, name))
+        .pipe(Effect.flatMap(decodePersisted), Effect.option),
+    );
+    const safeguards =
+      state?.state === "configured"
+        ? state.safeguards
+        : state === undefined || state.state === "revoked"
+          ? undefined
+          : state.held?.safeguards;
+    if (safeguards !== undefined) found.push(safeguards);
+  }
+  return found;
+});
 
 const StartReply = Schema.Struct({
   pairingId: Schema.String,
@@ -404,6 +441,7 @@ const heldOf = (state: Persisted) => {
     ...(state.featurePolicy !== undefined && {
       featurePolicy: "id" in state.me ? state.featurePolicy : null,
     }),
+    ...(state.safeguards !== undefined && { safeguards: state.safeguards }),
     ...(state.sandboxesRequired && { sandboxesRequired: true as const }),
     ...(state.pin && { signingRequired: true as const }),
   };
@@ -1534,6 +1572,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
         const featurePolicy = readBanneretFeaturePolicy(capabilities.body, yield* nowMs());
+        const safeguards = readBanneretSafeguards(capabilities.body, yield* nowMs());
         // The pin, its first verified stamp and the policy it carried are saved in one write.
         yield* persist(
           {
@@ -1549,6 +1588,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             community,
             me,
             ...(featurePolicy !== undefined && { featurePolicy }),
+            ...(safeguards !== undefined && { safeguards }),
             lastOkAt,
             ...(replacedLabel === undefined ? {} : { replacedLabel }),
             // The mark signedCall saved meanwhile, not the one this step started from.
@@ -1618,7 +1658,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           return true;
         }
         const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
-        const { featurePolicy: previous, me: previousMe, ...state } = current;
+        const {
+          featurePolicy: previous,
+          safeguards: previousSafeguards,
+          me: previousMe,
+          ...state
+        } = current;
         if (read === undefined) {
           // Unpinned only: an answer that does not decode suspends advertised policy, as before.
           etag = undefined;
@@ -1636,9 +1681,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           : "id" in previousMe && previousMe.id === me.id
             ? (previous ?? null)
             : null;
+        // A missing or malformed value keeps what this member last read, and never turns anything on.
+        const safeguards =
+          readBanneretSafeguards(reply.body, yield* nowMs()) ??
+          ("id" in previousMe && previousMe.id === me.id ? previousSafeguards : undefined);
         if (
           stamp?.revision !== state.pin?.stamp.revision ||
           !Equal.equals(featurePolicy, previous) ||
+          !Equal.equals(safeguards, previousSafeguards) ||
           community !== Boolean(state.community) ||
           sandboxesRequired !== Boolean(state.sandboxesRequired) ||
           !Equal.equals(me, previousMe)
@@ -1652,6 +1702,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             community,
             lastOkAt,
             ...(featurePolicy !== undefined && { featurePolicy }),
+            ...(safeguards !== undefined && { safeguards }),
           }).pipe(Effect.uninterruptible);
         } else {
           current = { ...current, lastOkAt };
@@ -1868,6 +1919,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
           ...(state.message === undefined ? {} : { message: state.message }),
@@ -1888,6 +1940,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
         };
       case "approved":
         return {
@@ -1901,6 +1954,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...(health === undefined ? {} : { health }),
           ...(unreachableSince === undefined ? {} : { unreachableSince }),
         };
@@ -1917,6 +1971,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.featurePolicy !== undefined && {
             featurePolicy: "id" in state.me ? state.featurePolicy : null,
           }),
+          ...(state.safeguards !== undefined && { safeguards: state.safeguards }),
           ...(state.replacedLabel === undefined ? {} : { replacedLabel: state.replacedLabel }),
           ...(health === undefined ? {} : { health }),
           ...(state.lastOkAt === undefined ? {} : { lastOkAt: state.lastOkAt }),

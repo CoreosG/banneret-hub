@@ -17,7 +17,6 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { McpAutoControl } from "../../banneret/McpAutoControl";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -604,7 +603,6 @@ function McpGatewayServerRow({
           </div>
         ) : null}
       </div>
-      <McpAutoControl {...{ environmentId, server, config, canEdit, lockedReason }} />
       {dialog}
       <AlertDialog
         open={removing !== null}
