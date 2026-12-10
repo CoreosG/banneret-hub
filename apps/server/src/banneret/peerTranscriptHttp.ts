@@ -95,15 +95,22 @@ const admitLink = Effect.gen(function* () {
   const authenticated = { ...link, senderThread: yield* verifiedPeerSender(link) };
   const ownership = yield* Effect.context<Effect.Services<typeof unassignedScratchIds>>();
   const unassigned = unassignedScratchIds.pipe(Effect.provideContext(ownership));
-  const allowed = Effect.gen(function* () {
-    const shell = yield* threads.getThreadShell(threadId);
-    if (!shell || shell.deletedAt !== null || (yield* unassigned).has(threadId)) return false;
-    return yield* reach(authenticated, shell, "read", Effect.succeed(null));
-  }).pipe(
+  const allowed = Effect.fn("PeerTranscriptHttp.allowed")(
+    function* (access: McpClientSession["access"], release: boolean) {
+      const shell = yield* threads.getThreadShell(threadId);
+      if (!shell || shell.deletedAt !== null || (yield* unassigned).has(threadId)) return false;
+      return yield* reach(
+        { ...authenticated, access },
+        shell,
+        "read",
+        Effect.succeed(null),
+        release,
+      );
+    },
     Effect.provideService(HttpServerRequest.HttpServerRequest, request),
     Effect.orElseSucceed(() => false),
   );
-  if (!(yield* allowed)) return missing;
+  if (!(yield* allowed(client.value.access, false))) return missing;
 
   const canRead = Effect.gen(function* () {
     const current = yield* verify;
@@ -112,7 +119,7 @@ const admitLink = Effect.gen(function* () {
       current.value.peerLink &&
       current.value.sessionId === link.sessionId &&
       (yield* linksEnabled) &&
-      (yield* allowed)
+      (yield* allowed(current.value.access, true))
     );
   });
   return { threadId, params, canRead, linkExpiresAt: client.value.linkExpiresAt };

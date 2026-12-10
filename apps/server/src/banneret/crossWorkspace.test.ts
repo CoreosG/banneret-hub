@@ -1209,13 +1209,7 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     yield* grants.grant(remoteOrchestrator, "peer");
     const granted = yield* audited(ops(full, companyThread));
     expect(granted.result).toEqual(reached);
-    expect(granted.lines).toEqual(
-      denied.flatMap((line) =>
-        Array.from({ length: line.includes(" wait ") ? 2 : 1 }, () =>
-          line.replace("Denied", "Granted"),
-        ),
-      ),
-    );
+    expect(granted.lines).toEqual(denied.map((line) => line.replace("Denied", "Granted")));
     expect((yield* grants.listLinks).find((row) => row.linkId === "peer")?.title).toBe("Plan");
     // A call made for no thread of the linking side matches no grant.
     expect(yield* ops(peer("full-access"), companyThread)).toEqual(notFound);

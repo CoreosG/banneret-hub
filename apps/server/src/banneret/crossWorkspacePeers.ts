@@ -1,7 +1,6 @@
 // Banneret Hub: cross-workspace grants for threads calling through a peer link. A linked peer
-// reaches a thread by ID outside the threads its own link started only with a grant here, at any
-// access. A grant names the link session a person here approved and the thread calling through it;
-// the environment a link says it comes from is only a label (peerLinkEnvironment.ts).
+// reaches outside the threads it started by ID only with Full access and a grant. The grant names
+// the exact incoming link session and its authenticated calling thread.
 import {
   BanneretCrossWorkspaceError,
   type BanneretPeerGrant,
@@ -28,7 +27,7 @@ import { personRequests, type PersonRequest } from "./personRequests.ts";
 const UNCHECKED = "This could not be checked now. Try again, or decline this request.";
 
 /** What a linked peer did with a thread it named by ID. */
-export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
+export type PeerReachOp = "read" | "send" | "wait" | "wait-result" | "interrupt" | "command";
 
 /** The fields every cross-workspace decision logs. */
 export const peerReachFields = (
@@ -60,8 +59,17 @@ export const makePeerReach = Effect.gen(function* () {
     target: ThreadShell,
     op: PeerReachOp,
     targetWorkspace: Effect.Effect<string | null>,
+    release = op === "wait-result",
   ) {
     if (target.linkOrigin?.sessionId === link.sessionId) return true;
+    if (link.access !== "full-access") return false;
+    if (release) {
+      // Release paths must finish with the grant check, without refreshing the display title.
+      return yield* grantedSender(link).pipe(
+        Effect.map(Boolean),
+        Effect.orElseSucceed(() => false),
+      );
+    }
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
     const lookup = yield* grantedSender(link).pipe(Effect.result);
     if (lookup._tag === "Failure") {
