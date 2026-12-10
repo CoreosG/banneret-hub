@@ -127,7 +127,11 @@ your server. See [what a person sees](agents.md#signing-in-to-a-company-server).
   token. The Hub cannot yet use a client ID that you register for it in advance.
 - **`bearer_per_person`** takes a token the person creates. Say where in `auth.help`. The Hub checks it with one
   `initialize` request, which must answer 401 or 403 for a bad token.
-- **`none`** means your network already knows who is calling.
+- **`none`** means your network already knows who is calling. An agent's shell is on that network too, so in
+  Full access it can call your server without the Hub's tool levels and approvals. If those must hold, use
+  `oauth` or `bearer_per_person`: the Hub keeps the token and never gives it to an agent. Until then the
+  company can set [`auth.supervisedShell`](relay-v1/README.md#capability-owners-and-plugin-sources), which
+  keeps its threads out of Full access.
 
 Answer 401 when a token no longer works. The Hub then asks the person to sign in again. It does not retry. The
 Hub never asks for the `memory.person` scope for a thread's calls.

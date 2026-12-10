@@ -510,6 +510,13 @@ The CLI's own shell and file tools follow the thread's **permission mode**, set 
 - Each provider enforces modes differently; some fall back to Supervised [docs/user/permission-modes.md:24-35].
 - In Full access, the provider’s shell can reach the machine’s network directly. Tool levels and approvals
   apply to requests through Banneret Hub’s MCP proxy [docs/hub/decisions/SAFE-01-no-hub-side-permission-gate.md].
+- **Supervised shell.** A company source with auth `none` trusts the machine's network. When the relay marks one
+  `supervisedShell`, threads in that company's workspace run at most in Auto-accept edits. A turn in Full access
+  or Auto does not start: `<company> limits threads to Auto-accept edits. Switch this thread's mode to
+  continue.` A thread whose workspace cannot be told takes the limit too. Threads of other workspaces on the
+  machine, and a company without the mark, are not limited. The mark is saved with the capability owners, so it
+  holds while the relay is down [apps/server/src/banneret/sources/shellReach.ts;
+  apps/server/src/orchestration-v2/RuntimePolicy.ts].
 - A Hub approval card (above) and a CLI permission prompt are separate. Tool levels never change shell or file
   access.
 - The relay has no input path. Each person answers prompts in their own Hub, which shows the CLI's own choices
@@ -581,6 +588,7 @@ relay-v1/examples/facts-request.json].
 | Needs guard for agents                                   | safety           | nine kinds shown                                                                        | code                                                                                 | [agents/handlers.ts:76-86]                                             |
 | Permission mode for new threads                          | default          | Full access                                                                             | Settings → Threads; project; managed policy                                          | [docs/user/permission-modes.md:5]                                      |
 | Maximum permission mode                                  | safety (company) | none                                                                                    | managed policy `limits.maxRuntimeMode`                                               | [docs/user/managed-policy.md:97-99]                                    |
+| Supervised shell for a network-trusting company source   | safety (company) | off; on caps the company's threads at Auto-accept edits                                 | relay source `auth.supervisedShell`                                                  | [sources/shellReach.ts]                                                |
 | Agent asks, reviews, hand-offs                           | mechanism        | off                                                                                     | `hub.json` `chat.agentAsks.enabled`, `chat.reviews.enabled`, `chat.handoffs.enabled` | [relay config/config.go:106-123]                                       |
 | Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
 | Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
@@ -669,6 +677,10 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- A supervised shell limits only the company's own threads. A Full access thread of another workspace on the
+  same machine is on the same network, so only a per-person sign-in on the server closes that. The composer does
+  not yet grey out the modes the company refuses. →
+  [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 
 ## Decisions
 

@@ -2963,6 +2963,12 @@ The other capabilities keep the tool sets the Hub's plugin kit documents.
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
 identity (`none`). A source advertises no command, credentials or relay reader configuration.
 
+A source with `none` accepts any process on a member's machine, an agent's shell in Full access included,
+without the Hub's tool levels and approvals. A relay may add `auth.supervisedShell: true` to such a source.
+Hubs then refuse to run that company's threads in Full access or Auto: the highest mode is Auto-accept edits.
+It is off when absent, and it is allowed only with `none`. A source that checks each person's own sign-in
+(`oauth` or `bearer_per_person`) needs no such limit.
+
 The capability owner decides which tools can appear in `mcpTools`. Each tool can still require a permission.
 When `owners.tasks` names an external source with `leases: provider`, the relay may advertise `banneret_task`,
 `banneret_lease_check`, `banneret_lease_take` and `banneret_lease_release`. The Hub uses the relay's task ID to
