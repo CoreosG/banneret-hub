@@ -393,8 +393,10 @@ warning thresholds. See [PRD-POOL-quota-and-pressure-display](../prd/PRD-POOL-qu
 | #49354 pin favourite machines                 | Stage 1 | **Adapt.** Take it, and add pins to the fork's own machine picker (`newThreadPickerGrouping.tsx`), which sorts without them. | S      |
 | #49772 stop waiting on often-offline machines | Stage 1 | **Take as-is.** It works with T3 Connect off. The fork picker can also treat those machines as expected to be silent.        | S      |
 
-**Still open (no agent recommendation was given):** should renaming a machine also rename it in the company relay's directory?
-The relay label is copied once at join and follows stricter rules (`banneret/relay/Enrolment.ts`).
+**Agent decision, pending review:** renaming a machine does not rename it in the company relay's directory. The relay
+label is copied once at join and follows stricter rules (`banneret/relay/Enrolment.ts`); it changes through a new join.
+The Machines dialog shows the relay label beside the local name where they differ. The pins and the often-offline
+handling in the fork picker are built ([map/ui-layout.md](../map/ui-layout.md)).
 
 ### 5.10 Outside MCP clients can force-stop stuck runs
 
@@ -516,9 +518,9 @@ recommendation, 2026-12-10)** unless noted.
    - The Subagents tab is suppressed on orchestrator threads (5.5): decided.
    - A popped-out thread stays open, labelled with its workspace, when the main window switches
      workspace (5.11): decided.
-   - Still open, because the plan gave no agent recommendation for them: the relay label following a
-     machine rename (5.9); load warning thresholds (5.8); hiding company nav rows (5.11); the project
-     filter muting tab signals, and whether other-workspace toasts stop (5.7).
+   - Still open, because the plan gave no agent recommendation for them: load warning thresholds (5.8);
+     hiding company nav rows (5.11); the project filter muting tab signals, and whether other-workspace
+     toasts stop (5.7).
 
 ## 11. Follow-up: Focus mode (plan after the build-out)
 

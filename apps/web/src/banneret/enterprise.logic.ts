@@ -419,6 +419,18 @@ export function machineLabelFrom(name: string): string {
   return BANNERET_MACHINE_LABEL_PATTERN.test(cleaned) ? cleaned : "My machine";
 }
 
+/**
+ * The name a joined machine has at the relay, when it differs from its name here. A rename stays
+ * on the machine: the relay keeps the label sent at join until the machine joins again.
+ */
+export function differingRelayLabel(
+  localName: string,
+  view: Pick<BanneretEnrolmentView, "state" | "label"> | undefined,
+): string | null {
+  if (view?.state !== "configured" || !view.label) return null;
+  return view.label === localName.trim() ? null : view.label;
+}
+
 export function isValidMachineLabel(label: string): boolean {
   return BANNERET_MACHINE_LABEL_PATTERN.test(label.trim());
 }

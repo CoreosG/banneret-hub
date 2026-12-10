@@ -1,6 +1,7 @@
 // Banneret Hub: the New thread picker's No project rows. Every machine that offers a No project
 // home gets one, named like its sidebar folder ("No project · <machine>", never a folder path).
-// The row the shortcut starts comes first, the other machines after it by name.
+// The row the shortcut starts comes first, the other machines after it: pinned ones, then by name.
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { CommandPaletteActionItem } from "../components/CommandPalette.logic";
@@ -9,7 +10,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import {
   NO_PROJECT_ON,
-  notHeardFromRow,
+  notHeardFromRows,
   useActiveWorkspaceName,
   useGroupByMachineStore,
   useGroupingAvailable,
@@ -53,7 +54,12 @@ export function useNoProjectRows(
     const title = noProjectName(environmentId, machines);
     return { ...base, title, searchTerms: [...home.searchTerms, title] };
   };
-  const others = environments
+  const pinned = new Set(
+    pickerMachines
+      .filter((machine) => machine.pinned)
+      .map((machine) => `${NO_PROJECT_ON}${machine.environmentId}`),
+  );
+  const byName = environments
     .filter(
       ({ environmentId }) =>
         environmentId !== target && scratchWorkspaceRootFor(environmentId) !== null,
@@ -66,12 +72,9 @@ export function useNoProjectRows(
       }),
     )
     .toSorted((a, b) => String(a.title).localeCompare(String(b.title)));
+  const others = orderPinnedEnvironmentsFirst(byName, (item) => pinned.has(item.value));
   // A machine not heard from leaves one quiet line at the end, and only in the grouped list.
-  const silent = grouped
-    ? pickerMachines
-        .filter((machine) => machine.silentSince !== null)
-        .map((machine) => notHeardFromRow(machine, now))
-    : [];
+  const silent = grouped ? notHeardFromRows(pickerMachines, now) : [];
   return [
     ...projects.slice(0, at),
     row(target, home),
