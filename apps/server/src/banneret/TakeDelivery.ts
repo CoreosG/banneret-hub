@@ -87,8 +87,20 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
   // workspace claims the folder or the repository.
   const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
     const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
+    const folder = projectPathKey(environmentId, root);
+    // A claim keeps the path its project was added by, which may reach this folder through a link.
+    const prefix = `path:${environmentId}:`;
+    const aliases = yield* Effect.filter(
+      [...owners.keys()].filter((key) => key.startsWith(prefix)),
+      (key) =>
+        fs.realPath(key.slice(prefix.length)).pipe(
+          Effect.map((there) => projectPathKey(environmentId, there) === folder),
+          Effect.orElseSucceed(() => false),
+        ),
+    );
     return [
-      projectPathKey(environmentId, root),
+      folder,
+      ...aliases,
       ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
     ].every(
       (key) => !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key,
