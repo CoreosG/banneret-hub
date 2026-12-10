@@ -8,6 +8,8 @@ import type {
   PersonaHubNote,
   PersonaHubRequest,
   PersonaHubResult,
+  PersonaHubRule,
+  PersonaHubSettings,
   ServerProvider,
 } from "@t3tools/contracts";
 
@@ -19,6 +21,8 @@ export interface PersonaAbilities {
   /** Decide requests and grants in Needs you. */
   readonly approve: boolean;
   readonly reports: boolean;
+  /** Edit a persona's settings, approve its versions and review its memory. */
+  readonly manage: boolean;
 }
 
 /** Null while the relay does not advertise personas: the screens and the sidebar row stay hidden. */
@@ -30,6 +34,7 @@ export function personaAbilities(feature: PersonaFeature | undefined): PersonaAb
     assume: has("assume"),
     approve: has("approve"),
     reports: has("reports"),
+    manage: has("manage"),
   };
 }
 
@@ -136,6 +141,8 @@ export function refusalMessage(result: PersonaHubResult): string | null {
       return "A condition for this grant no longer holds.";
     case "noProvider":
       return "No provider on this machine runs that model. Choose another.";
+    case "invalid":
+      return "The company relay did not accept that. Check the entries and try again.";
     case "unavailable":
       return "The company relay could not be reached. Try again.";
     default:
@@ -201,6 +208,80 @@ export function permissionLabel(permission: string): string {
     .toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+export const handlingLabel: Record<PersonaHubRule["handling"], string> = {
+  approval: "Human approval",
+  judge: "Persona judges",
+  auto: "Accept automatically",
+};
+
+export const tierLabel = (tier: number) => (tier > 1 ? `Tier ${tier} or above` : "Any listed tier");
+
+/** A tier is a model's place in the persona's list, so there are as many as it lists. */
+export const tierChoices = (settings: PersonaHubSettings): ReadonlyArray<number> =>
+  Array.from(
+    { length: Math.max(settings.modelCount, settings.minimumTier ?? 1) },
+    (_, index) => index + 1,
+  );
+
+/** "Version 7 approved · Version 8 ready for review". */
+export function bundleStatus(settings: PersonaHubSettings): string {
+  const { approvedVersion, pending } = settings;
+  const parts = [
+    ...(approvedVersion === null ? [] : [`Version ${approvedVersion} approved`]),
+    ...(pending ? [`Version ${pending.version} ready for review`] : []),
+  ];
+  return parts.join(" · ") || "No version yet";
+}
+
+const ACTIVITY_TEXT: Record<string, string> = {
+  configure: "Changed the settings",
+  put_bundle: "Added a new version",
+  approve_bundle: "Approved a version",
+  start: "Started a session",
+  assume: "Assumed duty",
+  release: "Released duty",
+  request: "Made a request",
+  decide_request: "Decided a request",
+  judge: "Judged a request",
+  act: "Acted for the persona",
+  report: "Posted a report",
+  propose_memory: "Proposed a memory",
+  decide_memory: "Reviewed a memory",
+  propose_grant: "Proposed a grant",
+  decide_grant: "Decided a grant",
+  use_grant: "Used a grant",
+};
+
+/** One audit entry in words; an action this build does not know is named as the relay names it. */
+export function activityLabel(entry: PersonaHubSettings["activity"][number]): string {
+  if (entry.tool) return `Used the ${entry.tool.replace(/_/g, " ")} tool`;
+  return ACTIVITY_TEXT[entry.action] ?? entry.action.replace(/_/g, " ");
+}
+
+/** The repositories typed one per line, without blanks, repeats or a pasted "https://". */
+export const repositoryLines = (text: string): ReadonlyArray<string> => [
+  ...new Set(
+    text
+      .split("\n")
+      .map((line) =>
+        line
+          .trim()
+          .replace(/^https:\/\//, "")
+          .replace(/(\.git)?\/?$/, "")
+          .toLowerCase(),
+      )
+      .filter(Boolean),
+  ),
+];
+
+/** "Release review" as the relay's id for a request type; empty when nothing usable was typed. */
+export const requestTypeId = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+|-+$/g, "")
+    .slice(0, 40);
 
 /** The fixed reason sent with an approval: the relay requires one, and a click approves. */
 export const APPROVE_REASON = "Approved.";

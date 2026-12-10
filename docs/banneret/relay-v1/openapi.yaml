@@ -8116,6 +8116,14 @@ components:
         expiresAt: {$ref: '#/components/schemas/Timestamp'}
       required: [permission, agentId, agentSessionId, requestId, scope, conditions, expiresAt]
       additionalProperties: false
+    PersonaBundleVersion:
+      type: object
+      properties:
+        bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+        version: {type: integer, minimum: 1}
+        createdAt: {$ref: '#/components/schemas/Timestamp'}
+      required: [bundleHash, version, createdAt]
+      additionalProperties: false
     PersonaCommand:
       anyOf:
       - type: object
@@ -8141,6 +8149,10 @@ components:
           bundleHash: {$ref: '#/components/schemas/PersonaHash'}
           op: {type: string, enum: [read_bundle]}
         required: [bundleHash, op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [bundles]}}
+        required: [op]
         additionalProperties: false
       - type: object
         properties:
@@ -8440,6 +8452,12 @@ components:
           bundle: {$ref: '#/components/schemas/PersonaBundle'}
           op: {type: string, enum: [bundle_content]}
         required: [bundleHash, bundle, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          items: {type: array, items: {$ref: '#/components/schemas/PersonaBundleVersion'}}
+          op: {type: string, enum: [bundles]}
+        required: [items, op]
         additionalProperties: false
       - type: object
         properties:

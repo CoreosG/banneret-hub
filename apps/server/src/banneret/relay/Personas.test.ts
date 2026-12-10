@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off - the fake relay's duty clock is a plain number.
 import { describe, expect, it } from "@effect/vitest";
+import type { PersonaHubResult, PersonaHubSettingsChange } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -8,6 +9,7 @@ import {
   PERSONA_ID,
   startPersonaCompany,
 } from "../../../../../scripts/banneret/personas-browser.mjs";
+import { PERSONA_TEMPLATES } from "../personas/templates.ts";
 import {
   heartbeatMillis,
   makePersonaDesk,
@@ -469,6 +471,159 @@ describe("the real heartbeat loop", () => {
       const kept = down.beats.length;
       for (let second = 0; second < 30; second++) yield* TestClock.adjust("1 second");
       expect(down.beats.length).toBeGreaterThan(kept);
+    }),
+  );
+});
+
+describe("persona settings", () => {
+  const settingsOf = (result: PersonaHubResult) => {
+    if (result.kind !== "settings") throw new Error(`Expected settings, got ${result.kind}.`);
+    return result.settings;
+  };
+
+  it.effect("shows the version waiting for review and approves it", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, kim } = people;
+      yield* Effect.promise(() =>
+        kim.call("POST", "personas/" + release, {
+          op: "put_bundle",
+          bundle: { instructions: "Check the dates too.", skills: [], tools: [], settings: {} },
+        }),
+      );
+      const before = settingsOf(
+        yield* Effect.promise(() => ada.run({ kind: "settings", personaId: release })),
+      );
+      expect(before).toMatchObject({
+        name: "Release guide",
+        approvedVersion: 1,
+        pending: { version: 2 },
+        bundle: { instructions: "Check the dates too." },
+      });
+      const after = settingsOf(
+        yield* Effect.promise(() =>
+          ada.run({
+            kind: "approveBundle",
+            personaId: release,
+            bundleHash: before.pending!.bundleHash,
+          }),
+        ),
+      );
+      expect(after).toMatchObject({ approvedVersion: 2, pending: null });
+      expect(after.activity[0]?.action).toBe("approve_bundle");
+    }),
+  );
+
+  it.effect("saves one change without dropping the others, and refuses a bad entry", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const save = (change: PersonaHubSettingsChange) =>
+        Effect.promise(() => people.ada.run({ kind: "saveSettings", personaId: release, change }));
+      const rule = { requestType: "release-review", role: "staff", handling: "judge" } as const;
+      yield* save({ showUsage: true });
+      yield* save({ rule: { ...rule, handling: "auto" } });
+      yield* save({ rule });
+      // The company lists one model, so there is no second tier to ask for.
+      expect(yield* save({ minimumTier: 2 })).toEqual({ kind: "invalid" });
+      yield* save({ minimumTier: 1 });
+      const saved = settingsOf(yield* save({ repositories: ["github.com/example-org/docs"] }));
+      expect(saved).toMatchObject({
+        name: "Release guide",
+        modelCount: 1,
+        minimumTier: 1,
+        showUsage: true,
+        bufferWhileHeld: false,
+        rules: [rule],
+        repositories: ["github.com/example-org/docs"],
+      });
+      expect(settingsOf(yield* save({ minimumTier: null })).minimumTier).toBeNull();
+      expect(yield* save({ repositories: ["not a repository"] })).toEqual({ kind: "invalid" });
+    }),
+  );
+
+  it.effect("lets a manager share or keep private what the persona wants to remember", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, kim } = people;
+      const read = () =>
+        Effect.map(
+          Effect.promise(() => ada.run({ kind: "settings", personaId: release })),
+          settingsOf,
+        );
+      const catalog = (yield* Effect.promise(() => kim.call("GET", "personas"))) as {
+        items: ReadonlyArray<{ id: string; approvedHash: string }>;
+      };
+      const bundleHash = catalog.items.find(({ id }) => id === release)!.approvedHash;
+      const command = (body: object) =>
+        Effect.promise(() => kim.call("POST", "personas/" + release, body));
+      const started = (yield* command({ op: "start", mode: "duty", bundleHash, model })) as {
+        session: { sessionId: string };
+      };
+      const proof = { sessionId: started.session.sessionId, bundleHash, model };
+      yield* command({ op: "assume", proof });
+      yield* command({ op: "propose_memory", proof, text: "Check the changelog links." });
+      const [proposal] = (yield* read()).proposals;
+      expect(proposal).toMatchObject({
+        text: "Check the changelog links.",
+        proposedBy: { login: "kim" },
+      });
+      const decided = settingsOf(
+        yield* Effect.promise(() =>
+          ada.run({
+            kind: "decideMemory",
+            personaId: release,
+            memoryId: proposal!.id,
+            decision: "accept",
+          }),
+        ),
+      );
+      expect(decided.proposals).toEqual([]);
+    }),
+  );
+
+  it.effect("adds every template as a persona that waits for approval", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const created: string[] = [];
+      for (const template of PERSONA_TEMPLATES) {
+        const result = yield* people.ada.desk.create(template);
+        if (result.kind !== "created") throw new Error(`${template.id}: ${result.kind}`);
+        created.push(result.personaId);
+      }
+      // The ids already taken by the company's own personas are left alone.
+      expect(created).toEqual([
+        "release-guide-2",
+        "code-reviewer",
+        "knowledge-steward-2",
+        "operations-reviewer",
+        "dispatch-guide",
+      ]);
+      const settings = settingsOf(
+        yield* Effect.promise(() =>
+          people.ada.run({ kind: "settings", personaId: "code-reviewer" }),
+        ),
+      );
+      expect(settings).toMatchObject({ approvedVersion: null, pending: { version: 1 } });
+      expect(settings.bundle?.settings).toContain("maxReviewRounds");
+    }),
+  );
+
+  it.effect("is refused without the manage permission", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      expect(
+        yield* Effect.promise(() => people.ria.run({ kind: "settings", personaId: release })),
+      ).toEqual({ kind: "forbidden" });
+      expect(yield* people.ria.desk.create(PERSONA_TEMPLATES[0]!)).toEqual({ kind: "forbidden" });
+      expect(
+        yield* Effect.promise(() =>
+          people.ria.run({
+            kind: "saveSettings",
+            personaId: release,
+            change: { showUsage: true },
+          }),
+        ),
+      ).toEqual({ kind: "forbidden" });
     }),
   );
 });
