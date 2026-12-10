@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, MemoryMode, MemoryProviderImport } from "@t3tools/contracts";
+import {
+  DEFAULT_WORKSPACE_LABEL,
+  type EnvironmentId,
+  type MemoryMode,
+  type MemoryProviderImport,
+} from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { useMemoryModeRevision } from "./memoryModeRevision";
 import { SettingsRow } from "../components/settings/settingsLayout";
@@ -360,7 +365,7 @@ export function MemoryModeSettings({
             value={selected?.id ?? ""}
             onChange={(event) => choose(event.currentTarget.value)}
           >
-            <option value="">Personal</option>
+            <option value="">{DEFAULT_WORKSPACE_LABEL}</option>
             {workspaces.map(({ id, name }) => (
               <option key={id} value={id}>
                 {name}

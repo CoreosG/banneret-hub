@@ -913,7 +913,7 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
       // A Personal role has no relay to carry it.
       yield* personal.run(saveDesignations("personal", { main: old, projects: {} }));
       expect((yield* personal.run(guardRoles(old, true).pipe(Effect.flip))).message).toContain(
-        "A Personal orchestrator can't move",
+        "An orchestrator in the Default workspace can't move",
       );
 
       // A company whose relay lacks the routes cannot carry one either.

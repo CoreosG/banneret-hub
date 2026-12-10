@@ -253,7 +253,7 @@ it("updates the sidebar when another window retires its still-active main", asyn
   );
   await page.viewport(900, 700);
   await using _screen = await openThread();
-  const personal = page.getByRole("list", { name: "Personal", exact: true });
+  const personal = page.getByRole("list", { name: "Default", exact: true });
   const oldMain = personal.getByRole("button", { name: /^Orchestrator/ });
   const listed = () => document.querySelector(`[data-thread-item$="${thread.id}"]`);
   await expect.element(oldMain).toBeVisible();
@@ -284,21 +284,21 @@ it("opens the narrow macOS switcher and dismisses sidebar tooltips when the shee
   expect(region(switcher.element())).toBe("no-drag");
   expectClickable(switcher.element(), "the narrow switcher");
   await switcher.click();
-  await expect.element(page.getByRole("menuitemradio", { name: "Personal" })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: "Default" })).toBeVisible();
   expectNoDragControls(page.getByRole("menu").element());
   await userEvent.keyboard("{Escape}");
 
   await page.getByRole("button", { name: "Toggle main sidebar" }).click();
   const newThread = page.getByRole("button", { name: "New thread in render" });
   const sidebarSwitcher = page.getByRole("button", { name: "Switch workspace" });
-  await expect.element(sidebarSwitcher.getByText("Personal", { exact: true })).toBeVisible();
+  await expect.element(sidebarSwitcher.getByText("Default", { exact: true })).toBeVisible();
   expectNoDragControls(sidebarSwitcher.element().closest(".drag-region")!);
   expect(sidebarSwitcher.element().querySelector("[data-brand-label]")?.checkVisibility()).toBe(
     false,
   );
   const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]');
   await sidebarSwitcher.hover();
-  await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Personal"), { timeout: 3_000 });
+  await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Default"), { timeout: 3_000 });
 
   await newThread.hover();
   await vi.waitFor(() => expect(tooltip()?.textContent).toBe("New thread in render"), {

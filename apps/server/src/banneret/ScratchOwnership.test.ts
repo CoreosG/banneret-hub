@@ -93,7 +93,7 @@ const writeOwnersFile = (contents: string) =>
   });
 
 it.effect(
-  "an empty ownership file is Personal for every No project thread, like a missing one",
+  "an empty ownership file is Default for every No project thread, like a missing one",
   () =>
     Effect.gen(function* () {
       yield* writeOwnersFile("");
@@ -136,7 +136,7 @@ const listing = Effect.succeed({
     title: `Title of ${threadId}`,
   })),
   targets: [
-    { id: "personal", name: "Personal" },
+    { id: "personal", name: "Default" },
     { id: company.id, name: company.name },
   ],
 });
@@ -186,7 +186,7 @@ it.effect("repairs an unreadable ownership file only once a person confirms the 
       Effect.forkChild,
     );
     yield* Deferred.await(seen);
-    // No choice for the lost threads: nothing puts them in Personal.
+    // No choice for the lost threads: nothing puts them in Default.
     const repaired = yield* repair({ confirm: preview.fingerprint });
     expect(repaired.state).toBe("repaired");
     expect(unassignedIds(repaired)).toEqual([lostThread, personalThread].sort());
@@ -292,7 +292,7 @@ it.effect("writes the file through a temp name of its own", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("hides No project threads from a Personal agent while ownership cannot be read", () =>
+it.effect("hides No project threads from a Default agent while ownership cannot be read", () =>
   Effect.gen(function* () {
     yield* writeOwnersFile("{broken");
     yield* put({ workspaces: [company] });

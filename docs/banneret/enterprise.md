@@ -12,7 +12,7 @@ relay, and what each screen does. It is written for anyone who picks the product
 The sidebar groups projects into **workspaces**. A workspace is a named scope over the projects you already
 have. Threads, drafts and the command palette follow the active workspace.
 
-- **Solo**: plain T3 Code. The default workspace is called "Personal". A Solo workspace never contacts a relay.
+- **Solo**: plain T3 Code. The default workspace is called "Default". A Solo workspace never contacts a relay.
 - **Enterprise**: joined to a **relay** that your company runs. It adds the team screens below. A section
   appears only when the relay offers it. When the relay offers chat, open **All chats** in the sidebar to join a channel or open a direct message. **Start DM** chooses recipients. A group can include eight people, including you. In a channel, choose All, Mentions or Nothing for desktop alerts. DMs always notify. Filter Needs you by Questions, Mentions or Reviews. Sending keeps the tab open. The unread line follows your own read position across machines.
 
@@ -20,7 +20,7 @@ have. Threads, drafts and the command palette follow the active workspace.
 
 A founder assigns each person one role. Staff can create channels and start group conversations. Contractors can work in the channels they join. Founders can change a role's permissions or create a role for a particular team.
 
-To manage roles, open **Settings**, then **Accounts**, in the company workspace. You need a role with **Administer relay**. In Personal, the same place offers **Switch** to each company whose roles you manage.
+To manage roles, open **Settings**, then **Accounts**, in the company workspace. You need a role with **Administer relay**. In Default, the same place offers **Switch** to each company whose roles you manage.
 
 To join from outside the organization, ask a founder to list your GitHub account and repositories and assign a role marked **For outside collaborators**. Choose **New workspace**, then **Enterprise**, enter the relay address and sign in with the listed account. The network identity must match, the organization must require two-factor authentication and your GitHub grant must still be active.
 
@@ -294,7 +294,7 @@ as tabs. A page tab keeps the page's board and filters.
 **Tabs show.** Settings → Appearance → **Tabs show** picks what a tab is. **Chats** is the default and works as
 above. **Workspaces** gives each workspace a tab:
 
-- **Personal** comes first, then every other workspace, in the order the workspace switcher lists them. A tab has
+- **Default** comes first, then every other workspace, in the order the workspace switcher lists them. A tab has
   its workspace's name. Projects get no tabs.
 - The selected tab is your active workspace. Clicking a tab is the same as choosing that workspace in the
   switcher, and choosing one in the switcher selects its tab. The sidebar (company rows, pinned chats and threads) and

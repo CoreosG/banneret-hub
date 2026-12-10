@@ -55,7 +55,7 @@ function Tab({ workspaceId = "company", folded = [] as string[] }) {
         threadRef={thread}
         role={role}
         workspaceId={workspaceId}
-        workspaceName={workspaceId === "personal" ? "Personal" : "Company workspace"}
+        workspaceName={workspaceId === "personal" ? "Default" : "Company workspace"}
         folded={folded}
         toggle={toggled}
         now={NOW}
@@ -117,7 +117,7 @@ it("shows a company's own machines enrolled there, with load, disk and what is w
     .toHaveAttribute("aria-valuenow", "48");
   await expect.element(screen.getByText("Heavy load: new agents will wait.")).toBeVisible();
   await expect.element(screen.getByText("Offline since 2 h ago")).toBeVisible();
-  // Nothing the server did not send: no limit, no pool slots, no Personal wording.
+  // Nothing the server did not send: no limit, no pool slots, no Default wording.
   await expect.element(screen.getByText(/Limit:/)).not.toBeInTheDocument();
   await expect.element(screen.getByText(/agent slots/)).not.toBeInTheDocument();
   await expect.element(screen.getByText(/No company limits apply/)).not.toBeInTheDocument();
@@ -151,7 +151,7 @@ it("lists rules and skills with their source, locks the company's, and filters b
   await expect.element(screen.getByText("Instructions")).not.toBeInTheDocument();
 });
 
-it("Personal: own devices, access given and given away with Remove, and no company wording", async () => {
+it("Default: own devices, access given and given away with Remove, and no company wording", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
@@ -169,7 +169,9 @@ it("Personal: own devices, access given and given away with Remove, and no compa
   await expect.element(screen.getByText("Full access · expires in 6 days")).toBeVisible();
   await expect.element(screen.getByText("Approval required · expired 2 days ago")).toBeVisible();
   await expect.element(screen.getByText("Can reach this workspace · no expiry")).toBeVisible();
-  await expect.element(screen.getByText("No company rules apply in Personal.")).toBeVisible();
+  await expect
+    .element(screen.getByText("No company rules apply in the Default workspace."))
+    .toBeVisible();
   await expect.element(screen.getByText(/Set by Company workspace/)).not.toBeInTheDocument();
 });
 
@@ -292,7 +294,7 @@ it("starts the Source filter again at All when the workspace changes", async () 
     return (
       <>
         <button type="button" onClick={() => setWorkspaceId("personal")}>
-          Use Personal
+          Use Default
         </button>
         <Tab workspaceId={workspaceId} />
       </>
@@ -311,7 +313,7 @@ it("starts the Source filter again at All when the workspace changes", async () 
   await screen.getByRole("radio", { name: "Company" }).click();
   await expect.element(screen.getByRole("radio", { name: "Company" })).toBeChecked();
   await expect.element(screen.getByText("review-changes")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Use Personal" }).click();
+  await screen.getByRole("button", { name: "Use Default" }).click();
   await expect.element(screen.getByRole("radio", { name: "All" })).toBeChecked();
   await expect.element(screen.getByText("weekly-report")).toBeVisible();
   await expect.element(screen.getByText("review-changes")).toBeVisible();

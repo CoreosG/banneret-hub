@@ -13,6 +13,9 @@ export {
   type PauseAction,
 } from "./banneretPause.ts";
 
+/** Display name of the implicit workspace. It has no workspace record. */
+export const DEFAULT_WORKSPACE_LABEL = "Default";
+
 export const BANNERET_WORKSPACES_WS_METHODS = {
   list: "banneretWorkspaces.list",
   put: "banneretWorkspaces.put",

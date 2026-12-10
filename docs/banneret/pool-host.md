@@ -80,7 +80,7 @@ use temporary Linux fixture trees and enrol against the loopback fake relay.
 
 Install the same host kit under `/opt/banneret-pool` on the owner's Linux machine. Put the owner-controlled host file at `~/.config/banneret-pool/host.json`. Use the same `limits`, `sizes`, `warnings` and `runner` sections as a pool host. Set finite `runner.time_limit` and `runner.idle_limit`, and load the configured image digests into the owner's rootless Podman store. The host needs no relay origin, company enrolment or seat account.
 
-From that owner's terminal run `/opt/banneret-pool/banneret pool local run --apply` and leave the runner active. In the Hub's Personal workspace open **Settings → Environments → Personal host → Register personal host**. Use **Pool** to book. To allow extra network destinations, choose **Pool → Edit** beside the host's network summary. The saved addresses apply to new personal bookings on that machine. On stock rootless Podman, the form offers **From this machine** so provider sign-ins stay outside the container.
+From that owner's terminal run `/opt/banneret-pool/banneret pool local run --apply` and leave the runner active. In the Hub's Default workspace open **Settings → Environments → Personal host → Register personal host**. Use **Pool** to book. To allow extra network destinations, choose **Pool → Edit** beside the host's network summary. The saved addresses apply to new personal bookings on that machine. On stock rootless Podman, the form offers **From this machine** so provider sign-ins stay outside the container.
 
 ## Sandbox runner
 

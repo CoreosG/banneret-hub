@@ -44,7 +44,7 @@ The fork has no UX guide for placement, density, scaling, empty states and copy;
 
 ### Workspace feature switches
 
-**Settings → Banneret** picks a workspace and lists its feature switches. Personal is separate from
+**Settings → Banneret** picks a workspace and lists its feature switches. Default is separate from
 company workspaces. The app theme applies to the whole page. The underlying choices belong to
 [the local service](workspaces-and-enrolment.md#feature-choices).
 
@@ -53,10 +53,10 @@ company workspaces. The app theme applies to the whole page. The underlying choi
 | Orchestrators | The setup card, role menus, markers, palette actions and sidebar row are hidden. Existing orchestrator chats remain ordinary threads. Automatic routing and orchestrator-dependent hand-offs wait. |
 | Pause         | Pause actions and status polling stop. Existing pauses stay in force and can be cleared from the Pause section in Settings.                                                                        |
 | Team office   | Team is hidden. Office snapshot reads and room requests stop. Chat and roles can still use the team directory.                                                                                     |
-| Today         | Today is hidden and its refreshes stop. Personal shows a relay dependency because the Today view comes from an enrolled relay.                                                                     |
+| Today         | Today is hidden and its refreshes stop. Default shows a relay dependency because the Today view comes from an enrolled relay.                                                                      |
 | Pinned chats  | The pinned chat rows, pin suggestions, and pin actions are hidden. Ordinary chats and saved pins are retained.                                                                                     |
 
-| Memory | Private notes, memory review, reminders and copies are unavailable. The agent-access opt-in and saved notes remain. Personal review requires Orchestrators. Skills can still be browsed when Skills is on. |
+| Memory | Private notes, memory review, reminders and copies are unavailable. The agent-access opt-in and saved notes remain. Memory review in Default requires Orchestrators. Skills can still be browsed when Skills is on. |
 | Agent setup sync | The row links to [the selected machine’s setup sync settings](skills-and-instructions.md#agent-setup-sync). |
 | Tasks and leases | Task panels and claim actions are hidden. The service refuses new task operations and leaves existing claims to the tracker. Separate Boards and Maps choices control those pages and background snapshot reads. |
 | Asks | Ask creation, consent actions and new automatic answer turns stop. Review requests also require Asks. The local answer monitor continues to enforce token, time and expiry limits on recorded runs. |
@@ -84,7 +84,7 @@ hide Today and Team even while the relay's capabilities are loading.
 The Manage memory picker resets when an Orchestrators choice changes. It offers only company
 designations whose workspace has Orchestrators on. Local and peer MCP thread lists omit the project
 orchestrator marker for disabled workspaces. The built-in MCP endpoint notifies clients listening
-for tool-list changes when a workspace choice changes, including in Personal and named Solo
+for tool-list changes when a workspace choice changes, including in Default and named Solo
 workspaces. The built-in endpoint hides workspace-scoped tools and resources when it cannot look up the
 workspace. A plugin proxy notifies its listening connections when switches that affect discovery change.
 It checks the source capability at discovery, resource access, tool dispatch and approval replay.
@@ -105,7 +105,7 @@ where those descendants would land. The desktop app logs a terminal download int
 with `feature_unavailable`. This preserves complete archives and leaves the directory intact on refusal.
 
 Ports and worktree disk usage summarize the machine. A scoped read checks the choice and policy for
-its workspace. An omitted or null scope checks the Personal choice.
+its workspace. An omitted or null scope checks the Default choice.
 Company pages wait for the machine's first feature settings snapshot before mounting their content.
 External board listing requires Boards, Provider integrations and Plugins. External claim operations
 require Tasks and leases, Provider integrations and Plugins.
@@ -143,7 +143,7 @@ reconciliation loop per relay when the switch is on.
   the pinned list, which scrolls. The thread list keeps at least 9.5 rem, four one-line rows, whatever the company
   rows and pins want; a window too short for that scrolls the company group instead
   [apps/web/src/banneret/chat/chat.css:240-244].
-- **Personal's row:** Personal shows one row above its projects, the main orchestrator
+- **Default:** One row sits above its projects, the main orchestrator
   [apps/web/src/banneret/PersonalRows.tsx]; a named Solo workspace shows none.
 - **Orchestrator row:** reads **Orchestrator** with its own icon, a light accent and a divider below it; the
   thread's title is in its tooltip and its status (Working, Waiting or Needs you) at its end. The sidebar's thread
@@ -230,7 +230,7 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 [apps/web/src/components/sidebar/SidebarChrome.tsx:175-177] [apps/web/src/banneret/WorkspaceSwitcher.tsx:84-90]
 [apps/web/src/banneret/tabs/NarrowSwitcher.tsx:1-20] [apps/web/src/banneret/tabs/tabsFrame.css:12-40].
 
-- The sidebar button and its tooltip name the current workspace, including **Personal**. The narrow button
+- The sidebar button and its tooltip name the current workspace, including **Default**. The narrow button
   shows the same name in its tooltip when the window leaves room only for the icon.
 - Closing the sidebar sheet dismisses its tooltips. When the right panel sheet reaches the macOS window
   buttons, its tabs start to their right. Drag regions leave pointer input available to buttons, inputs,
@@ -239,7 +239,7 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
   panel, and right-panel tabs also keep their controls available to the pointer.
   [apps/web/src/banneret/tabs/tabsFrame.css] [apps/web/src/components/ui/shared-tooltip.tsx]
 
-- A radio list: **Personal** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].
+- A radio list: **Default** first, then every workspace [apps/web/src/banneret/WorkspaceSwitcher.tsx:122-137].
 - Rows for unreadable saved joins ("Re-join") and pending joins [apps/web/src/banneret/WorkspaceSwitcher.tsx:138-157].
 - For an Enterprise workspace: My presence…, Join again…, Machines…, Leave… or Join on this machine… (shown as
   "Enrolment…" when this machine has a join record but has not joined)
@@ -293,7 +293,7 @@ workspace it was opened in; activating a page tab switches to that workspace fir
 ### "Tabs show: Workspaces"
 
 Settings → Appearance → **Tabs show** picks Chats (default) or Workspaces
-[apps/web/src/banneret/tabs/TabsShowSetting.tsx:17-46]. In Workspaces mode the bar shows **Personal**, then every
+[apps/web/src/banneret/tabs/TabsShowSetting.tsx:17-46]. In Workspaces mode the bar shows **Default**, then every
 workspace in the switcher's order, named after it; long names use the middle cut. There are no project tabs
 [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:67-73].
 
@@ -375,7 +375,7 @@ The fork adds these entries to T3's settings search [apps/web/src/banneret/setti
 ### Thread title menu
 
 Ordinary and orchestrator threads use the title menu on web and desktop. It groups thread settings before
-machine actions. This also applies to Personal threads with no project. Side chats, subagents and workflow
+machine actions. This also applies to Default threads with no project. Side chats, subagents and workflow
 transcripts have their own scoped menu on the pane title. Status chips sit beside the title while their
 state applies. Dialogs return focus to the opener, and the Memory panel returns focus to the conversation.
 The timeline and composer stay in the chat column, with scrolling inside the conversation and opened content. See [orchestrators](orchestrators.md#header-controls)
@@ -429,13 +429,13 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 
 ## Interactions
 
-| Store (this device) | Key                              | Holds                                                                                      | Source                                                          |
-| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| Active workspace    | `banneret:active-workspace`      | workspace id, or none for Personal                                                         | [apps/web/src/banneret/workspacesStore.ts:61]                   |
-| Chat tabs           | `banneret.tabs.v1`               | tabs, active tab, hidden flag                                                              | [apps/web/src/banneret/tabs/tabs.logic.ts:8, 37-44]             |
-| Workspace tabs      | `banneret.tabs.workspaces.v2`    | mode, and each workspace's last route (`""` is Personal); the retired `.v1` key is deleted | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:9-12, 41-54] |
-| Team view           | `banneret.team.view.<workspace>` | Office or List (an earlier release also saved Floor, which now counts as no choice)        | [apps/web/src/banneret/offices/TeamView.tsx:240]                |
-| Today visit         | `banneret.today.visit.<relay>`   | `{opened, since}`                                                                          | [apps/web/src/banneret/relayFeedStore.ts:248]                   |
+| Store (this device) | Key                              | Holds                                                                                     | Source                                                          |
+| ------------------- | -------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Active workspace    | `banneret:active-workspace`      | workspace id, or none for Default                                                         | [apps/web/src/banneret/workspacesStore.ts:61]                   |
+| Chat tabs           | `banneret.tabs.v1`               | tabs, active tab, hidden flag                                                             | [apps/web/src/banneret/tabs/tabs.logic.ts:8, 37-44]             |
+| Workspace tabs      | `banneret.tabs.workspaces.v2`    | mode, and each workspace's last route (`""` is Default); the retired `.v1` key is deleted | [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:9-12, 41-54] |
+| Team view           | `banneret.team.view.<workspace>` | Office or List (an earlier release also saved Floor, which now counts as no choice)       | [apps/web/src/banneret/offices/TeamView.tsx:240]                |
+| Today visit         | `banneret.today.visit.<relay>`   | `{opened, since}`                                                                         | [apps/web/src/banneret/relayFeedStore.ts:248]                   |
 
 ## Mechanism and shipped defaults
 

@@ -247,7 +247,7 @@ describe("WorkspaceSwitcher", () => {
     );
 
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Personal" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Default" }));
     await expect.element(sidebarProjects().getByText("alpha")).toBeVisible();
     await expect.element(sidebarProjects().getByText("gamma")).toBeVisible();
     await expect.element(sidebarProjects().getByText("beta")).not.toBeInTheDocument();
@@ -361,7 +361,7 @@ describe("WorkspaceSwitcher", () => {
     await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("company");
 
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Personal" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Default" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
     await expect.element(page.getByTestId("chat-contents")).not.toBeInTheDocument();
     await expect.element(personalRow).toBeVisible();
@@ -442,7 +442,7 @@ describe("WorkspaceSwitcher", () => {
       await expect.element(page.getByTestId("chat-contents")).toHaveTextContent("mac-chat");
       if (enrolmentsRead) {
         await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
-        await vi.waitFor(() => expect(checkedWorkspaces()).toEqual(["Personal"]));
+        await vi.waitFor(() => expect(checkedWorkspaces()).toEqual(["Default"]));
         await expect
           .element(page.getByRole("menuitemradio", { name: /Never joined/ }))
           .not.toBeInTheDocument();
@@ -488,7 +488,7 @@ describe("WorkspaceSwitcher", () => {
         { threadId: ThreadId.make("t2"), title: "Plan" },
       ],
       targets: [
-        { id: "personal", name: "Personal" },
+        { id: "personal", name: "Default" },
         { id: "client", name: "Client work" },
       ],
       continuable: [],
@@ -677,7 +677,7 @@ describe("WorkspaceSwitcher", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
     await expect.element(page.getByRole("menuitemradio", { name: "Client work" })).toBeVisible();
-    expect(checkedWorkspaces()).toEqual(["Personal"]);
+    expect(checkedWorkspaces()).toEqual(["Default"]);
 
     await userEvent.click(page.getByRole("menuitemradio", { name: "Client work" }));
     // Picking closes the menu; reopen it once it has gone.

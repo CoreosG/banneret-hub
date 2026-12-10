@@ -4,6 +4,7 @@ import { workspaceIdForThread } from "./workspaces.logic";
 // orchestrator roles. The sidebar, the chat header and the command palette all build their menu from
 // here, so each shows the same items. An orchestrator is designated per person in each workspace, Personal included.
 import {
+  DEFAULT_WORKSPACE_LABEL,
   AuthOrchestrationOperateScope,
   type ContextMenuItem,
   type ContextMenuSource,
@@ -41,7 +42,7 @@ function scopesOf(environmentId: EnvironmentId, workspaces: ReturnType<typeof cu
   const scopes: Scope[] = [
     {
       workspaceId: null,
-      name: "Personal",
+      name: DEFAULT_WORKSPACE_LABEL,
       target: { environmentId, relayOrigin: PERSONAL_ORIGIN },
     },
   ];

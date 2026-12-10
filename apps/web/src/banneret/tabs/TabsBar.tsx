@@ -2,7 +2,7 @@
 // right-click (or Shift+F10) opens the tab menu. A thread tab reads its live title from the quiet
 // shell (one subscription per tab, at most MAX_TABS, on data already held).
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { DEFAULT_WORKSPACE_LABEL, EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { PinIcon, XIcon } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
@@ -33,7 +33,8 @@ import { useThreadGone } from "./useThreadGone";
 /** A page's tab also says which workspace the page belongs to. */
 function tabTitle(tab: Tab, workspaceNames: ReadonlyMap<string, string>) {
   if (tab.kind === "thread") return tab.title;
-  const workspace = tab.workspaceId === null ? "Personal" : workspaceNames.get(tab.workspaceId);
+  const workspace =
+    tab.workspaceId === null ? DEFAULT_WORKSPACE_LABEL : workspaceNames.get(tab.workspaceId);
   return workspace === undefined ? tab.title : `${tab.title} · ${workspace}`;
 }
 

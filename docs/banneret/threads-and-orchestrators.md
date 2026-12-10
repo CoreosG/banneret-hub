@@ -19,11 +19,11 @@ a thread into a project of another workspace, pick that project.
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.
 
-## A Personal thread arriving from a company's machine
+## A Default thread arriving from a company's machine
 
-A machine that a company relay lists cannot prove a thread is Personal. Into a project, that thread is refused:
+A machine that a company relay lists cannot prove a thread is Default. Into a project, that thread is refused:
 move it into **No project** instead, or move it after it arrives. Into **No project** it arrives **unassigned**:
-hidden from agents, peers and Personal lists, and shown in the workspace menu as "Moved here or lost its workspace".
+hidden from agents, peers and Default lists, and shown in the workspace menu as "Moved here or lost its workspace".
 Its agent does not continue on its own, and the message the sending machine wrote to start it is held, not sent. Choose **Assign…** there to give it a workspace. The dialog then shows the held message in full, quoted and scrollable, with a **Continue** button; the thread shows the same card until it is sent, so closing the dialog loses nothing. Continue sends the digest of the text that was shown, and the Hub refuses if the held message is no longer that one. The message goes to the thread as the other machine's text, not yours: no Auto tool permission applies to its turn, and the agent asks as usual. The release is recorded before the send, and the send is under a fixed command id, so a crash or a failed send keeps the message and the next try sends it once.
 
 ## Thread titles
@@ -48,7 +48,7 @@ are left over from deletes before this cleanup existed.
 
 ## Orchestrators
 
-Each person has one main orchestrator for Personal and one for each company they have joined. Choose **Orchestrator**
+Each person has one main orchestrator for Default and one for each company they have joined. Choose **Orchestrator**
 in a thread's menu to make the thread your main orchestrator for a workspace, to use it as its project's
 orchestrator, or to retire, replace or demote one. Replacing asks whether to settle the old thread or keep both.
 
@@ -56,7 +56,7 @@ The first time you open **Orchestrator** (or **Set up orchestrator** after you s
 card asks you to set it up: the model, who can wake it (in a company), its tool access and Banneret memory for the
 machine. Nothing is made until you press **Create my main orchestrator** or pick **Use an existing thread**; **Not
 now** and **I don't want one** are answers too, and Escape changes nothing. **Orchestrator setup…** in the main
-orchestrator's menu reopens the card with its current values. Personal has the same card and row, without the wake
+orchestrator's menu reopens the card with its current values. Default has the same card and row, without the wake
 setting. Mobile does not have the card. Once set, the row stays at the top of the sidebar with the thread's
 status (Working, Waiting or Needs you) and its title in the tooltip; the thread list below leaves that thread out.
 
@@ -65,7 +65,7 @@ Work, Memory and Setup. Work lists what needs you (each row has only **Open**, w
 approval or review itself), the orchestrator's open items, the agents and chats it started with their status, its
 project orchestrators and their pull requests. Sections with nothing in them are hidden. The sidebar's **Needs you**
 opens this tab on Work. A project orchestrator wears the orchestrator mark with a folder badge in the project's colour.
-In a company workspace that offers chat, Work also lists your channels and direct messages: open one to read it and reply without leaving the orchestrator, in a thread too (channel settings open on the Chats page). A mention in a thread opens that thread with the message outlined. **Company chat** is also its own entry in the **+** menu (shortcut C). Neither exists in Personal. The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
+In a company workspace that offers chat, Work also lists your channels and direct messages: open one to read it and reply without leaving the orchestrator, in a thread too (channel settings open on the Chats page). A mention in a thread opens that thread with the message outlined. **Company chat** is also its own entry in the **+** menu (shortcut C). Neither exists in Default. The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
 
 T3's automatic settlement never settles a thread that holds an orchestrator role. Archiving or settling it by hand
 ends the role.

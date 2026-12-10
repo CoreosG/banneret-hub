@@ -347,14 +347,14 @@ it.effect("A deferred answer allows an approved main designation", () => {
   });
 });
 
-it.effect("Personal can create a main orchestrator too", () => {
+it.effect("Default can create a main orchestrator too", () => {
   const w = world();
   return Effect.gen(function* () {
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
         expect((yield* selection({ action: "create" })).main).toBe(created);
-        expect(w.launched.map((l) => l.title)).toEqual(["Personal orchestrator"]);
+        expect(w.launched.map((l) => l.title)).toEqual(["Default orchestrator"]);
         expect((yield* get(company)).main).toBeNull();
       }),
       dir,

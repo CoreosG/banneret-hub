@@ -81,7 +81,7 @@ test(
       await expect.poll(memoryValue).toBe("chat,project,personal");
 
       await t3.open(main);
-      await designate("Main lead", "Make my main orchestrator for Personal");
+      await designate("Main lead", "Make my main orchestrator for Default");
       await expect.poll(memoryValue).toBe("chat,workspace,personal");
       // The listing is real: the main orchestrator is offered the memory tools the chat was not.
       await agent.clear();

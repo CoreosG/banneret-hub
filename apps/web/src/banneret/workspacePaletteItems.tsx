@@ -1,5 +1,6 @@
 // Banneret Hub: "Switch workspace…", "New workspace…", "Show/Hide tabs bar" and, while a company is
 // shown, "Search the company…" in the command palette.
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useCommandPaletteShowPortsItem } from "../components/ports/showPortsCommand";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -91,7 +92,7 @@ export function useBanneretPaletteItems(
   const setupScope =
     holdsOrchestrators && !mainNow ? scopeOf(machine, relayOrigin ?? PERSONAL_ORIGIN) : null;
   const targets = [
-    { id: null, name: "Personal" },
+    { id: null, name: DEFAULT_WORKSPACE_LABEL },
     ...workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name })),
   ];
   // A relay sends chat flags only with its chat section.
@@ -220,7 +221,12 @@ export function useBanneretPaletteItems(
     {
       kind: "submenu",
       value: "action:switch-workspace",
-      searchTerms: ["workspace", "switch", "personal", ...workspaces.map((entry) => entry.name)],
+      searchTerms: [
+        "workspace",
+        "switch",
+        DEFAULT_WORKSPACE_LABEL,
+        ...workspaces.map((entry) => entry.name),
+      ],
       title: "Switch workspace…",
       icon: <LayersIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <LayersIcon className={ADDON_ICON_CLASS} />,

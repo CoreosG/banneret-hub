@@ -54,7 +54,7 @@ export const account = (
     resetsAt: "2026-12-06T14:00:00.000Z",
     checkedAt: "2026-12-06T09:50:00.000Z",
   },
-  workspaces: [view("personal", "Personal"), view(COMPANY, "Company workspace")],
+  workspaces: [view("personal", "Default"), view(COMPANY, "Company workspace")],
   ...change,
 });
 
@@ -62,7 +62,7 @@ export const status = (change: Partial<UsageGuardStatus> = {}): UsageGuardStatus
   accounts: [
     account("claude:person-a", "Claude · person-a", {
       workspaces: [
-        view("personal", "Personal", {
+        view("personal", "Default", {
           state: "switched",
           switch: {
             status: "applied",
@@ -88,11 +88,11 @@ export const status = (change: Partial<UsageGuardStatus> = {}): UsageGuardStatus
     }),
     account("cursor:person-a", "Cursor · person-a", {
       reading: { kind: "unreadable" },
-      workspaces: [view("personal", "Personal", { state: "unreadable" })],
+      workspaces: [view("personal", "Default", { state: "unreadable" })],
     }),
     account("codex:person-a", "Codex · person-a", {
       reading: { kind: "percent", percent: 12, checkedAt: "2026-12-06T09:50:00.000Z" },
-      workspaces: [view("personal", "Personal"), view(COMPANY, "Company workspace")],
+      workspaces: [view("personal", "Default"), view(COMPANY, "Company workspace")],
     }),
   ],
   workspaces: [

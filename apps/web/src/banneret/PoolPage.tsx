@@ -6,6 +6,7 @@ import { personalNetworkSection, usePersonalPool } from "./PersonalPoolSettings"
 import { useEnrolmentStore } from "./enrolmentStore";
 import { useState } from "react";
 import {
+  DEFAULT_WORKSPACE_LABEL,
   AuthOrchestrationOperateScope,
   EnvironmentId,
   type PersonalPoolStatus,
@@ -267,7 +268,9 @@ function PersonalPoolPage() {
   const pool = local?.pool;
   return (
     <SidebarInset role="main" className="scrollbar-gutter-both h-dvh overflow-y-auto">
-      <WorkspacePageHeader electron={isElectron}>Personal / Pool</WorkspacePageHeader>
+      <WorkspacePageHeader electron={isElectron}>
+        {DEFAULT_WORKSPACE_LABEL} / Pool
+      </WorkspacePageHeader>
       <div className="mx-auto w-full max-w-4xl space-y-4 p-6">
         <PageHeader title="Pool" />
         {local && pool && environmentId && pool.hosts.length > 0 ? (

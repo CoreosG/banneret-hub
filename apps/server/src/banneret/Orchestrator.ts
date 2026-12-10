@@ -1,7 +1,7 @@
 import { VerifiedInputAuthor, verifiedMessageAttribution } from "./messageProvenance.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
-import { scratchThreadWorkspaceId } from "@t3tools/contracts";
+import { DEFAULT_WORKSPACE_LABEL, scratchThreadWorkspaceId } from "@t3tools/contracts";
 import { readForMemory } from "./Workspaces.ts";
 import { registerWorkflow } from "./memory/workflowHandlers.ts";
 import { setupWatcher } from "./memory/watcher.ts";
@@ -500,7 +500,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     const commandId = CommandId.make(yield* (yield* SecureRandom.SecureRandom).uuidV4());
     const thread = yield* launchThread(
       projectId,
-      `${displayName ?? (company ? "Company" : "Personal")} orchestrator`,
+      `${displayName ?? (company ? "Company" : DEFAULT_WORKSPACE_LABEL)} orchestrator`,
       commandId,
       input.model,
       asker,

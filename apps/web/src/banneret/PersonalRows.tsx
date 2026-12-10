@@ -1,4 +1,5 @@
-// Banneret Hub: Personal's orchestrator and Pool entries sit above its projects.
+// Banneret Hub: the Default workspace's orchestrator and Pool entries sit above its projects.
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ServerIcon } from "lucide-react";
 import {
@@ -30,7 +31,7 @@ export function PersonalRows() {
   if (environmentId === null || !personal) return null;
   return (
     <SidebarGroup>
-      <SidebarMenu aria-label="Personal">
+      <SidebarMenu aria-label={DEFAULT_WORKSPACE_LABEL}>
         {enabled && (
           <MainOrchestratorRow target={{ environmentId, relayOrigin: PERSONAL_ORIGIN }} />
         )}

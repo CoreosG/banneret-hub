@@ -2,6 +2,7 @@
 // only in orchestrator threads, with three inner tabs: Work, Memory and Setup. It remembers its tab and
 // folded sections for each person on this device. Memory and Setup show only data that exists today; their
 // fuller screens come later, and a section with nothing in it is not drawn.
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { BuildingIcon, UserIcon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
@@ -96,7 +97,7 @@ function Panel(props: {
           ) : (
             <UserIcon aria-hidden className="size-3" />
           )}
-          {scope?.name ?? "Personal"}
+          {scope?.name ?? DEFAULT_WORKSPACE_LABEL}
         </span>
         <span className="flex items-center gap-1.5 truncate text-muted-foreground text-xs">
           <OrchestratorIcon
@@ -167,7 +168,7 @@ function Panel(props: {
             threadRef={threadRef}
             role={role}
             workspaceId={scope?.workspaceId ?? "personal"}
-            workspaceName={scope?.name ?? "Personal"}
+            workspaceName={scope?.name ?? DEFAULT_WORKSPACE_LABEL}
             scope={scope}
             folded={remembered.folded}
             toggle={(section) => toggleSurfaceFolded(key, section)}

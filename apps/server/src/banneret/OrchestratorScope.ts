@@ -1,5 +1,6 @@
-// Banneret Hub: the workspaces that can hold orchestrators. Personal always can; a company
+// Banneret Hub: the workspaces that can hold orchestrators. Default always can; a company
 // workspace can once it has a relay. A named Solo workspace cannot.
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -24,7 +25,7 @@ export const loadScopes = Effect.fn("BanneretOrchestrator.loadScopes")(function*
   const owners = ownersByKey(workspaces);
   const personal: DesignationScope = {
     key: PERSONAL_KEY,
-    name: "Personal",
+    name: DEFAULT_WORKSPACE_LABEL,
     relayOrigin: undefined,
     contains: (project) => ownerOf(owners, project, environmentId) === undefined,
   };

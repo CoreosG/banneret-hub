@@ -48,10 +48,10 @@ function fresh() {
 }
 
 describe("the tab list", () => {
-  it("is Personal first, then the workspaces in the order given", () => {
+  it("is Default first, then the workspaces in the order given", () => {
     using _storage = keepBrowserStorage();
     expect(workspaceTabs([workspace("b", "Beta"), workspace("a", "Alpha")])).toEqual([
-      { key: "", id: null, name: "Personal" },
+      { key: "", id: null, name: "Default" },
       { key: "b", id: "b", name: "Beta" },
       { key: "a", id: "a", name: "Alpha" },
     ]);

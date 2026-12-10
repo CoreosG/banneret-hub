@@ -1,7 +1,11 @@
 // Banneret Hub: what the ownership repair shows a person: the No project threads on this machine, and
 // where each may go. It reads through the engine directly, not through the ownership-annotated thread
 // views, because those wait on the lock the repair holds.
-import { ScratchOwnersRepairError, type ScratchOwnersRepairResult } from "@t3tools/contracts";
+import {
+  DEFAULT_WORKSPACE_LABEL,
+  ScratchOwnersRepairError,
+  type ScratchOwnersRepairResult,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -34,7 +38,7 @@ export const scratchRepairListing = Effect.gen(function* () {
     .map((thread) => ({ threadId: thread.id, title: thread.title }));
   // The people who may assign a thread into a workspace are those who may move one there.
   const enrolment = yield* BanneretEnrolment;
-  const targets = [{ id: "personal", name: "Personal" }];
+  const targets = [{ id: "personal", name: DEFAULT_WORKSPACE_LABEL }];
   for (const workspace of yield* readForMemory) {
     if (workspace.deleted) continue;
     if (workspace.kind === "enterprise") {

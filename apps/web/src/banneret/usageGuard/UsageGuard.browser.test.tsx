@@ -155,9 +155,9 @@ it("saves a changed threshold and the guard switch for the account", async () =>
 it("edits a workspace's fallback list and options", async () => {
   arrange();
   await using screen = await render(settings());
-  const personal = screen.getByRole("region", { name: "Personal fallbacks" });
-  await personal.getByLabelText("Fallback provider for Personal").selectOptions("cursor-a");
-  await personal.getByLabelText("Fallback model for Personal").selectOptions("auto");
+  const personal = screen.getByRole("region", { name: "Default fallbacks" });
+  await personal.getByLabelText("Fallback provider for Default").selectOptions("cursor-a");
+  await personal.getByLabelText("Fallback model for Default").selectOptions("auto");
   await personal.getByRole("button", { name: "Add a fallback" }).click();
   expect(guard.saveWorkspace).toHaveBeenLastCalledWith(
     ENVIRONMENT,
@@ -169,7 +169,7 @@ it("edits a workspace's fallback list and options", async () => {
       ],
     }),
   );
-  await personal.getByLabelText("Without asking for Personal").click();
+  await personal.getByLabelText("Without asking for Default").click();
   expect(guard.saveWorkspace).toHaveBeenLastCalledWith(
     ENVIRONMENT,
     expect.objectContaining({
@@ -301,7 +301,7 @@ forEachViewport("usage guard settings", async (at) => {
   await expect.element(title).toBeVisible();
   expectNoPageScroll();
   expectUnclipped(title.element(), "the title");
-  for (const region of ["Claude · person-a", "Cursor · person-a", "Personal fallbacks"]) {
+  for (const region of ["Claude · person-a", "Cursor · person-a", "Default fallbacks"]) {
     const element = screen.getByRole("region", { name: region }).element() as HTMLElement;
     const box = element.getBoundingClientRect();
     expect(box.left, `${region} starts inside the window`).toBeGreaterThanOrEqual(0);
@@ -346,7 +346,7 @@ const personalAccount = () =>
     workspaces: [
       {
         workspaceId: "personal",
-        name: "Personal",
+        name: "Default",
         state: "off",
         effective: {},
         companySet: [],
@@ -372,7 +372,7 @@ it("still shows readable usage in a read-only session without exposing workspace
   await expect.element(screen.getByRole("link", { name: /Sharing & access/ })).toBeVisible();
 });
 
-forEachViewport("Personal Settings Usage Guard", async (at) => {
+forEachViewport("Default workspace Usage Guard", async (at) => {
   arrange({ status: status({ accounts: [personalAccount()], workspaces: [] }) });
   const ui = () => (
     <div className="h-dvh overflow-y-auto bg-background text-foreground">{settings()}</div>

@@ -411,7 +411,7 @@ export function LeavePanel(props: {
           Leaving revokes access to {company} on {label}.{" "}
           {keepWorkspace
             ? "Your other machines keep the workspace."
-            : "Its projects return to Personal."}
+            : "Its projects return to Default."}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>

@@ -2,7 +2,7 @@
 // person on this device. When it is on, the picker lists one group per machine: this machine, then
 // the machines that answer by name, then one quiet line per machine not heard from. The picker's
 // numbered shortcuts count project rows only, in the order shown.
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { DEFAULT_WORKSPACE_LABEL, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { type ReactElement, type ReactNode, isValidElement, useEffect, useState } from "react";
 import { create } from "zustand";
 
@@ -267,7 +267,7 @@ export function useActiveWorkspaceName(): string {
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
   const id = effectiveWorkspaceId(activeId, workspaces);
-  return workspaces.find((workspace) => workspace.id === id)?.name ?? "Personal";
+  return workspaces.find((workspace) => workspace.id === id)?.name ?? DEFAULT_WORKSPACE_LABEL;
 }
 
 interface UpstreamDescription {

@@ -46,7 +46,7 @@ function Tab({ folded = [] as string[], workspaceId = "company", live = false })
         threadRef={thread}
         role={role}
         workspaceId={workspaceId}
-        workspaceName={workspaceId === "personal" ? "Personal" : "Company workspace"}
+        workspaceName={workspaceId === "personal" ? "Default" : "Company workspace"}
         folded={folded}
         toggle={toggled}
         {...(live ? {} : { now: NOW })}
@@ -274,7 +274,7 @@ it("summarises usage by this workspace's own state, not the worst state in any w
   const personalView = {
     ...claude.workspaces[0]!,
     workspaceId: "personal",
-    name: "Personal",
+    name: "Default",
     state: "stopped" as const,
   };
   usage.value = {

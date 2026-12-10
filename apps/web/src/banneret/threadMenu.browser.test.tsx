@@ -233,12 +233,12 @@ forEachViewport("the thread menu's Orchestrator submenu holds the role items", a
   const orchestrator = page.getByRole("menuitem", { name: "Orchestrator" });
   await expect.element(orchestrator).toBeVisible();
   await orchestrator.click();
-  const retire = page.getByRole("menuitem", { name: "Retire as main orchestrator for Personal" });
+  const retire = page.getByRole("menuitem", { name: "Retire as main orchestrator for Default" });
   await expect.element(retire).toBeVisible();
   await expect
     .element(page.getByRole("menuitem", { name: "Make my main orchestrator for Guild" }))
     .toBeVisible();
-  for (const name of ["Orchestrator", "Retire as main orchestrator for Personal"]) {
+  for (const name of ["Orchestrator", "Retire as main orchestrator for Default"]) {
     expectInside(page.getByRole("menuitem", { name }).element(), windowRect(), name);
   }
   await at.screenshot();
