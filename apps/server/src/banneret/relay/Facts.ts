@@ -151,6 +151,18 @@ export const ownersByKey = workspaceOwnersByKey;
 export const projectPathKey = (environmentId: string, root: string) =>
   `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
+/** The claim keys a project matches: its folder, and its repository when it has one. */
+export const claimKeysOf = (
+  project: Pick<FactsProject, "workspaceRoot" | "repositoryIdentity">,
+  environmentId: string,
+) => {
+  const identity = project.repositoryIdentity ?? null;
+  return {
+    folder: projectPathKey(environmentId, project.workspaceRoot),
+    repo: identity === null ? undefined : `repo:${repositoryGroupingKeyOf(identity)}`,
+  };
+};
+
 /**
  * The one workspace a project belongs to, undefined when unclaimed, null when two workspaces claim it
  * or a company claims its repository but not this folder. Every server check uses this.
@@ -160,12 +172,8 @@ export const ownerOf = (
   project: FactsProject,
   environmentId: string,
 ) => {
-  const identity = project.repositoryIdentity ?? null;
-  const keys = [
-    projectPathKey(environmentId, project.workspaceRoot),
-    ...(identity === null ? [] : [`repo:${repositoryGroupingKeyOf(identity)}`]),
-  ];
-  return uncontestedWorkspaceOwnerOfKeys(owner, keys);
+  const { folder, repo } = claimKeysOf(project, environmentId);
+  return uncontestedWorkspaceOwnerOfKeys(owner, repo === undefined ? [folder] : [folder, repo]);
 };
 
 /**

@@ -131,6 +131,9 @@ Rules:
 - **Agent decision, pending approval.** Saving a company workspace with a row ticked claims the folder of each
   checkout the row already shows there by its repository claim alone, and moves nothing. Until then the row
   reads "Not shared with the company until saved" [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+- **Agent decision, pending approval.** At start, a machine adds that claim where both the project and the
+  company's repository claim date from before v0.1.1409 was published, unless the folder was ever claimed or
+  released or another workspace claims the repository too [apps/server/src/banneret/companyFolderBackfill.ts].
 - A project created while a named workspace is active joins it by its folder: added, cloned (from the palette
   or a link), imported during setup or added to another machine. It does so even when another workspace claims
   its repository, and a folder that is already claimed stays where it is. An existing project never moves this
