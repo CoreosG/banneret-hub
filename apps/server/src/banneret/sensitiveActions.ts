@@ -14,6 +14,7 @@ import {
   httpPerson,
   httpRead,
   httpSafe,
+  linkedAgentActivityPath,
   ownerConfirmationsPath,
   peerPairingApprovalPath,
   peerPairingDispatch,
@@ -205,6 +206,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     // Its receiver verifies a signed operation and the source person's approval itself.
     ...from("attested", ["t3_linked_organization", `POST ${ownerConfirmationsPath}`]),
     ...from("read", [
+      `GET ${linkedAgentActivityPath}`,
       `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
       `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,
       `GET ${PEER_LINK_THREAD_ITEM_ROUTE}`,

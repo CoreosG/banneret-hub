@@ -5,6 +5,7 @@ export type BanneretSubscriptionTag =
   | "server.banneretUsageGuardWatch"
   | "server.banneretFirstDeviceChanges"
   | "banneretRelay.feed"
+  | "banneretRelay.linkedAgentActivity"
   | "banneretWorkspaces.scratchOwners"
   | "leases.orchestratorChanges"
   | "plugins.approvals"

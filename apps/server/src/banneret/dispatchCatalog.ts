@@ -15,6 +15,7 @@ export const wsSafe = [
   "banneretRelay.feed",
   "banneretRelay.feedPage",
   "banneretRelay.graveyardPage",
+  "banneretRelay.linkedAgentActivity",
   "banneretRelay.machines",
   "banneretRelay.matchProjects",
   "banneretRelay.needs",

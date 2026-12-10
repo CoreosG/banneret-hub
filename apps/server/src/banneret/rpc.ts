@@ -44,6 +44,7 @@ import { recipeSetupRpcHandlers } from "./chat/RecipeSetup.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
+import { linkedAgentActivityHandlers } from "./linkedAgentActivity.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -118,6 +119,7 @@ export const handlers = Effect.fnUntraced(function* (
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth, person),
     ...(yield* crossWorkspaceRpcHandlers(person)),
+    ...(yield* linkedAgentActivityHandlers(person)),
     ...OrchestratorWatch.rpcHandlers(person),
     [FIRST_DEVICE_CHANGES_WS_METHOD]: () =>
       firstDeviceChanges(session, serverAuth).pipe(

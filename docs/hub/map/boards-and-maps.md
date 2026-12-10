@@ -14,8 +14,12 @@ A **map** (the build map) shows planned work in stages, with what each item rest
 machine-readable **stage plan** file. The plan carries structure only; each item's status comes from its task on
 the tracker. A relay with no plan configured offers no map.
 
-Both are snapshot-only: the relay writes immutable snapshot files and the Hub reads them
-([relay](relay.md)). Tasks and claims are described in [tasks and leases](tasks-and-leases.md).
+The relay writes immutable snapshot files for boards and maps ([relay](relay.md)). The Hub overlays the live agent
+activity used by [Working now](today-and-needs-you.md#where-each-block-comes-from). The Agent at work figure counts
+each active thread once, including threads without a task. A task ring comes from a matching thread issue link or
+relay activity. A task marked active only by the relay adds one to the figure when that task is shown
+[apps/web/src/banneret/agentActivity.logic.ts]. Tasks and claims are described in
+[tasks and leases](tasks-and-leases.md).
 
 ## Parts
 

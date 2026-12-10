@@ -1556,6 +1556,41 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
+it.effect("hides unnamed grants and requests when their link ends", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { grants, requests } = yield* withRequests;
+    yield* grants.ready;
+    const titled = ThreadId.make("titled-thread");
+    yield* seedLink("ended", "Old link", laptop);
+    yield* seedLink("live", "Live link", laptop);
+    yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'ended'`;
+    yield* grants.grant(remoteOrchestrator, "ended");
+    yield* grants.grant(titled, "ended");
+    yield* grants.noteLinkTitle("ended", titled, "Plan the release");
+    yield* grants.grant(remoteOrchestrator, "live");
+    yield* requests.ask("grant", remoteOrchestrator, "ended");
+    const saved = yield* requests.ask("revoke", titled, "ended");
+    const live = yield* requests.ask("grant", remoteOrchestrator, "live");
+
+    const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+    const result = yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
+      ["ended", "Plan the release"],
+      ["live", null],
+    ]);
+    expect(result.requests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: saved, threadTitle: "Plan the release" }),
+        expect.objectContaining({ id: live, threadTitle: null }),
+      ]),
+    );
+    expect(result.waiting).toBe(2);
+    expect(result.requests).toHaveLength(2);
+    expect(yield* grants.hasLink("ended", remoteOrchestrator)).toBe(true);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
 it.effect("gives agents no MCP tool that grants", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

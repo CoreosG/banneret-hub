@@ -5,6 +5,7 @@ import {
   AuthAccessReadScope,
   personDeviceIdentityUrl,
   AuthAccessWriteScope,
+  BANNERET_RELAY_FEED_WS_METHODS,
   CROSS_WORKSPACE_WS_METHODS,
   ThreadId,
   EnvironmentId,
@@ -15,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import {
   HttpClient,
   HttpClientResponse,
@@ -29,6 +31,7 @@ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { ServerConfig, layerTest } from "../config.ts";
 import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
@@ -36,6 +39,7 @@ import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { layerTest as settingsLayer } from "../serverSettings.ts";
 import { pairingRedirect } from "./linkedOrchestratorProof.ts";
+import { linkedAgentActivityHandlers, linkedAgentActivityRoute } from "./linkedAgentActivity.ts";
 import { ownerConfirmationsRoute, syncOwnerConfirmations } from "./ownerConfirmations.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { readPersonDevices } from "./personDeviceStore.ts";
@@ -84,7 +88,13 @@ const host = Effect.fnUntraced(function* (name: string) {
       : undefined;
   };
   const peers = Layer.mock(PeerLinks)({
-    names: Effect.succeed([]),
+    enabled: Effect.succeed(true),
+    names: Effect.sync(() =>
+      Array.from(links.keys(), (key) => ({
+        environmentId: EnvironmentId.make(key),
+        label: key,
+      })),
+    ),
     recordExpiry: () => Effect.void,
     get: (environmentId) => Effect.succeed(Option.fromNullishOr(peer(environmentId))),
     resolve: (environmentId) =>
@@ -108,18 +118,38 @@ const host = Effect.fnUntraced(function* (name: string) {
     },
   );
   const named = ThreadId.make("release-planning");
+  const shell = { ...liveThreadShell(named), title: "Plan the release" };
   const readers = yield* Layer.build(
     Layer.mock(ThreadManagementService)({
-      getThreadShell: (threadId) =>
-        Effect.succeed(
-          threadId === named ? ({ id: named, title: "Plan the release" } as never) : null,
-        ),
+      getThreadShell: (threadId) => Effect.succeed(threadId === named ? shell : null),
+      listActiveShellIndex: () =>
+        Effect.succeed([
+          {
+            id: named,
+            projectId: shell.projectId,
+            lineage: shell.lineage,
+            settledOverride: null,
+            settledAt: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            snoozedUntil: null,
+            mayBeLive: true,
+            hasRemoteTasks: false,
+          },
+        ]),
+      getShellSnapshot: () =>
+        Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: [shell],
+          archivedThreads: [],
+        }),
     }),
   );
   const routeServices = Context.merge(runtime, readers);
-  const route = yield* HttpRouter.toHttpEffect(ownerConfirmationsRoute).pipe(
-    Effect.provideContext(routeServices),
-  );
+  const route = yield* HttpRouter.toHttpEffect(
+    Layer.merge(ownerConfirmationsRoute, linkedAgentActivityRoute),
+  ).pipe(Effect.provideContext(routeServices));
   const requestServices = Context.omit(PeerLinks)(routeServices);
   return {
     id,
@@ -178,12 +208,15 @@ const transport = (hosts: ReadonlyArray<Host>) => {
     HttpClient.make((request, url) => {
       const destination = hosts.find((entry) => entry.origin === url.origin);
       if (!destination) return Effect.die("Unexpected owner confirmation destination");
-      if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON body");
+      if (request.method === "POST" && request.body._tag !== "Uint8Array")
+        return Effect.die("Expected a JSON body");
       const incoming = HttpServerRequest.fromWeb(
         new Request(url, {
           method: request.method,
           headers: request.headers,
-          body: new TextDecoder().decode(request.body.body),
+          ...(request.body._tag === "Uint8Array" && {
+            body: new TextDecoder().decode(request.body.body),
+          }),
         }),
       );
       return destination.handler.pipe(
@@ -203,6 +236,38 @@ const sync = (target: Host, hosts: ReadonlyArray<Host>) =>
     Effect.provide(transport(hosts)),
     Effect.provideContext(target.context),
   );
+
+it.live("reads a one-way linked host's live threads only after the host confirms the pairing", () =>
+  Effect.gen(function* () {
+    const source = yield* host("source");
+    const builder = yield* host("builder");
+    const paired = yield* connect(source, builder);
+    const read = Effect.gen(function* () {
+      const handlers = yield* linkedAgentActivityHandlers(Effect.succeed(true));
+      return (yield* Stream.runHead(handlers[BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]()))
+        .valueOrUndefined;
+    }).pipe(Effect.provide(transport([builder])), Effect.provideContext(source.context));
+
+    expect(yield* read).toEqual([
+      { environmentId: builder.id, label: builder.id, owner: false, threads: [] },
+    ]);
+    yield* builder.confirm(paired);
+    expect(yield* read).toEqual([
+      {
+        environmentId: builder.id,
+        label: builder.id,
+        owner: true,
+        threads: [
+          { threadId: "release-planning", title: "Plan the release", state: "working", issues: [] },
+        ],
+      },
+    ]);
+    yield* builder.confirm(paired, false);
+    expect(yield* read).toEqual([
+      { environmentId: builder.id, label: builder.id, owner: false, threads: [] },
+    ]);
+  }),
+);
 
 it.live(
   "imports owner devices and incoming link identities, preserves local revocation, and seeds a newly linked host",
