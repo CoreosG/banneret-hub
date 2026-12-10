@@ -1571,21 +1571,30 @@ export const rpcHandlers = {
     threadId,
     url,
     projects,
+    privateConfirmed,
   }: {
     threadId: ThreadId;
     url: string;
     projects: boolean;
+    privateConfirmed?: boolean | undefined;
   }) {
     const access = yield* reviewAccess(threadId);
     yield* access.open((s) => s.repo.setting());
     return yield* Effect.promise(async () => {
       try {
-        await access.repo.configure(url, projects);
+        await access.repo.configure(url, projects, privateConfirmed);
         return url ? "Git copy enabled." : "Git copy disabled.";
       } catch (e) {
         return e instanceof Error ? e.message : "Could not configure Git copy.";
       }
     });
+  }, Effect.mapError(memoryRpcError)),
+  "memory.gitCopyKey": Effect.fn("BanneretMemory.gitCopyKey")(function* (
+    input: import("@t3tools/contracts").MemoryGitKeyInput,
+  ) {
+    const access = yield* reviewAccess(input.threadId);
+    yield* access.open((s) => s.repo.setting());
+    return yield* Effect.promise(() => access.repo.key(input));
   }, Effect.mapError(memoryRpcError)),
   "memory.sync": Effect.fn("BanneretMemory.sync")(function* ({ threadId }: { threadId: ThreadId }) {
     const access = yield* reviewAccess(threadId);

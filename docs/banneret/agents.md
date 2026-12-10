@@ -545,8 +545,10 @@ It skips existing keys and refuses suspected credentials. Imported notes are pro
 Review them individually or explicitly confirm an import batch in the command card.
 
 For a Git backup, open **Import or sync memory** in the environment's Memory settings,
-choose an orchestrator, and save the HTTPS URL of a private GitHub repository you own.
-Hub uses that machine's GitHub login. Copies are unencrypted. The workspace syncs after
+choose an orchestrator, and save the address of a private Git repository. For GitHub, use the
+HTTPS URL of a private repository you own; Hub checks it with that machine's GitHub login.
+For another host, use an HTTPS or SSH address. Hub cannot check who can read it, so it asks
+you to confirm that it is private first. Copies are unencrypted. The workspace syncs after
 note changes, and **Sync now** in the `/memory` card also checks for remote changes.
 Enterprise workspaces copy personal notes by default. You can include project notes if
 your company allows Git copies. Review conflicting edits in the card before syncing

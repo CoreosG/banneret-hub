@@ -168,7 +168,7 @@ forEachViewport("Memory copy destinations", async (at) => {
     sync: sync.element(),
     off: screen.getByRole("button", { name: "Turn off" }).element(),
     git: screen.getByRole("heading", { name: "Private Git repository" }).element(),
-    repository: screen.getByRole("textbox", { name: "Private GitHub repository" }).element(),
+    repository: screen.getByRole("textbox", { name: "Private Git repository" }).element(),
   };
   expectNoOverlap(parts);
   for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label, "x");

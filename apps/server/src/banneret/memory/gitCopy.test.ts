@@ -4,7 +4,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import { afterEach, expect, it } from "vite-plus/test";
-import { allowsPersonalRepo, syncCopy, verifyRepo } from "./gitCopy.ts";
+import { MEMORY_REMOTE_UNCONFIRMED, ThreadId, type MemoryGitKeyView } from "@t3tools/contracts";
+import * as Redacted from "effect/Redacted";
+import { allowsPersonalRepo, syncCopy, verifyRemote, verifyRepo } from "./gitCopy.ts";
+import { repoCommands } from "./repoSync.ts";
 import { makeMemoryScan } from "./files.ts";
 import { compileSecretPatterns } from "../safety/secretScan.ts";
 import { withNotes, type NoteStore } from "./store.ts";
@@ -249,4 +252,242 @@ it("never copies a candidate or a queued proposal to the person's repository", a
     encoding: "utf8",
   });
   expect(history).not.toContain("held candidate");
+});
+
+const threadId = ThreadId.make("thread");
+const idle = () => new Promise<void>(() => {});
+const gitOut = (url: string, ...args: string[]) =>
+  NodeChildProcess.execFileSync("git", ["--git-dir", url, ...args], { encoding: "utf8" });
+const files = (url: string) =>
+  gitOut(url, "ls-tree", "-r", "--name-only", "HEAD").trim().split("\n");
+/** Every object the remote holds, in any commit: file contents, file names and commit messages. */
+const everyObject = (url: string) => gitOut(url, "cat-file", "--batch-all-objects", "--batch");
+
+function hub(machine: { ctx: Parameters<typeof syncCopy>[0] }) {
+  const keys = new Map<string, Uint8Array>();
+  const repo = repoCommands(
+    {
+      ...machine.ctx,
+      delay: idle,
+      keys: {
+        get: async (salt) => keys.get(salt),
+        set: async ({ salt, key }) => void keys.set(salt, key),
+        remove: async (salt) => void keys.delete(salt),
+      },
+    },
+    async () => {},
+  );
+  const newKey = async (action: "setup" | "rotate") => {
+    const view = await repo.key({ threadId, action });
+    const done = await repo.key({
+      threadId,
+      action: "confirm",
+      pendingId: view.pendingId!,
+      acknowledged: true,
+    });
+    expect(done).toMatchObject({ state: "on", status: "Memory synced." });
+    return Redacted.value(view.phrase!);
+  };
+  const unlock = (phrase: string): Promise<MemoryGitKeyView> =>
+    repo.key({ threadId, action: "unlock", phrase: Redacted.make(phrase) });
+  return { ...repo, keys, newKey, unlock };
+}
+
+it("never gives an encrypted copy's remote any plaintext, and restores it with the phrase", async () => {
+  const { a, b, url } = setup();
+  const personalFile = a.ctx.file + "-personal";
+  withNotes(
+    personalFile,
+    "",
+    123,
+    (s) =>
+      s.propose({
+        scope: "personal",
+        key: "umber-habit",
+        text: "teal preference",
+        kind: "feedback",
+        source: "me",
+      }),
+    undefined,
+    true,
+    undefined,
+    undefined,
+    true,
+  );
+  const A = hub({ ctx: { ...a.ctx, personalFile } });
+  const B = hub(b);
+  const phrase = await A.newKey("setup");
+  a.open((s) => {
+    s.repo.configure(url, true);
+    s.propose({
+      scope: "project",
+      key: "quartz-plan",
+      text: "violet launch notes",
+      kind: "project",
+      source: "person",
+    });
+  });
+  await A.sync();
+  a.open((s) =>
+    s.review("style", s.list(false).find((n) => n.key === "style")!.version, {
+      kind: "editConfirm",
+      text: "amber second draft",
+    }),
+  );
+  await A.sync();
+
+  const stored = everyObject(url);
+  for (const secret of [
+    "style",
+    "first",
+    "amber",
+    "quartz-plan",
+    "violet",
+    "umber",
+    "teal",
+    phrase,
+  ])
+    expect(stored).not.toContain(secret);
+  expect(files(url).filter((path) => path.endsWith(".md"))).toEqual([]);
+  expect(files(url).some((path) => path.startsWith("personal/"))).toBe(true);
+
+  const head = gitOut(url, "rev-parse", "HEAD");
+  expect((await B.unlock("wrong-phrase")).error).toContain("does not open");
+  expect(b.open((s) => s.list(false))).toEqual([]);
+  b.open((s) => s.repo.configure(url, true));
+  expect(await B.unlock(phrase)).toMatchObject({ state: "on", status: "Memory synced." });
+  expect(b.open((s) => [s.read("style").text, s.read("quartz-plan").text])).toEqual([
+    "amber second draft",
+    "violet launch notes",
+  ]);
+  expect(gitOut(url, "rev-parse", "HEAD")).toBe(head);
+});
+
+it("encrypts an existing copy and keeps a machine without the phrase from writing to it", async () => {
+  const { a, b, url } = setup();
+  const A = hub(a);
+  const B = hub(b);
+  await A.sync();
+  await B.sync();
+  await A.newKey("setup");
+  expect(files(url)).toEqual([
+    "banneret-encryption.json",
+    expect.stringMatching(/^common\/workspace\/note-[a-f0-9]{32}\.sealed$/),
+  ]);
+
+  const head = gitOut(url, "rev-parse", "HEAD");
+  b.edit("typed on the other machine");
+  expect(await B.sync()).toContain("Unlock it with its recovery phrase");
+  expect(await B.key({ threadId, action: "read" })).toMatchObject({ state: "locked" });
+  expect(b.open((s) => s.read("style").text)).toBe("typed on the other machine");
+  expect(gitOut(url, "rev-parse", "HEAD")).toBe(head);
+
+  // A repository that loses its marker is never taken as permission to write plaintext.
+  gitOut(url, "update-ref", "HEAD", gitOut(url, "rev-parse", "HEAD~1").trim());
+  expect(await B.sync()).toContain("not encrypted");
+  expect(everyObject(url)).not.toContain("typed on the other machine");
+});
+
+it("rotates the key: the old phrase stops working and other machines wait for the new one", async () => {
+  const { a, b, url } = setup();
+  const A = hub(a);
+  const B = hub(b);
+  const old = await A.newKey("setup");
+  await B.unlock(old);
+  const before = files(url);
+
+  const next = await A.newKey("rotate");
+  expect(files(url)).toHaveLength(before.length);
+  expect(files(url)[1]).not.toBe(before[1]);
+  const head = gitOut(url, "rev-parse", "HEAD");
+  b.edit("written before unlocking again");
+  expect(await B.sync()).toContain("Unlock it with its recovery phrase");
+  expect((await B.unlock(old)).error).toContain("does not open");
+  expect(gitOut(url, "rev-parse", "HEAD")).toBe(head);
+  // Both machines have dropped the old key.
+  expect([A.keys.size, B.keys.size]).toEqual([1, 0]);
+
+  expect(await B.unlock(next)).toMatchObject({ state: "on", status: "Memory synced." });
+  await A.sync();
+  expect(a.open((s) => s.read("style").text)).toBe("written before unlocking again");
+  expect(everyObject(url)).not.toContain("written before unlocking again");
+});
+
+it("changes nothing when an encrypted file was altered", async () => {
+  const { a, b, url } = setup();
+  const A = hub(a);
+  const B = hub(b);
+  await B.unlock(await A.newKey("setup"));
+  a.edit("newer text");
+  await A.sync();
+  const checkout = url + "-checkout";
+  NodeChildProcess.execFileSync("git", ["clone", "--quiet", url, checkout]);
+  const path = NodePath.join(checkout, files(url)[1]!);
+  const envelope = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+  const swapped = envelope.ciphertext.startsWith("A") ? "B" : "A";
+  NodeFS.writeFileSync(
+    path,
+    JSON.stringify({ ...envelope, ciphertext: swapped + envelope.ciphertext.slice(1) }),
+  );
+  const inCheckout = (...args: string[]) =>
+    NodeChildProcess.execFileSync("git", [
+      "-C",
+      checkout,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@localhost",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ]);
+  inCheckout("commit", "--quiet", "-am", "alter");
+  inCheckout("push", "--quiet");
+
+  expect(await B.sync()).toContain("changed or damaged");
+  expect(b.open((s) => s.read("style").text)).toBe("first");
+});
+
+it("asks the person before copying to a remote it cannot check", async () => {
+  const { a, url } = setup();
+  const repo = repoCommands({ ...a.ctx, delay: idle });
+  const gitlab = "https://gitlab.com/someone/memory.git";
+  await expect(repo.configure(gitlab, false)).rejects.toThrow(MEMORY_REMOTE_UNCONFIRMED);
+  expect(a.open((s) => s.repo.setting().url)).toBe(url);
+  // A saved address without the confirmation is refused before Git runs.
+  a.open((s) => s.repo.configure(gitlab, false));
+  await expect(syncCopy(a.ctx)).rejects.toThrow(MEMORY_REMOTE_UNCONFIRMED);
+  await repo.configure(gitlab, false, true);
+  await repo.configure(gitlab, true);
+  await expect(repo.configure("git@gitlab.com:someone/other.git", false)).rejects.toThrow(
+    MEMORY_REMOTE_UNCONFIRMED,
+  );
+});
+
+it("accepts only HTTPS and SSH remotes, and a confirmation never skips the GitHub check", async () => {
+  const lookup = async () => ({ visibility: "PUBLIC", owner: "owner", login: "owner" });
+  for (const url of [
+    "https://github.com/owner/memory",
+    "https://GitHub.com./owner/memory",
+    "git@github.com:owner/memory.git",
+    "ssh://git@ssh.github.com:443/owner/memory.git",
+  ])
+    await expect(verifyRemote(url, true, lookup)).rejects.toThrow("private");
+  for (const url of [
+    "ext::sh -c id",
+    "/srv/memory.git",
+    "file:///srv/memory.git",
+    "http://gitlab.com/someone/memory",
+    "https://someone:password@gitlab.com/someone/memory",
+    "https://github%2Ecom/owner/memory",
+    "https://gitlab.com\\@github.com/owner/memory",
+    "ssh://-oProxyCommand=id/memory",
+  ])
+    await expect(verifyRemote(url, true, lookup)).rejects.toThrow("HTTPS or SSH");
+  for (const url of [
+    "https://gitlab.com/someone/memory.git",
+    "git@gitlab.com:group/memory.git",
+    "ssh://git@git.example.org:2222/someone/memory.git",
+  ])
+    await expect(verifyRemote(url, true, lookup)).resolves.toBeUndefined();
 });

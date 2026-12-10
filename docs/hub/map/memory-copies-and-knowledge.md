@@ -11,8 +11,8 @@ Three things that sit next to the [memory](memory.md) store.
 - **Relay copy:** a person may keep an encrypted copy of their workspace notes on their company relay, when the
   relay offers it. It is opt-in per store and encrypted on the Hub with a key derived from a recovery phrase that
   the Hub never keeps.
-- **Git copy:** a person may copy their notes to a private Git repository they own, and back. It is opt-in per
-  store, unencrypted, and uses that machine's own Git login.
+- **Git copy:** a person may copy their notes to a private Git repository, and back. It is opt-in per store and
+  uses that machine's own Git login. It is unencrypted unless the person gives it a recovery phrase.
 - **Knowledge search:** an orchestrator can point its store at Markdown folders on the machine. Agents then
   search them with `banneret_kb_search`.
   The relay also has its own read-only knowledge browser for staff, fed from a knowledge repository.
@@ -24,7 +24,8 @@ Three things that sit next to the [memory](memory.md) store.
 | Relay copy encryption           | app server     | [apps/server/src/banneret/memory/copyCrypto.ts]                                                                                                            |
 | Relay copy sync and restore     | app server     | [apps/server/src/banneret/memory/relayCopy.ts], [apps/server/src/banneret/memory/relayCopyService.ts], [apps/server/src/banneret/memory/relayCopyState.ts] |
 | Memory copy settings            | web            | [apps/web/src/banneret/MemoryCopies.tsx]                                                                                                                   |
-| Git copy sync                   | app server     | [apps/server/src/banneret/memory/gitCopy.ts:126-299], [apps/server/src/banneret/memory/repoSync.ts:1-57], [apps/server/src/banneret/memory/syncState.ts]   |
+| Git copy sync                   | app server     | [apps/server/src/banneret/memory/gitCopy.ts:209-510], [apps/server/src/banneret/memory/repoSync.ts:75-214], [apps/server/src/banneret/memory/syncState.ts] |
+| Git copy encryption             | app server     | [apps/server/src/banneret/memory/gitCopyCrypto.ts], [apps/server/src/banneret/memory/repoSync.ts:108-200]                                                  |
 | Git copy settings               | web            | [apps/web/src/banneret/MemoryRepo.tsx]                                                                                                                     |
 | Local knowledge index           | app server     | [apps/server/src/banneret/memory/KbIndex.ts:1-103]                                                                                                         |
 | `banneret_kb_search` tool       | app server MCP | [apps/server/src/banneret/agents/tools.ts:484-491], [apps/server/src/banneret/agents/handlers.ts:385-404]                                                  |
@@ -35,43 +36,75 @@ Three things that sit next to the [memory](memory.md) store.
 
 ### Git copy
 
-Setting it up [docs/banneret/agents.md:523-530], [apps/server/src/banneret/memory/repoSync.ts:47-55]:
+Setting it up [docs/banneret/agents.md:547-556], [apps/server/src/banneret/memory/repoSync.ts:201-212]:
 
-1. In an orchestrator thread's memory settings, the person saves the HTTPS URL of a repository.
-2. The Hub checks the URL is `https://github.com/<owner>/<name>` and that the repository is private and owned
-   by the signed-in login. A URL of another form fails with "Enter the HTTPS URL of a private GitHub repository
-   you own." [apps/server/src/banneret/memory/gitCopy.ts:108-110]. A repository that is not private, or not owned
-   by the login, fails with "Git copy requires a private repository you own."
-   [apps/server/src/banneret/memory/gitCopy.ts:111-113].
-3. In a company workspace, the relay must allow it: the copy is allowed when the signed capabilities read
+1. In an orchestrator thread's memory settings, the person saves the HTTPS or SSH address of a repository. Other
+   Git transports, local paths and addresses with a password are refused [apps/server/src/banneret/memory/gitCopy.ts:134-155].
+2. A `github.com` repository must use the HTTPS form, be private and be owned by the signed-in login, checked
+   through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:125-132]. A confirmation never skips this check.
+3. Any other host has no check, so settings ask "Is this repository private?" before the address is saved. The
+   confirmation is kept for that exact address and asked again for another one. Without it nothing is cloned
+   or pushed [apps/server/src/banneret/memory/gitCopy.ts:150-155], [apps/web/src/banneret/MemoryRepo.tsx].
+4. In a company workspace, the relay must allow it: the copy is allowed when the signed capabilities read
    succeeds and either has no `memory` key or has `memory.personalRepo` absent or `true`. Any read failure refuses
-   the copy [apps/server/src/banneret/memory/gitCopy.ts:52-62], [apps/server/src/banneret/memory/access.ts:124-137].
-4. Clearing the URL stops future copies. Existing history stays in the repository [docs/banneret/agents.md:529-530].
+   the copy [apps/server/src/banneret/memory/gitCopy.ts:71-80], [apps/server/src/banneret/memory/access.ts:195-209].
+5. Clearing the address stops future copies. Existing history stays in the repository.
 
-What is copied [apps/server/src/banneret/memory/gitCopy.ts:166-276]:
+What is copied [apps/server/src/banneret/memory/gitCopy.ts:376-493]:
 
 - Workspace notes go to `<storeHash>/workspace/note-<key>.md`.
 - Project notes go to `<storeHash>/project/<projectHash>/note-<key>.md`. In a company workspace they are
   copied only when the person ticks project notes.
 - Personal notes are never copied, to Git or to the relay. They live in a store of their own ([Memory boxes](memory.md#memory-boxes)).
-- Each folder gets a `MEMORY.md` index of links.
+- Each folder of an unencrypted copy gets a `MEMORY.md` index of links.
 - The commit is "memory: update notes" by "Banneret Hub <memory@localhost>", pushed to the default branch.
 - Git runs with hooks off, redirects refused, no prompts, a 60 s timeout, in a temporary bare clone
-  [apps/server/src/banneret/memory/gitCopy.ts:12-50, 137-157].
+  [apps/server/src/banneret/memory/gitCopy.ts:31-69, 209-278].
 
 | Per-note sync state                      | Condition                                    | Action                                                                                                                          | Source                                               |
 | ---------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Same                                     | Local and remote hashes equal                | Remember both                                                                                                                   | [apps/server/src/banneret/memory/gitCopy.ts:207-212] |
-| Local ahead                              | Remote equals the last remote; local changed | Push local (or delete remote)                                                                                                   | [apps/server/src/banneret/memory/gitCopy.ts:213-216] |
-| Remote ahead                             | Remote changed; local unchanged              | Local note replaced by a proposal "Copied from your private repository." with its stored fields restored                        | [apps/server/src/banneret/memory/gitCopy.ts:217-240] |
-| Both changed                             | Remote and local both changed                | Proposal "Both copies changed. Choose the text to keep." with the remote text as the alternative; the key is held as a conflict | [apps/server/src/banneret/memory/gitCopy.ts:221-238] |
-| Deleted on one side, edited on the other | none                                         | Proposal "Git conflict. One copy was deleted. …"                                                                                | [apps/server/src/banneret/memory/gitCopy.ts:230-234] |
-| Conflict held                            | Person confirms the proposal                 | Conflict cleared; next sync pushes                                                                                              | [apps/server/src/banneret/memory/syncState.ts:9]     |
+| Same                                     | Local and remote hashes equal                | Remember both                                                                                                                   | [apps/server/src/banneret/memory/gitCopy.ts:423-426] |
+| Local ahead                              | Remote equals the last remote; local changed | Push local (or delete remote)                                                                                                   | [apps/server/src/banneret/memory/gitCopy.ts:427-430] |
+| Remote ahead                             | Remote changed; local unchanged              | Local note replaced by a proposal "Copied from your private repository." with its stored fields restored                        | [apps/server/src/banneret/memory/gitCopy.ts:431-462] |
+| Both changed                             | Remote and local both changed                | Proposal "Both copies changed. Choose the text to keep." with the remote text as the alternative; the key is held as a conflict | [apps/server/src/banneret/memory/gitCopy.ts:435-458] |
+| Deleted on one side, edited on the other | none                                         | Proposal "Git conflict. One copy was deleted. …"                                                                                | [apps/server/src/banneret/memory/gitCopy.ts:444-448] |
+| Conflict held                            | Person confirms the proposal                 | Conflict cleared; next sync pushes                                                                                              | [apps/server/src/banneret/memory/syncState.ts:11]    |
 
 When it runs: 1,200 ms after a note change in that store, on **Sync now**, and on save
-[apps/server/src/banneret/memory/access.ts:116-121], [apps/server/src/banneret/memory/repoSync.ts:29-43].
-Syncs of one store are serialised. The last status message is stored and shown [apps/server/src/banneret/memory/repoSync.ts:17-28].
-A remote note with a bad name, key or scope stops the sync with an error [apps/server/src/banneret/memory/gitCopy.ts:176-177, 219-220].
+[apps/server/src/banneret/memory/access.ts:224], [apps/server/src/banneret/memory/repoSync.ts:93-107].
+Syncs of one store are serialised. The last status message is stored and shown [apps/server/src/banneret/memory/repoSync.ts:80-92].
+A remote note with a bad name, key or scope stops the sync with an error [apps/server/src/banneret/memory/gitCopy.ts:292-293, 433-434].
+
+#### Encrypted Git copy
+
+The `memory.gitCopyKey` RPC sets it up, unlocks it and changes its key. No settings control calls
+it yet.
+
+- **One key per repository.** `banneret-encryption.json` at the root marks the repository as encrypted. It holds
+  an envelope v1 with the salt and no note, used to check a phrase [apps/server/src/banneret/memory/gitCopyCrypto.ts:9-39].
+- **Files.** Each note is `<folder>/note-<id>.sealed`, an envelope v1 as in the relay copy. The ID is an HMAC of
+  folder and note key under a key derived from the copy key, so file names say nothing and one note has one file.
+  There is no `MEMORY.md`. Folder names, the number of notes, their sizes and commit times stay visible
+  [apps/server/src/banneret/memory/gitCopyCrypto.ts:41-76].
+- **Setup.** A new recovery phrase is shown once and changes nothing until the person says they saved it.
+  Then one commit encrypts every note file the repository holds and removes the indexes. Earlier commits keep
+  the plaintext they already had [apps/server/src/banneret/memory/gitCopy.ts:305-349].
+- **Change the key.** The same steps with a new phrase, from a machine that holds the current key. The machine
+  forgets the old key. The old phrase still opens earlier commits.
+- **Unlock.** Another machine, or one that has not seen the new key, enters the phrase. A wrong phrase changes
+  nothing.
+- **Never plaintext.** A machine that cannot open the marker writes nothing. So does a machine that saw the
+  repository encrypted and no longer finds the marker. Turning the Git copy off (clearing the address) is what
+  ends the requirement [apps/server/src/banneret/memory/gitCopy.ts:361-375].
+
+| Repository         | This store                 | Sync does                                       |
+| ------------------ | -------------------------- | ----------------------------------------------- |
+| No marker          | Never saw it encrypted     | Plaintext copy                                  |
+| No marker          | Requires encryption        | Writes nothing; asks to set up encryption again |
+| Marker             | Holds the key for its salt | Encrypted copy                                  |
+| Marker             | No key, or another salt    | Writes nothing; asks for the recovery phrase    |
+| Marker, newer form | Any                        | Writes nothing; asks to update Banneret Hub     |
+| Altered note file  | Holds the key              | Writes nothing and imports nothing              |
 
 ### Relay copy
 
@@ -152,30 +185,33 @@ or turning on. Syncs of one store are serialised.
 
 - `memory.relayCopy` RPC: read, setup, confirm, cancel, unlock, restore, sync, pause, resume, remove.
 - Relay `/relay/v1/memory/notes` through the signed device client (`signedMemoryCopy`).
-- `memory.repoSetting`, `memory.setRepo`, `memory.sync` RPCs [apps/server/src/banneret/lease/LeaseService.ts:767-804].
+- `memory.repoSetting`, `memory.setRepo`, `memory.gitCopyKey` (read, setup, rotate, confirm, cancel, unlock) and
+  `memory.sync` RPCs [apps/server/src/banneret/lease/LeaseService.ts:1562-1603].
 - `memory.preferences` / `memory.configure` carry the folder list [apps/server/src/banneret/lease/LeaseService.ts:805-852].
-- Relay `GET /relay/v1/capabilities` may carry `memory.personalRepo` [apps/server/src/banneret/memory/gitCopy.ts:52-62].
+- Relay `GET /relay/v1/capabilities` may carry `memory.personalRepo` [apps/server/src/banneret/memory/gitCopy.ts:71-80].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                    | Kind           | Shipped value                                                 | Where it is set              | Source                                                                                    |
-| -------------------------------------------------- | -------------- | ------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
-| Relay copy                                         | mechanism      | off; offered only when the relay advertises it                | Memory copies settings       | [apps/server/src/banneret/memory/relayCopyService.ts]                                     |
-| Relay copy is encrypted; phrase never kept         | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/copyCrypto.ts]                                           |
-| Git copy                                           | mechanism      | off (no URL)                                                  | orchestrator memory settings | [apps/server/src/banneret/memory/gitCopy.ts:129]                                          |
-| Repository must be private and owned by the person | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/gitCopy.ts:107-114]                                      |
-| Company copy permission `memory.personalRepo`      | mechanism      | allowed when absent; refused when the capabilities read fails | relay capabilities           | [apps/server/src/banneret/memory/gitCopy.ts:52-62]                                        |
-| Project notes in a company copy                    | mechanism      | off                                                           | person's tick                | [apps/server/src/banneret/memory/gitCopy.ts:167]                                          |
-| Copy is unencrypted                                | none           | disclosed                                                     | UI                           | [docs/banneret/agents.md:525]                                                             |
-| Knowledge folders                                  | mechanism      | none                                                          | Memory preferences           | [docs/banneret/knowledge-and-corrections.md:3]                                            |
-| Relay knowledge repository                         | policy in code | fixed repository name; organisation fixed in link parsing     | code                         | [relay internal/hub/github/kb_archive.go:34], [relay internal/hub/knowledge/index.go:252] |
+| Setting or rule                                | Kind           | Shipped value                                                 | Where it is set              | Source                                                                                    |
+| ---------------------------------------------- | -------------- | ------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
+| Relay copy                                     | mechanism      | off; offered only when the relay advertises it                | Memory copies settings       | [apps/server/src/banneret/memory/relayCopyService.ts]                                     |
+| Relay copy is encrypted; phrase never kept     | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/copyCrypto.ts]                                           |
+| Git copy                                       | mechanism      | off (no URL)                                                  | orchestrator memory settings | [apps/server/src/banneret/memory/gitCopy.ts:358]                                          |
+| A GitHub repository must be private and theirs | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/gitCopy.ts:125-132]                                      |
+| Other hosts need the person's confirmation     | safety         | on                                                            | confirm step on save         | [apps/server/src/banneret/memory/gitCopy.ts:150-155]                                      |
+| Company copy permission `memory.personalRepo`  | mechanism      | allowed when absent; refused when the capabilities read fails | relay capabilities           | [apps/server/src/banneret/memory/gitCopy.ts:71-80]                                        |
+| Project notes in a company copy                | mechanism      | off                                                           | person's tick                | [apps/server/src/banneret/memory/gitCopy.ts:384]                                          |
+| Git copy encryption                            | mechanism      | off; the unencrypted state is disclosed                       | `memory.gitCopyKey`          | [apps/server/src/banneret/memory/gitCopyCrypto.ts]                                        |
+| Knowledge folders                              | mechanism      | none                                                          | Memory preferences           | [docs/banneret/knowledge-and-corrections.md:3]                                            |
+| Relay knowledge repository                     | policy in code | fixed repository name; organisation fixed in link parsing     | code                         | [relay internal/hub/github/kb_archive.go:34], [relay internal/hub/knowledge/index.go:252] |
 
 ## Known gaps
 
-- The Git copy accepts only GitHub. Other remotes need a privacy check. See
-  [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
-- The Git copy is not encrypted yet, and plaintext Git history is not migrated. Key rotation and changing the
-  recovery phrase are not built. See
+- No provider plugin offers a "repository is private" check yet, so every host but GitHub relies on the
+  person's confirmation. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
+- The encrypted Git copy has no settings control: the section still reads _Unencrypted_. Plaintext Git history
+  is not rewritten, and a Hub older than this feature can still add plaintext in a folder the repository did not
+  have. Changing the relay copy's key or phrase is not built. See
   [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).
 - The derived key sits in the Hub's own secret store (a private folder), not an operating system keychain.
 - The relay copy holds workspace notes only. Agent decision: project notes belong to the project's own copies.
