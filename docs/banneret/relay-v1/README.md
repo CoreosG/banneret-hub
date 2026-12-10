@@ -3078,6 +3078,10 @@ A Hub asks with signed machine calls, like every enrolled call:
 
 A token lives 30 days. There is one live token per source and machine, and a new one ends the old one.
 
+A `DELETE` that gets neither `204` nor `404 not_found` is still owed. The Hub sends it again after the relay next
+answers it, waiting for `Retry-After` (30 seconds without one), and asks for no token for that source until the
+person chooses **Sign in**.
+
 | Refusal | What the Hub does |
 |---|---|
 | 401 with a signing code, such as `token_revoked` | What it does on every signed call. |

@@ -24,7 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as Secrets from "../../auth/ServerSecretStore.ts";
-import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { mayCarrySignIn } from "./addresses.ts";
 import type { SavedSource } from "./ownership.ts";
 
@@ -66,6 +66,8 @@ const Closed = Schema.Struct({
   issuer,
   /** Why the relay gave no token, in its own words. */
   reason: Schema.optionalKey(Schema.String),
+  /** The relay has not confirmed a sign-out, so the token may still work: the Hub sends it again. */
+  revokePending: Schema.optionalKey(Schema.Literal(true)),
 });
 type Closed = typeof Closed.Type;
 const Credential = Schema.Union([BearerSignIn, OAuthSignIn, Closed]);
@@ -87,11 +89,17 @@ export type CredentialEvent =
       readonly url: string;
       readonly as: Closed["status"];
       readonly reason?: string;
+      readonly revokePending?: true;
     }
+  /** The relay no longer holds the token a sign-out was about. */
+  | { readonly type: "revoked" }
   | { readonly type: "signed_out" };
 
 const relayIssued = (credential: Credential) =>
   "issuer" in credential && credential.issuer === "relay";
+
+const revokePending = (credential: Credential | undefined) =>
+  credential !== undefined && "revokePending" in credential && credential.revokePending === true;
 
 /** Signed out is no record, except on a relay-issued source (`relay_closed`). */
 export function transitionCredential(
@@ -124,9 +132,17 @@ export function transitionCredential(
         status: event.as,
         issuer: "relay",
         ...(event.reason ? { reason: event.reason } : {}),
+        // Only the relay's confirmation, or a new token, settles a sign-out.
+        ...(event.revokePending || revokePending(from) ? { revokePending: true as const } : {}),
       };
+    case "revoked": {
+      if (!from || !("revokePending" in from)) return from;
+      const { revokePending: _, ...confirmed } = from;
+      return confirmed;
+    }
     case "signed_out":
-      return undefined;
+      // A record the relay still owes a sign-out for outlives its source and its address.
+      return revokePending(from) ? from : undefined;
   }
 }
 
@@ -193,7 +209,7 @@ const step = Effect.fn("BanneretTokens.step")(function* (key: string, event: Cre
   const from = yield* load(key);
   const to = transitionCredential(from, event);
   // A sign-out also removes a record that cannot be read.
-  if (to === from && event.type !== "signed_out") return to;
+  if (to === from && (to || event.type !== "signed_out")) return to;
   const store = yield* secretStore;
   if (to) yield* store.set(key, new TextEncoder().encode(yield* encodeCredential(to)));
   else yield* store.remove(key);
@@ -402,6 +418,8 @@ const standing = (
   source: Target,
   now: number,
 ): Access | undefined => {
+  // No new token while a sign-out is unconfirmed, even where the server has moved.
+  if (revokePending(saved) && saved?.url !== source.url) return { state: "signed_out" };
   if (!saved || saved.url !== source.url || !relayIssued(saved)) return undefined;
   if (saved.status !== "signed_in") return { state: saved.status };
   return saved.kind === "bearer" && (saved.expiresAt ?? 0) - RENEW_EARLY_MS > now
@@ -458,6 +476,8 @@ const issue = Effect.fn("BanneretTokens.issue")(function* (
           : (error?.message ?? "Could not get a token from your company relay."),
     };
   }
+  // The new token ended any older one.
+  yield* step(key, { type: "revoked" });
   // 0 when the source did not answer.
   const status = yield* Effect.tryPromise({
     try: async (signal) => {
@@ -576,8 +596,52 @@ export const sendAsPerson = Effect.fn("BanneretTokens.send")(function* <E, R>(
 });
 
 /**
+ * Ends the person's token at the relay. Without a confirmation the record keeps `revokePending`, and
+ * `retrySignOuts` asks again after the relay's `Retry-After`. The caller holds the key's lock.
+ */
+const revoke = Effect.fn("BanneretTokens.revoke")(function* (
+  enrolment: Pick<RelayEnrolment, "signedSourceToken"> | undefined,
+  sourceId: string,
+  key: string,
+) {
+  const asked = enrolment
+    ? yield* Effect.result(enrolment.signedSourceToken(sourceId, "DELETE"))
+    : undefined;
+  const error = asked && Result.isFailure(asked) ? asked.failure : undefined;
+  // The relay answers 204 also when there is no token, and `not_found` when it issues none here.
+  if (asked && (!error || (error.status === 404 && error.code === "not_found"))) {
+    yield* step(key, { type: "revoked" });
+    return;
+  }
+  yield* Effect.logWarning("The relay did not confirm a sign-out.");
+  quietUntil.set(key, (yield* Clock.currentTimeMillis) + (error?.retryAfterMs ?? QUIET_MS));
+});
+
+/** The relay is answering: sends each sign-out it has not confirmed whose wait is over. */
+export const retrySignOuts = Effect.fn("BanneretTokens.retrySignOuts")(function* (
+  relayOrigin: string,
+  enrolment: Pick<RelayEnrolment, "signedSourceToken">,
+  sourceIds: ReadonlyArray<string>,
+) {
+  for (const sourceId of sourceIds) {
+    const key = signInKey(relayOrigin, sourceId);
+    const due = Effect.gen(function* () {
+      return revokePending(yield* load(key)) && !isQuiet(key, yield* Clock.currentTimeMillis);
+    });
+    if (!(yield* due)) continue;
+    yield* locked(
+      key,
+      Effect.gen(function* () {
+        // Asked again under the lock: a Sign in may have come first.
+        if (yield* due) yield* revoke(enrolment, sourceId, key);
+      }).pipe(Effect.uninterruptible),
+    );
+  }
+});
+
+/**
  * The person pressed Sign in on a relay-issued source: a new token, whatever the record says. Returns
- * why there is none.
+ * why there is none. An unconfirmed sign-out goes first; its failure does not stop the sign-in.
  */
 export const signInThroughRelay = Effect.fn("BanneretTokens.signIn")(function* (
   relayOrigin: string,
@@ -587,28 +651,36 @@ export const signInThroughRelay = Effect.fn("BanneretTokens.signIn")(function* (
   const running = yield* Effect.forkDetach(
     locked(
       key,
-      Effect.suspend(() => {
+      Effect.gen(function* () {
         reissued.delete(key);
-        return issue(relayOrigin, source, key);
+        if (revokePending(yield* load(key))) {
+          const enrolment = yield* (yield* BanneretEnrolment).relay(relayOrigin);
+          yield* revoke(enrolment, source.id, key);
+        }
+        return yield* issue(relayOrigin, source, key);
       }),
     ),
   );
   return (yield* Fiber.join(running)).problem;
 });
 
-/** Ends the token at the relay, then records the sign-out even when the relay did not answer. */
+/**
+ * Records the sign-out, then ends the token at the relay. The record is written first, so the relay is
+ * still owed the sign-out if it does not answer or the Hub stops.
+ */
 export const signOutThroughRelay = (relayOrigin: string, source: Target) => {
   const key = signInKey(relayOrigin, source.id);
   return locked(
     key,
     Effect.gen(function* () {
-      const enrolment = yield* (yield* BanneretEnrolment).relay(relayOrigin);
-      if (enrolment)
-        yield* enrolment
-          .signedSourceToken(source.id, "DELETE")
-          .pipe(Effect.catch(() => Effect.logWarning("The relay did not confirm a sign-out.")));
       reissued.delete(key);
-      yield* step(key, { type: "relay_closed", url: source.url, as: "signed_out" });
+      yield* step(key, {
+        type: "relay_closed",
+        url: source.url,
+        as: "signed_out",
+        revokePending: true,
+      });
+      yield* revoke(yield* (yield* BanneretEnrolment).relay(relayOrigin), source.id, key);
     }).pipe(Effect.uninterruptible),
   );
 };

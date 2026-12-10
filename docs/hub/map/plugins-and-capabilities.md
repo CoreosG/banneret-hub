@@ -205,10 +205,27 @@ mark: the Hub never gives an agent the token.
 **Relay-issued tokens** (`auth.issuer: relay`, only with `bearer_per_person`, absent by default). The Hub asks
 the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body `{}`) when it has no token,
 including when it lists sign-ins, and again when less than 7 days of the 30 are left. It checks a new token with
-`initialize`. A 401 from the source gets one new token and one resend. Sign out sends the `DELETE` and keeps a
-signed-out record, so only the person's **Sign in** gets another. `forbidden` and `feature_unavailable` show the
-relay's message on that card; `not_found` re-reads capabilities
+`initialize`. A 401 from the source gets one new token and one resend. Sign out keeps a signed-out record, so
+only the person's **Sign in** gets another, and sends the `DELETE`. `forbidden` and `feature_unavailable` on a
+`POST` show the relay's message on that card; `not_found` re-reads capabilities
 [apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/Enrolment.ts].
+
+A sign-out the relay has not confirmed (`revokePending` on that record):
+
+| From      | Event                                                        | To        |
+| --------- | ------------------------------------------------------------ | --------- |
+| None      | **Sign out**                                                 | Owed      |
+| Owed      | `204`, or `404 not_found`, to the `DELETE`                   | Confirmed |
+| Owed      | Any other answer, or none                                    | Owed      |
+| Owed      | The relay answers the machine and the wait is over           | `DELETE`  |
+| Owed      | **Sign in**: the `DELETE`, then a `POST` that gives a token  | None      |
+| Owed      | **Sign in**, and the relay gives no token                    | Owed      |
+| Owed      | New address, source dropped, leaving the relay, or a restart | Owed      |
+| Confirmed | New address, source dropped, or leaving the relay            | None      |
+
+The wait is `Retry-After`, or 30 seconds, kept in memory. The relay feed retries after a healthy answer, only
+for sources the relay currently names
+[apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/RelayFeed.ts].
 
 Limit: the Hub's secrets are files the person's own OS user can read, the machine key included. A Full access
 shell can no longer just call the server, but an agent that deliberately reads those files can take the token or

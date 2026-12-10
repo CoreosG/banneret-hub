@@ -36,6 +36,18 @@ Rollout: Hubs update first, then servers enforce introspection, then `hub.json` 
 - Agent decision, pending review: a saved relay token counts as no sign-in once the source goes back to pasted
   tokens, and a pasted one counts as none where the relay issues them.
 
+A sign-out the relay does not confirm is saved on the machine and sent again until it does
+([map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). Nothing new is shown to the person.
+
+- Agent decision, pending review: the owed sign-out is a flag on the signed-out record, written before the
+  `DELETE`, so a Hub that stops mid-call still sends it.
+- Agent decision, pending review: only `204` and `404 not_found` settle it. Every other refusal, 403 included, is
+  sent again, with no limit.
+- Agent decision, pending review: the flag outlives a moved or dropped server and leaving the relay, so the Hub
+  asks for no token there until the relay confirms.
+- Agent decision, pending review: the Hub retries only for servers the relay currently names. A dropped server's
+  owed sign-out is sent if the relay names it again; otherwise the token ends within 30 days.
+
 ## Built: supervised shell for network-trusting sources
 
 A company source with auth `none` accepts any process on a member's machine, so a Full access shell reaches it

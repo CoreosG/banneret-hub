@@ -108,6 +108,7 @@ import {
   writeSavedOwnership,
   type SavedOwnership,
 } from "../sources/ownership.ts";
+import { retrySignOuts } from "../sources/tokens.ts";
 import { RelayCallError, type RelayReply } from "./RelayClient.ts";
 import {
   boardTaskIndex,
@@ -2001,6 +2002,28 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     );
   });
 
+  /** A relay that answers gets the source sign-outs it has not confirmed, one round at a time. */
+  let signingOut = false;
+  const noticeSignOuts = Effect.gen(function* () {
+    const view = yield* enrolment.status;
+    if (signingOut || view.health !== "healthy" || ownership === null) return;
+    signingOut = true;
+    yield* retrySignOuts(
+      enrolment.origin,
+      enrolment,
+      ownership.sources.map((source) => source.id),
+    ).pipe(
+      Effect.provideContext(files),
+      Effect.catch((error) => Effect.logWarning("Could not retry a company sign-out", error)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          signingOut = false;
+        }),
+      ),
+      Effect.forkIn(layerScope),
+    );
+  });
+
   /** Keeps the stream open for one joined key until the key changes (this fiber is interrupted). */
   const follow = Effect.fn("BanneretRelayFeed.follow")(function* (key: string) {
     let delay = 0;
@@ -2136,6 +2159,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* adopt(joinedOf(yield* enrolment.status));
         yield* noticeHint;
         yield* noticeCapabilities;
+        yield* noticeSignOuts;
         yield* changed;
       }),
     ),
