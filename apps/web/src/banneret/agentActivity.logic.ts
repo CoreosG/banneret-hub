@@ -59,10 +59,9 @@ const scopeThread = ({ environmentId, id, projectId, source }: EnvironmentThread
 });
 
 /**
- * Active threads on connected environments, read from the shells the sidebar draws: a thread with
- * a live run, or one the sidebar shows as working because its task runs on another machine. The
- * latter waits when that task, or an approval below it, waits. The shell's sync status does not
- * matter, since the sidebar shows these rows while it resynchronizes.
+ * Active threads on connected environments: a thread with a live run, or one the sidebar shows as
+ * working because its task runs elsewhere, which takes that task's state and time. The shell's sync
+ * status does not matter, since the sidebar shows these rows while it resynchronizes.
  */
 export function directActiveAgents(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -70,25 +69,37 @@ export function directActiveAgents(
 ): ReadonlyArray<DirectAgent> {
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
   const byKey = new Map<string, EnvironmentThreadShell>();
-  const delegatorsWaiting = new Set<string>();
+  const tasksElsewhere = new Map<string, BanneretActiveThread[]>();
   for (const thread of threads) {
     byKey.set(shellKey({ environmentId: thread.environmentId, threadId: thread.id }), thread);
     const parent = thread.source.delegatedFrom;
     if (
       parent &&
       parent.environmentId !== thread.environmentId &&
-      thread.connectionPhase === "connected" &&
-      activeAgentThread(thread.source)?.state === "waiting"
+      thread.connectionPhase === "connected"
     ) {
-      delegatorsWaiting.add(shellKey(parent));
+      const task = activeAgentThread(thread.source);
+      if (task === null) continue;
+      const key = shellKey(parent);
+      tasksElsewhere.set(key, [...(tasksElsewhere.get(key) ?? []), task]);
     }
   }
+  const remoteState = (thread: EnvironmentThreadShell) => {
+    const tasks =
+      tasksElsewhere.get(shellKey({ environmentId: thread.environmentId, threadId: thread.id })) ??
+      [];
+    const state =
+      thread.pendingSubagentRequest != null || tasks.some((task) => task.state === "waiting")
+        ? ("waiting" as const)
+        : ("working" as const);
+    const since = tasks
+      .flatMap((task) => (task.state === state && task.since ? [task.since] : []))
+      .toSorted()[0];
+    return { state, ...(since && { since }) };
+  };
   return threads.flatMap((thread) => {
     if (thread.connectionPhase !== "connected") return [];
     const { environmentId, id } = thread;
-    const waits =
-      thread.pendingSubagentRequest != null ||
-      delegatorsWaiting.has(shellKey({ environmentId, threadId: id }));
     const active =
       activeAgentThread(thread.source) ??
       (worksRemotely(thread)
@@ -96,7 +107,7 @@ export function directActiveAgents(
             threadId: id,
             title: thread.title,
             issues: thread.source.issues ?? [],
-            state: waits ? ("waiting" as const) : ("working" as const),
+            ...remoteState(thread),
           }
         : null);
     if (active === null) return [];
