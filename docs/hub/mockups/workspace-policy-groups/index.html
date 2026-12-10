@@ -1,0 +1,943 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · Safeguards</title>
+    <!--
+      Mockup for docs/hub/prd/PRD-SAFE-workspace-policy-per-role.md.
+      Settings → Accounts → Safeguards, next to Roles. Tokens and chrome copied from
+      ../banneret-features/index.html (default dark tokens from apps/web/src/index.css).
+      The strip above the window is a mockup control only; it is not part of the screen.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #000;
+        --foreground: #f5f5f5;
+        --muted: rgb(255 255 255 / 3%);
+        --muted-foreground: #a3a3a3;
+        --card: color-mix(in srgb, #0a0a0a 97%, white);
+        --sidebar: var(--card);
+        --accent: rgb(255 255 255 / 4%);
+        --border: rgb(255 255 255 / 8%);
+        --input: rgb(255 255 255 / 11%);
+        --primary: oklch(0.571 0.21 264);
+        --ring: var(--primary);
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          --background: #fff;
+          --foreground: #171717;
+          --muted: rgb(0 0 0 / 3%);
+          --muted-foreground: #525252;
+          --card: #fafafa;
+          --accent: rgb(0 0 0 / 5%);
+          --border: rgb(0 0 0 / 12%);
+          --input: rgb(0 0 0 / 15%);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        justify-items: center;
+        gap: 16px;
+        height: 100dvh;
+        margin: 0;
+        padding: 24px 40px 40px;
+        overflow: hidden;
+        background: var(--card);
+        color: var(--foreground);
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 3px;
+      }
+      /* Mockup-only state picker. */
+      .demo {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--muted-foreground);
+      }
+      .demo button {
+        height: 26px;
+        padding: 0 10px;
+        border: 1px dashed var(--border);
+        border-radius: 999px;
+        background: transparent;
+        cursor: pointer;
+      }
+      .demo button[aria-pressed="true"] {
+        border-style: solid;
+        border-color: var(--primary);
+        color: var(--foreground);
+      }
+      .settings {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        width: min(100%, 1280px);
+        height: min(100%, 960px);
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: var(--background);
+        box-shadow: 0 20px 60px rgb(0 0 0 / 40%);
+      }
+      aside {
+        padding: 12px 8px;
+        overflow: hidden;
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        padding: 0 9px;
+        margin-bottom: 12px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .nav-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+      .nav-row[aria-current] {
+        background: var(--accent);
+        font-weight: 600;
+      }
+      svg {
+        flex: none;
+        width: 15px;
+        height: 15px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      aside svg {
+        color: var(--muted-foreground);
+      }
+      main {
+        display: grid;
+        grid-template-rows: 48px minmax(0, 1fr);
+        min-width: 0;
+        min-height: 0;
+      }
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-inline: 20px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+      }
+      .breadcrumb span {
+        color: var(--muted-foreground);
+      }
+      .close-icon {
+        margin-left: auto;
+        color: var(--muted-foreground);
+      }
+      .scroll {
+        overflow: auto;
+        scrollbar-color: #363636 transparent;
+      }
+      .content {
+        width: min(100%, 896px);
+        margin-inline: auto;
+        padding: 24px 24px 48px;
+      }
+      .heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px 24px;
+        margin-bottom: 8px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        line-height: 1.3;
+        font-weight: 600;
+      }
+      h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .scope {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      select {
+        height: 32px;
+        min-width: 125px;
+        padding-inline: 9px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--foreground);
+        background: var(--card);
+      }
+      .lede {
+        margin: 0 0 20px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .section-title {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin: 28px 0 10px;
+      }
+      .section-title .hint {
+        margin-left: auto;
+      }
+      /* Roles, as on the Roles screen: a 12rem rail and a pane. */
+      .policy {
+        display: grid;
+        grid-template-columns: 12rem minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .rail {
+        display: grid;
+        gap: 2px;
+      }
+      .rail button {
+        display: grid;
+        gap: 1px;
+        padding: 7px 10px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+      }
+      .rail button[aria-current="true"] {
+        background: var(--accent);
+      }
+      .rail .name {
+        font-weight: 500;
+      }
+      .rail .sum {
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .rail .sum.on {
+        color: var(--foreground);
+      }
+      .rail-select {
+        display: none;
+      }
+      .pane {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+      .pane-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 12px 13px;
+        border-bottom: 1px solid var(--border);
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        min-height: 56px;
+        padding: 8px 13px;
+      }
+      .row + .row,
+      .sub + .row {
+        border-top: 1px solid var(--border);
+      }
+      .sub {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 0 13px 12px 29px;
+      }
+      .sub[hidden] {
+        display: none;
+      }
+      .sub label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+      }
+      .sub label {
+        white-space: nowrap;
+      }
+      .sub select {
+        min-width: 110px;
+        height: 28px;
+      }
+      .block {
+        padding: 10px 13px 12px;
+      }
+      .tool-list {
+        margin-top: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .tool-list:empty {
+        display: none;
+      }
+      .tool {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+        padding: 6px 10px;
+      }
+      .tool + .tool {
+        border-top: 1px solid var(--border);
+      }
+      .tool .what {
+        min-width: 0;
+        margin-right: auto;
+      }
+      .tool .kind {
+        display: block;
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .tool.child .what {
+        padding-left: 16px;
+      }
+      .tool select {
+        height: 28px;
+        min-width: 150px;
+      }
+      .remove {
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted-foreground);
+        cursor: pointer;
+      }
+      .add-row {
+        margin-top: 10px;
+      }
+      .add-row select {
+        width: min(100%, 320px);
+      }
+      .none {
+        margin-top: 10px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .block + .sub,
+      .block + .row,
+      .sub + .row {
+        border-top: 1px solid var(--border);
+      }
+      .sub {
+        padding-top: 10px;
+      }
+      .label {
+        font-weight: 500;
+      }
+      .hint,
+      .reason {
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .reason {
+        display: block;
+        margin-top: 3px;
+      }
+      .reason:empty {
+        display: none;
+      }
+      .switch {
+        display: inline-flex;
+        flex: none;
+        width: 30px;
+        height: 18px;
+        border: 0;
+        padding: 2px;
+        border-radius: 999px;
+        align-items: center;
+        background: var(--input);
+        cursor: pointer;
+      }
+      .switch::after {
+        content: "";
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--muted-foreground);
+      }
+      .switch[aria-checked="true"] {
+        background: var(--primary);
+      }
+      .switch[aria-checked="true"]::after {
+        background: var(--background);
+        transform: translateX(12px);
+      }
+      .switch[aria-disabled="true"] {
+        opacity: 0.64;
+        cursor: not-allowed;
+      }
+      .sees {
+        margin: 0;
+        padding: 12px 13px;
+        border-top: 1px solid var(--border);
+        background: var(--muted);
+        border-radius: 0 0 10px 10px;
+        font-size: 13px;
+      }
+      .sees ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
+        color: var(--muted-foreground);
+      }
+      .sees .quiet {
+        color: var(--muted-foreground);
+      }
+      .footnote {
+        margin: 12px 2px 0;
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .saved {
+        min-height: 18px;
+        margin: 8px 2px 0;
+        color: var(--muted-foreground);
+        font-size: 12px;
+      }
+      .empty {
+        padding: 18px 13px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        color: var(--muted-foreground);
+      }
+      .roles-stub {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 13px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+      .member-line {
+        padding: 12px 13px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        font-size: 13px;
+      }
+      .member-line .hint {
+        display: block;
+        margin-top: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1023px) {
+        body {
+          padding: 16px 24px 24px;
+        }
+        .settings {
+          grid-template-columns: 184px minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 767px) {
+        .settings {
+          grid-template-columns: 48px minmax(0, 1fr);
+        }
+        aside .name {
+          display: none;
+        }
+        aside .nav-row,
+        aside .search {
+          justify-content: center;
+          padding-inline: 0;
+        }
+        .content {
+          padding-inline: 16px;
+        }
+        .policy {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .rail {
+          display: none;
+        }
+        .rail-select {
+          display: flex;
+        }
+      }
+      @media (max-width: 639px) {
+        body {
+          padding: 8px 0 0;
+        }
+        .demo {
+          padding-inline: 16px;
+        }
+        .settings {
+          border-radius: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="demo" role="group" aria-label="Mockup state">
+      Mockup state:
+      <button type="button" data-preset="off">1 · Default, all off</button>
+      <button type="button" data-preset="approvals">2 · Tools that ask first, one role</button>
+      <button type="button" data-preset="devices">3 · Device confirmation</button>
+      <button type="button" data-preset="grants">4 · Reach across workspaces</button>
+      <button type="button" data-preset="personal">5 · Personal workspace</button>
+      <button type="button" data-preset="member">6 · Member view</button>
+    </div>
+    <section class="settings" aria-label="Settings">
+      <aside aria-label="Settings sections">
+        <div class="search">
+          <svg aria-hidden="true"><use href="#search-icon"></use></svg
+          ><span class="name">Search settings</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#settings-icon"></use></svg
+          ><span class="name">General</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#appearance-icon"></use></svg
+          ><span class="name">Appearance</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#provider-icon"></use></svg
+          ><span class="name">Providers</span>
+        </div>
+        <div class="nav-row">
+          <svg aria-hidden="true"><use href="#connection-icon"></use></svg
+          ><span class="name">Connections</span>
+        </div>
+        <div class="nav-row" id="nav-accounts" aria-current="page">
+          <svg aria-hidden="true"><use href="#people-icon"></use></svg
+          ><span class="name">Accounts</span>
+        </div>
+        <div class="nav-row" id="nav-banneret">
+          <svg aria-hidden="true"><use href="#banner-icon"></use></svg
+          ><span class="name">Banneret</span>
+        </div>
+      </aside>
+      <main>
+        <header class="breadcrumb">
+          <span>Settings</span><span aria-hidden="true">›</span><span id="crumb">Accounts</span
+          ><svg class="close-icon" aria-hidden="true"><use href="#close-icon"></use></svg>
+        </header>
+        <div class="scroll">
+          <!-- Admin view: Settings → Accounts -->
+          <div class="content" id="admin-view">
+            <div class="heading">
+              <h1>Accounts</h1>
+              <label class="scope"
+                >Workspace
+                <select id="workspace">
+                  <option value="company" selected>Example company</option>
+                  <option value="personal">Personal</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="company-sections">
+              <div class="section-title"><h2>Roles</h2></div>
+              <div class="roles-stub">
+                Founder, Staff, Contractor, Outside collaborator
+                <span>Edit roles ›</span>
+              </div>
+
+              <div class="section-title">
+                <h2>Safeguards</h2>
+                <span class="hint">Only workspace admins see this.</span>
+              </div>
+              <p class="lede">
+                Extra checks for this company workspace, set per role. Everything runs as usual
+                until you change it. Personal and Solo workspaces are never affected.
+              </p>
+              <div class="policy">
+                <nav class="rail" id="rail" aria-label="Roles"></nav>
+                <label class="scope rail-select"
+                  >Role <select id="role-select" aria-label="Role"></select
+                ></label>
+                <div class="pane" id="pane">
+                  <div class="pane-head">
+                    <h2 id="role-name">Staff</h2>
+                    <span class="hint" id="role-count"></span>
+                  </div>
+
+                  <div class="block">
+                    <div class="label">Approvals</div>
+                    <div class="hint">
+                      Tools and MCP servers listed as Asks first wait for their person to approve each
+                      call. Anything not listed runs on its own, including tools added later.
+                    </div>
+                    <div class="tool-list" id="tool-list"></div>
+                    <div class="add-row">
+                      <select id="add-tool" aria-label="Add a tool or MCP server">
+                        <option value="">Add a tool or MCP server…</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="sub" id="expiry-row" hidden>
+                    <label
+                      >Unanswered cards expire after
+                      <select id="expiry" aria-label="Card expiry">
+                        <option value="2">2 minutes</option>
+                        <option value="5">5 minutes</option>
+                        <option value="10" selected>10 minutes</option>
+                        <option value="30">30 minutes</option>
+                      </select></label
+                    >
+                    <span class="hint">The agent is told no and carries on. Work never waits longer.</span>
+                  </div>
+
+                  <div class="row">
+                    <div>
+                      <div class="label">Device confirmation</div>
+                      <div class="hint">
+                        A new phone, browser or linked machine needs a six-digit code before it opens this
+                        workspace's threads, and sensitive settings here can be changed only from a
+                        confirmed device. Personal and Solo use never asks.
+                      </div>
+                    </div>
+                    <button class="switch" type="button" role="switch" data-key="deviceConfirmation" aria-label="Device confirmation"></button>
+                  </div>
+
+                  <div class="row">
+                    <div>
+                      <div class="label">Reach across workspaces</div>
+                      <div class="hint">
+                        An agent in this workspace needs its person's OK before it reads or acts on
+                        threads in another workspace on the same machine.
+                      </div>
+                    </div>
+                    <button class="switch" type="button" role="switch" data-key="crossWorkspaceGrants" aria-label="Reach across workspaces"></button>
+                  </div>
+
+                  <div class="sees" id="sees"></div>
+                </div>
+              </div>
+              <div class="saved" id="saved" aria-live="polite"></div>
+            </div>
+
+            <div id="personal-sections" hidden>
+              <div class="section-title"><h2>Provider accounts</h2></div>
+              <div class="empty">
+                Personal has no safeguards. It works like a stock install: no approval cards, no
+                device codes, no grant requests.
+              </div>
+            </div>
+          </div>
+
+          <!-- Member view: Settings → Banneret -->
+          <div class="content" id="member-view" hidden>
+            <div class="heading">
+              <h1>Banneret</h1>
+              <label class="scope"
+                >Workspace
+                <select disabled>
+                  <option selected>Example company</option>
+                </select>
+              </label>
+            </div>
+            <div class="member-line">
+              Your company turned on: 3 tools ask first (5 min), Device confirmation.
+              <span class="hint">Set by a workspace admin for your role. Your Personal workspace is not affected.</span>
+            </div>
+            <div class="section-title"><h2>On a newly paired phone</h2></div>
+            <div class="member-line">
+              Confirm this device to open Example company
+              <span class="hint">Enter 482 913 on a device you already use: Settings → Sharing &amp; access.
+                Your Personal workspace works on this phone without a code.</span>
+            </div>
+            <p class="footnote">
+              The rest of the Banneret page (features, tools, memory) is unchanged and not drawn here.
+              With nothing turned on, this line is absent.
+            </p>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="search-icon" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 4 4" />
+      </symbol>
+      <symbol id="settings-icon" viewBox="0 0 24 24">
+        <path d="M4 7h3m5 0h8M4 17h8m5 0h3" />
+        <circle cx="9.5" cy="7" r="2.5" />
+        <circle cx="14.5" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="appearance-icon" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 4v16" />
+      </symbol>
+      <symbol id="provider-icon" viewBox="0 0 24 24">
+        <rect x="4" y="7" width="16" height="12" rx="3" />
+        <path d="M12 4v3M9 13h.1m5.9 0h.1" />
+      </symbol>
+      <symbol id="connection-icon" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="6" rx="1" />
+        <rect x="4" y="13" width="16" height="6" rx="1" />
+        <path d="M7 8h.1m0 8h.1" />
+      </symbol>
+      <symbol id="people-icon" viewBox="0 0 24 24">
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6m1-9.5a3 3 0 1 0 0-6m2 9.5c2 .6 3 2.5 3 6" />
+      </symbol>
+      <symbol id="banner-icon" viewBox="0 0 24 24"><path d="M5 21V4m0 1h14l-3 4 3 4H5" /></symbol>
+      <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+    </svg>
+
+    <script>
+      const roles = [
+        ["founder", "Founder", 2],
+        ["staff", "Staff", 9],
+        ["contractor", "Contractor", 3],
+        ["outside", "Outside collaborator", 1],
+      ];
+      // Offered in the Add menu: the Hub's built-in write tools and the MCP servers the Hub knows.
+      const catalog = [
+        ["banneret_thread_move", "Move a thread", "Built-in tool"],
+        ["banneret_chat_post", "Post in chat", "Built-in tool"],
+        ["banneret_recipe_approval", "Publish a recipe", "Built-in tool"],
+        ["banneret_lease_take", "Take a task", "Built-in tool"],
+        ["mcp:tracker", "Tracker", "MCP server · every tool"],
+        ["mcp:tracker/create_issue", "Tracker · create issue", "One tool of an MCP server"],
+        ["mcp:tracker/search_issues", "Tracker · search issues", "One tool of an MCP server"],
+        ["mcp:docs", "Docs", "MCP server · every tool"],
+      ];
+      const nameOf = (key) => (catalog.find(([k]) => k === key) || [key, key])[1];
+      const kindOf = (key) => (catalog.find(([k]) => k === key) || [, , "MCP server"])[2];
+      const blank = () => ({ expiry: 10, tools: {}, deviceConfirmation: false, crossWorkspaceGrants: false });
+      let policy = {};
+      let current = "staff";
+
+      const rail = document.querySelector("#rail");
+      const roleSelect = document.querySelector("#role-select");
+      const expiry = document.querySelector("#expiry");
+      const saved = document.querySelector("#saved");
+      const list = document.querySelector("#tool-list");
+      const add = document.querySelector("#add-tool");
+
+      const asking = (p) => Object.values(p.tools).filter((v) => v === "ask").length;
+      function summary(p) {
+        const parts = [];
+        if (asking(p)) parts.push(asking(p) + " ask first");
+        if (p.deviceConfirmation) parts.push("devices");
+        if (p.crossWorkspaceGrants) parts.push("reach");
+        return parts.length ? parts.join(" · ") : "Nothing on";
+      }
+
+      function seesText(p, name) {
+        const items = [];
+        if (asking(p))
+          items.push(
+            "A Review card in the composer and in Needs you when their agent calls " +
+              Object.keys(p.tools).filter((k) => p.tools[k] === "ask").map(nameOf).join(", ") +
+              ". Cards expire after " + p.expiry + " minutes. Everything else runs on its own.",
+          );
+        if (p.deviceConfirmation)
+          items.push("A six-digit code the first time a new phone, browser or linked machine opens this workspace. Personal use needs no code.");
+        if (p.crossWorkspaceGrants)
+          items.push("A Confirm request in Settings → Environments when an agent asks to reach another workspace.");
+        if (!items.length)
+          return '<span class="quiet">Members of ' + name + " see nothing new. Their Hub works like a stock install.</span>";
+        return "What members of " + name + " see:<ul><li>" + items.join("</li><li>") + "</li></ul>";
+      }
+
+      function renderTools(p) {
+        list.innerHTML = "";
+        const keys = Object.keys(p.tools).sort();
+        for (const key of keys) {
+          const row = document.createElement("div");
+          row.className = "tool" + (key.includes("/") ? " child" : "");
+          row.innerHTML =
+            '<span class="what">' + nameOf(key) + '<span class="kind">' + kindOf(key) + "</span></span>";
+          const sel = document.createElement("select");
+          sel.setAttribute("aria-label", nameOf(key));
+          sel.add(new Option("Runs on its own", "auto"));
+          sel.add(new Option("Asks first", "ask"));
+          sel.value = p.tools[key];
+          sel.onchange = () => {
+            p.tools[key] = sel.value;
+            render();
+            confirmSaved(nameOf(key) + (sel.value === "ask" ? " now asks first." : " now runs on its own."));
+          };
+          const rm = document.createElement("button");
+          rm.className = "remove";
+          rm.type = "button";
+          rm.setAttribute("aria-label", "Remove " + nameOf(key));
+          rm.textContent = "×";
+          rm.onclick = () => {
+            delete p.tools[key];
+            render();
+            confirmSaved(nameOf(key) + " removed; it runs on its own.");
+          };
+          row.append(sel, rm);
+          list.append(row);
+        }
+        let none = document.querySelector("#none");
+        if (!none) {
+          none = document.createElement("div");
+          none.id = "none";
+          none.className = "none";
+          list.after(none);
+        }
+        none.textContent = keys.length ? "" : "Every tool runs on its own. Add one to make it ask first.";
+        none.hidden = keys.length > 0;
+        add.length = 1;
+        for (const [key, label, kind] of catalog)
+          if (!(key in p.tools)) add.add(new Option(label + " — " + kind, key));
+        add.add(new Option("Another MCP server or tool, by name…", "__typed"));
+      }
+
+      function render() {
+        rail.innerHTML = "";
+        roleSelect.innerHTML = "";
+        for (const [id, name, count] of roles) {
+          const p = policy[id];
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("aria-current", String(id === current));
+          b.innerHTML =
+            '<span class="name">' + name + '</span><span class="sum' + (summary(p) === "Nothing on" ? "" : " on") + '">' + summary(p) + "</span>";
+          b.onclick = () => {
+            current = id;
+            saved.textContent = "";
+            render();
+          };
+          rail.append(b);
+          roleSelect.add(new Option(name + " · " + summary(p), id, false, id === current));
+        }
+        const [, name, count] = roles.find(([id]) => id === current);
+        const p = policy[current];
+        document.querySelector("#role-name").textContent = name;
+        document.querySelector("#role-count").textContent = count + (count === 1 ? " member" : " members");
+        for (const sw of document.querySelectorAll("#pane .switch"))
+          sw.setAttribute("aria-checked", String(p[sw.dataset.key]));
+        renderTools(p);
+        document.querySelector("#expiry-row").hidden = !asking(p);
+        expiry.value = String(p.expiry);
+        document.querySelector("#sees").innerHTML = seesText(p, name);
+      }
+
+      function confirmSaved(text) {
+        saved.textContent = text + " Members' Hubs pick this up on their next refresh.";
+      }
+
+      add.addEventListener("change", () => {
+        let key = add.value;
+        if (key === "__typed") {
+          const typed = (prompt("MCP server name, or server/tool") || "").trim();
+          key = typed ? "mcp:" + typed : "";
+        }
+        if (!key) return (add.value = "");
+        policy[current].tools[key] = "ask";
+        render();
+        confirmSaved(nameOf(key) + " now asks first.");
+      });
+      document.querySelectorAll("#pane .switch").forEach((sw) =>
+        sw.addEventListener("click", () => {
+          const key = sw.dataset.key;
+          const p = policy[current];
+          p[key] = !p[key];
+          render();
+          confirmSaved(sw.getAttribute("aria-label") + (p[key] ? " turned on" : " turned off") + " for " + roles.find(([id]) => id === current)[1] + ".");
+        }),
+      );
+      expiry.addEventListener("change", () => {
+        policy[current].expiry = Number(expiry.value);
+        render();
+        confirmSaved("Cards now expire after " + expiry.value + " minutes.");
+      });
+      roleSelect.addEventListener("change", () => {
+        current = roleSelect.value;
+        render();
+      });
+      document.querySelector("#workspace").addEventListener("change", (e) => {
+        const personal = e.target.value === "personal";
+        document.querySelector("#company-sections").hidden = personal;
+        document.querySelector("#personal-sections").hidden = !personal;
+      });
+
+      function preset(name) {
+        policy = Object.fromEntries(roles.map(([id]) => [id, blank()]));
+        current = "staff";
+        saved.textContent = "";
+        const ws = document.querySelector("#workspace");
+        const member = name === "member";
+        document.querySelector("#admin-view").hidden = member;
+        document.querySelector("#member-view").hidden = !member;
+        document.querySelector("#nav-accounts").toggleAttribute("aria-current", !member);
+        document.querySelector("#nav-banneret").toggleAttribute("aria-current", member);
+        document.querySelector(member ? "#nav-banneret" : "#nav-accounts").setAttribute("aria-current", "page");
+        document.querySelector("#crumb").textContent = member ? "Banneret" : "Accounts";
+        const contractorList = () =>
+          Object.assign(policy.contractor, {
+            expiry: 5,
+            tools: { banneret_thread_move: "ask", "mcp:tracker": "ask", "mcp:tracker/search_issues": "auto", banneret_chat_post: "ask" },
+          });
+        if (name === "approvals") {
+          current = "contractor";
+          contractorList();
+        }
+        if (name === "devices") {
+          contractorList();
+          policy.staff.deviceConfirmation = true;
+        }
+        if (name === "grants") {
+          current = "contractor";
+          contractorList();
+          Object.assign(policy.contractor, { deviceConfirmation: true, crossWorkspaceGrants: true });
+          policy.staff.deviceConfirmation = true;
+        }
+        render();
+        ws.value = name === "personal" ? "personal" : "company";
+        ws.dispatchEvent(new Event("change"));
+        document.querySelectorAll(".demo button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.preset === name)));
+      }
+      document.querySelectorAll(".demo button").forEach((b) => b.addEventListener("click", () => preset(b.dataset.preset)));
+      preset("off");
+    </script>
+  </body>
+</html>
