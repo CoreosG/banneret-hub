@@ -13,16 +13,16 @@ vi.mock("electron", () => ({
   app: { commandLine: { appendSwitch: appendSwitchMock, getSwitchValue: getSwitchValueMock } },
 }));
 
-import * as MacChromiumSwitches from "./macChromiumSwitches.ts";
+import * as ChromiumSwitches from "./chromiumSwitches.ts";
 
 const build = (platform: NodeJS.Platform) =>
   Effect.scoped(
     Layer.build(
-      MacChromiumSwitches.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
+      ChromiumSwitches.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
     ),
   );
 
-describe("MacChromiumSwitches", () => {
+describe("ChromiumSwitches", () => {
   beforeEach(() => {
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset().mockReturnValue("");
@@ -49,9 +49,20 @@ describe("MacChromiumSwitches", () => {
     }),
   );
 
-  it.effect.each(["linux", "win32"] as const)("leaves Chromium switches alone on %s", (platform) =>
+  it.effect.each([
+    { current: "", merged: "CalculateNativeWinOcclusion" },
+    { current: "ExistingFeature", merged: "ExistingFeature,CalculateNativeWinOcclusion" },
+  ])("turns off native window occlusion on Windows, keeping '$current'", ({ current, merged }) =>
     Effect.gen(function* () {
-      yield* build(platform);
+      getSwitchValueMock.mockReturnValue(current);
+      yield* build("win32");
+      assert.deepEqual(appendSwitchMock.mock.calls, [["disable-features", merged]]);
+    }),
+  );
+
+  it.effect("leaves Chromium switches alone on Linux", () =>
+    Effect.gen(function* () {
+      yield* build("linux");
       assert.deepEqual(appendSwitchMock.mock.calls, []);
     }),
   );
