@@ -1,7 +1,8 @@
 # Upstream sync plan, December 2026
 
-**Status:** Proposal · 2026-12-10. Nothing here is approved. Every recommendation is an agent
-recommendation; the ones that are product choices are marked **needs approver decision**.
+**Status:** Plan · 2026-12-10. The owner took the agent recommendations listed in section 10 on
+2026-12-10, with one change: there is no wait for stable v0.1.16, and Stages 1 and 2 run back to back to
+current upstream `main`. Choices with no agent recommendation stay open and are marked as such.
 
 This plan covers bringing upstream T3 Code (`pingdotgg/t3code`, branch `main`) into Banneret Hub. It
 does not perform the merge. It measures the merge, gives a verdict on each place where upstream and
@@ -52,7 +53,7 @@ behaviour: upstream code that now does something the fork's hooks do not expect.
 
 ## 3. Merge strategy
 
-**Agent recommendation:** staged by upstream release tag, one merge commit per stage, in this order.
+**Decided (owner took agent recommendation, 2026-12-10), with one change:** staged merges, one merge commit per stage, in this order. Stage 1 is the v0.1.15 tag; Stage 2 follows straight after, to current upstream `main` rather than a later tag.
 
 Staging by area (cherry-picking MCP, then threads, and so on) is rejected. Cherry-picks do not record
 history either, so every later sync would hit the same problem as #400. Upstream commits also cross
@@ -63,7 +64,7 @@ is a state upstream tested and released, so each stage starts from a known-good 
 | ----- | ------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------- |
 | 0     | Record v0.1.14 as merged (`git merge -s ours v0.1.14`), and fix the sync job | none                                   | 1 commit, no file change; workflow fix                                       | S (half a day)            |
 | 1     | Merge stable v0.1.15                                                       | v0.1.14 → v0.1.15                      | 523 commits, 86 feat/refactor/perf; **19 files, 22 conflict hunks**          | M–L (2–3 days)            |
-| 2     | Merge the next stable tag (v0.1.16 when it ships), or a pinned nightly    | v0.1.15 → target                       | 685 commits so far, 28 feat/refactor/perf; **25 files, 54 hunks or fewer**, measured against today's `main` | L (3–4 days)              |
+| 2     | Merge current upstream `main`, straight after Stage 1                     | v0.1.15 → upstream `main`             | 685 commits so far, 28 feat/refactor/perf; **25 files, 54 hunks or fewer**, measured against today's `main` | L (3–4 days)              |
 | 3     | Adaptations: the "adapt ours on top" items in section 5, one PR each      | none                                   | about 12 PRs, S to L each                                                    | about 10–15 days in total |
 
 Notes on the sizes:
@@ -77,9 +78,10 @@ Notes on the sizes:
   - **Stage 2:** #51174, #51000, #51169, #49751, #51045, #51172, #50935, #49694, and the delegate
     counting fix #52489.
 
-**Stage 2 target, needs approver decision:** wait for stable v0.1.16, or merge a nightly tag to get
-thread groups (#51000) sooner. Agent recommendation: wait for the stable tag unless groups work is
-blocked. Groups are an upstream Labs feature and still marked experimental.
+**Stage 2 target: decided (owner, 2026-12-10), changed from the agent recommendation.** No wait for
+stable v0.1.16: Stages 1 and 2 run back to back, Stage 2 to current upstream `main` (pin the commit when
+the stage starts). The agent had recommended waiting for the stable tag. Thread groups arrive with it, and
+they are still an upstream Labs feature marked experimental.
 
 ### Conflicts found on the trial merges
 
@@ -154,9 +156,9 @@ Conflict hotspots:
 
 Open fork drafts #553, #552 and #533 change the same files. Rebase them after Stage 1, or land them first.
 
-**Needs approver decision:** should a release ever offer T3 Connect as an opt-in switch, off by default?
-Only that would make #49448, #49797 and #51174 do anything in fork builds. Agent recommendation: no, keep
-MACH-03 as it is.
+**Decided (owner took agent recommendation, 2026-12-10).** No opt-in T3 Connect switch; MACH-03 stays as it is. (The question was whether a release should
+ever offer T3 Connect as an opt-in switch, off by default, which alone would make #49448, #49797 and
+#51174 do anything in fork builds.)
 
 ### 5.2 MCP servers, and how Safeguards keys map onto them
 
@@ -199,7 +201,7 @@ Draft #581 (Safeguards server) touches only two upstream files: `orchestration-v
 `settings/ToolsSettingsPanel.tsx`. Draft #580 (Safeguards UI) touches none. Both already sit on
 upstream's server and tool names, so they inherit the gaps above but need no rework for the sync.
 
-**Needs approver decision**, before #581 merges:
+**Decided (owner took agent recommendation, 2026-12-10).** All three, before #581 merges:
 
 1. Should the built-in key pattern widen beyond `banneret_*`, so upstream tools such as
    `t3_mcp_server_update`, `pull_request_merge`, `delegate_task` and `t3_thread_force_stop` can be
@@ -298,8 +300,7 @@ Upstream files touched: `orchestration-v2/Orchestrator.ts`, `mcp/spawnGroup.ts`,
 `mcp/toolkits/thread/handlers.ts`, `mcp/toolkits/project/handlers.ts`, `mcp/OrchestratorMcpService.ts`,
 `peer/handoff/ThreadHandoff.ts`, `Sidebar.tsx`, `ThreadGroupDialog.tsx` and `lib/draftThreadGroup.ts`.
 
-**Needs approver decision:** may one thread group span workspaces (B), or must each group stay inside
-one workspace (A)?
+**Decided (owner took agent recommendation, 2026-12-10).** Option A: each thread group stays inside one workspace.
 
 ### 5.5 Subagents panel
 
@@ -314,7 +315,7 @@ one workspace (A)?
 - Five "keep both" conflicts: `rightPanelStore.ts`, `closedViewStore.ts`, `RightPanelTabs.tsx`,
   `RightPanelSurfaceContent.tsx` and `CommandPalette.tsx`.
 
-**Needs approver decision:** the Subagents tab opens by itself whenever a thread delegates, so it will
+**Decided (owner took agent recommendation, 2026-12-10).** Suppress it on orchestrator threads. The question: the Subagents tab opens by itself whenever a thread delegates, so it will
 pop up on the main orchestrator thread all the time. Should it be suppressed on orchestrator threads, or
 replace "Agents and chats" there? Agent recommendation: suppress it on orchestrator threads.
 
@@ -343,7 +344,7 @@ Can company approval cards render in upstream's decision space?
 - A smaller, cleaner step: show a held call raised by a workflow step on that run's row. Today it lands
   in Needs you with no link to its run.
 
-**Needs approver decision:** there are now two "Needs you" lists, Needs you itself and the Workflows
+**Decided (owner took agent recommendation, 2026-12-10).** Needs you is the single decision space. The question: there are now two "Needs you" lists, Needs you itself and the Workflows
 "Needs you" scope. Which one is the person's single decision space, with the other only linking to it?
 Agent recommendation: Needs you, with Workflows questions listed there. Related: the fork's memory
 "Workflow review" now shares a name with upstream Workflows.
@@ -363,7 +364,7 @@ Agent recommendation: Needs you, with Workflows questions listed there. Related:
 - **Blocker:** the relay feed is followed only for the active workspace, so a live needs count on an
   inactive tab needs a small per-relay watcher.
 
-**Needs approver decision:** should the sidebar's project filter also mute other workspaces' tab
+**Still open (no agent recommendation was given):** should the sidebar's project filter also mute other workspaces' tab
 signals? And once tabs carry those signals, should the "a thread in another workspace finished" toasts
 stop?
 
@@ -381,7 +382,7 @@ stop?
 - Take host memory, disk and pressure from `HostResources`. Keep the fork-only readings: cgroup quota,
   process count, inodes, out-of-memory kills, and pool limits.
 
-**Needs approver decision:** should upstream's sidebar load warning follow the company's pool warning
+**Still open (no agent recommendation was given):** should upstream's sidebar load warning follow the company's pool warning
 thresholds, or keep upstream's fixed levels?
 
 ### 5.9 Environments
@@ -392,7 +393,7 @@ thresholds, or keep upstream's fixed levels?
 | #49354 pin favourite machines             | Stage 1 | **Adapt.** Take it, and add pins to the fork's own machine picker (`newThreadPickerGrouping.tsx`), which sorts without them. | S      |
 | #49772 stop waiting on often-offline machines | Stage 1 | **Take as-is.** It works with T3 Connect off. The fork picker can also treat those machines as expected to be silent. | S      |
 
-**Needs approver decision:** should renaming a machine also rename it in the company relay's directory?
+**Still open (no agent recommendation was given):** should renaming a machine also rename it in the company relay's directory?
 The relay label is copied once at join and follows stricter rules (`banneret/relay/Enrolment.ts`).
 
 ### 5.10 Outside MCP clients can force-stop stuck runs
@@ -406,7 +407,7 @@ The relay label is copied once at join and follows stricter rules (`banneret/rel
 - The useful fork follow-up: Pause (`banneret/Pause.ts`) stops runs only by interrupting them, so a run
   that ignores Stop keeps going. Pause could fall back to the same internal force stop.
 
-**Needs approver decision:** should a safety pause force-kill a run that ignores Stop, or only report it
+**Decided (owner took agent recommendation, 2026-12-10).** Force-kill after a grace period. The question: should a safety pause force-kill a run that ignores Stop, or only report it
 as still running? Agent recommendation: force-kill after a grace period.
 
 ### 5.11 Conflict risks
@@ -419,11 +420,10 @@ as still running? Agent recommendation: force-kill after a grace period.
 | `Sidebar.tsx` in general                                        | Stage 1 and 2 | Two real conflicts. (1) Rewrap upstream's new thread list with the fork's workspace filter. (2) Move the fork's draft filter into upstream's new `useSidebarDrafts`, or other workspaces' drafts leak into the count. | S–M    |
 | #49694 thread pop-out windows (Labs, desktop)                   | Stage 2 | **Adapt.** A pop-out draws the thread directly and skips the fork's workspace route guard. After a workspace switch in the main window, it keeps showing a thread from the old workspace. | M      |
 
-**Needs approver decisions:**
-
-- Should "hide unused navigation entries" also cover the company rows (Today, Board, Map, Feed, Team)?
-- When the main window switches workspace, should a popped-out thread from the old workspace stay open
-  with a label, or close? Agent recommendation: stay open, labelled with its workspace.
+- **Still open (no agent recommendation was given):** should "hide unused navigation entries" also
+  cover the company rows (Today, Board, Map, Feed, Team)?
+- **Decided (owner took agent recommendation, 2026-12-10).** When the main window switches workspace, a popped-out thread from the old workspace stays open,
+  labelled with its workspace.
 
 ## 6. Mechanical pass: hotspots by overlap
 
@@ -455,7 +455,7 @@ Method:
 
 ## 7. Keeping the sync current afterwards
 
-Agent recommendations; the cadence is a **needs approver decision**:
+**Decided (owner took agent recommendation, 2026-12-10).** Weekly stable syncs, merge commits only:
 
 - **Follow stable tags weekly.** Upstream releases a stable tag every few days (v0.1.14 on 2026-12-05,
   v0.1.15 on 2026-12-07). The daily job is right to try each one. A sync that waits a month means
@@ -475,7 +475,7 @@ Agent recommendations; the cadence is a **needs approver decision**:
 
 | Work                                                     | State                         | Recommendation                                                                                                                                         |
 | -------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Safeguards server (draft #581)                           | On hold                       | Settle the three key questions in 5.2 first. Then rebase after Stage 1. It touches only two upstream files, so it can land before Stage 2. Add the shared key function and widen the key pattern if approved. |
+| Safeguards server (draft #581)                           | On hold                       | The three key questions in 5.2 are decided. Rebase after Stage 1; it touches only two upstream files, so it can land before Stage 2. Add the shared key function, widen the key pattern to upstream tools, key servers by name plus address, and show servers the Hub cannot hold as "can't be enforced". |
 | Safeguards UI (draft #580)                               | On hold                       | No upstream files touched. Rebase with #581 and land them together.                                                                                    |
 | Workspace-tab signals (draft #579, mockup only)          | Mockup                        | Keep it a mockup until Stage 2 lands. The signals should be built on #51172's coordinator (5.7), and the mockup should show how a tab looks when the project filter mutes it. |
 | Peer and device drafts #553, #552, #533                   | Draft                         | They touch `PeerLinks.ts` and device confirmation, which Stage 1 also changes. Land them before Stage 1, or rebase them right after it.                  |
@@ -497,23 +497,34 @@ To do after the sync, building on #49694. **Feasibility note:**
 - **Effort:** L to XL. It becomes practical once the workspace value is passed down rather than read
   globally, which the 5.7 signals and the 5.11 pop-out fix both move towards.
 
-## 10. Decisions needed, in priority order
+## 10. Decisions
 
-All of these are product choices, so each needs an approver decision.
+The owner took the agent recommendations below on 2026-12-10. Each is marked **decided (owner took agent
+recommendation, 2026-12-10)** unless noted.
 
-1. **Thread groups:** one workspace per group (A) or groups spanning workspaces (B) (5.4).
-2. **Safeguards keys:** widen the built-in key pattern to upstream tools; show unenforceable servers as
-   "can't be enforced"; key servers by name only or by name plus address (5.2).
-3. **Stage 2 target and cadence:** wait for stable v0.1.16 or merge a nightly; weekly stable syncs;
-   merge commits only (3, 7).
-4. **The single decision space:** Needs you or the Workflows inbox (5.6).
-5. **T3 Connect:** stays off for good (company device confirmation keeps the fork's own mechanism), or
-   becomes an opt-in switch (5.1).
+1. **Thread groups:** decided. Option A, each group stays inside one workspace (5.4).
+2. **Safeguards keys:** decided. Widen the built-in key pattern to upstream tools; show servers the Hub
+   cannot hold as "can't be enforced"; key servers by name plus address (5.2).
+3. **Stage 2 target and cadence:** decided, **changed by the owner**. No wait for stable v0.1.16:
+   Stages 1 and 2 run back to back to current upstream `main`. After that, weekly stable syncs and merge
+   commits only, as recommended (3, 7).
+4. **The single decision space:** decided. Needs you, with Workflows questions listed there (5.6).
+5. **T3 Connect:** decided. It stays off; company device confirmation keeps the fork's own mechanism
+   (5.1).
 6. Smaller choices:
-   - the relay label follows a machine rename (5.9);
-   - load warning thresholds (5.8);
-   - Pause force-kills a run that ignores Stop (5.10);
-   - the Subagents tab on orchestrator threads (5.5);
-   - hiding company nav rows (5.11);
-   - pop-outs on a workspace switch (5.11);
-   - the project filter muting tab signals (5.7).
+   - Pause force-kills a run that ignores Stop, after a grace period (5.10): decided.
+   - The Subagents tab is suppressed on orchestrator threads (5.5): decided.
+   - A popped-out thread stays open, labelled with its workspace, when the main window switches
+     workspace (5.11): decided.
+   - Still open, because the plan gave no agent recommendation for them: the relay label following a
+     machine rename (5.9); load warning thresholds (5.8); hiding company nav rows (5.11); the project
+     filter muting tab signals, and whether other-workspace toasts stop (5.7).
+
+## 11. Follow-up: Focus mode (plan after the build-out)
+
+Tracked in [issue #590](https://github.com/CoreosG/banneret-hub/issues/590). Focus mode is one view across
+the workspaces a person opts in. Two shapes are open: switch between the per-workspace orchestrators, or
+one Focus orchestrator that talks only to the opted-in workspaces' orchestrators. Either way it adds no new
+cross-workspace path; it uses the existing orchestrator links. It builds on thread groups inside one
+workspace (5.4), Needs you as the single decision space (5.6), the per-workspace tab signals (5.7) and the
+workspace window work (9). Plan it after the build-out.
