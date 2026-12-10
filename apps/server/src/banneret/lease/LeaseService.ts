@@ -1385,6 +1385,11 @@ const releaseTaskImpl = Effect.fn("LeaseService.releaseTask")(function* (
       reason: "refused",
       detail: "Sandbox claims are unavailable for this task.",
     });
+  if (!owner && input.delegatedRelease)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Releasing someone else's claim works only with a company task source.",
+    });
   return owner
     ? yield* ProviderLeases.release(input, owner, threadId)
     : yield* (yield* LeaseService).release(input, expectedAgent);

@@ -35,7 +35,7 @@ Agents reach tools through Banneret Hub on their own machine.
 | Plugin proxy                            | app server `apps/server/src/banneret/plugins/proxy.ts`, `transport.ts`, `catalog.ts`                                           | Route `/banneret/plugins/:source` that forwards MCP calls with levels and approvals [apps/server/src/banneret/plugins/proxy.ts:212]                                            |
 | Solo plugins                            | app server `plugins/registry.ts`; web `apps/web/src/banneret/SoloPlugins.tsx`                                                  | Add, list and remove plugins for a Solo workspace [apps/server/src/banneret/plugins/registry.ts:105-151]                                                                       |
 | Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude, Codex and Cursor session config [apps/server/src/banneret/plugins/session.ts:61-101]                                                 |
-| Plugin kit                              | `packages/banneret-plugin-kit` (`private` workspace package)                                                                   | Zod schemas for the manifest and the 25 tools, tools of each capability, a fake Hub, provider profiles [packages/banneret-plugin-kit/src/index.ts, company.ts; package.json:3] |
+| Plugin kit                              | `packages/banneret-plugin-kit` (`private` workspace package)                                                                   | Zod schemas for the manifest and the 26 tools, tools of each capability, a fake Hub, provider profiles [packages/banneret-plugin-kit/src/index.ts, company.ts; package.json:3] |
 | Conformance checker                     | `packages/banneret-plugin-kit/checker/*.mjs`; release asset `banneret-plugin-check.mjs`                                        | Runs a plugin through discovery, reads, errors, claims, idempotency [docs/banneret/plugins.md:176-189]                                                                         |
 | Template repository                     | public repo `CoreosG/banneret-plugin-template`                                                                                 | Runnable TypeScript server with task, skills and memory providers; `examples/linear-tasks`, `examples/markdown-memory` [docs/banneret/plugins.md:7]                            |
 | Relay source check                      | relay contract; web `apps/web/src/banneret/SourceSignIns.tsx` shows the published result                                       | The relay checks each source's tools; the Hub shows the last result. See Behaviour                                                                                             |
@@ -146,7 +146,8 @@ repoAccess `repoaccess_list`, `repoaccess_can_read`; chat and health none. `repo
 **Tool filtering.** A tool is named `<prefix><capability>_<verb>`. The capability part is read without regard
 to case, and the Hub calls each tool by the exact name the source listed. A tool of a capability the source does
 not own here is hidden. A tool of no capability passes through. No agent ever sees a tool whose name contains
-`memory_person_` [apps/server/src/banneret/sources/filters.ts].
+`memory_person_` or ends in `tasks_release_delegated`: both are a person's own action
+[apps/server/src/banneret/sources/filters.ts].
 
 **A capability that lacks a required tool** is hidden on its own, at each listing; the rest of the source stays
 usable. An agent that calls one of its tools gets "`<title>` does not offer `<names>`, so its `<capability>`
@@ -300,6 +301,7 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 | `tasks_read`                                       | `{taskId}`                                                 | `TaskRead`                                                                    |
 | `tasks_claim`                                      | `{taskId, idempotencyKey?, machineLabel?}`                 | `{status: claimed \| conflict}`                                               |
 | `tasks_release`                                    | `{taskId, reason, freeToContinue, note?, idempotencyKey?}` | `{status: released \| not_holder}`                                            |
+| `tasks_release_delegated` (optional)               | `tasks_release`'s, plus `claim`, `holderId`                | `{status: released \| claim_changed \| refused}`                              |
 | `skills_list`                                      | `{}`                                                       | `{skills:[{name,description}]}`                                               |
 | `skills_get`                                       | `{name}`                                                   | `{name,description,text}`; also resource `skill://<name>/` as `text/markdown` |
 | `banneret_memory_search/_read/_use/_propose/_flag` | see plugins.md                                             | `{data: string}` (serialized JSON)                                            |
@@ -315,7 +317,7 @@ Rules:
   `machineLabel` in `lease.machineLabel` on `tasks_read`. A further claim from the same holder leaves
   both fields intact. The Hub uses the identity to route a Take once and to check any recovered hand-off.
 - A release reason is an open token in the kit, as on the wire and in the lease comment; only the Hub's own withdrawals `lost_claim` and `take_failed` are refused [packages/banneret-plugin-kit/src/index.ts:48-51]. The company's list is the workflow document's `release.reasons`, which the Hub checks before it calls `tasks_release` (see [tasks and leases](tasks-and-leases.md)). The kit publishes the document's release reasons and pause label as `workflowSchema` [packages/banneret-plugin-kit/src/index.ts:78-86].
-- The checker reads the relay's workflow document as JSON with `--workflow FILE`. Its release case uses the first listed reason. It uses `handing_over` when the list is absent and `other` with a note when the list is empty. It always expects a tool error for a reason that is not a token [packages/banneret-plugin-kit/checker/checks.mjs:108-115], [packages/banneret-plugin-kit/checker/cli.mjs].
+- The checker reads the relay's workflow document as JSON with `--workflow FILE`, alone or inline as `workflow` in a saved capabilities response. Its release case uses the first listed reason. It uses `handing_over` when the list is absent and `other` with a note when the list is empty. It always expects a tool error for a reason that is not a token [packages/banneret-plugin-kit/checker/checks.mjs:108-115], [packages/banneret-plugin-kit/checker/cli.mjs].
 - A task ref a source returns always carries its `host`.
 
 Idempotency key states (server side):
@@ -336,6 +338,22 @@ Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. 
 gives `{passed, checks}`. For changes, identity and repoAccess it checks only that `tools/list` has the required
 names; optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least one
 tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
+A task plugin that lists `tasks_release_delegated` also gets cases for refusal, a claim made again, and a
+repeated key after a newer claim.
+
+### Community listing
+
+[docs/banneret/plugins/community.json](../../banneret/plugins/community.json) lists plugins that others publish,
+and [community.md](../../banneret/plugins/community.md) is the page rendered from it. An entry has `name`
+(80 characters), `description` (300), `publisher`, `version` (the version last checked), and an HTTPS
+`repository`, `installer`, or both; one line each, and no other field. The kit holds the schema and the
+renderer, and a unit test fails when the page differs from the list
+[packages/banneret-plugin-kit/src/communityListing.ts, communityListing.test.ts].
+
+An entry is a link. The project never hosts, builds, fetches or runs a listed plugin, and the app does not
+read the list. The page says the plugins are third-party and unreviewed for security, in alphabetical order.
+A pull request adds one with a link to the conformance report for that version, and removes one whose links
+are gone or whose plugin no longer fits the contract. The list ships empty.
 
 ### The Hub's agent toolkit (the one tool address)
 
@@ -441,7 +459,6 @@ Product code and documentation use no company-specific names. Providers and host
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
 - The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
-- No community plugin listing exists. → [PRD-PLUG-community-plugin-listing](../prd/PRD-PLUG-community-plugin-listing.md).
 - Company source servers reach Claude, Codex and Cursor sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions

@@ -23,6 +23,10 @@ built-in chat ownership with `chat.enabled: false` and built-in health ownership
 The configuration fragment leaves the two owner keys absent and keeps both features disabled.
 R10 is folded into the [enterprise guide](../../banneret/enterprise.md#adapters), [plugin guide](../../banneret/plugins.md)
 and map pages below.
+The Hub reads the workflow document inline from the capabilities response, and the plugin checker takes it with
+`--workflow` (open points 3 and 13).
+R11's contract, Hub server and conformance cases are built and folded into
+[map/tasks-and-leases.md](../map/tasks-and-leases.md); no screen offers the action yet.
 
 ## Current behaviour
 
@@ -124,6 +128,14 @@ contract's "new relay" defaults (chat and health off) stay.
 describe what exists: built-in adapters per capability, external sources per capability, and which capabilities
 an external source can own today.
 
+### Delegated release
+
+**R11. A task plugin may let one person release another's claim.** It is an optional operation of the plugin
+contract, `tasks_release_delegated`. The call names the claim and its holder, so a delayed release cannot end a
+newer claim. The plugin authorizes the acting person from their own sign-in. The Hub offers the action only when
+the plugin lists the tool, says this person may release this claim, and the relay grants them
+`leases.releaseOthers`. The conformance checker covers refusal, reassignment and repeats.
+
 ## Acceptance criteria
 
 1. A relay configured with `owners.tasks = external:acme` and a source `acme` publishes both in
@@ -144,6 +156,9 @@ an external source can own today.
 8. A relay whose workflow document has no `board.stuck` key shows no stuck items; with the default
    configuration it shows today's stuck items.
 9. The plugin checker accepts a release reason `waiting_on_vendor` when the workflow document lists it.
+10. With a plugin that offers delegated release, a person with the grant releases the claim they saw; after the
+    task is claimed again, the same release changes nothing. Without the tool, the plugin's yes or the relay's
+    grant, the Hub offers and sends nothing.
 
 ## Mechanism vs default
 
@@ -248,6 +263,17 @@ an external source can own today.
     viewer lookup and Git fetch both wait. Task leases and reviews refuse IP literals, single-label hosts,
     `localhost` names and ports outside 1–65535. Basis: another agent can nominate a host, while the person
     controls which host their machine contacts.
+
+17. Agent decision, pending review: `--workflow` also takes a saved capabilities response and reads its inline
+    `workflow`, so an author can pass what the relay served without cutting it apart.
+18. Agent decision, pending review: delegated release is the tool `tasks_release_delegated` with `claim` and
+    `holderId`, plus the per-caller `lease.releaseAllowed` on `tasks_read`, and answers `released`,
+    `claim_changed` or `refused`. Rejected: a field on `tasks_release`, which a plugin that ignores unknown fields
+    would read as a plain release.
+19. Agent decision, pending review: delegated release is a person's action only; agents get neither the Hub's
+    offer nor the plugin's tool.
+20. Agent decision, pending review: the checker requires its first actor to be allowed to release the second's
+    claim whenever a plugin lists the tool, and tests refusal only if the second actor lacks that right.
 
 ## Folds into
 

@@ -359,8 +359,14 @@ its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/sr
 - The plugin decides who holds the task. The winning operation's key matches `lease.claim` on a fresh
   read. An operation that finds a different claim reports the holder's machine when the plugin supplies
   `lease.machineLabel`. A shared login does not identify a winning operation.
-- **Agent decision.** The Hub offers Release only to the holder of a plugin-owned claim because the
-  plugin contract covers holder release. The built-in tracker checks its relay grant for delegated release.
+- Release is the holder's. A person may release someone else's plugin claim only when the source lists
+  `tasks_release_delegated`, its `tasks_read` returns `lease.releaseAllowed: true`, and the relay grants the
+  person `leases.releaseOthers` (`relay.admin` where the relay advertises no such name). The status then
+  carries `actions.delegatedRelease: {claim, holderId}`, and a release that sends it back ends only that
+  claim. The Hub refuses it when a fresh read shows another claim, except as the repeat of an unanswered
+  press, which reuses its key. Agents are offered neither the action nor the tool
+  [apps/server/src/banneret/sources/providerLeases.ts], [apps/server/src/banneret/sources/filters.ts].
+- The built-in tracker has no delegated release in the Hub; its fold counts one written on the tracker.
 - When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
   by relay task ID. A Take from an agent or orchestrator links the calling thread. Both tool names use
   the same lease write operation. Agent writes require the owning plugin's thread grant to be
@@ -480,6 +486,8 @@ through its task interface.
 
 ## Known gaps
 
+- No screen offers delegated release: the server and contract support it, and the button waits for a mockup.
+  → PRD-PLUG-neutral-1-provider-seams R11.
 - The relay does not yet judge agent claims by their heartbeats or advertise `lease_takeover_agent`. Relay
   activation requires agreement across readers → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
 - The relay's fold reads only `claimed`, serves none of `leases.labels.claimed`, `leases.assigneeCountsAsHold` or
