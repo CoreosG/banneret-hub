@@ -75,9 +75,9 @@ orchestrators: [PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md).
 ## Settled points
 
 - **Which model to preselect.** The aim is to preselect the strongest available model. The Hub has no ranking of
-  models, so the card preselects the model from
-  [PRD-ORCH-default-model-resolution](PRD-ORCH-default-model-resolution.md) R1, and a company template may name a
-  preferred model.
+  models, so the card preselects the default model for a new thread
+  ([map/orchestrators.md](../map/orchestrators.md), "Default model for a new orchestrator thread"), and a company
+  template may name a preferred model.
 
 ## Agent decisions (pending approval)
 

@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   ProjectId,
@@ -168,6 +169,9 @@ const layerAround = Layer.mergeAll(
       Effect.succeedSome(`${roots.get(SCRATCH)}/2026-01-01-${normalized(threadId)}`),
   }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({ moveThreadTasks: () => Effect.void }),
+  Layer.mock(ServerSettings.ServerSettingsService)({
+    getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+  }),
 );
 
 it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it) => {
