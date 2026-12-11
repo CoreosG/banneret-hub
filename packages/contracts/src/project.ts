@@ -378,6 +378,8 @@ export const ProjectEntriesFailure = Schema.Literals([
   "search_index_scan_timed_out",
   "search_index_search_failed",
   "directory_list_failed",
+  // The company that provides this machine has locked file transfer, so no file text is searched.
+  "company_locked",
 ]);
 export type ProjectEntriesFailure = typeof ProjectEntriesFailure.Type;
 
@@ -505,6 +507,8 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "operation_failed",
+  // Banneret Hub: a company's file transfer lock refuses the read.
+  "company_locked",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
 

@@ -148,13 +148,6 @@ const threadPlace = ({ id, projectId }: ThreadRow) => ({
 export const visibleThreads = <T extends ThreadRow>(threads: ReadonlyArray<T>, owner: boolean) =>
   reachableByDevice(owner ? threads : threads.filter(publicThread), threadPlace);
 
-/** The same, for rows that carry only a thread's id. */
-export const visibleByThreadId = <T>(rows: ReadonlyArray<T>, idOf: (row: T) => string) =>
-  reachableByDevice(
-    rows.filter((row) => !isPrivateThread(idOf(row))),
-    (row) => ({ threadId: idOf(row) }),
-  );
-
 export const visibleProjects = <T extends { readonly id: string }>(projects: ReadonlyArray<T>) =>
   reachableByDevice(projects, (project) => ({ projectId: project.id }));
 

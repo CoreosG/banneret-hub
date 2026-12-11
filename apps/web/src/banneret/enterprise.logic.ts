@@ -4,10 +4,12 @@ import {
   BANNERET_MACHINE_LABEL_PATTERN,
   type BanneretEnrolmentMachine,
   type BanneretEnrolmentView,
+  type BanneretRelayMachine,
   type BanneretWorkspace,
 } from "@t3tools/contracts";
 
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project } from "../types";
 
 export function peerUpdateMessage(version: string | undefined, missingRpc: boolean) {
@@ -162,6 +164,24 @@ export const machineEnrolment = {
   configured: "Joined",
   revoked: "Revoked",
 } as const;
+
+/**
+ * What a row of the company's Machines list says. `connected` is only as true as the read that
+ * brought it, so while that read cannot be trusted (the relay is unreachable, or has not been read
+ * again since it was) the row says it does not know.
+ */
+export function machineStatus(
+  machine: Pick<BanneretRelayMachine, "connected" | "lastHeardAt" | "revokedAt">,
+  relayUnreachable: boolean,
+  nowMs?: number,
+): string {
+  if (machine.revokedAt !== undefined) return "Removed";
+  if (!relayUnreachable) return machine.connected ? "Connected" : "Not heard from";
+  const seen = machine.lastHeardAt ? formatRelativeTimeLabel(machine.lastHeardAt, nowMs) : "";
+  return seen === ""
+    ? "Unknown: relay unreachable"
+    : `Unknown: relay unreachable, last seen ${seen}`;
+}
 
 /**
  * Joins still in progress whose workspace does not exist yet (the server writes it once the join

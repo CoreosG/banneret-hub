@@ -6,6 +6,7 @@ create table if not exists repo_settings(singleton integer primary key check(sin
 create table if not exists repo_base(url text, folder text, key text, local text, remote text, primary key(url,folder,key));
 create table if not exists repo_conflicts(key text primary key,alternative text);
 create table if not exists repo_confirmed(url text primary key);
+create table if not exists repo_pending(project text primary key,revision integer not null);
 create table if not exists repo_encryption(singleton integer primary key check(singleton=1),salt text not null);
 create trigger if not exists clear_repo_conflict after delete on notes begin delete from repo_conflicts where key=old.key; end;
 create trigger if not exists resolve_repo_conflict after update of confirmedAt on notes when new.confirmedAt is not null begin delete from repo_conflicts where key=new.key; end;`;
@@ -46,6 +47,21 @@ export function syncState(db: NodeSqlite.DatabaseSync) {
     },
     encrypt(salt: string) {
       db.prepare("insert or replace into repo_encryption values(1,?)").run(salt);
+    },
+    /** A change is waiting to be copied. Stored, so a restart or a crash does not forget it. */
+    owe(project: string) {
+      db.prepare(
+        "insert into repo_pending values(?,1) on conflict(project) do update set revision=revision+1",
+      ).run(project);
+    },
+    /** Which change is waiting to be copied; undefined when none is. */
+    owed(project: string) {
+      const row = db.prepare("select revision from repo_pending where project=?").get(project);
+      return row ? Number(row.revision) : undefined;
+    },
+    /** Forgets it, unless something changed again after the copy that settles it began. */
+    settle(project: string, revision: number) {
+      db.prepare("delete from repo_pending where project=? and revision=?").run(project, revision);
     },
     status(url: string, message: string) {
       db.prepare("update repo_settings set status=? where singleton=1 and url=?").run(message, url);

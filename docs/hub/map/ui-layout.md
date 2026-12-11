@@ -202,6 +202,21 @@ reconciliation loop per relay when the switch is on.
 - _Agent decision, pending review:_ a repository matches when it is cloned again from the app. Adding another
   local folder of it, or `t3_project_clone`, makes a project without asking. A linked machine's agent may not
   choose either answer. The phone apps still bring an archived project back without asking.
+- **A delegated agent has no sidebar row of its own** (asked for from QA, 2026-12-11). Subagents, and tasks a linked
+  machine runs for a listed thread, show under that thread: its **Subagents** tab lists them and opens one. Threads
+  started with `t3_thread_launch` or `create_threads` are top-level and keep their rows. The sidebar's search,
+  the thread tools and links find every agent. Nothing is deleted or archived
+  [packages/client-runtime/src/state/threadShell.ts] [apps/web/src/banneret/sidebarOrphans.ts].
+- Above the composer, the parent's chat has a one-line **Subagents** strip that counts its agents by status and
+  opens onto the same list as the tab [apps/web/src/components/chat/ThreadSubagentsPanel.tsx].
+- _Agent decision, pending review:_ the parent's row shows **Approval** or **Input** when an agent under it waits
+  for the person, and otherwise **N stuck** for agents that failed or were interrupted in the last day and are not
+  settled. Grandchildren and tasks on a linked machine count on the top-level thread. The parent's own approval,
+  question, guest request, usage limit or failure shows instead [apps/web/src/banneret/stuckSubagents.ts].
+- An agent whose parent was deleted or archived, or sits on a machine that is not linked, has no row; search
+  finds it. _Agent decision, pending review:_ those that wait for the person, or failed or have a stuck agent
+  under them and are not settled, are gathered under one **Needs you (subagents)** row above the thread list
+  [apps/web/src/banneret/sidebarOrphans.ts] [apps/web/src/banneret/OrphanSubagentsRow.tsx].
 - **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, then the other machines,
@@ -430,6 +445,9 @@ Both modes draw full-height text tabs; the active one is underlined on the bar's
   while the relay offers chat [apps/web/src/banneret/workspacePaletteItems.tsx:83-115]; also the Ports item, Pause everything /
   Resume automatic work, and Review my workflow [apps/web/src/banneret/workspacePaletteItems.tsx:91-120]. The palette's thread search covers the
   active workspace's threads [apps/web/src/banneret/useWorkspaceScopedThreads.ts:8].
+- **Thread search** (sidebar and palette): a thread handed off to another machine is found once. The copy left
+  behind is found while this app does not list its continuation, as the thread list shows it
+  [packages/client-runtime/src/state/threadSearch.ts].
 
 ### Settings search
 

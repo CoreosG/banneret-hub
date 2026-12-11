@@ -5,10 +5,12 @@ export { useBanneretThreadMenu } from "./chat/headerMenu";
 export { useWorkspaceScopeProjectKeys as useScope } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
 export { projectMenu } from "./projectOfferMenu";
+export { sidebarSearchCandidates } from "./sidebarOrphans";
 export { useProjectMoveMenu } from "./moveToWorkspaceMenu";
 export { useProjectLifecycleMenu } from "./projectLifecycle";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWithoutArchivedProjects } from "./projectLifecycle";
+import { useWithoutOrphans } from "./sidebarOrphans";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { useWorkspaceScopedThreads as useScopedThreads } from "./useWorkspaceScopedThreads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -24,13 +26,17 @@ export function useStartFolderThread(handleNewThread: NewThreadHandler) {
 export { useSidebarDraftWorkspaceFilter } from "./useWorkspaceScopedThreads";
 
 /**
- * The sidebar's threads: the workspace's own, without archived projects' and without the main
- * orchestrator its row above shows.
+ * The sidebar's threads: the workspace's own, without archived projects', without the main
+ * orchestrator its row above shows and, outside a search, without orphaned subagents.
  */
 export function useWorkspaceScopedThreads<T extends EnvironmentThreadShell>(
   threads: ReadonlyArray<T>,
+  searching: boolean,
 ): ReadonlyArray<T> {
-  return useWithoutArchivedProjects(useWithoutShownOrchestrators(useScopedThreads(threads)));
+  return useWithoutOrphans(
+    useWithoutArchivedProjects(useWithoutShownOrchestrators(useScopedThreads(threads))),
+    searching,
+  );
 }
 export { QuietProjectsButton, useKeepSidebarFolder } from "./sidebarQuietProjects";
 export { useWorkspaceBinding } from "./workspaceScope";

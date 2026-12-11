@@ -12,7 +12,6 @@ import { describe, expect } from "vite-plus/test";
 import {
   onlySetupOwnerShell,
   onlySetupOwnerSnapshot,
-  visibleByThreadId,
   visibleProjects,
   withSetupOwner,
 } from "./chat/recipeSetupPrivacy.ts";
@@ -155,9 +154,24 @@ it.effect("a linked machine's batch hides no company thread", () =>
   }).pipe(withCompany),
 );
 
+it.effect("reading another project's files needs that project, not only the asking thread", () =>
+  Effect.gen(function* () {
+    const read = (projectId: string) =>
+      call("memory.providerFiles", { kind: "read", threadId: "personal-thread", projectId });
+    expect(yield* read("company-project")).toBe("refused");
+    expect(yield* read("personal-project")).toBe("data");
+  }).pipe(
+    // As the real resolver does, a thread that exists answers for itself, whatever sits beside it.
+    Effect.provideService(WorkspacePolicySource, (target) =>
+      company(target.threadId === "personal-thread" ? { threadId: target.threadId } : target),
+    ),
+  ),
+);
+
 it("finds what a call names at any depth", () => {
   expect(namedPlaces({ threadId: "new", projectId: "p" })).toEqual([
     { threadId: "new", projectId: "p" },
+    { projectId: "p" },
   ]);
   expect(
     namedPlaces({ scope: { sourceThreadId: "a" }, targets: [{ projectId: "b" }], cwd: "/c" }),
@@ -208,9 +222,8 @@ describe("every thread list, for a device nobody has confirmed", () => {
     }).pipe(stranger, asUnconfirmed, withCompany),
   );
 
-  it.effect("search hits and project lists do too", () =>
+  it.effect("project lists do too", () =>
     Effect.gen(function* () {
-      expect(yield* visibleByThreadId([own.id, work.id], (id) => id)).toEqual([own.id]);
       expect(yield* visibleProjects(projects)).toEqual([projects[0]]);
     }).pipe(asUnconfirmed, withCompany),
   );

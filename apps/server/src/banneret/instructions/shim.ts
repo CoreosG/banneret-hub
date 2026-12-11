@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - the saved record and the backups beside the guarded writes.
-// Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md, or one project's in its
-// AGENTS.md, with each provider's file following it, only after the person previewed and applied that
+// Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md, or one project's in the
+// AGENTS.md of each folder, with each provider's file following it, only after a preview and an apply
 // (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec). A file edited since the Hub
 // wrote it is never overwritten. Provider files go through setup sync's guarded reads and writes, so
 // links and git-tracked files are never written. A project merge that would change a tracked file is
@@ -52,6 +52,8 @@ const Entry = Schema.Struct({
   wrote: Schema.String,
   /** A pointer's rules file: where lines kept for that provider go. */
   rules: Schema.optionalKey(Schema.String),
+  /** The AGENTS.md it follows, when that is in a folder below the project's root. */
+  source: Schema.optionalKey(Schema.String),
   /** Files that, with text in them, are read instead of this one. */
   overrides: Schema.Array(Schema.String),
   /** The saved original, under the backups folder; null when there was no file. */
@@ -79,6 +81,7 @@ type Read = Awaited<ReturnType<SetupFiles["read"]>>;
 interface Planned extends InstructionsChange {
   readonly expected: NonNullable<Read>["stamp"] | null;
   readonly rules?: string;
+  readonly source?: string;
   readonly overrides: ReadonlyArray<string>;
 }
 
@@ -142,6 +145,12 @@ export function makeInstructions(options: {
   const backups = NodePath.join(own, "instructions-backups");
   /** A preview waiting for its apply; a restart forgets it. */
   let pending: Plan | undefined;
+
+  /** How the screen names a file: in a project, its path from the root. */
+  const inProject = (path: string) =>
+    NodePath.relative(project!, path).replaceAll(NodePath.sep, "/");
+  const sharedLabel = (path: string) => (project ? inProject(path) : "AGENTS.md");
+  const follows = (entry: Entry) => entry.source ?? sourcePath;
 
   const load = async (): Promise<Saved | null> => {
     try {
@@ -229,17 +238,26 @@ export function makeInstructions(options: {
 
   async function driftOf(saved: Saved): Promise<InstructionsDrift[]> {
     const found: InstructionsDrift[] = [];
-    const source = await look(sourcePath, true);
-    const sourceText = source === "protected" ? undefined : (source?.text ?? "");
-    if (sourceText !== undefined && !sourceText.trim())
-      found.push({
-        path: sourcePath,
-        label: "AGENTS.md",
-        agent: null,
-        state: "source_missing",
-        added: "",
-      });
-    for (const [path, entry] of Object.entries(saved.files)) {
+    const entries = Object.entries(saved.files);
+    const texts = new Map<string, string | undefined>();
+    for (const path of new Set(
+      entries.flatMap(([path, entry]) =>
+        entry.kind === "source" ? [path] : entry.kind === "rules" ? [] : [follows(entry)],
+      ),
+    )) {
+      const source = await look(path, true);
+      const text = source === "protected" ? undefined : (source?.text ?? "");
+      texts.set(path, text);
+      if (text !== undefined && !text.trim())
+        found.push({
+          path,
+          label: sharedLabel(path),
+          agent: null,
+          state: "source_missing",
+          added: "",
+        });
+    }
+    for (const [path, entry] of entries) {
       if (entry.kind !== "pointer" && entry.kind !== "copy") continue;
       const report = (state: InstructionsDrift["state"], lines = "") =>
         found.push({
@@ -266,11 +284,12 @@ export function makeInstructions(options: {
           const other = await look(override, true);
           if (other !== "protected" && other?.text.trim()) hidden = true;
         }
+        const shared = texts.get(follows(entry))?.trim();
         if (hidden) report("hidden");
         else if (
           entry.kind === "copy" &&
-          sourceText?.trim() &&
-          block.exec(file.text)?.[1] !== fingerprint(sourceText.trim())
+          shared &&
+          block.exec(file.text)?.[1] !== fingerprint(shared)
         )
           report("behind");
       }
@@ -359,140 +378,171 @@ export function makeInstructions(options: {
   async function plan() {
     const saved = await load();
     const applied = saved?.state === "applied" ? saved.files : {};
-    const source = await look(sourcePath, true);
-    if (source === "protected")
-      throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
-    const watched = new Map([[sourcePath, source?.stamp.hash ?? null]]);
-    let known = knownLines(source?.text ?? "");
-    const shared: Unit[] = [];
+    const watched = new Map<string, string | null>();
     const said: Unit[] = [];
     const twice: Unit[] = [];
     const only: Array<{ agent: string; lines: string[] }> = [];
     const merged: string[] = [];
     const skipped: Array<InstructionsPreviewView["skipped"][number]> = [];
-    const pointers: Planned[] = [];
-    const rules: Planned[] = [];
-    const copies: Array<{ target: Target; file: Read; label: string }> = [];
+    const changes: Planned[] = [];
 
+    /** One folder: its AGENTS.md, and the provider files that are to follow it. */
+    async function merge(shared: string, targets: ReadonlyArray<Target>) {
+      const at = sharedLabel(shared);
+      // A folder below can be left out by itself; the root's file is the merge.
+      const leave = (reason: "protected" | "unsafe") => {
+        if (shared === sourcePath) throw new InstructionsError({ reason: "failed", file: at });
+        skipped.push({ label: at, reason });
+      };
+      const source = await look(shared, true);
+      if (source === "protected") return leave("protected");
+      watched.set(shared, source?.stamp.hash ?? null);
+      let known = knownLines(source?.text ?? "");
+      const moving: Unit[] = [];
+      const saidHere: Unit[] = [];
+      const twiceHere: Unit[] = [];
+      const onlyHere: Array<{ agent: string; lines: string[] }> = [];
+      const mergedHere: string[] = [];
+      const pointers: Planned[] = [];
+      const rules: Planned[] = [];
+      const copies: Array<{ target: Target; file: Read; label: string }> = [];
+
+      for (const target of targets) {
+        if (NodePath.relative(target.file, shared) === "") continue;
+        const label = project
+          ? inProject(target.file)
+          : target.mode === "pointer"
+            ? NodePath.basename(target.file)
+            : `${target.agent}'s AGENTS.md`;
+        // A project's tracked files are read too: the preview shows them, nothing here writes them.
+        const file = await look(target.file, project !== undefined);
+        if (target.existingOnly && file === null && !applied[target.file]) continue;
+        if (file === "protected" || (file && !safeText(file.text))) {
+          skipped.push({ label, reason: file === "protected" ? "protected" : "unsafe" });
+          continue;
+        }
+        watched.set(target.file, file?.stamp.hash ?? null);
+        const entry = applied[target.file];
+        // An edited file has its own card; a preview never offers to overwrite it.
+        if (entry && file && edited(entry, file.text)) continue;
+        if (target.mode === "copy") {
+          copies.push({ target, file, label });
+          continue;
+        }
+        const pointer: Planned = {
+          path: target.file,
+          kind: "pointer",
+          agent: target.agent,
+          label,
+          before: file?.text ?? null,
+          expected: file?.stamp ?? null,
+          after: shim(target.source),
+          rules: target.rules!,
+          ...(shared !== sourcePath && { source: shared }),
+          overrides: [],
+        };
+        if (!file || lf(file.text) === pointer.after) {
+          // Already a pointer: kept as it is on disk.
+          pointers.push(file ? { ...pointer, after: file.text } : pointer);
+          continue;
+        }
+        const kept = file.text
+          .split(/\r?\n/)
+          .filter((line) => line !== SHIM_MARK && line !== shimLine && line !== homeShimLine)
+          .join("\n");
+        const knownWithThis = new Set(known);
+        const sorted = sort(kept, target.words, knownWithThis);
+        if (sorted.only.length) {
+          const rulesLabel = project ? inProject(target.rules!) : `${target.agent}'s own rules`;
+          const current = await look(target.rules!, project !== undefined);
+          // With nowhere to move its own lines, the file stays as it is.
+          if (current === "protected" || (current && !safeText(current.text))) {
+            skipped.push({ label, reason: current === "protected" ? "protected" : "unsafe" });
+            continue;
+          }
+          watched.set(target.rules!, current?.stamp.hash ?? null);
+          // A second file of the same provider adds to what the first one already moved.
+          const earlier = rules.findIndex((change) => change.path === target.rules);
+          const base = earlier < 0 ? (current?.text ?? "") : rules[earlier]!.after;
+          const there = knownLines(base);
+          const fresh = sorted.only
+            .map(moved(target.file, target.rules!))
+            .filter((unit) => !there.has([...knownLines(unit.text)][0]!));
+          const after = append(base, fresh);
+          if (earlier >= 0) rules[earlier] = { ...rules[earlier]!, after };
+          else if (after !== base)
+            rules.push({
+              path: target.rules!,
+              kind: "rules",
+              agent: target.agent,
+              label: rulesLabel,
+              before: current?.text ?? null,
+              expected: current?.stamp ?? null,
+              after,
+              overrides: [],
+            });
+          onlyHere.push({ agent: target.agent, lines: sorted.only.map(plain) });
+        }
+        known = knownWithThis;
+        moving.push(...sorted.shared);
+        saidHere.push(...sorted.shared, ...sorted.twice);
+        twiceHere.push(...sorted.twice);
+        if (units(kept).length) mergedHere.push(target.agent);
+        pointers.push(pointer);
+      }
+
+      const text = append(source?.text ?? "", moving);
+      // Nothing to share here, so nothing in this folder changes.
+      if (!text.trim()) return;
+      if (!safeText(text)) return leave("unsafe");
+      said.push(...saidHere);
+      twice.push(...twiceHere);
+      for (const { agent, lines } of onlyHere) {
+        const listed = only.find((group) => group.agent === agent);
+        if (listed) listed.lines.push(...lines);
+        else only.push({ agent, lines });
+      }
+      for (const agent of mergedHere) if (!merged.includes(agent)) merged.push(agent);
+      changes.push(
+        {
+          path: shared,
+          kind: "source",
+          agent: null,
+          label: at,
+          before: source?.text ?? null,
+          expected: source?.stamp ?? null,
+          after: text,
+          overrides: [],
+        },
+        ...pointers,
+        ...rules,
+        ...copies.map(({ target, file, label }): Planned => ({
+          path: target.file,
+          kind: "copy",
+          agent: target.agent,
+          label,
+          before: file?.text ?? null,
+          expected: file?.stamp ?? null,
+          after: withBlock(file?.text ?? "", copyBlock(text)),
+          overrides: target.overrides,
+        })),
+      );
+    }
+
+    // The root first, then each folder below it with a file of a provider.
+    const folders = new Map<string, Target[]>([[sourcePath, []]]);
     for (const target of await options.targets()) {
       if ("reason" in target) {
         skipped.push({ label: target.agent, reason: target.reason });
         continue;
       }
-      if (NodePath.relative(target.file, sourcePath) === "") continue;
-      const label = project
-        ? NodePath.relative(project, target.file).replaceAll(NodePath.sep, "/")
-        : target.mode === "pointer"
-          ? NodePath.basename(target.file)
-          : `${target.agent}'s AGENTS.md`;
-      // A project's tracked files are read too: the preview shows them, nothing here writes them.
-      const file = await look(target.file, project !== undefined);
-      if (target.existingOnly && file === null && !applied[target.file]) continue;
-      if (file === "protected" || (file && !safeText(file.text))) {
-        skipped.push({ label, reason: file === "protected" ? "protected" : "unsafe" });
-        continue;
-      }
-      watched.set(target.file, file?.stamp.hash ?? null);
-      const entry = applied[target.file];
-      // An edited file has its own card; a preview never offers to overwrite it.
-      if (entry && file && edited(entry, file.text)) continue;
-      if (target.mode === "copy") {
-        copies.push({ target, file, label });
-        continue;
-      }
-      const pointer: Planned = {
-        path: target.file,
-        kind: "pointer",
-        agent: target.agent,
-        label,
-        before: file?.text ?? null,
-        expected: file?.stamp ?? null,
-        after: shim(target.source),
-        rules: target.rules!,
-        overrides: [],
-      };
-      if (!file || lf(file.text) === pointer.after) {
-        // Already a pointer: kept as it is on disk.
-        pointers.push(file ? { ...pointer, after: file.text } : pointer);
-        continue;
-      }
-      const kept = file.text
-        .split(/\r?\n/)
-        .filter((line) => line !== SHIM_MARK && line !== shimLine && line !== homeShimLine)
-        .join("\n");
-      const knownWithThis = new Set(known);
-      const sorted = sort(kept, target.words, knownWithThis);
-      if (sorted.only.length) {
-        const rulesLabel = project
-          ? NodePath.relative(project, target.rules!).replaceAll(NodePath.sep, "/")
-          : `${target.agent}'s own rules`;
-        const current = await look(target.rules!, project !== undefined);
-        // With nowhere to move its own lines, the file stays as it is.
-        if (current === "protected" || (current && !safeText(current.text))) {
-          skipped.push({ label, reason: current === "protected" ? "protected" : "unsafe" });
-          continue;
-        }
-        watched.set(target.rules!, current?.stamp.hash ?? null);
-        // A second file of the same provider adds to what the first one already moved.
-        const earlier = rules.findIndex((change) => change.path === target.rules);
-        const base = earlier < 0 ? (current?.text ?? "") : rules[earlier]!.after;
-        const there = knownLines(base);
-        const fresh = sorted.only
-          .map(moved(target.file, target.rules!))
-          .filter((unit) => !there.has([...knownLines(unit.text)][0]!));
-        const after = append(base, fresh);
-        if (earlier >= 0) rules[earlier] = { ...rules[earlier]!, after };
-        else if (after !== base)
-          rules.push({
-            path: target.rules!,
-            kind: "rules",
-            agent: target.agent,
-            label: rulesLabel,
-            before: current?.text ?? null,
-            expected: current?.stamp ?? null,
-            after,
-            overrides: [],
-          });
-        const lines = sorted.only.map(plain);
-        const listed = only.find((group) => group.agent === target.agent);
-        if (listed) listed.lines.push(...lines);
-        else only.push({ agent: target.agent, lines });
-      }
-      known = knownWithThis;
-      shared.push(...sorted.shared);
-      said.push(...sorted.shared, ...sorted.twice);
-      twice.push(...sorted.twice);
-      if (units(kept).length && !merged.includes(target.agent)) merged.push(target.agent);
-      pointers.push(pointer);
+      const shared = target.shared ?? sourcePath;
+      const group = folders.get(shared);
+      if (group) group.push(target);
+      else folders.set(shared, [target]);
     }
-
-    const text = append(source?.text ?? "", shared);
-    if (!text.trim()) throw new InstructionsError({ reason: "empty" });
-    if (!safeText(text)) throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
-    const changes: Planned[] = [
-      {
-        path: sourcePath,
-        kind: "source",
-        agent: null,
-        label: "AGENTS.md",
-        before: source?.text ?? null,
-        expected: source?.stamp ?? null,
-        after: text,
-        overrides: [],
-      },
-      ...pointers,
-      ...rules,
-      ...copies.map(({ target, file, label }): Planned => ({
-        path: target.file,
-        kind: "copy",
-        agent: target.agent,
-        label,
-        before: file?.text ?? null,
-        expected: file?.stamp ?? null,
-        after: withBlock(file?.text ?? "", copyBlock(text)),
-        overrides: target.overrides,
-      })),
-    ];
+    for (const [shared, targets] of folders) await merge(shared, targets);
+    if (!changes.length) throw new InstructionsError({ reason: "empty" });
     const changed = changes.filter((change) => change.before !== change.after);
     const tracked = [];
     if (project)
@@ -569,6 +619,7 @@ export function makeInstructions(options: {
           label: change.label,
           wrote: change.after,
           ...(change.rules && { rules: change.rules }),
+          ...(change.source && { source: change.source }),
           overrides: change.overrides,
           backup: had ? had.backup : change.before === null ? null : `${folder}/${index}`,
           savedAt: had?.savedAt ?? now,
@@ -658,10 +709,11 @@ export function makeInstructions(options: {
       const file = await look(path);
       if (!entry || file === "protected" || !file || !edited(entry, file.text))
         throw new InstructionsError({ reason: "stale" });
-      const source = await look(sourcePath, true);
+      const shared = follows(entry);
+      const source = await look(shared, true);
       // Nothing is written while the shared file is gone: a pointer would lead nowhere.
       if (source === "protected" || !source?.text.trim())
-        throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
+        throw new InstructionsError({ reason: "failed", file: sharedLabel(shared) });
       const lines = added(entry, file.text);
       let restored =
         entry.kind === "copy" && block.test(file.text)
@@ -675,7 +727,7 @@ export function makeInstructions(options: {
         });
       };
       if (lines && choice === "move")
-        await addTo(sourcePath, "AGENTS.md", { headings: [], text: lines });
+        await addTo(shared, sharedLabel(shared), { headings: [], text: lines });
       if (lines && choice === "keep") {
         if (entry.rules)
           await addTo(

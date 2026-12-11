@@ -274,6 +274,26 @@ export function workRows(
   const urgency = (group: ReadonlyArray<WorkRow>) => Math.min(...group.map((r) => ORDER[r.status]));
   return [...agents, ...chats].sort((a, b) => urgency(a) - urgency(b)).flat();
 }
+/**
+ * Splits off the agents that are done, which otherwise bury the ones that are not. A finished agent
+ * stays listed while an agent or chat under it is not finished. Chats are not agents and stay.
+ */
+export function foldFinishedAgents(rows: ReadonlyArray<WorkRow>) {
+  const listed: WorkRow[] = [];
+  const finished: WorkRow[] = [];
+  // Read bottom up: the first shallower row above a listed one is the one it sits under.
+  let under = 0;
+  for (const row of rows.toReversed()) {
+    if (row.kind === "chat" || row.status !== "finished" || row.depth < under) {
+      under = row.depth;
+      listed.push(row);
+    } else {
+      finished.push(row);
+    }
+  }
+  return { listed: listed.reverse(), finished: finished.reverse() };
+}
+
 const ORDER: Readonly<Record<WorkStatus, number>> = {
   stuck: 0,
   running: 1,

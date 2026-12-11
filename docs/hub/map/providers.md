@@ -201,6 +201,12 @@ The hook translator turns a guard written in shared event, tool and input names 
 its profile. One guard ships, the read-only turn. The Hub installs no provider hooks: each provider holds a
 read-only turn with its own permission controls [packages/banneret-plugin-kit/src/providerProfile/hooks.ts].
 
+A provider session reports whether the provider enforces the thread's runtime policy itself (`native`) or only
+where it asks the Hub (`client-boundary`). In a company thread, when an integrated provider's session reports
+`client-boundary`, a line above the composer says "<Provider> uses its own permission prompts here. Hub guards
+apply only when it asks." Of the five integrated providers this is Antigravity. A personal thread shows nothing
+[apps/web/src/banneret/providerGuardNotice.logic.ts; packages/provider-acp/src/server/adapter.ts].
+
 **OpenCode.** A session gets the Hub's plugin and company source servers beside the person's own, and a copy of a
 company server is switched off for that session. If OpenCode's config cannot be read, the chat does not start. On a
 server URL the person set, the session gets none of the Hub's servers, and OpenCode 1.x leaves a copy on and says so
@@ -319,7 +325,7 @@ forgotten; restart loads from the store [relay cmd/hub/repoaccess.go:13-40].
 ## Known gaps
 
 - The reference relay's config requires built-in owners for identity and repository access. [relay internal/hub/config/config.go:400-410] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
-- The Antigravity integration has not run against a real `agy`. A thread does not say which guards the provider's own permissions hold. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- The Antigravity integration has not run against a real `agy`. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
 

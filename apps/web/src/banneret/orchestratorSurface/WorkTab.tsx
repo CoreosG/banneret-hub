@@ -29,7 +29,7 @@ import { OrchestratorIcon } from "./OrchestratorIcon";
 import { SourcedOpenItemCard } from "./OpenItemCard";
 import type { NeedsRow, NeedsSource } from "./needsYou";
 import { SurfaceSection } from "./SurfaceSection";
-import { ago, type WorkRow, type WorkStatus } from "./workModel";
+import { ago, foldFinishedAgents, type WorkRow, type WorkStatus } from "./workModel";
 import { useWork } from "./useWork";
 
 /** The icon of a Needs you row, from the relay's kind. */
@@ -208,6 +208,19 @@ export function WorkTab(props: {
     onToggle: () => props.toggle(id),
   });
   const updated = work.live.filter((item) => item.updated).length;
+  const agents = foldFinishedAgents(work.agents);
+  const agentRow = (row: WorkRow) => {
+    const { thread, remote } = row;
+    return remote ? (
+      <RemoteAgentRow key={row.id} row={row} remote={remote} orchestrator={props.thread} />
+    ) : (
+      <AgentRow
+        key={row.id}
+        row={row}
+        onClick={thread ? () => openThread(thread.environmentId, thread.threadId) : undefined}
+      />
+    );
+  };
   const stuck = work.agents.filter((row) => row.status === "stuck").length;
   const running = work.agents.filter((row) => row.status === "running").length;
   const waiting = work.agents.filter((row) => row.status === "waiting").length;
@@ -343,7 +356,7 @@ export function WorkTab(props: {
         <SurfaceSection
           {...section("agents")}
           title="Agents and chats"
-          count={work.agents.length}
+          count={agents.listed.length}
           summary={[
             running && `${running} running`,
             stuck && `${stuck} stuck`,
@@ -353,20 +366,15 @@ export function WorkTab(props: {
             .join(" · ")}
           warn={stuck > 0}
         >
-          {work.agents.map((row) => {
-            const { thread, remote } = row;
-            return remote ? (
-              <RemoteAgentRow key={row.id} row={row} remote={remote} orchestrator={props.thread} />
-            ) : (
-              <AgentRow
-                key={row.id}
-                row={row}
-                onClick={
-                  thread ? () => openThread(thread.environmentId, thread.threadId) : undefined
-                }
-              />
-            );
-          })}
+          {agents.listed.map(agentRow)}
+          {agents.finished.length > 0 ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer px-2 py-1 font-medium text-muted-foreground text-xs">
+                {agents.finished.length} finished
+              </summary>
+              {agents.finished.map(agentRow)}
+            </details>
+          ) : null}
         </SurfaceSection>
       ) : null}
       {work.projects.length > 0 ? (

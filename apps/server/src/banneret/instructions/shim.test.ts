@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { nativeFiles } from "../setupSync/files.ts";
 import { referenceMarkerPath, RETENTION_MS } from "../setupSync/model.ts";
+import { foldersBelow } from "./folders.ts";
 import { makeInstructions, shim, SHIM } from "./shim.ts";
 import { projectTargetsFor, targetFor } from "./targets.ts";
 
@@ -286,8 +287,13 @@ async function repository(committed: Record<string, string>, local: Record<strin
       project: repo,
       files: nativeFiles(repo, platform, worker),
       supported: true,
-      targets: async () =>
-        ["claudeAgent", "codex", "cursor"].flatMap((driver) => projectTargetsFor(driver, repo)),
+      targets: async () => {
+        const below = await foldersBelow(repo, new Set(["CLAUDE.md"]));
+        return ["claudeAgent", "codex", "cursor"].flatMap((driver) => [
+          ...projectTargetsFor(driver, repo),
+          ...below.flatMap((folder) => projectTargetsFor(driver, folder, true)),
+        ]);
+      },
     }),
   };
 }
@@ -388,6 +394,97 @@ describe("one instructions file in a project", () => {
     expect(await r.read(r.at("AGENTS.md"))).toBe("- Be brief.\n- Run the tests.\n");
     expect(await r.read(r.at(".claude/CLAUDE.md"))).toBe(shim("../AGENTS.md"));
     expect(await r.read(r.at("CLAUDE.md"))).toBeNull();
+  });
+
+  const nested = {
+    "CLAUDE.md": "- Run the tests.\n",
+    "packages/web/CLAUDE.md": "- Use React.\n- Use plan mode for large changes.\n",
+    "packages/web/AGENTS.md": "- Keep components small.\n",
+  };
+
+  it("merges each folder below into its own AGENTS.md, and undoes all of it", async () => {
+    const r = await repository({}, nested);
+    const { preview } = await r.project.preview(now);
+    expect(preview!.files.map((file) => file.label)).toEqual([
+      "AGENTS.md",
+      "CLAUDE.md",
+      "packages/web/AGENTS.md",
+      "packages/web/CLAUDE.md",
+      `packages/web/${rules}`,
+    ]);
+    expect(await r.project.apply(preview!.id, now)).toMatchObject({
+      state: "applied",
+      drift: [],
+      canUndo: true,
+    });
+    expect(await r.read(r.at("AGENTS.md"))).toBe("- Run the tests.\n");
+    expect(await r.read(r.at("packages/web/AGENTS.md"))).toBe(
+      "- Keep components small.\n- Use React.\n",
+    );
+    expect(await r.read(r.at("packages/web/CLAUDE.md"))).toBe(shim("AGENTS.md"));
+    expect(await r.read(r.at(`packages/web/${rules}`))).toBe(
+      "- Use plan mode for large changes.\n",
+    );
+
+    await r.project.undo(now);
+    expect(await r.read(r.at("packages/web/CLAUDE.md"))).toBe(nested["packages/web/CLAUDE.md"]);
+    expect(await r.read(r.at("packages/web/AGENTS.md"))).toBe("- Keep components small.\n");
+    expect(await r.read(r.at(`packages/web/${rules}`))).toBeNull();
+    expect(await r.read(r.at("AGENTS.md"))).toBeNull();
+  });
+
+  it("follows each folder's own AGENTS.md when one goes missing or a pointer is edited", async () => {
+    const r = await repository({}, { "packages/web/CLAUDE.md": "- Use React.\n" });
+    const { preview } = await r.project.preview(now);
+    // Nothing at the root, so nothing is made there.
+    expect(preview!.files.map((file) => file.label)).toEqual([
+      "packages/web/AGENTS.md",
+      "packages/web/CLAUDE.md",
+    ]);
+    await r.project.apply(preview!.id, now);
+    expect((await r.project.status(now)).drift).toEqual([]);
+
+    const pointer = r.at("packages/web/CLAUDE.md");
+    await r.write(pointer, `${shim("AGENTS.md")}Show the plan first.\n`);
+    await r.project.resolve(pointer, "move", now);
+    expect(await r.read(r.at("packages/web/AGENTS.md"))).toContain("Show the plan first.");
+    expect(await r.read(r.at("AGENTS.md"))).toBeNull();
+
+    await NodeFSP.rm(r.at("packages/web/AGENTS.md"));
+    expect((await r.project.status(now)).drift).toMatchObject([
+      { label: "packages/web/AGENTS.md", state: "source_missing" },
+    ]);
+  });
+
+  it("writes nothing when a folder below holds a committed file", async () => {
+    const r = await repository(
+      { "packages/web/CLAUDE.md": "- Use React.\n" },
+      { "CLAUDE.md": "- Run the tests.\n" },
+    );
+    const { preview } = await r.project.preview(now);
+    expect(preview!.tracked).toEqual(["packages/web/CLAUDE.md"]);
+    await expect(r.project.apply(preview!.id, now)).rejects.toMatchObject({ reason: "tracked" });
+    expect(await r.read(r.at("AGENTS.md"))).toBeNull();
+  });
+
+  it("looks in no folder that is ignored, hidden, installed or another repository", async () => {
+    const r = await repository(
+      { ".gitignore": "build/\n" },
+      {
+        "docs/CLAUDE.md": "- Mine.\n",
+        "build/CLAUDE.md": "- Built.\n",
+        "node_modules/a/CLAUDE.md": "- Installed.\n",
+        ".cache/CLAUDE.md": "- Cached.\n",
+        "vendor/other/.git": "gitdir: elsewhere\n",
+        "vendor/other/CLAUDE.md": "- Theirs.\n",
+        "notes/CLAUDE.local.md": "- Just for me.\n",
+      },
+    );
+    expect(await foldersBelow(r.at(""), new Set(["CLAUDE.md"]))).toEqual([r.at("docs")]);
+    expect((await r.project.preview(now)).preview!.files.map((file) => file.label)).toEqual([
+      "docs/AGENTS.md",
+      "docs/CLAUDE.md",
+    ]);
   });
 
   it("leaves a file that holds a secret, and offers nothing where AGENTS.md is already read", async () => {

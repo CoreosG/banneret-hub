@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { MEMORY_REMOTE_UNCONFIRMED, ThreadId, type MemoryGitKeyView } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { allowsPersonalRepo, syncCopy, verifyRemote, verifyRepo } from "./gitCopy.ts";
@@ -525,4 +525,52 @@ it("accepts only HTTPS and SSH remotes, and a confirmation never skips the GitHu
     "ssh://git@git.example.org:2222/someone/memory.git",
   ])
     await expect(verifyRemote(url, true, lookup)).resolves.toBeUndefined();
+});
+
+/** The wait before a copy, which passes only when the test says so. */
+function fakeWait() {
+  const waiting: Array<() => void> = [];
+  return {
+    waiting,
+    delay: () => new Promise<void>((resolve) => void waiting.push(resolve)),
+    pass: () => waiting.splice(0).forEach((resolve) => resolve()),
+  };
+}
+const owed = (machine: ReturnType<typeof setup>["a"]) =>
+  machine.open((s) => s.repo.owed("project"));
+
+it("makes a copy that was still waiting when the Hub stopped", async () => {
+  const { a } = setup();
+  // The Hub stops inside the wait, so this copy's timer never fires.
+  repoCommands({ ...a.ctx, delay: idle }, async () => {}).schedule();
+  expect(owed(a)).toBe(1);
+
+  vi.resetModules();
+  const restarted = await import("./repoSync.ts");
+  const wait = fakeWait();
+  const repo = restarted.repoCommands({ ...a.ctx, delay: wait.delay }, async () => {});
+  repo.resume();
+  repo.resume();
+  expect(wait.waiting).toHaveLength(1);
+  expect(a.open((s) => s.repo.setting().status)).toBe("");
+
+  wait.pass();
+  await expect.poll(() => owed(a), { timeout: 10_000 }).toBeUndefined();
+  expect(a.open((s) => s.repo.setting().status)).toBe("Memory synced.");
+});
+
+it("still owes a change made while a copy ran, and not one whose copy failed", async () => {
+  const { a } = setup();
+  let changeAgain = true;
+  const repo = repoCommands({ ...a.ctx, delay: idle }, async () => {
+    if (!changeAgain) return;
+    changeAgain = false;
+    repo.schedule();
+  });
+  repo.schedule();
+  await repo.sync();
+  expect(owed(a)).toBe(2);
+
+  await repoCommands({ ...a.ctx, delay: idle, allowed: async () => false }).sync();
+  expect(owed(a)).toBeUndefined();
 });

@@ -31,6 +31,7 @@ import {
   outcomeMessage,
   outcomeTone,
   type LeaseCallFailure,
+  type ReleaseForOther,
 } from "./lease.logic";
 import { showNoModelToast } from "./noModel";
 import { showNoOrchestratorToast } from "./orchestratorSetupStore";
@@ -528,6 +529,8 @@ export interface ReleaseTarget {
   readonly chosen: LeaseMachine;
   /** The chosen machine holds the claim, so the dialog offers no other. */
   readonly held: boolean;
+  /** Set when the claim is someone else's, released on their behalf. */
+  readonly forOther?: ReleaseForOther | undefined;
 }
 
 export const useReleaseDialogStore = create<{ readonly target: ReleaseTarget | null }>(() => ({

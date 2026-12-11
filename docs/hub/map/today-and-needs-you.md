@@ -275,9 +275,11 @@ and its relay row is withheld. Entering Needs you keeps the current workspace.
 | `handoff_stalled`  | Hand-off waiting on <login>               | same                                                                     |
 | `approval_request` | An approval request needs your attention  | [relay-v1 contract](../../banneret/relay-v1/README.md#approval-requests) |
 
-The Hub adds "No orchestrator is set up, so it waits for you to accept it." to the title of a `handoff_offer` that
-the person's own rule covers when this machine has no orchestrator to send it to
-([Take and hand-off routing](orchestrators.md#take-and-hand-off-routing)).
+When there is no orchestrator to send a hand-off to, the Hub says so
+([Take and hand-off routing](orchestrators.md#take-and-hand-off-routing)). It adds "No orchestrator is set up, so it
+waits for you to accept it." to the title of a `handoff_offer` that the person's own rule covers. For one they already
+accepted it makes its own item, `handoff_waiting` ("Hand-off from <login>." and the reason), from the next check on. It
+lists it first, opens the hand-off, and drops the relay's `handoff_stalled` for the same one.
 
 The question or hand-off goal is carried in its own field (`ask.question`, `goal`, at most 300 characters) and shown
 under the title to the person only [apps/web/src/banneret/TodayRows.tsx:203-225]

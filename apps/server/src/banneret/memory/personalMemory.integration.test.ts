@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EventId,
   MessageId,
+  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -67,7 +68,8 @@ import { approvalMachine } from "../plugins/approvals.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { BanneretEnrolment, layerWith as enrolmentLayer } from "../relay/Enrolment.ts";
-import { BanneretFacts } from "../relay/Facts.ts";
+import { BanneretFacts, projectPathKey } from "../relay/Facts.ts";
+import { withNotes } from "./store.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { promptReminders } from "./promptHook.ts";
 import { setupWatcher } from "./watcher.ts";
@@ -211,6 +213,7 @@ const openProfile = (
           workspaceRoot: baseDir,
           repositoryIdentity: null,
         } as OrchestrationProjectShell),
+      listShells: () => Effect.succeed([]),
     }),
     Layer.mock(ProjectEnrichmentService)({
       readRepositoryIdentity: () => Effect.succeed(null),
@@ -1146,6 +1149,123 @@ it.effect(
         Effect.provideService(HostProcess.Environment, {}),
       );
     }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
+
+it.effect("imports another project's files from a main orchestrator under No project", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { profile, root } = yield* memoryModeProfile;
+    const alpha = ProjectId.make("alpha");
+    const claimed = ProjectId.make("claimed");
+    const oldScratch = ProjectId.make("old-scratch");
+    const archived = ProjectId.make("archived");
+    const project = (id: ProjectId, title: string) =>
+      ({
+        id,
+        title,
+        workspaceRoot: path.join(root, id),
+        repositoryIdentity: null,
+        legacyScratch: id === oldScratch,
+        archivedAt: id === archived ? "1970-01-01T00:00:00.000Z" : null,
+      }) as OrchestrationProjectShell;
+    const shells = [
+      project(shell.projectId, "No project"),
+      project(alpha, "Alpha"),
+      project(claimed, "Claimed"),
+      project(oldScratch, "Old scratch"),
+      project(archived, "Archived"),
+    ];
+    const content = "- Use a numbered release checklist.\n";
+    const file = path.join(root, alpha, "CLAUDE.md");
+    yield* fs.makeDirectory(path.join(root, alpha));
+    yield* fs.writeFileString(file, content);
+    const files = rpcHandlers["memory.providerFiles"];
+    yield* Effect.gen(function* () {
+      yield* enableMemory;
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+      yield* put({
+        workspaces: [
+          {
+            id: "sandbox",
+            name: "Sandbox",
+            kind: "solo",
+            projectKeys: [projectPathKey(environment, path.join(root, claimed))],
+            updatedAt: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+      });
+
+      // Only the open projects of this workspace are offered, and No project is not one.
+      expect(yield* files({ kind: "read", threadId })).toMatchObject({
+        sources: [],
+        projects: [{ id: alpha, title: "Alpha", current: false }],
+      });
+      for (const projectId of [claimed, oldScratch, archived])
+        expect(yield* Effect.flip(files({ kind: "read", threadId, projectId }))).toMatchObject({
+          detail: "That project is not in this workspace.",
+        });
+
+      const read = yield* files({ kind: "read", threadId, projectId: alpha });
+      expect(read).toMatchObject({
+        sources: [{ file: "CLAUDE.md", personal: false }],
+        projects: [{ id: alpha, current: true }],
+      });
+      const source = read.sources[0]!.id;
+      const target = { threadId, source, projectId: alpha } as const;
+      const { preview } = yield* files({ ...target, kind: "preview" });
+      expect(
+        (yield* files({ ...target, kind: "import", digest: preview!.digest, lines: [1] })).imported,
+      ).toEqual({ proposed: 1, skipped: 0 });
+
+      // It waits in this orchestrator's review, although it belongs to the other project.
+      const [note] = yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: true });
+      expect(note).toMatchObject({ text: noteText, scope: "project", trust: "proposed" });
+      yield* rpcHandlers["memory.review"]({
+        threadId,
+        key: note!.key,
+        version: note!.version,
+        action: { kind: "confirm" },
+      });
+      const { storeId } = yield* memoryAccess(threadId, environment);
+      const { stateDir } = yield* ServerConfig;
+      const store = path.join(stateDir, "banneret", "memory", `${storeId}.sqlite`);
+      const notesOf = (projectId: ProjectId) =>
+        withNotes(store, projectId, 0, (notes) => notes.list(false).map(({ key }) => key));
+      expect(notesOf(alpha)).toEqual([note!.key]);
+      expect(notesOf(shell.projectId)).toEqual([]);
+      expect(yield* fs.readFileString(file)).toBe(content);
+
+      // A project orchestrator keeps to its own project.
+      yield* saveDesignations(PERSONAL_KEY, {
+        main: null,
+        projects: { [shell.projectId]: threadId },
+      });
+      expect((yield* files({ kind: "read", threadId })).projects).toBeUndefined();
+      expect(yield* Effect.flip(files({ kind: "read", threadId, projectId: alpha }))).toMatchObject(
+        { detail: "Only the main orchestrator imports another project's files." },
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          profile,
+          Layer.mock(ProjectService)({
+            getShell: (id) =>
+              Effect.succeed(Option.fromNullishOr(shells.find((each) => each.id === id))),
+            listShells: () => Effect.succeed(shells),
+          }),
+          Layer.mock(ManagedProjectFolders)({
+            namedProjectsRoot: root,
+            isScratchProject: (id) => Effect.succeed(id === shell.projectId),
+          }),
+        ),
+      ),
+      Effect.provideService(HostProcess.HomeDirectory, path.join(root, "home")),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
 it.effect("persists modes by workspace and falls back when automatic built-in memory is off", () =>

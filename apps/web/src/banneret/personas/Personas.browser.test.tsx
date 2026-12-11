@@ -66,12 +66,14 @@ async function company(
     feature?: PersonaFeature | null;
     viewOnly?: boolean;
     empty?: boolean;
+    dutyLoop?: boolean;
     answer?: (action: PersonaHubAction) => PersonaHubResult | undefined;
     feed?: Partial<BanneretFeedState>;
   } = {},
 ) {
   resetPersonaCatalogs();
-  await commands.personas("start", { viewOnly: options.viewOnly, empty: options.empty });
+  const { viewOnly, empty, dutyLoop } = options;
+  await commands.personas("start", { viewOnly, empty, dutyLoop });
   resources.defer(async () => {
     await commands.personas("stop");
   });
@@ -205,6 +207,28 @@ it("shows another holder without the note or the queue, and refuses a second ass
   await expect
     .element(page.getByRole("menuitem", { name: "Release duty" }))
     .not.toBeInTheDocument();
+});
+
+it("offers the holder auto-post where the duty loop runs, off until they turn it on", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { dutyLoop: true });
+  await hub.open(`/personas?persona=${RELEASE}`);
+  const autoPost = () => main().getByRole("switch", { name: "Auto-post reports" });
+  await expect.element(main().getByRole("button", { name: "Assume duty" })).toBeVisible();
+  await expect.element(autoPost()).not.toBeInTheDocument();
+
+  await assume();
+  await expect.element(autoPost()).toBeEnabled();
+  await expect.element(autoPost()).not.toBeChecked();
+  await autoPost().click();
+  await expect.element(autoPost()).toBeChecked();
+
+  // The choice is the server's, so coming back to the page shows it.
+  await hub.open("/personas");
+  await expect.element(autoPost()).not.toBeInTheDocument();
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await expect.element(autoPost()).toBeChecked();
 });
 
 it("loads the approved bundle when a new version makes the duty stale", async () => {

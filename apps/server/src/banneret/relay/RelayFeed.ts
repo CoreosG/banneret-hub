@@ -16,6 +16,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { dutyLoopEnabled } from "../personas/dutyLoop.ts";
 import { dutyUsage } from "../personas/dutyUsage.ts";
 import { savedDutyReports } from "../personas/savedReports.ts";
 import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
@@ -876,6 +877,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let approvalRequestsOffered = false;
   const personaDesk = makePersonaDesk({
     saved: yield* savedDutyReports(enrolment.origin),
+    dutyLoop: yield* dutyLoopEnabled,
     get: (path) => enrolment.signedGet(path),
     post: (personaId, command) => enrolment.signedPersona(personaId, command),
     // Whether the usage ran out is always reported; the percentage only where usage is shared.
@@ -983,18 +985,20 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   });
   const visibleNeeds = Effect.fn("BanneretRelayFeed.visibleNeeds")(function* (
     value: BanneretFeedNeedsPage,
+    firstPage: boolean,
   ) {
     const sources = yield* needSources;
     const approvals = yield* approvalRequestsEnabled;
-    const shown = value.items.filter((item) =>
+    // The Hub's own hand-off items pass the same switches as the relay's.
+    const all =
+      handoffs && (yield* enabled("orchestrators"))
+        ? handoffs.explainNeeds(enrolment.origin, value.items, firstPage)
+        : value.items;
+    const items = all.filter((item) =>
       item.kind === APPROVAL_REQUEST_NEEDS_KIND
         ? approvals
         : banneretNeedVisible(item, (key) => sources.get(key) === true),
     );
-    const items =
-      handoffs && (yield* enabled("orchestrators"))
-        ? handoffs.explainNeeds(enrolment.origin, shown)
-        : shown;
     if (!filterLocalNeeds) return { ...value, items };
     const workspaceId = (yield* enrolment.status).workspaceId;
     return {
@@ -1122,7 +1126,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     return {
       ...summary,
       needsYou: needsEnabled
-        ? { ...value.needsYou, ...(yield* visibleNeeds(value.needsYou)) }
+        ? { ...value.needsYou, ...(yield* visibleNeeds(value.needsYou, true)) }
         : { state: "off", items: [], nextCursor: null, notMeasured: [] },
       ...(healthEnabled && health !== undefined && { health }),
     };
@@ -1170,7 +1174,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       }
       return {
         joined: true,
-        value: yield* visibleNeeds(outcome.value),
+        value: yield* visibleNeeds(outcome.value, cursor === undefined),
         fetchedAt: outcome.fetchedAt,
       };
     }
@@ -1178,7 +1182,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const cached = cursor === undefined ? needsFirst : null;
     return {
       joined: true,
-      value: cached ? yield* visibleNeeds(cached.value) : null,
+      value: cached ? yield* visibleNeeds(cached.value, true) : null,
       fetchedAt: cached?.fetchedAt ?? null,
       problem: outcome.problem,
     };

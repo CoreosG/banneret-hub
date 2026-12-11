@@ -50,6 +50,10 @@ describe("external plugin contract", () => {
     expect(manifestSchema.safeParse(manifest).success).toBe(false);
     expect(manifestSchema.parse({ ...manifest, atomicClaim: false }).atomicClaim).toBe(false);
   });
+  it.each(["ada.example", "ada_example"])("accepts the login %s on a task", (login) => {
+    const card = { ...task, assignees: [{ id: "p_ada", login }] };
+    expect(tools.tasks_read.output.safeParse(card).success).toBe(true);
+  });
   it("preserves relay TaskRead fields while ignoring extensions", () => {
     expect(tools.tasks_read.output.parse({ ...task, task: { ...task.task, priority: 3 } })).toEqual(
       task,
@@ -98,7 +102,11 @@ describe("external plugin contract", () => {
       ...names.optional,
     ]);
     expect(listed.toSorted()).toEqual(Object.keys(tools).toSorted());
-    expect(capabilityTools.repoAccess.optional).toEqual(["repoaccess_grant", "repoaccess_revoke"]);
+    expect(capabilityTools.repoAccess.optional).toEqual([
+      "repoaccess_is_private",
+      "repoaccess_grant",
+      "repoaccess_revoke",
+    ]);
     expect(capabilityTools.search).toEqual({ required: ["search_query"], optional: [] });
   });
   it.each([

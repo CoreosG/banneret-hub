@@ -188,7 +188,7 @@ const features = (policy: BanneretFeaturePolicy | undefined): FeatureService => 
     Effect.succeed(
       origin !== ORIGIN ? undefined : policy === null ? null : (policy?.memoryScopes ?? undefined),
     ),
-  joinedCompanies: Effect.succeed([]),
+  hostAllows: () => Effect.succeed(false),
   set: () => Effect.void,
   watch: Stream.empty,
   changes: Stream.make(undefined),

@@ -8,10 +8,16 @@ Approved PRD · 2026-12-01. Partly built.
 
 - R1 to R6 are in the code: `service stop`, `service start`, the stopped report and the PATH question
   ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Background service" and "Installing the command").
-- Not shown yet: the service tests fake the service managers
-  [apps/server/src/banneret/service/serviceControl.test.ts:34], so no test runs criterion 1 on a real system, with
-  its reboot or new login, or criterion 4 on a Mac. No test runs the question `install.ps1` asks
-  [scripts/banneret/install-path.test.ts:174]. Citations in this section are at fork `3435387e59`.
+- Run by hand on Windows 11 against the real Task Scheduler (2026-12-11, release 0.1.1502, scratch task name):
+  install, stop, start and uninstall worked. A stopped service stayed stopped past the task's one-minute repeat;
+  running the sign-in entry brought it back within a minute; `start` came back on the same port; `stop` twice
+  exited 0; uninstall removed the task and the entry.
+- The question `install.ps1` asks is tested on Windows PowerShell 5.1 and PowerShell 7, only on Windows
+  [apps/server/src/banneret/service/installPrompt.windows.test.ts].
+- Not shown yet: the automated service tests fake the service managers
+  [apps/server/src/banneret/service/serviceControl.test.ts:34], no run covered a real reboot or new sign-in, and
+  nothing runs criterion 1 on Linux or macOS, or criterion 4 on a Mac. Citations in this section are at fork
+  `3435387e59`.
 
 ## Requirements
 

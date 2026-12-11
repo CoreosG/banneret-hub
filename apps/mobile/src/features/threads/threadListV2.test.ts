@@ -1288,9 +1288,10 @@ describe("thread list search filtering and multi-environment metadata", () => {
         threadId: ThreadId.make("moved"),
       },
     });
+    const moved = makeThread({ environmentId, id: ThreadId.make("moved"), title: "Elsewhere" });
 
     const layout = buildThreadListV2Items({
-      threads: [listed, remoteDelegate, departed],
+      threads: [listed, remoteDelegate, departed, moved],
       environmentId: null,
       searchQuery: "beebox compaction",
       now: NOW,

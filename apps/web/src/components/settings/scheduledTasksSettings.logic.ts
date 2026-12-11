@@ -430,6 +430,7 @@ export function scheduledTaskDestinationThreads(
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
+        thread.handoff?.state !== "departed" &&
         threadTitleMatchesQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));

@@ -202,15 +202,22 @@ describe("omitIdleSubagentShells", () => {
       row("dormant", "root"),
       row("dormant-child", "dormant"),
     ];
-    expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
-      "root",
-      "running",
-      "queued",
-      "asking",
-      "background",
-      "middle",
-      "grandchild",
-    ]);
+    expect(
+      omitIdleSubagentShells(threads, DateTime.makeUnsafe(0)).map((thread) => thread.id),
+    ).toEqual(["root", "running", "queued", "asking", "background", "middle", "grandchild"]);
+  });
+
+  it("keeps a child that failed or was interrupted in the last day, so its parent counts it", () => {
+    const hoursAgo = (hours: number) => DateTime.makeUnsafe(-hours * 60 * 60 * 1000);
+    const threads = [
+      row("root", null),
+      row("failed", "root", { status: "failed", latestRunCompletedAt: hoursAgo(1) }),
+      row("stopped", "root", { status: "interrupted", latestRunCompletedAt: hoursAgo(23) }),
+      row("long-ago", "root", { status: "failed", latestRunCompletedAt: hoursAgo(25) }),
+    ];
+    expect(
+      omitIdleSubagentShells(threads, DateTime.makeUnsafe(0)).map((thread) => thread.id),
+    ).toEqual(["root", "failed", "stopped"]);
   });
 });
 

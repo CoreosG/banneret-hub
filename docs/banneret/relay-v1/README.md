@@ -290,8 +290,9 @@ The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (40
 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable`, `not_offered` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only. A write refused because a person's
-[private memory copy](memory-copies.md#capacity) is full, or because they are at the limit on
-[orchestrator designation](#orchestrator-designations) records, is `capacity` with status 409 and is not retryable.
+[private memory copy](memory-copies.md#capacity) is full, because they are at the limit on
+[orchestrator designation](#orchestrator-designations) records, or because a chat channel is full, is `capacity` with
+status 409 and is not retryable.
 
 **Body limit.** A request body over 1 MiB (1,048,576 bytes) is refused with 413 `too_large`. [Orchestrator]
 
@@ -328,8 +329,8 @@ query parameter so the request signature covers it; the rules are those of [memo
 after a delete. A DELETE of an empty slot is 404 `not_found`. The record holds no title, path or project name.
 
 A `PUT` that would exceed the relay's limit on a person's designation records answers 409 `capacity` and is not
-retryable, the same status and code as a full [private memory copy](memory-copies.md#capacity). The Hub must show
-the refusal and keep the current holder. It must not retry.
+retryable, the same status and code as a full [private memory copy](memory-copies.md#capacity). The Hub shows
+the refusal, keeps the current holder and does not retry.
 
 The relay does not know whether a machine still holds the thread. A Hub that reads a record whose holder is not
 connected (see `GET /machines`) shows it as offline and never replaces it by itself. A relay that has not built these
@@ -1644,6 +1645,8 @@ client accepts new values. Request bodies are closed.
 - Every id is an opaque string matching `^[A-Za-z0-9_-]{1,64}$` (T3's `environmentId` allows up to 128). Clients
   never parse ids.
 - No GitHub numeric id leaves the relay's GitHub adapter; people are `id` plus a display `login`.
+- A `login` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, so it can hold dots and underscores. In message text
+  `@<login>` mentions that person, and a `.` after it is punctuation.
 - Timestamps are RFC 3339 in UTC, ending in `Z`.
 
 ## Contract boundaries
@@ -3135,7 +3138,7 @@ The tools the source check looks for:
 | `tasks` | `tasks_list_boards`, `tasks_list_tasks`, `tasks_read`, `tasks_claim`, `tasks_release` | none |
 | `changes` | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none |
 | `identity` | `identity_list_members`, `identity_is_member`, `identity_second_factor` | none |
-| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_grant`, `repoaccess_revoke` |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_is_private`, `repoaccess_grant`, `repoaccess_revoke` |
 
 The other capabilities keep the tool sets the Hub's plugin kit documents.
 
@@ -3244,6 +3247,8 @@ transport. Relay v1 signs the request and does not carry a separate response sig
   and the 1 MiB request body cap. Field-specific limits and the 4,096-byte card and progress attachment limits
   still apply. The relay counts agent posts across the owner's handles. The per-minute and per-hour limits
   default to 10 and 120. The channel member cap includes the creator, other managers, and automatic admissions.
+  A write that would pass it, such as adding a person or an agent or approving a join request, is refused with
+  409 `capacity` and is not retryable.
 - `chat_policy` enables the relay's configured wake, role and review rules. A cross-owner mention and the
   follow it creates deliver to the inbox. The handle's wake setting still governs a DM or a reply in a thread
   the handle follows on its own. The template pack assigns Member to new members and omits `dm.outsiders`

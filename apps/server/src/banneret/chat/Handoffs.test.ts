@@ -23,6 +23,8 @@ import {
 import { acceptNeedsOrchestrator, handoffsForMachine } from "./Handoffs.ts";
 import { pushedCheckout } from "./pushedCheckout.testkit.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
+import { slotFor } from "../relay/Designations.ts";
+import { projectKeyFromRemote } from "../relay/projectKey.ts";
 
 it.effect(
   "rechecks the tracker on either Hub before release and take, including after restart",
@@ -808,7 +810,7 @@ it.effect.each([false, true])(
         createdAt: "today",
       };
       const list = { ok: true as const, value: { items: [offered], nextCursor: null } };
-      const needs = () => receiver.explainNeeds(ref.relayOrigin, [need]);
+      const needs = () => receiver.explainNeeds(ref.relayOrigin, [need], true);
       const cards = () => receiver.explainList(ref.relayOrigin, list);
       const accepted = { machineId: "desk", byRule: true };
 
@@ -827,10 +829,10 @@ it.effect.each([false, true])(
           },
         ]);
         expect(cards()).toMatchObject({
-          value: { items: [{ id: "h1", waitsForOrchestrator: true }] },
+          value: { items: [{ id: "h1", waitsForOrchestrator: "here" }] },
         });
         // Another company's relay is told nothing of it.
-        expect(receiver.explainNeeds("https://other.example", [need])).toEqual([need]);
+        expect(receiver.explainNeeds("https://other.example", [need], true)).toEqual([need]);
         orchestrator = true;
         yield* pass;
         expect(changes).toBe(2);
@@ -842,4 +844,147 @@ it.effect.each([false, true])(
       expect(needs()).toEqual([need]);
       expect(cards()).toBe(list);
     }),
+);
+
+it.effect("an accepted hand-off whose orchestrator is gone takes nothing, and says so", () =>
+  Effect.gen(function* () {
+    const c = yield* continuation({ noOrchestrator: true });
+    c.tracker.viewer = ME;
+    yield* c.give.release({
+      ...ref,
+      reason: "handing_over",
+      freeToContinue: true,
+      note: "Goal: x",
+    });
+    c.tracker.viewer = OTHER;
+    const waiting: Handoff = {
+      ...offered,
+      state: "accepted",
+      step: "waiting_take",
+      machineId: "desk",
+    };
+    const page = { items: [waiting], nextCursor: null };
+    const device = {
+      ...c.device,
+      signedChat: (_method: string, path: string) =>
+        Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: path.includes("state=offered") ? { items: [], nextCursor: null } : page,
+        }),
+    };
+    // Take now is refused in words that claim no take.
+    expect(
+      yield* c.receiver.act(device, c.read, { kind: "advanceHandoff", id: "h1" }, false),
+    ).toEqual({
+      ok: false,
+      code: "handoff_waits_for_orchestrator",
+      message: "Nothing was taken. No orchestrator is set up.",
+    });
+    let changes = 0;
+    yield* c.receiver.reconcile(
+      device,
+      c.read,
+      Effect.sync(() => {
+        changes++;
+      }),
+    );
+    expect(changes).toBe(1);
+    expect(c.tracker.assignees).toEqual([]);
+    expect(c.events).toEqual([]);
+    expect(c.receiver.explainList(ref.relayOrigin, { ok: true, value: page })).toMatchObject({
+      value: { items: [{ id: "h1", waitsForOrchestrator: "here" }] },
+    });
+    // In Needs you at once, before the relay lists anything.
+    const item = {
+      id: "h1",
+      kind: "handoff_waiting",
+      handoffId: "h1",
+      title: `Hand-off from ${ME}. No orchestrator is set up, so it waits until you set one up.`,
+      goal: "Limit invites",
+      locator: { kind: "handoff", handoffId: "h1" },
+    };
+    expect(c.receiver.explainNeeds(ref.relayOrigin, [], true)).toMatchObject([item]);
+    // The relay's own item, once it stalls, does not make a second one, on any page.
+    const stalled = {
+      id: "stalled",
+      kind: "handoff_stalled",
+      handoffId: "h1",
+      title: "Hand-off waiting on bo",
+      createdAt: "today",
+    };
+    expect(c.receiver.explainNeeds(ref.relayOrigin, [stalled], true)).toMatchObject([item]);
+    expect(c.receiver.explainNeeds(ref.relayOrigin, [stalled], false)).toEqual([]);
+  }),
+);
+
+it.effect("another of the receiver's machines says why, from what the relay lists", () =>
+  Effect.gen(function* () {
+    const c = yield* continuation({});
+    // This machine is "desk"; the receiver chose "laptop" to take the task.
+    const waiting: Handoff = {
+      ...offered,
+      state: "accepted",
+      step: "waiting_take",
+      machineId: "laptop",
+    };
+    const page = { items: [waiting], nextCursor: null };
+    const role = (slot: string, machineId: string) => ({
+      slot,
+      machineId,
+      environmentId: machineId,
+      threadId: "thread",
+      revision: "1",
+    });
+    let roles: ReturnType<typeof role>[] = [];
+    let down = false;
+    const reply = (body: unknown) =>
+      Effect.succeed({ status: 200, etag: undefined, bytes: new Uint8Array(), body });
+    const device = {
+      ...c.device,
+      signedGet: () =>
+        down
+          ? Effect.fail(
+              new RelayCallError({
+                status: 503,
+                code: "unavailable",
+                message: "Down.",
+                retryable: true,
+              }),
+            )
+          : reply({ items: roles }),
+      signedChat: (_method: string, path: string) =>
+        reply(path.includes("state=offered") ? { items: [], nextCursor: null } : page),
+    };
+    const needs = () => c.receiver.explainNeeds(ref.relayOrigin, [], true);
+    const pass = c.receiver.reconcile(device, c.read);
+
+    yield* pass;
+    expect(needs()).toMatchObject([
+      {
+        kind: "handoff_waiting",
+        title: `Hand-off from ${ME}. The machine chosen to take it has no orchestrator. If you sent the task to one, set it up there.`,
+      },
+    ]);
+    expect(c.receiver.explainList(ref.relayOrigin, { ok: true, value: page })).toMatchObject({
+      value: { items: [{ waitsForOrchestrator: "elsewhere" }] },
+    });
+    // A relay that cannot be read leaves it as it was.
+    down = true;
+    yield* pass;
+    expect(needs()).toHaveLength(1);
+    down = false;
+    // The main there, or the orchestrator of the task's own repository, is enough.
+    const projectKey = projectKeyFromRemote(`https://${ref.host}/${ref.scope}`)!;
+    for (const slot of ["main", slotFor({ projectKey })]) {
+      roles = [role(slot, "laptop")];
+      yield* pass;
+      expect(needs()).toEqual([]);
+    }
+    // One on this machine, or for another repository, is not.
+    roles = [role("main", "desk"), role("project-other", "laptop")];
+    yield* pass;
+    expect(needs()).toHaveLength(1);
+  }),
 );

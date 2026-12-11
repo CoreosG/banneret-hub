@@ -96,8 +96,8 @@ service and has no setting [serviceAttach.ts, `decide`, `attach`].
 | held by another server, and freed within the release grace (quit timeout + 3 s, polled every 250 ms) [apps/desktop/src/backend/DesktopHomeOwner.ts:63-79] | the app starts its bundled server                                                                      |
 | held by another server that answers                                                                                                                       | **Connect to it** or **Quit**                                                                          |
 | held by another server that does not answer                                                                                                               | upstream's error box "This T3 home is unavailable" (shown as Banneret Hub), then the app quits         |
-| held, with no owner record after the grace                                                                                                             | up to 3 more minutes for the record, written once the database is open; then upstream's check          |
-| free, then taken while the app's own server was starting                                                                                               | the app relaunches and attaches. With the home free again, upstream's "unavailable" box                |
+| held, with no owner record after the grace                                                                                                                | up to 3 more minutes for the record, written once the database is open; then upstream's check          |
+| free, then taken while the app's own server was starting                                                                                                  | the app relaunches and attaches. With the home free again, upstream's "unavailable" box                |
 
 [serviceAttach.ts, `OWNER_RECORD_WAIT`, `probeUntilAnswering`, `awaitOwnerRecord`, `decide`]
 [apps/desktop/src/banneret/homeTaken.ts] [apps/desktop/src/backend/DesktopBackendPool.ts, `onStateDirOwned`]
@@ -538,8 +538,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
 | Desktop home release grace                            | mechanism  | quit timeout + 3 s, polled every 250 ms; not waited for the background service | code                                | [DesktopHomeOwner.ts:63-65; serviceAttach.ts:538-555] |
 | Desktop waits for a starting server's owner record    | mechanism  | 3 minutes after the release grace                                              | code                                | [serviceAttach.ts, `OWNER_RECORD_WAIT`]               |
 | Desktop attach to the background service              | default    | on, automatic; no setting                                                      | code                                | [serviceAttach.ts, `decide`]                          |
-| Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                      | code                                | [serviceAttach.ts, `LOOPBACK_HOST`]                   |
-| The desktop app never stops a server it did not start | safety     | always                                                                      | code                                | [serviceAttach.ts, `primary`]                         |
+| Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                         | code                                | [serviceAttach.ts, `LOOPBACK_HOST`]                   |
+| The desktop app never stops a server it did not start | safety     | always                                                                         | code                                | [serviceAttach.ts, `primary`]                         |
 | PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no; asked once per home    | installer, first run                | [pathOffer.ts:1-4, 18-19]                             |
 | T3 Connect                                            | fixed rule | off in releases                                                                | build env                           | [banneret-release.yml:104-107]                        |
 | Ask before a restart or stop that ends running work   | safety     | always; `--yes` answers it                                                     | code                                | [restartConfirm.ts]                                   |
@@ -553,8 +553,9 @@ pairs, opens a company project thread, sends a message and answers a provider re
   again, or when the server refuses the revoke. [apps/desktop/src/banneret/serviceAttach.ts, `revokeLostSessions`]
 - While the app is attached, the WSL dialogs keep upstream's wording. **Use only WSL** restarts the app on WSL and
   leaves the server it was attached to running. [apps/web/src/components/settings/ConnectionsSettings.tsx]
-- The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, no
-  test shows macOS's Login Items list, and no test runs the packaged desktop app.
+- The service tests fake systemd, launchd and Task Scheduler, no test shows macOS's Login Items list, and no test
+  runs the packaged desktop app. The question `install.ps1` asks is tested only on Windows, which no automatic CI
+  job runs [apps/server/src/banneret/service/installPrompt.windows.test.ts].
   → [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md),
   [PRD-MACH-desktop-attaches-to-service](../prd/PRD-MACH-desktop-attaches-to-service.md)
 - Background processes that agents start from a thread (`tmux`, `nohup`, shells left running) end or survive by how

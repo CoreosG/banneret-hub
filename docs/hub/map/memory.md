@@ -229,7 +229,7 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
 
 - At the top, **Skip notes an agent already has**, off by default.
 - **Import from a file…** beside **New note**: pick a file, preview its rules with none ticked, import the picked
-  lines. A file the secret list matches shows nothing of it; a file that changed since the preview imports
+  lines. With other projects in the workspace, a **Project** choice above the files lists another project's. A file the secret list matches shows nothing of it; a file that changed since the preview imports
   nothing until reloaded.
 - Under a note, while the switch is on, **Also in** and **Sent to** with **Send anyway**.
 - Under an imported note, the line it came from. If the file now says something else, both wordings with **Use new
@@ -270,6 +270,11 @@ first. The call returns, for each matched note, where it also is (file and line)
 **Import by link.** The person picks one of the files found for the project, previews its rules and confirms the
 lines to take. Each becomes a proposal that remembers its file and line. A project file's rules are proposed to
 Project; a home file's rules to Personal.
+
+The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project, archived
+projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
+file is proposed to that project and waits in the main orchestrator's review. A project orchestrator reads only
+its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
 
 | Link state | Meaning                                   | What the person can do                          |
 | ---------- | ----------------------------------------- | ----------------------------------------------- |
@@ -759,7 +764,10 @@ changes from them.
   ceiling.
 - **Memory models** are a card under Settings › Memory, per machine, shown when memory is on: who answers now, the
   last fallback, the ordered list with each entry's status and reason (answering now, next in line, unavailable,
-  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. The server identifies
+  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. While the list is empty
+  it names the shipped model of each provider that is on, and says which providers have none. **Add model** offers
+  the providers and, apart from them, the enabled model APIs from Settings → Providers; picking a model API with
+  Same provider only on says it is used only while that is off. The server identifies
   entries that run on this machine. Other sessions see the Same provider only setting as text. With no entry
   able to answer, the card shows the server's warning.
 - **The roundup** setting (Off, Once a day, When I open the main chat) sits under the memory models. The roundup
@@ -925,14 +933,14 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The trusted threshold, the correction word list (English only), the overlap threshold and the 90-day evidence
   window are fixed in code and cannot be changed by a company or person.
 - Idle learning and the fade times have no screen: they are set in files. No company policy sets them.
-- **Settings → Memory** does not show the shipped memory model while the list is empty, and its **Add model**
-  offers providers only, not model APIs.
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
+- A rule imported for another project shows its source as text in review, without the link controls, and once
+  confirmed it is not listed on the main orchestrator's Memory page. Project orchestrators have no Memory page.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

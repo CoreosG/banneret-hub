@@ -41,6 +41,7 @@ import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { Features } from "../banneret/Features.ts";
+import { repositoryTextAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -55,8 +56,8 @@ let companyRoot: string | undefined;
 let companyKind: "solo" | "enterprise" = "solo";
 /** A project no workspace claims, so it belongs to the Default workspace. */
 let defaultRoot: string | undefined;
-/** The companies this machine has joined. */
-let joined: ReadonlyArray<{ relayOrigin: string; workspaceId: string }> = [];
+/** Whether the company that provides this machine leaves file transfer unlocked. */
+let hostUnlocked = true;
 // Each registration is newer, so it replaces the previous copy of the workspace.
 let registrations = 0;
 const env = EnvironmentId.make("file-tests");
@@ -66,7 +67,7 @@ const layerServices = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.succeed(Features, {
       ...Features.defaultValue(),
-      joinedCompanies: Effect.sync(() => joined),
+      hostAllows: () => Effect.sync(() => hostUnlocked),
       enabled: (feature, _origin, workspaceId) =>
         Effect.sync(
           () =>
@@ -177,6 +178,60 @@ const layerFileRpcRoute = HttpRouter.add(
   ),
 );
 
+// Reads a file as `projects.readFile` does, for a text preview.
+const layerReadRoute = HttpRouter.add(
+  "POST",
+  "/test-read",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as { cwd: string; relativePath: string };
+    const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+    return yield* files.readFile(input).pipe(
+      Effect.map((file) => HttpServerResponse.jsonUnsafe({ contents: file.contents })),
+      Effect.catch((error) => Effect.succeed(HttpServerResponse.jsonUnsafe({ error: error._tag }))),
+    );
+  }),
+);
+
+// Searches file contents as `projects.searchContents` does.
+const layerSearchRoute = HttpRouter.add(
+  "POST",
+  "/test-search",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as { cwd: string };
+    const entries = yield* WorkspaceEntries.WorkspaceEntries;
+    return yield* entries
+      .searchContents({
+        cwd: input.cwd,
+        query: "work",
+        limit: 50,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      })
+      .pipe(
+        Effect.map(({ matches }) =>
+          HttpServerResponse.jsonUnsafe({ lines: matches.map((match) => match.lineContent) }),
+        ),
+        Effect.catch((error) =>
+          Effect.succeed(HttpServerResponse.jsonUnsafe({ error: error._tag })),
+        ),
+      );
+  }),
+);
+
+// What review diffs, thread diffs and pull request diffs ask before they send a patch.
+const layerDiffRoute = HttpRouter.add(
+  "POST",
+  "/test-diff-allowed",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as { cwd: string };
+    return HttpServerResponse.jsonUnsafe({ allowed: yield* repositoryTextAllowed(input.cwd) });
+  }),
+);
+
 // Signs one of upstream's asset links, as `assets.createUrl` does once it knows the workspace.
 const layerAssetUrlRoute = HttpRouter.add(
   "POST",
@@ -204,6 +259,9 @@ const app = HttpRouter.toWebHandler(
     layerRpcRoute,
     layerFileRpcRoute,
     layerAssetUrlRoute,
+    layerReadRoute,
+    layerSearchRoute,
+    layerDiffRoute,
     layerAssetRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
@@ -329,9 +387,9 @@ it("rejects signing and redeeming uploads to a disabled workspace while Personal
 });
 
 describe("a company's file transfer lock", () => {
-  const signIn = async () => {
+  const signIn = async (parent = cwd) => {
     companyKind = "enterprise";
-    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "enterprise-")));
+    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, "enterprise-")));
     NodeFS.writeFileSync(NodePath.join(companyRoot, "report.txt"), "company work");
     const registered = await app.handler(
       new Request(base + "/test-workspaces", { method: "POST" }),
@@ -344,11 +402,84 @@ describe("a company's file transfer lock", () => {
     companyKind = "solo";
     companyRoot = undefined;
     defaultRoot = undefined;
-    joined = [];
+    hostUnlocked = true;
+    transfersOn = true;
     Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
   };
-  const hostCompany = { relayOrigin: "https://relay.test", workspaceId: enterpriseWorkspace };
+  const read = async (root: string, relativePath: string) => {
+    const response = await app.handler(
+      new Request(base + "/test-read", {
+        method: "POST",
+        body: JSON.stringify({ cwd: root, relativePath }),
+      }),
+    );
+    return (await response.json()) as { contents?: string; error?: string };
+  };
   const folder = () => NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "folder-")));
+  const post = async <T>(route: string, root: string) => {
+    const response = await app.handler(
+      new Request(base + route, { method: "POST", body: JSON.stringify({ cwd: root }) }),
+    );
+    return (await response.json()) as T;
+  };
+  const search = (root: string) =>
+    post<{ lines?: ReadonlyArray<string>; error?: string }>("/test-search", root);
+  const diffAllowed = async (root: string) =>
+    (await post<{ allowed: boolean }>("/test-diff-allowed", root)).allowed;
+  const locked = { error: "WorkspaceContentLockedError" };
+
+  it("keeps a locked file's text out of search results", async () => {
+    try {
+      const outer = folder();
+      const { cwd: company } = await signIn(outer);
+      const unrelated = folder();
+      NodeFS.writeFileSync(NodePath.join(unrelated, "mine.txt"), "my own work");
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await search(company)).toEqual({ lines: ["company work"] });
+      expect(await search(outer)).toEqual({ lines: ["company work"] });
+
+      companyTransfersOn = false;
+      expect(await search(company)).toEqual(locked);
+      // One locked project inside the searched folder refuses the whole search.
+      expect(await search(outer)).toEqual(locked);
+      expect(await search(unrelated)).toEqual({ lines: ["my own work"] });
+
+      // The lock of the company that provides the machine covers every folder.
+      hostUnlocked = false;
+      expect(await search(unrelated)).toEqual(locked);
+
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await search(company)).toEqual({ lines: ["company work"] });
+    } finally {
+      reset();
+    }
+  });
+
+  it("refuses a diff taken anywhere in a repository that holds a locked file", async () => {
+    try {
+      const repository = folder();
+      NodeFS.mkdirSync(NodePath.join(repository, ".git"));
+      const beside = NodePath.join(repository, "beside");
+      NodeFS.mkdirSync(beside);
+      const { cwd: company } = await signIn(repository);
+      const unrelated = folder();
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await diffAllowed(beside)).toBe(true);
+
+      companyTransfersOn = false;
+      expect(await diffAllowed(company)).toBe(false);
+      // The diff of a folder shows the whole repository, so a locked sibling refuses it too.
+      expect(await diffAllowed(beside)).toBe(false);
+      expect(await diffAllowed(unrelated)).toBe(true);
+      hostUnlocked = false;
+      expect(await diffAllowed(unrelated)).toBe(false);
+
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await diffAllowed(company)).toBe(true);
+    } finally {
+      reset();
+    }
+  });
 
   it("does not reach the person's own machine, even in a company project", async () => {
     try {
@@ -433,11 +564,18 @@ describe("a company's file transfer lock", () => {
 
   it("covers upstream's asset links, downloads and previews alike", async () => {
     try {
-      const company = await assetLinks((await signIn()).cwd);
+      const { cwd: root } = await signIn();
+      const company = await assetLinks(root);
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
       expect(await statuses(company)).toEqual(every(200));
       companyTransfersOn = false;
-      expect(await statuses(company)).toEqual(every(404));
+      expect(await statuses(company)).toEqual(every(403));
+      const locked = await app.handler(new Request(base + company.download));
+      expect(await locked.json()).toEqual({ reason: "company_locked" });
+      // A file that is gone reads as missing, not as locked.
+      NodeFS.rmSync(NodePath.join(root, "shot.png"));
+      expect((await app.handler(new Request(base + company.download))).status).toBe(404);
+      NodeFS.writeFileSync(NodePath.join(root, "shot.png"), "shot.png");
       Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
       expect(await statuses(company)).toEqual(every(200));
     } finally {
@@ -445,58 +583,61 @@ describe("a company's file transfer lock", () => {
     }
   });
 
-  it("leaves Default workspace projects alone, whatever the person's own switch says", async () => {
+  it("covers text previews read over RPC", async () => {
     try {
-      await signIn();
-      defaultRoot = folder();
-      const own = await assetLinks(defaultRoot);
-      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      const { cwd: root, relativePath } = await signIn();
       companyTransfersOn = false;
-      transfersOn = false;
-      expect(await statuses(own)).toEqual(every(200));
+      expect(await read(root, relativePath)).toEqual({ contents: "company work" });
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await read(root, relativePath)).toEqual({ error: "WorkspaceFileLockedError" });
+      // A file that is gone fails as it always did, not as locked.
+      expect(await read(root, "missing.txt")).toEqual({
+        error: "WorkspaceFileSystemOperationError",
+      });
+      companyTransfersOn = true;
+      expect(await read(root, relativePath)).toEqual({ contents: "company work" });
     } finally {
-      transfersOn = true;
       reset();
     }
   });
 
-  it("gives a file no project owns the host company's policy on a company machine", async () => {
+  it("covers every file on a company machine with the host company's lock", async () => {
     try {
-      await signIn();
+      const { cwd: companyProject } = await signIn();
+      defaultRoot = folder();
       const outside = folder();
-      const unowned = await assetLinks(outside);
-      const input = { relativePath: "shot.png", cwd: outside };
+      const roots = [companyProject, defaultRoot, outside];
+      const links = await Promise.all(roots.map(assetLinks));
+      const sign = (root: string) =>
+        rpc("workspaceFiles.createDownloadUrl", { cwd: root, relativePath: "shot.png" });
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
-      joined = [hostCompany];
-      expect(await statuses(unowned)).toEqual(every(200));
-      const signed = await rpc("workspaceFiles.createDownloadUrl", input);
-      expect(signed.ok).toBe(true);
+      const signed = await Promise.all(roots.map(sign));
+      expect(signed.map((reply) => reply.ok)).toEqual([true, true, true]);
 
-      // The company's lock decides, not the Default workspace's switch.
-      companyTransfersOn = false;
-      expect(await statuses(unowned)).toEqual(every(404));
-      expect((await rpc("workspaceFiles.createDownloadUrl", input)).failure).toBe(
-        "feature_unavailable",
-      );
-      expect((await app.handler(new Request(base + signed.result!.relativeUrl))).status).toBe(403);
+      // The person's own switch hides the transfer actions, never their own files.
+      transfersOn = false;
+      expect((await sign(defaultRoot)).failure).toBe("feature_unavailable");
+      expect(await statuses(links[1]!)).toEqual(every(200));
+      expect(await read(defaultRoot, "shot.png")).toEqual({ contents: "shot.png" });
+      transfersOn = true;
 
-      // With no company joined, or two, nobody can say whose machine this is.
-      companyTransfersOn = true;
-      for (const companies of [
-        [],
-        [hostCompany, { relayOrigin: "https://other.test", workspaceId: "other-company" }],
-      ]) {
-        joined = companies;
-        expect(await statuses(unowned)).toEqual(every(404));
-        expect((await rpc("workspaceFiles.createDownloadUrl", input)).failure).toBe(
-          "feature_unavailable",
-        );
+      // A copy of a company file is as locked as the original, wherever it was put.
+      hostUnlocked = false;
+      for (const [index, root] of roots.entries()) {
+        expect(await statuses(links[index]!)).toEqual(every(403));
+        expect(await read(root, "shot.png")).toEqual({ error: "WorkspaceFileLockedError" });
+        expect((await sign(root)).failure).toBe("feature_unavailable");
+        const redeemed = await app.handler(new Request(base + signed[index]!.result!.relativeUrl));
+        expect(redeemed.status).toBe(403);
       }
 
       // The person's own machine is as it was.
       Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
-      expect(await statuses(unowned)).toEqual(every(200));
-      expect((await rpc("workspaceFiles.createDownloadUrl", input)).ok).toBe(true);
+      for (const [index, root] of roots.entries()) {
+        expect(await statuses(links[index]!)).toEqual(every(200));
+        expect(await read(root, "shot.png")).toEqual({ contents: "shot.png" });
+        expect((await sign(root)).ok).toBe(true);
+      }
     } finally {
       reset();
     }
@@ -509,7 +650,7 @@ describe("a company's file transfer lock", () => {
         const company = await assetLinks((await signIn()).cwd);
         process.env.BANNERET_POOL_HOST_ID = id;
         companyTransfersOn = false;
-        expect(await statuses(company)).toEqual(every(404));
+        expect(await statuses(company)).toEqual(every(403));
       } finally {
         reset();
       }

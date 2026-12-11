@@ -129,12 +129,12 @@ export function namedPlaces(input: unknown): ReadonlyArray<NamedPlace> {
     else if (folderKeys.has(key)) found.push(...strings.map((folder) => ({ folder })));
     if (typeof value === "object") found.push(...namedPlaces(value));
   }
-  // A thread about to be created is placed by the project named beside it.
+  // A thread about to be created is placed by the project named beside it. Each project is judged
+  // by itself too: beside a thread that exists it can mean another one, such as a project to read
+  // files from, and the thread alone would then answer for both.
   const beside = projects[0] === undefined ? {} : { projectId: projects[0] };
   found.push(...threads.map((threadId) => ({ threadId, ...beside })));
-  found.push(
-    ...(threads.length > 0 ? projects.slice(1) : projects).map((projectId) => ({ projectId })),
-  );
+  found.push(...projects.map((projectId) => ({ projectId })));
   return found;
 }
 

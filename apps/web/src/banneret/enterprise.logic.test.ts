@@ -18,6 +18,7 @@ import {
   joinDetails,
   lastResultMessage,
   letterAvatar,
+  machineStatus,
   machineLabelFrom,
   needsItemLabel,
   pendingJoins,
@@ -465,5 +466,28 @@ describe("differingRelayLabel", () => {
     expect(
       differingRelayLabel("Travel laptop", { state: "revoked", label: "Ada s laptop" }),
     ).toBeNull();
+  });
+});
+
+describe("machineStatus", () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const machine = { connected: true, lastHeardAt: "2026-12-11T11:55:00Z" };
+
+  it("does not say Connected while the relay is unreachable, and says when it was last seen", () => {
+    expect(machineStatus(machine, true, now)).toBe("Unknown: relay unreachable, last seen 5m ago");
+    expect(machineStatus({ connected: false, lastHeardAt: null }, true, now)).toBe(
+      "Unknown: relay unreachable",
+    );
+  });
+
+  it("shows what the relay says once it is reachable again", () => {
+    expect(machineStatus(machine, false, now)).toBe("Connected");
+    expect(machineStatus({ ...machine, connected: false }, false, now)).toBe("Not heard from");
+  });
+
+  it("keeps a removed machine removed, reachable or not", () => {
+    const removed = { ...machine, revokedAt: "2026-12-10T00:00:00Z" };
+    expect(machineStatus(removed, true, now)).toBe("Removed");
+    expect(machineStatus(removed, false, now)).toBe("Removed");
   });
 });
