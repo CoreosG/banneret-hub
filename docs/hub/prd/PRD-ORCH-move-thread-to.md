@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. Moving a thread (into a new worktree when the project asks for one),
-copying it, designating in Personal, replacing, retiring, archiving and the settlement skip are built and described in
+Approved PRD · 2026-12-01. Partly built. Moving a thread (into a new worktree when the project asks for one,
+running its setup script when a person moved it), copying it, designating in Personal, replacing, retiring, archiving and the settlement skip are built and described in
 [map/orchestrators.md](../map/orchestrators.md). The machine-grouped destination picker, including search
 and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
 its follow of a move to another machine are built (ORCH-03 in
@@ -75,8 +75,10 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
   and move", which clones it.
 - Agent decision, pending review: the worktree on a move follows the project's own new-thread workspace setting,
   with no separate flag; if it cannot be created, the move is refused rather than landing in the checkout.
-- Agent decision, pending review: a move's new worktree does not run the project's setup script, because running
-  project commands from a move needs its own permission rule.
+- Agent decision, pending review: the project's setup script runs in a move's new worktree only when a person
+  moved the thread on this machine with **Move to…**; never for an agent's move, a linked machine's, a copy, or a
+  thread arriving from another machine. A failed script is reported as on a new thread, and the move stays. This
+  replaces the earlier decision that a move's new worktree runs no setup script.
 - Agent decision, pending review: a move into a project that tracks repositories of its own lands in the checkout
   until a move can make a task folder.
 - Agent decision, pending review: an untouched worktree made by a move does not force a copy on the next move, and

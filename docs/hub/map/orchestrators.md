@@ -434,11 +434,19 @@ every thread of that project, so a move leaves them where they are, and a copy w
 **New worktree** (its own setting, the machine's, else its `t3.json`), the move creates a worktree of it on a new
 branch `banneret/move-<thread>-<project>-<random>`, from the branch the project's checkout is on (from the remote's
 copy when new worktrees start from origin). The thread works there. The project's checkout is used instead when its
-folder is not a Git repository on a branch with a commit, or the project tracks repositories of its own. The setup
-script is not run. If the worktree cannot be created, the move is refused and nothing changes. A later move of
-that thread is still a move while the worktree is untouched (on its branch, no changed or new file, every commit
-also on another branch), so **Undo** works; the worktree stays on disk
+folder is not a Git repository on a branch with a commit, or the project tracks repositories of its own. If the
+worktree cannot be created, the move is refused and nothing changes. A later move of that thread is still a move
+while the worktree is untouched (on its branch, no changed or new file, every commit also on another branch), so
+**Undo** works; the worktree stays on disk
 [apps/server/src/banneret/moveWorktree.ts] [apps/server/src/banneret/moveWorktree.test.ts].
+
+**The setup script runs when a person's Move to… made the worktree.** The project's setup script starts in it
+once the move is done, with the same runner, terminal and setup card as a new worktree thread. A script that
+fails leaves the thread moved, and the card reads **Worktree ready, setup script failed**. A script that does not
+run alongside the agent holds back sending until it ends. Nothing else that moves a thread runs it: an agent's
+`banneret_thread_move`, a linked machine's, a copy, and a thread arriving from another machine. A thread that a
+link below Full access started never runs it
+[apps/server/src/banneret/moveSetupScript.ts] [apps/server/src/banneret/ThreadMove.test.ts].
 
 `plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
 that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The picker names
@@ -1283,7 +1291,10 @@ Besides "Moving a thread", what ships:
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
   that nobody took over from each other, set before the relay held them, are both left alone.
 - A move into a project that tracks repositories of its own lands in the project's checkout, not in a task
-  folder, and a move's new worktree does not run the project's setup script → no PRD.
+  folder → no PRD.
+- A move that stopped after making its worktree, then finished by a second try, does not run the setup script.
+  While a moved thread's setup script runs, its card sits under the thread's first message, not at the end
+  → no PRD.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
   does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
