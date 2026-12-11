@@ -13,6 +13,7 @@ import {
   inThread,
   makeHub,
 } from "../sources/company.testkit.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 import { isUnchecked } from "../sources/ownCopies.ts";
 import { put, workspacesFilePath } from "../Workspaces.ts";
 
@@ -200,5 +201,29 @@ it.live("switches every server of the person's off for a persona thread", () =>
       expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
       expect(isUnchecked(persona)).toBe(true);
     }),
+  ),
+);
+
+const subagent = ThreadId.make("a-persona-subagent");
+const subagentHub = makeHub(McpServer.McpServer)({
+  threadId: subagent,
+  url: "https://mcp.fixture.test/mcp",
+});
+
+it.live("holds a persona's subagent the same way, though its id does not say so", () =>
+  inThread(
+    subagent,
+    Effect.gen(function* () {
+      const { issue } = yield* subagentHub;
+
+      const plugins = (yield* issue)!;
+
+      expect(plugins.pluginClaude).toEqual({});
+      expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
+      expect(isUnchecked(subagent)).toBe(true);
+      expect(isPersonaSession(subagent)).toBe(true);
+    }),
+    {},
+    persona,
   ),
 );

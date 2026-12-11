@@ -31,6 +31,7 @@ import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } 
 import { withNotes, type NoteScope } from "./store.ts";
 import { relayCopyCommands } from "./relayCopyService.ts";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -101,7 +102,7 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   capability: "memory" | "skills" | "search",
 ) {
   // A persona chat has the persona's memory only, so the Hub's never reaches it or learns from it.
-  if (capability === "memory" && (isPersonaChatThread(threadId) || !(yield* memoryEnabled)))
+  if (capability === "memory" && (isPersonaSession(threadId) || !(yield* memoryEnabled)))
     return false;
   const owner = yield* ownerOfThread(threadId, environment);
   if (capability === "memory") return yield* workspaceServesMemory(owner);

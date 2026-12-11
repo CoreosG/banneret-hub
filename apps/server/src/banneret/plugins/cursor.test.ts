@@ -285,3 +285,26 @@ it.live(
     );
   },
 );
+
+it.effect(
+  "opens a persona's Cursor agent with none of the person's or the folder's settings",
+  () => {
+    const { initial, toolkit, openInput, opened, guarded } = fixture();
+    const persona = ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000000");
+    return Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      yield* sessions.set({
+        ...initial,
+        threadId: persona,
+        soloPlugins: { companyWorkspace: true },
+      });
+      yield* runner.open({ ...openInput, threadId: persona });
+      // The SDK reads `.cursor/mcp.json` only with the "project" or "user" source.
+      expect(opened[0]?.local?.settingSources).toEqual(["team", "mdm"]);
+      expect(opened[0]?.mcpServers).toEqual({ "t3-code": toolkit });
+      // Nothing that runs a command or writes a file.
+      expect(opened[0]?.tools).toEqual(["read", "grep", "glob", "ls", "mcp"]);
+    }).pipe(Effect.scoped, Effect.provide(guarded));
+  },
+);

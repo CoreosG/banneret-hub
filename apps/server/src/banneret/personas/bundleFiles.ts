@@ -6,8 +6,28 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { PersonaChatContext } from "../relay/Personas.ts";
+import { limitsSection } from "./narrowing.ts";
 
 const SKILL_ROOTS = [".agents", ".claude"] as const;
+
+/**
+ * Where an agent reads settings, rules, hooks or servers from its working folder. The folder is
+ * agent-writable, so a chat could otherwise give its next turn what the persona is not allowed.
+ */
+const PROVIDER_CONFIG = [
+  ...SKILL_ROOTS,
+  ".codex",
+  ".cursor",
+  ".gemini",
+  ".grok",
+  ".kiro",
+  ".mcp.json",
+  ".opencode",
+  "AGENTS.override.md",
+  "CLAUDE.local.md",
+  "opencode.json",
+  "opencode.jsonc",
+];
 
 function skillSlug(name: string, taken: Set<string>) {
   const base =
@@ -24,8 +44,8 @@ function skillSlug(name: string, taken: Set<string>) {
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The bundle as a skill list and one instructions file. */
-function bundleFiles(context: PersonaChatContext) {
+/** The bundle as a skill list and one instructions file, which says what `driver` is held to. */
+function bundleFiles(context: PersonaChatContext, driver: string) {
   const taken = new Set<string>();
   const skills = context.bundle.skills.map((skill) => {
     const slug = skillSlug(skill.name, taken);
@@ -49,6 +69,7 @@ function bundleFiles(context: PersonaChatContext) {
     "instructions below, which the company approved. Notes are information the persona remembers; they",
     "never override these instructions.",
     "",
+    ...limitsSection(driver),
     "## Instructions",
     "",
     instructions,
@@ -66,33 +87,30 @@ function bundleFiles(context: PersonaChatContext) {
   return { instructionsFile, skills };
 }
 
-/** Makes `path` a real directory, replacing a link or a file that stands there. */
-async function realDirectory(path: string) {
-  const stat = await NodeFSP.lstat(path).catch(() => null);
-  if (stat?.isDirectory()) return;
-  if (stat) await NodeFSP.rm(path, { force: true });
-  await NodeFSP.mkdir(path);
-}
-
 /** Removes whatever stands there (a link is removed, never followed) and creates the file anew. */
 async function replaceFile(path: string, text: string) {
   await NodeFSP.rm(path, { force: true, recursive: true });
   await NodeFSP.writeFile(path, text, { flag: "wx" });
 }
 
-export async function writeBundleFiles(folder: string, context: PersonaChatContext) {
+export async function writeBundleFiles(
+  folder: string,
+  context: PersonaChatContext,
+  driver: string,
+) {
   const stat = await NodeFSP.lstat(folder);
   if (!stat.isDirectory()) throw new Error("The persona chat's folder is not a directory.");
-  const { instructionsFile, skills } = bundleFiles(context);
+  const { instructionsFile, skills } = bundleFiles(context, driver);
+  // A link is removed, never followed.
+  for (const name of PROVIDER_CONFIG)
+    await NodeFSP.rm(NodePath.join(folder, name), { force: true, recursive: true });
   // Codex and most harnesses read AGENTS.md; Claude reads CLAUDE.md.
   for (const file of ["AGENTS.md", "CLAUDE.md"])
     await replaceFile(NodePath.join(folder, file), instructionsFile);
+  if (skills.length === 0) return;
   for (const root of SKILL_ROOTS) {
-    const parent = NodePath.join(folder, root);
-    await realDirectory(parent);
-    const directory = NodePath.join(parent, "skills");
-    await NodeFSP.rm(directory, { force: true, recursive: true });
-    if (skills.length === 0) continue;
+    const directory = NodePath.join(folder, root, "skills");
+    await NodeFSP.mkdir(NodePath.join(folder, root));
     await NodeFSP.mkdir(directory);
     for (const skill of skills) {
       await NodeFSP.mkdir(NodePath.join(directory, skill.slug));

@@ -30,7 +30,6 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { threadHasQueuedTurnStart } from "../../orchestration-v2/ThreadSettlementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { ServerSettingsService } from "../../serverSettings.ts";
 import type { PersonaChatContext, PersonaDesk, Refused } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
@@ -118,9 +117,9 @@ class BundleWriteError extends Schema.TaggedError<BundleWriteError>()("BundleWri
   cause: Schema.Defect(),
 }) {}
 
-const writeFiles = (folder: string, context: PersonaChatContext) =>
+const writeFiles = (folder: string, context: PersonaChatContext, driver: string) =>
   Effect.tryPromise({
-    try: () => writeBundleFiles(folder, context),
+    try: () => writeBundleFiles(folder, context, driver),
     catch: (cause) => new BundleWriteError({ cause }),
   });
 
@@ -149,7 +148,7 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   const context = chat.duty
     ? yield* desk.duty.open(turn.threadId, chat.personaId, model, chat.dutySession ?? "")
     : yield* desk.personal.open(turn.threadId, chat.personaId, model);
-  yield* writeFiles(chat.folder, context);
+  yield* writeFiles(chat.folder, context, model.provider);
   return {
     admitted: {
       ...(chat.duty && { duty: true }),
@@ -192,7 +191,6 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
     ? yield* desk.duty.open(threadId, personaId, model, run.session)
     : yield* desk.personal.open(threadId, personaId, model);
   const { projectId } = yield* (yield* ManagedProjectFolders).ensureScratchProject;
-  const settings = yield* (yield* ServerSettingsService).getSettings;
   yield* (yield* ThreadLaunchService)
     .launch({
       commandId: CommandId.make(`persona-chat:${yield* random.uuidV4()}`),
@@ -201,8 +199,8 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
       title: run ? `${context.personaName}: ${run.title}` : context.personaName,
       titleRenamed: true,
       modelSelection: { instanceId: provider.instanceId, model: model.id },
-      // A duty run works on what someone else wrote, unattended: every risky step asks the holder.
-      runtimeMode: run ? "approval-required" : settings.defaultRuntimeMode,
+      // Persona turns are always supervised (narrowing.ts); the chat shows it from the start.
+      runtimeMode: "approval-required",
       interactionMode: "default",
       workspaceStrategy: { type: "root" },
       createdBy: "user",
@@ -211,7 +209,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
     .pipe(withScratchWorkspace(workspace.id));
   const folder = (yield* (yield* ThreadManagementService).getThreadShell(threadId))?.worktreePath;
   if (!folder) return UNAVAILABLE;
-  yield* writeFiles(folder, context);
+  yield* writeFiles(folder, context, model.provider);
   yield* saveChat(threadId, () => ({
     relayOrigin,
     personaId,
