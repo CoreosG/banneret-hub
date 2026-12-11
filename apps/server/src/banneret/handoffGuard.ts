@@ -543,15 +543,6 @@ const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
   );
 });
 
-/**
- * The guarded import again, under a name the server's own services do not use. An HTTP call's services
- * win over the ones a tool was registered with, so the tool call is handed this one (`advertisingServer`).
- */
-export const GuardedThreadImport = Context.Reference<ThreadImportService["Service"] | undefined>(
-  "banneret/GuardedThreadImport",
-  { defaultValue: () => undefined },
-);
-
 /** Upstream's thread import, behind the receiving half of the check. */
 export const importLayer = Layer.effectContext(
   Effect.gen(function* () {
@@ -738,9 +729,6 @@ export const importLayer = Layer.effectContext(
         );
         return arrived;
       })) as ThreadImportService["Service"]["importThread"];
-    const guarded = ThreadImportService.of({ importThread });
-    return Context.make(ThreadImportService, guarded).pipe(
-      Context.add(GuardedThreadImport, guarded),
-    );
+    return Context.make(ThreadImportService, ThreadImportService.of({ importThread }));
   }),
 );

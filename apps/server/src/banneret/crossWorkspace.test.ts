@@ -83,6 +83,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { readActiveAgentThreads } from "./activeAgentThreads.ts";
+import { withThreadScope } from "./agents/transport.ts";
 import {
   makeAgentWorkspaceThreads,
   scopedThreads,
@@ -876,7 +877,7 @@ it.live.each([true, false])(
           dependencies: [ThreadSearch],
         }),
       );
-      const registrations = McpHttpServer.toolkitRegistration(
+      const searchTool = McpHttpServer.toolkitRegistration(
         toolkit,
         McpToolAccess.toLayer(toolkit, {
           t3_thread_search: McpToolAccess.reads(({ query }) =>
@@ -894,7 +895,8 @@ it.live.each([true, false])(
             }),
           ),
         }),
-      ).pipe(Layer.provide(scopedThreads));
+      );
+      const registrations = withThreadScope(searchTool);
       const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
         Layer.provide(threadMocks),
         Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),

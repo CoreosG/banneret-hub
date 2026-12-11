@@ -218,66 +218,72 @@ const serve = Effect.fn("test.serve")(function* (
     );
 });
 
-/** A company workspace owns one thread. Without a policy the machine behaves like stock. */
-const setUp = Effect.gen(function* () {
-  yield* put({ workspaces: [company] });
-  yield* recordScratchOwner(companyThread, company.id);
+/** With `shared`, a company workspace owns one thread. Without it, a personal machine: stock. */
+const setUp = Effect.fn("test.setUp")(function* (shared: boolean) {
+  if (shared) {
+    yield* put({ workspaces: [company] });
+    yield* recordScratchOwner(companyThread, company.id);
+  }
+  // The tables the scoped views read, empty.
   const sql = yield* SqlClient;
   yield* sql`CREATE TABLE workflow_runs (run_id TEXT, parent_run_id TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_threads
+    (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
 });
 
 const overHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped);
 
-const scopedByPolicy = [true, false];
+/** A machine with a company workspace and its policy, and a personal machine with neither. */
+const machines = [true, false];
 
-it.live.each(scopedByPolicy)(
-  "reads another thread over HTTP only within reach (workspace policy: %s)",
-  (policy) =>
+it.live.each(machines)(
+  "reads another thread over HTTP only within reach (company workspace: %s)",
+  (shared) =>
     Effect.gen(function* () {
-      yield* setUp;
+      yield* setUp(shared);
       const { layer } = makeServices();
       const call = yield* serve(
         withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
         threadCaller(ownThread),
         (yield* Layer.build(layer)) as never,
-        policy,
+        shared,
       );
       const result = yield* call("t3_pending_request", {
         action: "list",
         threadId: companyThread,
       });
-      if (policy) {
+      if (shared) {
         expect(result).toContain("The thread was not found.");
         expect(result).not.toContain("question");
       } else expect(result).toContain('"requestIds":["question"]');
     }).pipe(overHttp),
 );
 
-it.live.each(scopedByPolicy)(
-  "runs another thread's scheduled task over HTTP only within reach (workspace policy: %s)",
-  (policy) =>
+it.live.each(machines)(
+  "runs another thread's scheduled task over HTTP only within reach (company workspace: %s)",
+  (shared) =>
     Effect.gen(function* () {
-      yield* setUp;
+      yield* setUp(shared);
       const { layer, ran } = makeServices();
       const call = yield* serve(
         withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
         threadCaller(ownThread),
         (yield* Layer.build(layer)) as never,
-        policy,
+        shared,
       );
       const result = yield* call("run_scheduled_task_now", { taskId: "company-task" });
-      if (policy) expect(result).toContain("The scheduled task was not found.");
+      if (shared) expect(result).toContain("The scheduled task was not found.");
       yield* call("run_scheduled_task_now", { taskId: "own-task" });
-      expect(ran).toEqual(policy ? ["own-task"] : ["company-task", "own-task"]);
+      expect(ran).toEqual(shared ? ["own-task"] : ["company-task", "own-task"]);
     }).pipe(overHttp),
 );
 
-it.live.each(scopedByPolicy)(
-  "answers another thread's workflow over HTTP only within reach (workspace policy: %s)",
-  (policy) =>
+it.live.each(machines)(
+  "answers another thread's workflow over HTTP only within reach (company workspace: %s)",
+  (shared) =>
     Effect.gen(function* () {
-      yield* setUp;
+      yield* setUp(shared);
       const { layer, ran } = makeServices();
       const call = yield* serve(
         withThreadScope(
@@ -287,11 +293,11 @@ it.live.each(scopedByPolicy)(
         ) as never,
         client,
         (yield* Layer.build(layer)) as never,
-        policy,
+        shared,
       );
       for (const runId of ["company-run", "own-run"])
         yield* call("t3_workflow", { action: "signal", runId, wait: "answer", value: "yes" });
-      expect(ran).toEqual(policy ? ["own-run"] : ["company-run", "own-run"]);
+      expect(ran).toEqual(shared ? ["own-run"] : ["company-run", "own-run"]);
     }).pipe(overHttp),
 );
 
@@ -302,7 +308,7 @@ it.live.each([
   "groups a thread launched on a linked machine only from the Default workspace (%s)",
   ([from, calls]) =>
     Effect.gen(function* () {
-      yield* setUp;
+      yield* setUp(true);
       const { layer, forwarded } = makeServices();
       const call = yield* serve(
         withThreadScope(withUpstreamOverrides(McpHttpServer.layerProjectRegistration)) as never,
@@ -356,7 +362,7 @@ it.live.each([
   ],
 ] as const)("hands every override to a call of %s tools over HTTP", ([, wrap, unscoped]) =>
   Effect.gen(function* () {
-    yield* setUp;
+    yield* setUp(true);
     const raw = yield* Layer.build(makeServices().layer);
     const registrations = McpHttpServer.toolkitRegistration(
       probe,

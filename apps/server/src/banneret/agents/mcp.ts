@@ -1,7 +1,4 @@
-import { ScopedMcpThreadSearch } from "../agentWorkspaceThreads.ts";
-import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
-import { ThreadImportService } from "../../orchestration-v2/ThreadImportService.ts";
-import { GuardedThreadImport } from "../handoffGuard.ts";
+import { CallOverrides } from "../callOverrides.ts";
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
 import { personaChatOffers } from "../personas/turnGate.ts";
 import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
@@ -75,24 +72,21 @@ export const advertisingServer = Effect.fn("Banneret.advertisingServer")(functio
   tools: Readonly<Record<string, Tool.Any>>,
 ) {
   const server = yield* McpServer.McpServer;
-  const search = yield* ScopedMcpThreadSearch;
-  const imports = yield* GuardedThreadImport;
+  const overrides = yield* CallOverrides;
   return McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.McpServer.addTool")((options) => {
       if (!Object.hasOwn(tools, options.tool.name)) return server.addTool(options);
-      const handle = holdWrite(options);
       return server.addTool({
         ...options,
-        // HTTP request services win over registration services. The search must use the scoped view,
-        // and a thread moving here must pass the Hub's checks.
-        handle: (args) => {
-          const call =
-            imports === undefined
-              ? handle(args)
-              : Effect.provideService(handle(args), ThreadImportService, imports);
-          return search === undefined ? call : Effect.provideService(call, ThreadSearch, search);
-        },
+        handle: holdWrite({
+          ...options,
+          // The Hub's overrides go over the call's own services, which would otherwise win.
+          handle: (args) =>
+            Effect.updateContext(options.handle(args), (call: Context.Context<never>) =>
+              Context.merge(call, overrides),
+            ),
+        }),
         tool: new McpSchema.Tool({
           ...options.tool,
           inputSchema: advertiseMemoryOption(options.tool.name, options.tool.inputSchema),

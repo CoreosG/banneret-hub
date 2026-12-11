@@ -343,6 +343,8 @@ describe("device targeting across hosts", () => {
     shell: (
       id: ThreadId,
     ) => OrchestrationV2ThreadShell | null = McpToolAccessTestkit.liveThreadShell,
+    /** Threads the Hub's scoped view hides from the calling agent. */
+    hidden: ReadonlyArray<ThreadId> = [],
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
@@ -411,7 +413,12 @@ describe("device targeting across hosts", () => {
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provideMerge(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: (id) => Effect.succeed(shell(id)),
+              getThreadShell: (id) =>
+                Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+                  Effect.map((caller) =>
+                    Option.isSome(caller) && hidden.includes(id) ? null : shell(id),
+                  ),
+                ),
             }),
           ),
           Layer.provide(layerDevices),
@@ -529,6 +536,40 @@ describe("device targeting across hosts", () => {
       );
     },
   );
+
+  it.effect("keeps a device held by a running thread the caller cannot see, unnamed", () => {
+    const hidden = ThreadId.make("thread-elsewhere");
+    const released: Array<string> = [];
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "MAC-UDID" });
+          expect(result.isError).toBe(false);
+          expect(released).toEqual([]);
+          const { quickStart } = result.structuredContent as { quickStart: string };
+          expect(quickStart.split("\n")[0]).toContain("in another workspace");
+          expect(quickStart).not.toContain("Private work");
+          expect(quickStart).not.toContain(hidden);
+        }),
+      {
+        agentClaims: (opened) =>
+          Effect.succeed([
+            { ...session(opened.hostId, opened.deviceId, "ios"), threadId: hidden },
+          ]),
+        releaseIdleClaim: (claim, idle) =>
+          idle.pipe(
+            Effect.tap((isIdle) =>
+              Effect.sync(() => {
+                if (isIdle) released.push(claim.threadId);
+              }),
+            ),
+          ),
+      },
+      (id) => ({ ...McpToolAccessTestkit.liveThreadShell(id), title: "Private work" }),
+      [hidden],
+    );
+  });
 
   it.effect("binds the launcher to the id the device booted with", () => {
     const targets: Array<string> = [];

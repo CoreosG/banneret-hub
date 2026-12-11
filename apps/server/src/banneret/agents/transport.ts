@@ -1,6 +1,7 @@
 import * as Layer from "effect/Layer";
 import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as ToolFailures from "../../mcp/ToolFailures.ts";
+import { overridingCalls } from "../callOverrides.ts";
 import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../agentWorkspaceThreads.ts";
 import { groupForwarding } from "../threadGroupWorkspaces.ts";
@@ -23,19 +24,21 @@ export { advertisingServer, withSkillResources };
 export const withUpstreamOverrides = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
   registrations.pipe(
     Layer.provide(
-      Layer.mergeAll(
-        scopedScheduledTasks,
-        scopedWorkflows,
-        scopedMilestoneHub,
-        importLayer,
-        groupForwarding,
+      overridingCalls(
+        Layer.mergeAll(
+          scopedScheduledTasks,
+          scopedWorkflows,
+          scopedMilestoneHub,
+          importLayer,
+          groupForwarding,
+        ),
       ),
     ),
   );
 
 /** Every tool, upstream's and the Hub's, sees only the threads its caller may reach. */
 export const withThreadScope = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
-  registrations.pipe(Layer.provide(scopedThreads));
+  registrations.pipe(Layer.provide(overridingCalls(scopedThreads)));
 
 /** Upstream's tool registrations under the Hub's overrides, with the Hub's agent tools beside them. */
 export const withAgentTools =
