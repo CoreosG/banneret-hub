@@ -33,7 +33,7 @@ const routeThreadRef = {
 function thread(
   driver: string,
   enforcement: "native" | "client-boundary",
-  kind: "enterprise" | "personal" = "enterprise",
+  kind: "enterprise" | "solo" = "enterprise",
 ) {
   const workspaces = useWorkspacesStore.getState();
   useWorkspacesStore.setState({
@@ -102,7 +102,7 @@ it.each([
 
 it.each([
   ["a provider that holds the policy itself", "native", "enterprise"],
-  ["a thread outside a company", "client-boundary", "personal"],
+  ["a thread outside a company", "client-boundary", "solo"],
 ] as const)("says nothing for %s", async (_name, enforcement, kind) => {
   using _storage = keepBrowserStorage();
   using shown = thread("opencode", enforcement, kind);
