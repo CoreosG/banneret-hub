@@ -122,6 +122,20 @@ describe("lastResultMessage", () => {
     expect(lastResultMessage(at({ state: "none", reason }))).toBe(message);
   });
 
+  it.each([
+    [
+      "outside_grant_lost",
+      "GitHub no longer lists you as a collaborator on an approved repository.",
+    ],
+    ["outside_entry_removed", "Your account was removed from the outside collaborator list."],
+    ["outside_2fa_off", "The organization no longer requires two-factor authentication."],
+    ["outside_identity_mismatch", "Your network account does not match the registered account."],
+  ])("names the refused account and says why for %s", (reason, why) => {
+    expect(lastResultMessage(at({ state: "none", reason, refusedLogin: "rosa-dev" }))).toBe(
+      `Signed in as rosa-dev. Access refused. ${why} Ask a company admin.`,
+    );
+  });
+
   it("says the company no longer knows the machine after a relay reset, not that you left", () => {
     const message =
       "Example Company no longer knows this machine (the relay may have been reset). Join again.";

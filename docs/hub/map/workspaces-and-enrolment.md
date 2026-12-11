@@ -295,8 +295,10 @@ A pairing is stored in the relay database (`relay_pairings`). Its state is persi
 | `expired`           | a deadline passes, or the 5th wrong code [store/relay.go:165-180, 330-333]                         | none                                      | (final)                                               |
 
 - Deadlines are applied on every read of the pairing; nothing runs on a timer [store/relay.go:163-180, 212-218].
-- Refused reasons: `declined`, `not_staff`, `network_identity_mismatch`, `environment_enrolled`. Expired reasons:
-  `code_expired`, `too_many_attempts`, `approval_expired` [relay-v1/openapi.yaml:6148-6159].
+- Refused reasons: `declined`, `not_staff`, `network_identity_mismatch`, `environment_enrolled`, and for an outside
+  collaborator `outside_grant_lost`, `outside_entry_removed`, `outside_2fa_off`, `outside_identity_mismatch`.
+  Expired reasons: `code_expired`, `too_many_attempts`, `approval_expired` [relay-v1/openapi.yaml:7904-7922].
+  The wizard says why for each [apps/web/src/banneret/enterprise.logic.ts:64-118].
 - Ended pairings are deleted 8 days after their last deadline, by the daily sweep [store/relay.go:33, 725-729;
   cmd/hub/main.go:240-242].
 
