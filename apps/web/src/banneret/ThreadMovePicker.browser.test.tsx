@@ -58,6 +58,32 @@ vi.mock(import("../state/query"), async (original) => ({
     return { data: atom === null ? null : { options: handoff.options } };
   }) as never,
 }));
+// The linked machines that have a wake command, as the thread's machine lists them.
+const wake = vi.hoisted(() => {
+  type Machine = { environmentId: string; command: string; answers: boolean };
+  const state: { machines: Machine[]; version: number; set: (machines: Machine[]) => void } = {
+    machines: [],
+    // A new list is a new atom, so no earlier answer is reused.
+    version: 0,
+    set: (machines) => {
+      state.machines = machines;
+      state.version += 1;
+    },
+  };
+  return state;
+});
+vi.mock(import("./machineWake"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
+  const byVersion = Atom.family((key: string) =>
+    Atom.make(Effect.sync(() => (key.endsWith(`:${wake.version}`) ? wake.machines : []))),
+  );
+  return {
+    ...(await original()),
+    wakeableAtom: ((environmentId: EnvironmentId) =>
+      byVersion(`${environmentId}:${wake.version}`)) as never,
+  };
+});
 vi.mock(import("../threadRoutes"), async (original) => ({
   ...(await original()),
   resolveThreadRouteRef: () => ref,
@@ -123,6 +149,7 @@ function setup() {
   handoff.canMove = false;
   handoff.options = [];
   handoff.asked.length = 0;
+  wake.set([]);
   handoff.open.mockReset();
   planFor = () => ({ mode: "move", endedRoles: [] });
   moves.length = 0;
@@ -475,6 +502,23 @@ it("shows Continue on another machine… only while a linked machine can take th
   ];
   await openMovePicker(ref);
   await expect.element(continueRow()).toBeVisible();
+});
+
+it("shows Continue on another machine… for a sleeping machine that has a wake command", async () => {
+  using _world = setup();
+  handoff.canMove = true;
+  handoff.options = [linked("Not answering right now")];
+  wake.set([{ environmentId: "laptop", command: "ssh laptop wake", answers: false }]);
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  // The dialog it opens shows that machine with Wake.
+  await expect.element(continueRow()).toBeVisible();
+  closeMovePicker();
+  // Without a wake command, a sleeping machine still cannot take the thread now.
+  wake.set([]);
+  await openMovePicker(ref);
+  await expect.element(option("Billing", "Company workspace")).toBeVisible();
+  await expect.element(continueRow()).not.toBeInTheDocument();
 });
 
 it("puts Continue on another machine… last: End reaches it, Enter opens the dialog", async () => {

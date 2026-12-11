@@ -13,9 +13,12 @@ import {
   LockIcon,
   MonitorUpIcon,
 } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { useState, type ReactNode } from "react";
 
 import { useEnvironmentQuery } from "../state/query";
+import { wakeableAtom } from "./machineWake";
 import {
   openThreadHandoffDialog,
   readCanMoveThreads,
@@ -144,10 +147,20 @@ function MovePickerPopup({
         })
       : null,
   );
+  // A sleeping machine with a wake command counts too: the dialog the row opens offers Wake.
+  const wakeable = useAtomValue(wakeableAtom(threadRef.environmentId));
+  const asleep = new Set(
+    AsyncResult.isSuccess(wakeable)
+      ? wakeable.value.filter((machine) => !machine.answers).map((machine) => machine.environmentId)
+      : [],
+  );
   const showContinue =
     mayContinue &&
     (targets.data?.options ?? []).some(
-      (option) => option.reason === null || option.projectSelectionRequired === true,
+      (option) =>
+        option.reason === null ||
+        option.projectSelectionRequired === true ||
+        asleep.has(option.environmentId),
     ) &&
     (needle === "" ||
       ["continue", "another machine", "move", "link"].some((term) => term.includes(needle)) ||
