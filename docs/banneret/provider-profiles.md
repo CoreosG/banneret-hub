@@ -60,16 +60,16 @@ An empty list or `null` is a claim. `"managed": { "value": null, ... }` says the
 
 ## The parts
 
-| Part                      | What it declares                                                                                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `instructions`            | Personal, project and subfolder files. Where the search starts and stops. The order, fallback names and size limits. The home folder, rule folders and imports. How the provider reads `AGENTS.md`                   |
-| `memory`                  | Whether it has a learned memory, where it is, and the launch settings that switch it off                                                                                                                             |
-| `hooks`                   | The hook model, files and handler types. The maps from the provider's event, tool and input names to shared ones. How a hook blocks, whether it can ask, the trust step, and what cannot be carried to this provider |
-| `skills`, `agents`, `mcp` | Folders, files and formats                                                                                                                                                                                           |
-| `hubNotes`                | Whether the Hub can add its own note to a turn                                                                                                                                                                       |
-| `conformance`             | The files the docs say the provider reads from each fixed tree                                                                                                                                                       |
+| Part                                                 | What it declares                                                                                                                                                                                                     |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `instructions`                                       | Personal, project and subfolder files. Where the search starts and stops. The order, fallback names and size limits. The home folder, rule folders and imports. How the provider reads `AGENTS.md`                   |
+| `memory`                                             | Whether it has a learned memory, where it is, and the launch settings that switch it off                                                                                                                             |
+| `hooks`                                              | The hook model, files and handler types. The maps from the provider's event, tool and input names to shared ones. How a hook blocks, whether it can ask, the trust step, and what cannot be carried to this provider |
+| `skills`, `commands`, `permissions`, `agents`, `mcp` | Folders, files and formats. `permissions` lists files that only limit the agent                                                                                                                                      |
+| `hubNotes`                                           | Whether the Hub can add its own note to a turn                                                                                                                                                                       |
+| `conformance`                                        | The files the docs say the provider reads from each fixed tree                                                                                                                                                       |
 
-Paths are written the way the provider's docs write them.
+Paths are written the way the provider's docs write them. Agent setup sync uses the first location listed for a level, so list the provider's own folder first.
 
 A profile rejects keys it does not know. This differs from the plugin manifest, which ignores them. A misspelled key in a profile would otherwise drop a fact without a word.
 
