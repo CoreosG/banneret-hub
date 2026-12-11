@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -264,4 +265,93 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
       assert.strictEqual((yield* finished("claudeAgent", later.operationId)).phase, "failed");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+});
+
+describe("VendorCliInstallation script environment", () => {
+  /** Starts an install with a spawner that records the script's command and environment. */
+  const spawnedScript = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) =>
+    Effect.gen(function* () {
+      const spawned: Array<{
+        command: string;
+        env: ChildProcess.CommandOptions["env"];
+      }> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (command._tag !== "StandardCommand") throw new Error("Expected a standard command");
+          spawned.push({ command: command.command, env: command.options.env });
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+      const service = yield* VendorCliInstallation.make().pipe(
+        Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      // No CLI before or after, so the script runs once and the install fails afterwards.
+      const verify = Effect.fail(
+        new VendorCliInstallation.VendorCliInstallationError({
+          driver: "claudeAgent",
+          operation: "verify",
+          detail: "No CLI",
+        }),
+      );
+      const started = yield* service.start({ driver: "claudeAgent", env, verify });
+      yield* service.changes("claudeAgent").pipe(
+        Stream.filter((state) => state.operationId === started.operationId && isTerminal(state)),
+        Stream.runHead,
+      );
+      return spawned;
+    }).pipe(Effect.scoped, Effect.provide(testLayer));
+
+  const pwshChildEnv = {
+    Path: "C:\\Windows\\System32",
+    PSModulePath:
+      "C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules",
+    CLAUDE_TEST: "kept",
+  };
+
+  it.live("Windows PowerShell 5.1 builds its own module path, not PowerShell 7's", () =>
+    Effect.gen(function* () {
+      const spawned = yield* spawnedScript("win32", pwshChildEnv);
+      assert.strictEqual(spawned.length, 1);
+      assert.strictEqual(spawned[0]?.command, "powershell.exe");
+      assert.deepStrictEqual(spawned[0]?.env, {
+        Path: "C:\\Windows\\System32",
+        CLAUDE_TEST: "kept",
+      });
+    }),
+  );
+
+  it.live("a POSIX shell gets the environment unchanged", () =>
+    Effect.gen(function* () {
+      const spawned = yield* spawnedScript("linux", pwshChildEnv);
+      assert.strictEqual(spawned[0]?.command, "/bin/sh");
+      assert.deepStrictEqual(spawned[0]?.env, pwshChildEnv);
+    }),
+  );
+
+  it("drops every spelling of the key, only for powershell.exe", () => {
+    const env = { psmodulepath: "a", PSMODULEPATH: "b", HOME: "h" };
+    assert.deepStrictEqual(
+      VendorCliInstallation.vendorScriptEnvironment(
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe",
+        env,
+      ),
+      { HOME: "h" },
+    );
+    assert.strictEqual(VendorCliInstallation.vendorScriptEnvironment("pwsh.exe", env), env);
+  });
 });

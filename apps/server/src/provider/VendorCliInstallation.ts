@@ -132,6 +132,23 @@ function defaultScriptCommand(driver: VendorCliInstallDriver, platform: NodeJS.P
   };
 }
 
+/**
+ * The environment a vendor script runs in. Windows PowerShell 5.1 inherits PowerShell 7's
+ * PSModulePath from any process PowerShell 7 started, then loads 7's modules and cannot find
+ * Get-FileHash or Expand-Archive. Without the variable, 5.1 builds its own default path.
+ */
+export function vendorScriptEnvironment(
+  command: string,
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const program = command.split(/[\\/]/u).at(-1)?.toLowerCase();
+  if (program !== "powershell.exe" && program !== "powershell") return env;
+  // Windows names are case-insensitive, so any spelling of the key is the same variable.
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"),
+  );
+}
+
 export const make = Effect.fn("VendorCliInstallation.make")(function* (
   options: VendorCliInstallationOptions = {},
 ) {
@@ -239,7 +256,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     return yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(script.command, script.args, {
-          env,
+          env: vendorScriptEnvironment(script.command, env),
           extendEnv: false,
           // No TTY and no input: a script that asks a question reads end-of-file and stops.
           stdin: "ignore",
