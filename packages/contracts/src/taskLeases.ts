@@ -219,6 +219,8 @@ export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLe
     "no_model",
     "no_orchestrator",
     "no_place",
+    /** A plugin was made for a contract version this Hub does not accept. */
+    "plugin_version",
   ]),
   detail: Schema.String,
 }) {

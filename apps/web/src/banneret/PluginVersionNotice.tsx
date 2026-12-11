@@ -1,11 +1,20 @@
 // Banneret Hub: a Solo plugin built for a version that is being retired, or no longer accepted. A
-// short badge and one plain sentence; the server's own sentence is in the tooltip. Not wired yet.
+// short badge and one plain sentence; the server's own sentence is in the tooltip.
 import { CircleXIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Badge } from "../components/ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 
 export type PluginVersionStatus = "retiring" | "refused";
+
+/** "2027-06-30" as "30 June 2027". The day is a UTC calendar day, so no time zone moves it. */
+export const pluginDate = (day: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${day}T00:00:00Z`));
 
 export function PluginVersionBadge({ status }: { readonly status: PluginVersionStatus }) {
   return status === "refused" ? (

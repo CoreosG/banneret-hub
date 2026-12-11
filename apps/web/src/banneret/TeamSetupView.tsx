@@ -1,6 +1,6 @@
 // Banneret Hub: Team's Setup view. For each company machine, whether its company skills are in sync,
 // drifted or off, and which version it has. It reads what machines report and changes nothing.
-// Not wired yet: the relay does not send the version.
+// TeamSetupPanel.tsx reads that from the company's relay.
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 
@@ -23,6 +23,8 @@ import { QuietLine } from "./ui/QuietLine";
 export type SkillsStatus = "inSync" | "updating" | "behind" | "changed" | "off";
 
 export interface SetupMachine {
+  /** Two machines may share a name. */
+  readonly id?: string;
   readonly name: string;
   readonly kind: EnvironmentMachineKind;
   readonly status: SkillsStatus;
@@ -150,7 +152,7 @@ export function TeamSetupView({
           </TableHeader>
           <TableBody>
             {setup.machines.map((machine) => (
-              <TableRow key={machine.name}>
+              <TableRow key={machine.id ?? machine.name}>
                 <TableCell>
                   <span className="flex items-center gap-2">
                     <EnvironmentMachineIcon

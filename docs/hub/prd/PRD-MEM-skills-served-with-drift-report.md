@@ -2,24 +2,24 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4 and R5, and the data for R6.
+Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4, R5 and R6, with their screens.
 
 ## Current behaviour
 
 - Built: the Hub reads the company layer from `GET /relay/v1/skills` on every catalog call when the relay
   advertises `skills.registry: true` [apps/server/src/banneret/skills/catalog.ts:76-96] (R3).
-- Built, off until the person turns it on for the machine: install, update between turns, hash check, drift
-  report, take latest and turn off, reached by RPC. The installed `bundleSha` and the machine's setup state go
-  to the relay. Behaviour and states:
+- Built, off until the person turns it on for the machine: preview, install, update between turns, hash check,
+  drift report, take latest, keep mine and turn off, in Settings → Agent setup sync. The installed `bundleSha`
+  and the machine's setup state go to the relay. Behaviour and states:
   [map/skills-and-instructions.md](../map/skills-and-instructions.md#served-skills-on-a-machine).
 - Built in the fake relay only: `bundleSha` on `GET /skills`, an admin edit that emits `bundle.changed`, and
   `setup` on `GET /machines`.
 - Not built on the live relay (follow-up): relay storage for the skills with an admin edit, `bundleSha`,
   `bundle.changed` on a real change, and `setup` on the facts and machine routes.
+- Built: the Team page's [Setup view](../map/team-and-office.md#setup-view) of each machine's state (R6).
 - Not built: instructions in the set (they wait for
-  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); every screen (turning
-  it on, the drift card, the team view of each machine's setup state); stopping setup sync from replacing a
-  locked company skill the Hub did not install.
+  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); stopping setup sync
+  from replacing a locked company skill the Hub did not install.
 
 ## Requirements
 
@@ -78,7 +78,8 @@ Persona bundles and their exact-version rule ([orchestrators](../map/orchestrato
 - Agent decision, pending review: a skill that grants itself tools, adds hooks or runs a command is never installed locally, with no approval path yet.
 - Agent decision, pending review: turning it off restores what was there before; leaving the company stops writes and keeps the installed files.
 - Agent decision, pending review: skills go to the providers installed when the person turns it on; turning it on again picks up a new one.
-- Agent decision, pending review: "keep mine" needs no action, since drift is never overwritten; backups made by "take latest" are not pruned.
+- Agent decision, pending review: "keep mine" is remembered against the served text, so a newer version of that skill asks again; backups are not pruned.
+- Agent decision, pending review: a same-name skill the person already had is replaced on turning it on only when the preview listed it as Replace, after a backup (the approved screen says so).
 
 ## Folds into
 

@@ -1,3 +1,4 @@
+import { ServedSetupState } from "./banneretServedSkills.ts";
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 import { BanneretMachinePolicyStatus } from "./banneretMachinePolicy.ts";
 import { BanneretSafeguards } from "./banneretSafeguards.ts";
@@ -238,6 +239,10 @@ export const BanneretRelayMachine = Schema.Struct({
   thisMachine: Schema.Boolean,
   /** This machine has not applied the company's current machine policy. */
   policyOutdated: Schema.optionalKey(Schema.Literal(true)),
+  /** What the machine reports about the company skills it installs; absent when it installs none. */
+  setup: Schema.optionalKey(
+    Schema.Struct({ state: ServedSetupState, bundleSha: Schema.optionalKey(Schema.String) }),
+  ),
 });
 export type BanneretRelayMachine = typeof BanneretRelayMachine.Type;
 

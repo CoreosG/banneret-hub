@@ -1,6 +1,6 @@
 // Banneret Hub: installing the company's skills into this machine's agents. The person previews
 // first, a skill they edited is never overwritten, and turning it off puts back what was there.
-// Not wired yet.
+// CompanySkillsSettings.tsx wires these to the machine.
 import { CheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

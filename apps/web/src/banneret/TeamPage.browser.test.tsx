@@ -1091,12 +1091,12 @@ describe("Team page", () => {
         .getByRole("button")
         .elements()
         .map((e) => e.textContent),
-    ).toEqual(["Office", "List"]);
+    ).toEqual(["Office", "List", "Setup"]);
     expect(page.getByRole("button", { name: "Floor", exact: true }).elements()).toHaveLength(0);
     await expect.element(page.getByRole("group", { name: /Office map/ })).toBeVisible();
     const header = document.querySelector('[data-layout="team-wide"] header')!;
     expect(Array.from(header.querySelectorAll("button")).map((b) => b.textContent?.trim())).toEqual(
-      ["Office", "List", expect.stringContaining("Search")],
+      ["Office", "List", "Setup", expect.stringContaining("Search")],
     );
     expect(document.body.textContent).not.toMatch(/0 desks|My office|Use Floor|Showing \d+ of/);
     await toggle.getByRole("button", { name: "List" }).click();
