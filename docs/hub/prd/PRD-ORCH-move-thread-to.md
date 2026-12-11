@@ -7,8 +7,9 @@ running its setup script when a person moved it), copying it, designating in Per
 [map/orchestrators.md](../map/orchestrators.md). The machine-grouped destination picker, including search
 and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
 its follow of a move to another machine are built (ORCH-03 in
-[ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there; R3 below
-is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
+[ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there. So is the
+first point of R3, Default's follow over the person's links, which does nothing until Linked environments is on;
+the rest of R3 is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
 A hand-off to another machine decides whose the thread is on the machine it leaves, and a thread with no Git
 remote picks its destination from the other machine's list, which filters as you type and offers a Default thread
 a new project there (see "Following a move" and "Moving a thread").
@@ -19,7 +20,8 @@ a new project there (see "Following a move" and "Moving a thread").
   threads, or in No project in the folder the thread already works in
   [apps/server/src/banneret/ThreadMove.ts] [apps/server/src/banneret/moveWorktree.ts].
 - Designation is stored per machine, per workspace, in `orchestrators.json`
-  [apps/server/src/banneret/OrchestratorState.ts:11-40]. Personal has no relay, so it is per machine by nature.
+  [apps/server/src/banneret/OrchestratorState.ts:11-40]. Personal has no relay, so a machine asks the machines it
+  links to which holds its main [apps/server/src/banneret/defaultRoles.ts].
 - A company's relay also records which machine and thread hold each of the person's roles, so another machine
   shows it [apps/server/src/banneret/OrchestratorRelay.ts].
 
@@ -39,9 +41,10 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
   with none behaves as before. It does not claim the orchestrator role moved.
 - Agent decision, pending review: the approved screen's "Your orchestrator role moves too" alert is not shown,
   because the main role does not follow a move yet.
-- **R3 (ORCH-03, not built yet).** A move carries more of the thread, and the person's other machines learn more:
+- **R3 (ORCH-03, partly built).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
-    designation over their links (a Personal role is refused a move today).
+    designation over their links. (Built. A project orchestrator follows; a main is read, and the person gives it
+    to the thread on arrival. See the agent decisions.)
   - The thread's Banneret state (role, Memory value, tool levels, lease entries, whether the carried
     conversation may feed the summary) travels in upstream's thread-state carrier once it is released.
   - The chat summary rebuilds on the destination from the carried conversation, only when every carried run was
@@ -107,8 +110,19 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
 - **A relay without the designation routes changes nothing (ORCH-03).** The Hub reads a 404 from them as "no
   support" and keeps designations on the machine; a thread holding a role is then refused a move. There is no
   capability flag. Basis: the routes are small and a flag would touch every enrolment path.
-- **A Personal role is refused a move for now (ORCH-03).** The destination cannot ask the source for it without a
-  link back, and the carrier that would carry it is not released. Basis: refusing never loses the role silently.
+- **Only a Default project orchestrator follows its thread (ORCH-03).** The main orchestrator's thread moves and
+  arrives without the role, and the person gives it with **Make my main orchestrator**. The source keeps its
+  offline main until then. Basis: this is what a company's main does, and changing a main needs a verified person
+  on the machine that takes it.
+- **A Default role travels as the sending Hub's signed statement (ORCH-03).** A link goes one way, so the
+  destination cannot ask the source. The statement names both machines, the thread and the repository, lasts five
+  minutes, and counts only over a full-access link whose pairing proved the signing key; otherwise the thread
+  lands without the role. Basis: it needs no link back and no new pairing step.
+- **Default shows a linked machine's main only while this one has none (ORCH-03).** There is no **Conflict**,
+  Reclaim or Settle: setting up a main here asks first and leaves the other alone. Basis: Default has no record
+  saying which of two mains replaced the other, and ORCH-01 forbids replacing one without the person.
+- **A linked machine that stops answering shows as offline until this Hub restarts (ORCH-03).** Its last answer is
+  kept in memory only. Basis: a stored one could go on naming a role that is long gone.
 - **Settle for a main on another machine waits for that machine (ORCH-03).** The relay record carries the
   answer; the machine that holds the thread settles it when it next reads the record, once the thread is idle.
   Basis: the thread is on a machine that may be off, and PRD-ORCH-orchestrator-follows-handoff req 7 says the
@@ -134,8 +148,8 @@ Moving a task's work to another machine (that stays `banneret_move_task` and `de
 ## Settled points
 
 - **One main per person across machines.** In a company workspace, the relay keeps each person's designation
-  (machine id and thread id), and other machines show it as "on `<machine>`"; in Personal, which has no relay, it
-  stays per machine until R3.
+  (machine id and thread id), and other machines show it as "on `<machine>`"; in Personal, which has no relay, a
+  machine shows it the same way when it links to the machine that holds it.
 
 ## Open points
 

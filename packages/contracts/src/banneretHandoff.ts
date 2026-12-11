@@ -20,6 +20,16 @@ export const handoffNewProjectName = (projectId: string) =>
 const bounded = (length: number) => TrimmedNonEmptyString.check(Schema.isMaxLength(length));
 
 /**
+ * The sending Hub's signed word that a moved Default thread is its project orchestrator, so the role can
+ * follow it where there is no relay to ask. The receiver checks it against the key the link proved.
+ */
+export const HandoffRoleStatement = Schema.Struct({
+  claims: bounded(1024),
+  signature: bounded(128),
+});
+export type HandoffRoleStatement = typeof HandoffRoleStatement.Type;
+
+/**
  * What the sending Hub found about a moved thread's owner. `workspaceId` is the company it belongs to,
  * or null when it is the person's own (Default or a Solo workspace). Absent means nobody decided, which
  * a receiver that has a company refuses. A person's own thread in a project also names its folder and
@@ -29,4 +39,5 @@ export const HandoffSourceFields = {
   workspaceId: Schema.optional(Schema.NullOr(bounded(128))),
   folder: Schema.optional(bounded(4096)),
   repository: Schema.optional(bounded(2048)),
+  defaultProjectRole: Schema.optional(HandoffRoleStatement),
 };

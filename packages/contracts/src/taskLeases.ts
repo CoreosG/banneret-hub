@@ -385,7 +385,10 @@ export const OrchestratorDesignations = Schema.Struct({
   projects: Schema.Record(Schema.String, ThreadId),
   /** Present only while `main` is null and the person has answered the setup card. */
   choice: Schema.optional(OrchestratorChoice),
-  /** Only in a company's `get`: the roles its relay names on the person's other machines. */
+  /**
+   * Only in a `get`: the roles a company's relay names on the person's other machines; in Default, the
+   * main orchestrator a linked machine holds while this one has none.
+   */
   elsewhere: Schema.optional(Schema.Array(OrchestratorElsewhere)),
 });
 export type OrchestratorDesignations = typeof OrchestratorDesignations.Type;

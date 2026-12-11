@@ -241,6 +241,18 @@ export const signOwnerConfirmation = Effect.fn("BanneretOwnerConfirmation.sign")
 export const verifyOwnerConfirmation = (payload: string, signature: string, key: string) =>
   verifyHostPayload(ownerConfirmationPayload(payload), signature, key);
 
+const handoffRolePayload = (payload: string) => `banneret-handoff-role-v1\n${payload}`;
+
+export const signHandoffRole = Effect.fn("BanneretHandoffRole.sign")(function* (payload: string) {
+  const seed = yield* signingSeed(yield* ServerSecretStore);
+  return NodeCrypto.sign(null, Buffer.from(handoffRolePayload(payload)), privateKey(seed)).toString(
+    "base64url",
+  );
+});
+
+export const verifyHandoffRole = (payload: string, signature: string, key: string) =>
+  verifyHostPayload(handoffRolePayload(payload), signature, key);
+
 const agentSenderPayload = (payload: string) => `banneret-linked-agent-sender-v1\n${payload}`;
 
 export const signLinkedAgentSender = Effect.fn("BanneretLinkedAgentSender.sign")(function* (

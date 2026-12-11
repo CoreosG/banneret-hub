@@ -1,16 +1,22 @@
 // An orchestrator follows its thread to another machine (ORCH-03, phase A). Two machines of one person
 // share a company's fake relay; each has its own state folder. The relay record is what the machines agree
-// on; each machine's `orchestrators.json` is what it acts on.
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+// on; each machine's `orchestrators.json` is what it acts on. The Default cases at the end have no relay: a
+// project role travels as the sending Hub's signed word, and a main is asked of the machine that holds it.
+// @effect-diagnostics nodeBuiltinImport:off - a pairing proof names the hash of its verifier.
+import * as NodeCrypto from "node:crypto";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type AuthClientSession,
   AuthSessionId,
   EnvironmentId,
+  OrchestratorMcpThreadImportInput,
   ProjectId,
+  TASK_LEASE_WS_METHODS,
   ThreadId,
   TurnItemId,
+  type HandoffRoleStatement,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -19,8 +25,20 @@ import * as Effect from "effect/Effect";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
+import {
+  HttpClient,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 
+import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -29,6 +47,9 @@ import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts"
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
@@ -37,6 +58,15 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
+  defaultMainHandlers,
+  departingProjectRole,
+  linkedDefaultMainRoute,
+} from "./defaultRoles.ts";
+import { importedThreadId } from "./handoffDestination.ts";
+import { linkedDefaultMainPath } from "./httpDispatchCatalog.ts";
+import { pairingRedirect } from "./linkedOrchestratorProof.ts";
+import {
+  departureForwarding,
   guardRoles,
   importLayer,
   layer as guardedHandoff,
@@ -183,7 +213,12 @@ const scratchProject = {
 } as unknown as OrchestrationProjectShell;
 
 /** One machine's Hub: its own state folder, the company joined, and the threads it holds. */
-const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = true) {
+const hub = Effect.fn(function* (
+  origin: string,
+  machine: Machine,
+  approvals = true,
+  joined = true,
+) {
   let projectRow = project(machine.environmentId);
   const departed = new Set<ThreadId>();
   const working = new Set<ThreadId>();
@@ -272,9 +307,10 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
       launch: () => Effect.succeed({ threadId: ThreadId.make("thread-created") } as never),
     }),
   ).pipe(
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "orch-follow-" })),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
   );
   const company = Workspaces.put({
     workspaces: [
@@ -297,7 +333,8 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
     }),
   );
   const context = yield* Layer.build(layer);
-  yield* company.pipe(Effect.provideContext(context));
+  // A machine that joined no company has only the person's Default.
+  if (joined) yield* company.pipe(Effect.provideContext(context));
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     effect.pipe(
       Effect.provideContext(context),
@@ -306,7 +343,13 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
       ),
     );
   /** A link session here that was paired by `from`, as the receiver's own record names it. */
-  const link = (from: string) =>
+  const link = (
+    from: string,
+    pairing?: {
+      readonly pending: Omit<Parameters<typeof bindPeerLinkEnvironment>[1], "peerLink">;
+      readonly proof: NonNullable<Parameters<typeof bindPeerLinkEnvironment>[2]>;
+    },
+  ) =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -314,10 +357,15 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
         yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
           issued_at, expires_at) VALUES (${sessionId}, 'mcp-client', '', 'bearer-access-token', 'T3 Code',
           '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
-        yield* bindPeerLinkEnvironment(sessionId, {
-          peerLink: true,
-          redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${from}`,
-        });
+        yield* bindPeerLinkEnvironment(
+          sessionId,
+          {
+            peerLink: true,
+            redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${from}`,
+            ...pairing?.pending,
+          },
+          pairing?.proof,
+        );
         return sessionId;
       }),
     );
@@ -386,8 +434,10 @@ const importing = (
     readonly projectId: ProjectId;
     readonly workspaceId?: string | null;
     readonly from?: string;
+    readonly access?: "full-access" | "approval-required";
+    readonly role?: HandoffRoleStatement | undefined;
   },
-  imported: { count: number } = { count: 0 },
+  imported: { count: number; as?: ThreadId } = { count: 0 },
 ) =>
   destination.run(
     Effect.gen(function* () {
@@ -400,7 +450,12 @@ const importing = (
                 importThread: () =>
                   Effect.sync(() => {
                     imported.count += 1;
-                    return { threadId: arrived, projectId: repo, created: true, runId: null };
+                    return {
+                      threadId: imported.as ?? arrived,
+                      projectId: repo,
+                      created: true,
+                      runId: null,
+                    };
                   }),
               }),
             ),
@@ -414,10 +469,15 @@ const importing = (
           threadId: old,
           handoffId: "h1",
           ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
+          ...(input.role ? { defaultProjectRole: input.role } : {}),
         },
         projectId: input.projectId,
         title: "Plan",
-        linkOrigin: { sessionId: input.link, label: "Link" },
+        linkOrigin: {
+          sessionId: input.link,
+          label: "Link",
+          ...(input.access ? { access: input.access } : {}),
+        },
       } as never);
     }),
   );
@@ -960,11 +1020,12 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
       );
       const personal = yield* hub(origin, quiet);
 
-      // A Personal role has no relay to carry it.
+      // A Default role has no relay to confirm it with: it moves, on the person's word.
       yield* personal.run(saveDesignations("personal", { main: old, projects: {} }));
-      expect((yield* personal.run(guardRoles(old, true).pipe(Effect.flip))).message).toContain(
-        "An orchestrator in the Default workspace can't move",
+      expect((yield* personal.run(guardRoles(old).pipe(Effect.flip))).message).toContain(
+        "Only a confirmed device of the person",
       );
+      yield* personal.run(guardRoles(old, true));
 
       // A company whose relay lacks the routes cannot carry one either.
       yield* personal.run(saveDesignations("personal", { main: null, projects: {} }));
@@ -1299,6 +1360,319 @@ it.effect("a refused background publish is not sent again until the role changes
       home.full.on = false;
       yield* machine.run(again);
       expect(yield* relayHeld(home)).toMatchObject([{ slot: "main", threadId: arrived }]);
+    }),
+  ),
+);
+
+/** The person's laptop and desktop, with no company, and the laptop's Default orchestrator of `repo`. */
+const defaultMachines = Effect.gen(function* () {
+  const { origin, home, away } = yield* world;
+  const source = yield* hub(origin, home, true, false);
+  const destination = yield* hub(origin, away, true, false);
+  yield* source.run(saveDesignations("personal", { main: null, projects: { [repo]: old } }));
+  return { source, destination };
+});
+
+const statement = (source: Hub, to = "machine-b") =>
+  source.run(departingProjectRole({ id: old, projectId: repo }, EnvironmentId.make(to)));
+
+const decodeImportSource = Schema.decodeUnknownEffect(
+  OrchestratorMcpThreadImportInput.fields.source,
+);
+
+/**
+ * The laptop's import of `old` sent through the departure check, as the desktop's import tool reads it.
+ * `claimed` is a role the caller put in the payload itself.
+ */
+const departing = (source: Hub, claimed?: HandoffRoleStatement) =>
+  source.run(
+    Effect.gen(function* () {
+      let sent: unknown;
+      const peer = Layer.mock(PeerForwarding)({
+        call: ((_scope: unknown, _tool: unknown, _to: unknown, params: { source: unknown }) =>
+          Effect.sync(() => {
+            sent = params.source;
+            return {} as never;
+          })) as unknown as PeerForwarding["Service"]["call"],
+      });
+      const enrichment = Layer.mock(ProjectEnrichmentService)({
+        readRepositoryIdentity: () => Effect.succeed(null),
+      });
+      yield* Effect.flatMap(PeerForwarding, (forwarding) =>
+        forwarding.call(
+          {} as never,
+          ProjectToolkit.tools.t3_thread_import,
+          EnvironmentId.make("machine-b"),
+          {
+            source: {
+              environmentId: "machine-a",
+              threadId: old,
+              handoffId: "h1",
+              ...(claimed ? { defaultProjectRole: claimed } : {}),
+            },
+          } as never,
+        ),
+      ).pipe(
+        Effect.provide(departureForwarding.pipe(Layer.provide(peer), Layer.provide(enrichment))),
+      );
+      return yield* decodeImportSource(sent);
+    }),
+  );
+
+/** A link the laptop made to the desktop, proving the laptop's signing key as a real pairing does. */
+const provenLink = Effect.fn(function* (source: Hub, destination: Hub) {
+  const audience = EnvironmentId.make("machine-b");
+  const address = "https://desktop.example.test";
+  const { redirectUri, verifier } = yield* source.run(
+    Effect.gen(function* () {
+      const redirect = pairingRedirect(
+        "http://127.0.0.1/t3code-peer-link",
+        {
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("machine-a"),
+          } as never),
+        },
+        yield* ServerSecretStore.ServerSecretStore,
+        Effect.die,
+      );
+      return yield* redirect(address, audience);
+    }),
+  );
+  return yield* destination.link("machine-a", {
+    pending: {
+      redirectUri,
+      resource: `${address}/mcp`,
+      codeChallenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
+    },
+    proof: { verifier, audience },
+  });
+});
+
+const defaultProjects = (machine: Hub) =>
+  machine.run(readDesignations).pipe(Effect.map((all) => all.personal?.projects ?? {}));
+
+it.effect("a Default project orchestrator follows its thread to a machine it links to", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source, destination } = yield* defaultMachines;
+      const link = yield* provenLink(source, destination);
+      const { defaultProjectRole: role } = yield* departing(source);
+      expect(role).toBeDefined();
+      const lands = importedThreadId({
+        environmentId: EnvironmentId.make("machine-a"),
+        threadId: old,
+        handoffId: "h1",
+      } as never);
+      const moved = {
+        link,
+        projectId: repo,
+        workspaceId: null,
+        access: "full-access",
+        role,
+      } as const;
+      yield* importing(destination, moved, { count: 0, as: lands });
+      expect(yield* defaultProjects(destination)).toEqual({});
+      expect(yield* destination.cards.at(-1)!.approve).toBe(true);
+      expect(yield* defaultProjects(destination)).toEqual({ [repo]: lands });
+
+      // A retry of the same move is not refused for the role it already carried.
+      const retried = { count: 0, as: lands };
+      yield* importing(destination, moved, retried);
+      expect(retried.count).toBe(1);
+      expect(destination.cards).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect.each([
+  "a link below full access",
+  "a pairing that proved no key",
+  "a statement for another machine",
+  "a statement that was changed",
+] as const)("a Default thread lands without its role over %s", (broken) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source, destination } = yield* defaultMachines;
+      const link =
+        broken === "a pairing that proved no key"
+          ? yield* destination.link("machine-a")
+          : yield* provenLink(source, destination);
+      const signed = (yield* statement(
+        source,
+        broken === "a statement for another machine" ? "machine-c" : "machine-b",
+      ))!;
+      const imported = { count: 0 };
+      yield* importing(
+        destination,
+        {
+          link,
+          projectId: repo,
+          workspaceId: null,
+          access: broken === "a link below full access" ? "approval-required" : "full-access",
+          role:
+            broken === "a statement that was changed"
+              ? { ...signed, claims: signed.claims.replace(/project-[0-9a-f]/, "project-x") }
+              : signed,
+        },
+        imported,
+      );
+      expect(imported.count).toBe(1);
+      expect(destination.cards).toEqual([]);
+      expect(yield* defaultProjects(destination)).toEqual({});
+    }),
+  ),
+);
+
+it.effect("a Default project role never replaces the one the destination holds", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source, destination } = yield* defaultMachines;
+      yield* destination.run(
+        saveDesignations("personal", { main: null, projects: { [repo]: ThreadId.make("own") } }),
+      );
+      const link = yield* provenLink(source, destination);
+      const imported = { count: 0 };
+      const refusal = yield* Effect.flip(
+        importing(
+          destination,
+          {
+            link,
+            projectId: repo,
+            workspaceId: null,
+            access: "full-access",
+            role: yield* statement(source),
+          },
+          imported,
+        ),
+      );
+      expect(String(refusal.message)).toContain("already has an orchestrator");
+      expect(imported.count).toBe(0);
+      expect(yield* defaultProjects(destination)).toEqual({ [repo]: "own" });
+    }),
+  ),
+);
+
+it.effect("only a project role is stated: a main stays the person's to hand over", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source } = yield* defaultMachines;
+      const stated = (yield* departing(source)).defaultProjectRole;
+      expect(stated).toBeDefined();
+      yield* source.run(saveDesignations("personal", { main: old, projects: {} }));
+      // Nor does a statement the caller put in the payload go out.
+      expect((yield* departing(source, stated)).defaultProjectRole).toBeUndefined();
+    }),
+  ),
+);
+
+it.effect("a Default main is read from the linked machine that holds it, over full access", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, away } = yield* world;
+      const holder = yield* hub(origin, away, true, false);
+      yield* holder.run(saveDesignations("personal", { main: old, projects: {} }));
+      let access: "full-access" | "approval-required" = "full-access";
+      let linkedEnvironmentsEnabled = true;
+      let silent = false;
+      let asked = 0;
+      // The holder's real route answers.
+      const answer = (url: URL) =>
+        holder.run(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const handler = yield* HttpRouter.toHttpEffect(linkedDefaultMainRoute);
+              return yield* handler.pipe(
+                Effect.provideService(
+                  HttpServerRequest.HttpServerRequest,
+                  HttpServerRequest.fromWeb(new Request(url)),
+                ),
+              );
+            }),
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                ServerSettingsService.layerTest({ linkedEnvironmentsEnabled }),
+                Layer.mock(EnvironmentAuth)({
+                  authenticateMcpClient: () =>
+                    Effect.succeed({
+                      sessionId: AuthSessionId.make("link"),
+                      label: "Laptop",
+                      access,
+                      peerLink: true,
+                    }),
+                }),
+              ),
+            ),
+            Effect.orDie,
+          ),
+        );
+      const http = HttpClient.make((request, url) => {
+        asked += 1;
+        expect(url.pathname).toBe(linkedDefaultMainPath);
+        if (silent) return Effect.never;
+        return answer(url).pipe(
+          Effect.map((response) =>
+            HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response)),
+          ),
+        );
+      });
+      let person = true;
+      let main: ThreadId | null = null;
+      const handlers = yield* defaultMainHandlers(
+        Effect.sync(() => person),
+        () => Effect.sync(() => ({ main, projects: {} })),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(PeerLinks)({
+              enabled: Effect.succeed(true),
+              names: Effect.succeed([
+                { environmentId: EnvironmentId.make("machine-b"), label: "Desktop" },
+              ]),
+              resolve: () =>
+                Effect.succeed({ url: "https://desktop.example.test", token: "bearer" } as never),
+            }),
+            Layer.succeed(HttpClient.HttpClient, http),
+          ),
+        ),
+      );
+      const read = handlers[TASK_LEASE_WS_METHODS.orchestrator]({ action: "get" });
+      const there = {
+        role: "main",
+        slot: "main",
+        environmentId: "machine-b",
+        threadId: old,
+        machineId: "machine-b",
+        machine: "Desktop",
+        online: true,
+      };
+      expect((yield* read).elsewhere).toEqual([there]);
+
+      // A machine that stops answering still shows, as offline.
+      silent = true;
+      const waiting = yield* Effect.forkChild(read);
+      yield* TestClock.adjust("3 seconds");
+      expect((yield* Fiber.join(waiting)).elsewhere).toEqual([{ ...there, online: false }]);
+      silent = false;
+
+      access = "approval-required";
+      expect((yield* read).elsewhere).toBeUndefined();
+      access = "full-access";
+      linkedEnvironmentsEnabled = false;
+      expect((yield* read).elsewhere).toBeUndefined();
+      linkedEnvironmentsEnabled = true;
+      holder.departed.add(old);
+      expect((yield* read).elsewhere).toBeUndefined();
+      holder.departed.delete(old);
+
+      // Nobody else's link is used for an agent, nor while this machine has its own main.
+      const before = asked;
+      person = false;
+      expect((yield* read).elsewhere).toBeUndefined();
+      person = true;
+      main = ThreadId.make("own");
+      expect((yield* read).elsewhere).toBeUndefined();
+      expect(asked).toBe(before);
     }),
   ),
 );

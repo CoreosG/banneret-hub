@@ -32,7 +32,7 @@ import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, TASK_LEASE_WS_METHODS } from "@t3tools/contracts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import {
@@ -52,6 +52,7 @@ import {
   makeLinkedAgentActivity,
 } from "./linkedAgentActivity.ts";
 import { restartImpactHandlers } from "./linkedRestartImpact.ts";
+import { defaultMainHandlers } from "./defaultRoles.ts";
 import { makeRestartImpact, RestartImpact } from "./restartImpact.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
@@ -90,6 +91,7 @@ export const handlers = Effect.fnUntraced(function* (
   const sessions = Option.getOrUndefined(yield* Effect.serviceOption(SessionStore));
   const laneAccess = yield* makeLaneAccess;
   const recipeAccess = yield* makeRecipeAccess;
+  const leaseHandlers = LeaseService.sessionHandlers(session, serverAuth, person);
   return {
     ...WorkspaceFiles.rpcHandlers,
     "banneretPorts.list": ({ workspaceId }: { readonly workspaceId?: string | null }) =>
@@ -136,7 +138,8 @@ export const handlers = Effect.fnUntraced(function* (
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...ServedSkills.rpcHandlers(person),
     ...Instructions.rpcHandlers(person),
-    ...LeaseService.sessionHandlers(session, serverAuth, person),
+    ...leaseHandlers,
+    ...(yield* defaultMainHandlers(person, leaseHandlers[TASK_LEASE_WS_METHODS.orchestrator])),
     ...(yield* crossWorkspaceRpcHandlers(person)),
     ...(yield* linkedAgentActivityHandlers(person)),
     ...(yield* restartImpactHandlers(person)),

@@ -253,6 +253,18 @@ export const hasVerifiedIncomingPeer = Effect.fn("Banneret.hasVerifiedIncomingPe
   return rows.length !== 0;
 });
 
+/** The keys the pairing of this exact link session proved its peer holds. */
+export const verifiedKeysOfSession = Effect.fn("Banneret.verifiedKeysOfSession")(function* (
+  sessionId: string,
+) {
+  const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
+  if (!sql) return [];
+  yield* readyVerifiedKeys(sql);
+  const rows = yield* sql<{ readonly public_key: string }>`
+    SELECT public_key FROM banneret_verified_peer_link_keys WHERE session_id = ${sessionId}`;
+  return rows.map((row) => row.public_key);
+});
+
 /** Historical thread ownership requires a key proved by the exact pairing. */
 export const hasVerifiedPeerKey = Effect.fn("Banneret.hasVerifiedPeerKey")(function* (id: string) {
   const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;

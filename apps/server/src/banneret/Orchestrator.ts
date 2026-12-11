@@ -42,6 +42,7 @@ import {
   designationView,
   emptyDesignations,
   handoffIsStarting,
+  isActiveThread,
   mainOrchestratorRequestRequired,
   readDesignations,
   restoreMainLocked,
@@ -270,14 +271,7 @@ const configureThread = Effect.fn("BanneretOrchestrator.configureThread")(functi
 });
 const activeThread = Effect.fn("BanneretOrchestrator.activeThread")(function* (id: ThreadId) {
   const thread = yield* (yield* ThreadManagementService).getThreadShell(id);
-  return thread &&
-    !thread.archivedAt &&
-    !thread.deletedAt &&
-    !thread.settledAt &&
-    thread.settledOverride !== "settled" &&
-    thread.handoff?.state !== "departed"
-    ? thread
-    : null;
+  return thread && isActiveThread(thread) ? thread : null;
 });
 
 const companyOrchestratorView = Effect.fn("BanneretOrchestrator.companyView")(function* (
