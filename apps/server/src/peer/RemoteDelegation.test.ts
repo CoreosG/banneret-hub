@@ -112,6 +112,10 @@ interface BoxThread {
   readonly delegatedFrom: Ref.Ref<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>;
   /** The model and modes it was launched with. */
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
+  /** The checkout the launch there asked for. */
+  readonly workspaceStrategy: Ref.Ref<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null>;
+  /** The project there is not a repository, so it can have no worktree. */
+  readonly noRepository: Ref.Ref<boolean>;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
@@ -177,6 +181,10 @@ const makeBoxThread = Effect.gen(function* () {
     ),
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
+    workspaceStrategy: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null>(
+      null,
+    ),
+    noRepository: yield* Ref.make(false),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
@@ -624,11 +632,26 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    checkWorktreeBase: ({ projectId }) =>
+      Ref.get(thread.noRepository).pipe(
+        Effect.flatMap((noRepository) =>
+          noRepository
+            ? Effect.fail(
+                new ThreadLaunch.ThreadLaunchNotRepositoryError({
+                  projectId,
+                  projectTitle: "App",
+                  workspaceRoot: "/p/app",
+                }),
+              )
+            : Effect.void,
+        ),
+      ),
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
           Ref.set(thread.launched, input.threadId!).pipe(
             Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
+            Effect.andThen(Ref.set(thread.workspaceStrategy, input.workspaceStrategy)),
             Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
             Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
             Effect.andThen(
@@ -2680,4 +2703,110 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const delegateWorktree = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>) =>
+  laptopEnv.call("delegate_task", {
+    task: "Fix the flaky test on the box.",
+    target: { environmentId: box.environmentId, providerInstanceId: instanceId, model: "gpt-5.4" },
+    isolation: "worktree",
+    mode: "async",
+    clientRequestId: "fix-on-box",
+  });
+
+/** A laptop linked to a box, its parent mid-turn. */
+const linkedPair = Effect.gen(function* () {
+  const thread = yield* makeBoxThread;
+  const b = yield* serveBox(thread);
+  const offers = yield* SubscriptionRef.make<
+    ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+  >([]);
+  const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+  const a = yield* makeLaptop(database, offers);
+  yield* linkTo(a.links, b, "full-access");
+  yield* seedParent(a);
+  return { a, thread };
+});
+
+it.effect("a worktree task there gets its own worktree from that project's checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* linkedPair;
+
+      const delegated = yield* delegateWorktree(a);
+      expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+      expect(yield* Ref.get(thread.workspaceStrategy)).toEqual({
+        type: "worktree",
+        baseRef: "HEAD",
+        startFromOrigin: false,
+      });
+      // A retry with the same key is the same task.
+      const retried = yield* delegateWorktree(a);
+      expect(retried.structuredContent).toMatchObject({
+        taskId: (delegated.structuredContent as { taskId: NodeId }).taskId,
+      });
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a project there that can have no worktree says so, and records no task", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* linkedPair;
+      yield* Ref.set(thread.noRepository, true);
+
+      const refused = yield* delegateWorktree(a);
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("No thread was created.");
+      expect(JSON.stringify(refused.content)).toContain("With delegate_task, omit isolation");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/**
+ * A box whose `t3_thread_launch` has no `workspaceStrategy`: the argument reaches the real server
+ * under a name it does not know, and its refusal names the original.
+ */
+const withoutWorkspaceStrategy =
+  (nativeFetch: typeof globalThis.fetch): typeof globalThis.fetch =>
+  async (input, init) => {
+    const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : null;
+    if (!body?.includes('"workspaceStrategy"')) return nativeFetch(input, init);
+    const response = await nativeFetch(input, {
+      ...init,
+      body: new TextEncoder().encode(
+        body.replace('"workspaceStrategy"', '"workspaceStrategyUnknown"'),
+      ),
+    });
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return new Response(
+      (await response.text()).replaceAll("workspaceStrategyUnknown", "workspaceStrategy"),
+      { status: response.status, headers },
+    );
+  };
+
+it.effect("a box from before worktree launches refuses the isolation, and records no task", () =>
+  Effect.gen(function* () {
+    const fetch = withoutWorkspaceStrategy(yield* FetchHttpClient.Fetch);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { a, thread } = yield* linkedPair;
+
+        const refused = yield* delegateWorktree(a);
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain("is not supported there. Omit isolation");
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+          0,
+        );
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  }),
 );

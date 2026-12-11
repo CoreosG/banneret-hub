@@ -185,6 +185,14 @@ Linked environments (T3 Labs, beta) let agents on one machine launch, message an
 fresh pairing code from the target, is one-way, does not chain and expires after 30 days unused. Agents never get
 more than the link's access level [docs/user/remote-access.md:76-80; docs/internals/05_remote.md:28-30].
 
+An agent's `delegate_task` to a linked machine starts a thread in a project there, in the project's checkout, or
+in a new worktree where that machine starts the project's new threads in one. With `isolation: "worktree"` the
+thread always gets its own worktree, made by the same launch as `t3_thread_launch` and branched from the commit
+the project has checked out there, not the delegating thread's commit. A link with less than full access skips the
+setup script, so the worktree may lack installed dependencies. A project that cannot have a worktree, or a machine
+whose version cannot make one this way, refuses the task
+[apps/server/src/peer/RemoteDelegation.ts; docs/user/remote-access.md:103].
+
 A shared-machine seat is reached this way: an SSH port forward, then a link to the forwarded address with a code
 from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
