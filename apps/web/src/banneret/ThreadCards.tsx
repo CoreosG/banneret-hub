@@ -15,7 +15,7 @@ import { useCallApprovalCards } from "./CallApprovals";
 import { heldCallHash } from "./heldCallHash";
 import { ThreadHeldContinue } from "./HeldContinue";
 import { useMemoryStrip } from "./MemoryStrip";
-import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
+import { NeedsYouStrip } from "./orchestratorSurface/NeedsYouStrip";
 import { usePersonaChat } from "./personas/PersonaChat";
 import { ThreadSignIns } from "./SourceSignIns";
 import { ThreadProjectOffers } from "./ThreadProjectOffers";
@@ -182,13 +182,19 @@ export function ThreadCards({
                   {footer}
                   <ThreadHeldContinue {...thread} />
                   <ThreadProjectOffers {...thread} />
-                  <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
                   <UsageSwitchCards thread={thread} />
                   <MemoryRoundupCard thread={thread} />
                 </>
               ),
-              wrapTimeline,
+              // Needs you sits above the messages; the Memory panel covers both.
+              wrapTimeline: (timeline) =>
+                wrapTimeline(
+                  <>
+                    <NeedsYouStrip {...thread} />
+                    {timeline}
+                  </>,
+                ),
             }
           : null
       }

@@ -255,4 +255,22 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
       ["addError", "Add refused"],
     ],
   },
+  {
+    id: "15-needs-you-strip",
+    title: "Needs you, at the top of an orchestrator chat",
+    what: "Every orchestrator chat keeps its open items in a strip above the messages: one row each with the question, one line of the briefing, the thread it came from and its age. A row opens into the same card as in the side panel, with lettered options, a note of your own and Dismiss. A count in the thread header opens and closes the strip. With nothing waiting, neither shows.",
+    recommendation:
+      "The strip starts open with its rows closed, remembers being folded for that chat, and scrolls inside its own height so the messages and composer stay put. Picking an option is one click; Answer sends it.",
+    states: [
+      ["rows", "Rows"],
+      ["card", "Card open"],
+      ["note", "Add note"],
+      ["approve", "Approval"],
+      ["folded", "Folded"],
+      ["many", "Many items"],
+      ["empty", "Nothing waiting"],
+    ],
+    gaps: "No “Urgent” badge: an open item carries no blocking or priority signal. No “suggested by” on an option: the briefing doesn't record which model or thread suggested it.",
+    narrow: ["card", "many"],
+  },
 ];

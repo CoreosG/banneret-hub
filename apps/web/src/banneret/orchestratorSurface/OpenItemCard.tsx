@@ -1,13 +1,19 @@
-// Banneret Hub: one open item as an expandable card: the briefing the orchestrator keeps adding to, its
-// options with the recommended one marked, what it already did, links, and the person's four actions. The
-// same card shows in the Work tab and in the thread.
+// Banneret Hub: one open item as an expandable card: a row with the question, one line of the briefing,
+// where it came from and its age; open, the briefing the orchestrator keeps adding to, its lettered
+// options with the recommended one marked, what it already did, links, a note of one's own, and the
+// person's four actions. The same card shows in the Work tab and in the thread's Needs you strip.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
+import { useThreadShell } from "../../state/entities";
 import { isClosed, type OpenItem, type OpenItemAction, type OpenItemSummary } from "./openItems";
 import { safeLinkOut } from "../relayFeed.logic";
+import { useNow } from "./useNow";
+import { ago } from "./workModel";
 
 const KIND_WORD = {
   answer: "Answer",
@@ -22,26 +28,46 @@ const time = (at: string) => {
     : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
 
+/** The card with the title of the thread that raised the item, read from this machine. */
+export function SourcedOpenItemCard({
+  environmentId,
+  ...props
+}: Omit<ComponentProps<typeof OpenItemCard>, "source"> & {
+  readonly environmentId: EnvironmentId;
+}) {
+  const source = useThreadShell(scopeThreadRef(environmentId, props.item.thread))?.title;
+  return <OpenItemCard {...props} source={source} />;
+}
+
 export function OpenItemCard(props: {
   readonly item: OpenItemSummary;
   /** The item read in full, once opened; the list carries no briefing. */
   readonly detail: OpenItem | undefined;
   readonly project?: string | undefined;
+  /** The title of the thread it came from, where this machine has it. */
+  readonly source?: string | undefined;
+  /** Starts open, or open with the note field (the mockups draw these states). */
+  readonly initially?: "open" | "note" | undefined;
   readonly onOpen: (item: OpenItemSummary) => Promise<void>;
   readonly act: (
     item: OpenItemSummary,
     action: OpenItemAction,
-    extra?: { option?: string },
+    extra?: { option?: string; text?: string },
   ) => Promise<void>;
 }) {
   const { item, detail } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.initially !== undefined);
   const options = detail?.options ?? [];
   const recommended = options.find((option) => option.recommended)?.id;
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
-  const chosen = picked ?? recommended ?? options[0]?.id ?? null;
+  const [noting, setNoting] = useState(props.initially === "note");
+  const now = useNow();
+  // A note is an answer of its own, so nothing is preselected beside it. An approval without a pick
+  // takes the recommended option, so that one stays marked.
+  const preset = noting && item.kind !== "approve" ? null : (recommended ?? options[0]?.id ?? null);
+  const chosen = picked ?? preset;
   const closed = isClosed(item);
   // With no options to pick, an answer is written; an approval needs none.
   const needsText =
@@ -49,6 +75,14 @@ export function OpenItemCard(props: {
     options.length === 0 &&
     item.kind !== "approve" &&
     item.kind !== "report";
+  const canNote = detail !== undefined && !needsText && item.kind !== "report" && !closed;
+  const writing = !closed && (needsText || (canNote && noting));
+  const note = writing ? text.trim() : "";
+  const option = needsText ? null : chosen;
+  const reply =
+    option === null && note === ""
+      ? undefined
+      : { ...(option !== null && { option }), ...(note !== "" && { text: note }) };
   const briefing = detail?.briefing ?? [];
   const done = briefing.flatMap((entry) => entry.done ?? []);
   const links = briefing.flatMap((entry) => entry.links ?? []);
@@ -56,7 +90,7 @@ export function OpenItemCard(props: {
     setError(
       cause instanceof Error && cause.message ? cause.message : "Could not send that. Try again.",
     );
-  const run = (action: OpenItemAction, extra?: { option?: string; text?: string }) => {
+  const run = (action: OpenItemAction, extra?: typeof reply) => {
     setError("");
     props.act(item, action, extra).catch(fail);
   };
@@ -83,6 +117,9 @@ export function OpenItemCard(props: {
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="font-medium text-sm leading-4.5">{item.title}</span>
+          {item.summary && !open ? (
+            <span className="truncate text-muted-foreground text-xs">{item.summary}</span>
+          ) : null}
           <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
             <span className="rounded bg-muted px-1.5 font-semibold text-2xs">
               {KIND_WORD[item.kind]}
@@ -102,6 +139,10 @@ export function OpenItemCard(props: {
               </span>
             ) : null}
             {closed ? <span className="font-medium">{item.status}</span> : null}
+            <span data-testid="open-item-source" className="min-w-0 truncate">
+              {props.source ? `${props.source} · ` : ""}
+              {ago(item.createdAt, now)}
+            </span>
           </span>
         </span>
       </button>
@@ -137,7 +178,7 @@ export function OpenItemCard(props: {
                 Options
               </h4>
               <div role="radiogroup" aria-label="Options" className="grid gap-1">
-                {options.map((option) => (
+                {options.map((option, index) => (
                   <button
                     key={option.id}
                     type="button"
@@ -151,17 +192,29 @@ export function OpenItemCard(props: {
                     )}
                   >
                     <span
-                      aria-hidden
                       className={cn(
-                        "mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border-2",
-                        option.id === chosen ? "border-primary" : "border-muted-foreground",
+                        "flex size-4.5 shrink-0 items-center justify-center rounded border font-semibold text-2xs",
+                        option.id === chosen
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "text-muted-foreground",
                       )}
                     >
-                      {option.id === chosen ? (
-                        <span className="size-1.5 rounded-full bg-primary" />
+                      {String.fromCharCode(65 + index)}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span>{option.label}</span>
+                      {/* One line; picking the option shows the rest. */}
+                      {option.detail ? (
+                        <span
+                          className={cn(
+                            "text-muted-foreground text-xs",
+                            option.id !== chosen && "truncate",
+                          )}
+                        >
+                          {option.detail}
+                        </span>
                       ) : null}
                     </span>
-                    <span className="min-w-0 flex-1">{option.label}</span>
                     {option.recommended ? (
                       <span className="font-semibold text-2xs text-primary">Recommended</span>
                     ) : null}
@@ -170,13 +223,20 @@ export function OpenItemCard(props: {
               </div>
             </>
           ) : null}
-          {needsText && !closed ? (
+          {writing ? (
             <>
               <h4 className="mt-3 mb-1 font-semibold text-2xs text-muted-foreground uppercase tracking-wide">
-                Your answer
+                {needsText ? "Your answer" : "Your note"}
               </h4>
               <textarea
-                aria-label="Your answer"
+                aria-label={needsText ? "Your answer" : "Your note"}
+                placeholder={
+                  needsText
+                    ? undefined
+                    : item.kind === "approve"
+                      ? "Sent with your approval"
+                      : "Sent as your answer. Pick an option to send it too."
+                }
                 rows={3}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -230,17 +290,8 @@ export function OpenItemCard(props: {
                   <>
                     <Button
                       size="compact"
-                      disabled={needsText && text.trim() === ""}
-                      onClick={() =>
-                        run(
-                          item.kind === "approve" ? "approve" : "answer",
-                          needsText
-                            ? { text: text.trim() }
-                            : chosen
-                              ? { option: chosen }
-                              : undefined,
-                        )
-                      }
+                      disabled={item.kind !== "approve" && reply === undefined}
+                      onClick={() => run(item.kind === "approve" ? "approve" : "answer", reply)}
                     >
                       {KIND_WORD[item.kind]}
                     </Button>
@@ -249,6 +300,11 @@ export function OpenItemCard(props: {
                     </Button>
                   </>
                 )}
+                {canNote && !noting ? (
+                  <Button size="compact" variant="ghost" onClick={() => setNoting(true)}>
+                    Add note
+                  </Button>
+                ) : null}
                 <Button size="compact" variant="ghost-muted" onClick={() => run("dismiss")}>
                   Dismiss
                 </Button>

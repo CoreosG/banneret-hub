@@ -853,8 +853,20 @@ The current tab and folded sections are remembered on the device. Empty sections
 
 An orchestrator keeps briefings for its person as open items ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md),
 part E), through `banneret_open_item`. Items stay on the machine and are scoped to a workspace. Open them in
-**Work** or from a card in the orchestrator’s chat. A verified person can answer, approve, defer or dismiss an
-item, and reopen a resolved item.
+**Work** or in the **Needs you** strip of the orchestrator’s chat. A verified person can answer, approve, defer or
+dismiss an item, and reopen a resolved item.
+
+- **Needs you strip.** Pinned above the messages in a main or project orchestrator’s chat: the open items of the
+  role the thread holds, and any the thread raised, newest change first. Items decided later stay. It starts open,
+  remembers being folded for that thread on the device, scrolls inside its own height, and is absent when nothing
+  waits. The thread header shows the count, which opens and closes it. It lists open items only; held calls,
+  questions and the other [Needs you](today-and-needs-you.md#needs-you) rows are not in it.
+  [apps/web/src/banneret/orchestratorSurface/NeedsYouStrip.tsx]
+- **Card.** The strip and Work show the same card from one store, so an answer in either resolves the item in
+  both. Closed, it is a row: the question, the newest line of the briefing, the thread that raised it and its age.
+  Open, it has the briefing and lettered options, each with its detail cut to one line until picked. **Add note** sends the person’s
+  own words as the answer, with an option only when they pick one; on an approval the note goes with it. There is
+  no urgency mark and no “suggested by”: an item carries neither.
 
 - **Who.** Only the main orchestrator or a project orchestrator of the thread's own workspace creates, updates,
   closes, reads or lists. A linked or guest thread is refused, and so is a thread without the role. Read-only access is
@@ -870,7 +882,8 @@ item, and reopen a resolved item.
   number is never reused. An update bumps the item's revision, so it shows as Updated until the person opens it or acts.
   Past 60 entries the middle folds into one summary entry; the first entry, the one holding the current options and
   the latest 30 stay.
-- **Lists.** A list returns a page of summaries (no briefing), newest change first. The full briefing is read with
+- **Lists.** A list returns a page of summaries, newest change first, each with one line (at most 200 characters)
+  from the newest entry that says what happened or what was found. The full briefing is read with
   `get` (tool) or the `open` action (person, which also clears the marker). A closed item is removed with its briefing
   30 days after it closed.
 - **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session, judged by

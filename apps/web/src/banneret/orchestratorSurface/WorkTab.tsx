@@ -26,7 +26,7 @@ import { heldCallHash } from "../heldCallHash";
 import { workflowRowSearch } from "../workflowQuestionNeeds.logic";
 import { CompanyChatList, type useCompanyChats, type ChatTarget } from "./CompanyChat";
 import { OrchestratorIcon } from "./OrchestratorIcon";
-import { OpenItemCard } from "./OpenItemCard";
+import { SourcedOpenItemCard } from "./OpenItemCard";
 import type { NeedsRow, NeedsSource } from "./needsYou";
 import { SurfaceSection } from "./SurfaceSection";
 import { ago, type WorkRow, type WorkStatus } from "./workModel";
@@ -299,8 +299,9 @@ export function WorkTab(props: {
             asking again. Approvals and questions are in Needs you.
           </p>
           {work.live.map((item) => (
-            <OpenItemCard
+            <SourcedOpenItemCard
               key={item.id}
+              environmentId={props.thread.environmentId}
               item={item}
               detail={work.details[item.id]}
               project={
@@ -325,8 +326,9 @@ export function WorkTab(props: {
                 {work.closedLoaded || work.closed.length > 0 ? ` · ${work.closed.length}` : ""}
               </summary>
               {work.closed.map((item) => (
-                <OpenItemCard
+                <SourcedOpenItemCard
                   key={item.id}
+                  environmentId={props.thread.environmentId}
                   item={item}
                   detail={work.details[item.id]}
                   onOpen={work.open}

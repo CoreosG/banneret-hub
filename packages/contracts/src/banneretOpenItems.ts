@@ -97,7 +97,7 @@ export type OpenItemResolution = typeof OpenItemResolution.Type;
 export const OpenItemRole = Schema.Literals(["main", "project"]);
 export type OpenItemRole = typeof OpenItemRole.Type;
 
-/** What a list shows: no briefing and no options, which an open item reads in full. */
+/** What a list shows: one line of the briefing and no options. An open item reads both in full. */
 export const OpenItemSummary = Schema.Struct({
   id: OpenItemId,
   /** `personal`, or a company workspace's id. */
@@ -108,6 +108,8 @@ export const OpenItemSummary = Schema.Struct({
   /** The project it reports on, when it has one. */
   project: Schema.NullOr(ProjectId),
   title: Schema.String,
+  /** The newest thing the briefing says, cut to one line, for a row that isn't open. */
+  summary: Schema.optionalKey(Schema.String),
   kind: OpenItemKind,
   status: OpenItemStatus,
   createdAt: Schema.String,
