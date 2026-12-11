@@ -6,7 +6,10 @@ import type { PersonaDesk, PersonaRelay } from "../../apps/server/src/banneret/r
 interface CompanyPerson {
   readonly login: string;
   readonly me: { readonly id: string; readonly login: string };
-  readonly desk: Pick<PersonaDesk, "heartbeat" | "feature" | "personal" | "duty" | "create">;
+  readonly desk: Pick<
+    PersonaDesk,
+    "heartbeat" | "feature" | "personal" | "duty" | "seat" | "create"
+  >;
   /** A signed call to the relay, answering with the reply body. */
   readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;
   readonly run: (action: PersonaHubAction) => Promise<PersonaHubResult>;

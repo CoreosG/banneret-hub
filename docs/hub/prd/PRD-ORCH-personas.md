@@ -17,8 +17,8 @@ Approved PRD · 2026-12-01. Partly built.
   in the app.
 - The duty loop writes the hand-off note as it goes, so a duty that is released or lapses hands over (R5).
 - R25 is partly built: a run may use its provider's subagents, and the persona's settings can keep its work to a
-  shared machine or a sandbox that the holder takes the duty from. The Hub starts no sandbox and no run on another
-  machine.
+  shared machine or a sandbox. For a shared machine, a holder elsewhere has the work run on a
+  [linked one](../map/orchestrators.md#duty-runs-on-a-linked-shared-machine). The Hub starts no sandbox.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
@@ -64,9 +64,17 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: the environment watch is a run every `dutyWatchMinutes` of the bundle's settings,
   at least 15, and off without it. What it finds is held like a report, with the holder as requester, and no new
   check starts while one waits.
-- Agent decision, pending review: `dutyRunsOn` (`shared` or `sandbox`) is matched against the machine the duty is
-  held from, instead of the Hub starting a run elsewhere: a booked sandbox needs its owner to pair it within three
-  minutes, and a run on another Hub would not have the persona's tool limits. Judging happens anywhere.
+- Agent decision, pending review: `dutyRunsOn` (`shared` or `sandbox`) is matched against the machine that does the
+  work. Judging happens where the duty is held. The Hub starts no sandbox: a booked one needs its owner to pair it
+  within three minutes.
+- Agent decision, pending review: a holder's Hub sends `shared` work to the first linked environment that takes it. A
+  shared machine takes it only if its own owner turned the duty loop on and it is joined as the person on duty, so
+  nobody's machine runs another person's duty.
+- Agent decision, pending review: the shared machine has the company admit each turn as a personal session of the
+  holder, so the holder needs `persona.use` as well as `persona.assume`. The run gets the shared memory, not the
+  holder's own notes.
+- Agent decision, pending review: the shared machine stops a run its holder has not asked about for five minutes,
+  and the holder gives a run up after ten minutes without an answer.
 - Agent decision, pending review: company settings show the two duty settings only on a Hub whose own duty loop is
   on. When a save would repeat an earlier version's content, it also records the time of the save, so a manager can
   turn a setting back off.

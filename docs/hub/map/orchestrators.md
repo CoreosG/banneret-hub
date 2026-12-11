@@ -1105,6 +1105,7 @@ new agent run [apps/server/src/banneret/personas/dutyLoop.ts]. It has two source
 | idle     | the queue holds a request the persona must judge                              | judging: a run decides                                    |
 | idle     | the queue holds an accepted request that has no report yet                    | working: a run does it                                    |
 | idle     | the same, or a check is due, on a machine the persona's settings do not allow | idle; the request waits, and the hand-off note says so    |
+| idle     | the same, for `shared`, and a linked shared machine takes the run             | checking or working, there                                |
 | checking | the run is over, with nothing to report or no answer                          | idle; the next check is one interval later                |
 | checking | the run is over, with a finding                                               | idle; the finding is held for the holder like a report    |
 | judging  | the run is over, with accept or refuse                                        | idle; the relay records the decision                      |
@@ -1150,14 +1151,41 @@ short JSON verdict when it judges, the report itself when it works or finds some
   a list is full, the loop's oldest lines go first.
 - **The settings can say where the work runs.** With `dutyRunsOn` set to `shared`, the loop does work and checks only
   on a Hub on a [shared machine](pool-and-shared-machines.md) (a seat); with `sandbox`, only on the Hub of a sandbox
-  booked with inside control, whose image has to turn the loop on. Elsewhere it still judges, and accepted requests
-  wait for a holder there. Any other value matches no machine. The Hub books and reaches no other machine for a
-  persona: the holder takes the duty from the Hub the work should run on. This is a rule the Hub follows, read from
-  its own environment; the relay does not check where a duty is held.
+  booked with inside control, whose image has to turn the loop on. Elsewhere it still judges. For `shared` it sends
+  the work to a [linked shared machine](#duty-runs-on-a-linked-shared-machine); otherwise accepted requests wait for a
+  holder on an allowed machine. Any other value matches no machine. The Hub books nothing and starts no sandbox. This
+  is a rule the Hub follows, read from its own environment; the relay does not check where a run happens.
 - **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
   and it is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed
   sentence unless auto-post is on, so no text a run wrote leaves the machine before the holder releases it.
+
+#### Duty runs on a linked shared machine
+
+A holder whose own machine may not do the work asks each [linked environment](machines-and-environments.md) in turn
+[apps/server/src/banneret/personas/seatRunner.ts]. A shared machine takes the run only when all of these hold
+[apps/server/src/banneret/personas/seatRuns.ts]:
+
+- it is a seat whose own owner started the Hub with `BANNERET_PERSONA_DUTY_LOOP=1`;
+- **Linked environments** is on there, and the link may do more than read;
+- it is joined to the same company as the same person, and the company shows that person holding the duty;
+- the persona's approved settings say `dutyRunsOn: "shared"`, and the person may also use the persona
+  (`persona.use`).
+
+| State   | Event                                                         | Next                                            |
+| ------- | ------------------------------------------------------------- | ----------------------------------------------- |
+| none    | the holder asks, and the shared machine takes the run         | running there                                   |
+| none    | no linked environment takes it                                | none; the work waits and is offered again       |
+| running | the holder asks how it stands, once a minute                  | running; a finished run answers with its report |
+| running | the duty is released, or the company shows another holder     | stopped                                         |
+| running | the holder has not asked for five minutes                     | stopped                                         |
+| running | a new turn the company or the shared machine no longer admits | the turn does not start                         |
+| running | the shared machine does not answer the holder for ten minutes | given up; the request is left for the holder    |
+
+The run is a duty run thread on the shared machine, on that machine's provider usage: supervised, with the read-only
+tools, private to the person, and with the shared memory but not their own notes. The company admits each turn there
+as a [personal session](#personal-persona-sessions) of the holder, and its tool calls are logged under it. The duty,
+the verdict, the hand-off note and the report stay on the holder's machine, which holds the report as usual.
 
 ### Personal persona sessions
 
@@ -1320,9 +1348,11 @@ Besides "Moving a thread", what ships:
   While a moved thread's setup script runs, its card sits under the thread's first message, not at the end
   → no PRD.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
-- The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
-  does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
-  or sandboxes → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
+- The duty loop has no switch in the app, does not act as the persona's bot identity (comments and channel posts),
+  and starts no sandbox → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
+- A duty run on a linked shared machine that needs an approval waits until someone answers it on that machine, the
+  holder's Hub shows no link to its thread, and a restart there leaves it unwatched
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R25.
 - A duty run that ends its turn while a command or monitor it left in the background is still going makes what it
   had written the report, and a run still going when the Hub restarts is started again
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.

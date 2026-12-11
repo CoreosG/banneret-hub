@@ -16,6 +16,7 @@ import {
   httpSafe,
   linkedAgentActivityPath,
   linkedRestartImpactPath,
+  linkedPersonaRunPath,
   ownerConfirmationsPath,
   peerPairingApprovalPath,
   peerPairingDispatch,
@@ -214,6 +215,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("read", [
       `GET ${linkedAgentActivityPath}`,
       `GET ${linkedRestartImpactPath}`,
+      `GET ${linkedPersonaRunPath}/state`,
       `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
       `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,
       `GET ${PEER_LINK_THREAD_ITEM_ROUTE}`,
@@ -237,6 +239,9 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
       "task_status",
     ]),
     ...from("safe", [
+      // Like a launch over a link; the route itself refuses a read-only one.
+      `POST ${linkedPersonaRunPath}/start`,
+      `POST ${linkedPersonaRunPath}/stop`,
       "ci_rerun",
       "task_cancel",
       // Handoff stages its bundle with this before the import, which is the sensitive step.

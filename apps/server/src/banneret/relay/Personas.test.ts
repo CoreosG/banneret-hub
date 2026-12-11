@@ -80,6 +80,34 @@ describe("readPersonaCapability", () => {
 });
 
 describe("persona desk against the fake relay", () => {
+  it.live("admits a duty run on a shared machine only for the person on duty", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { people, approve } = yield* company();
+        const { ada, kim } = people;
+        const open = (who: typeof ada, operatorId: string) =>
+          Effect.result(who.desk.seat.open("persona-chat-seat", release, model, operatorId));
+        const refusedAs = (kind: string) => ({ _tag: "Failure", failure: { result: { kind } } });
+        yield* Effect.promise(() => approve("Review release notes.", { dutyRunsOn: "shared" }));
+        // Nobody holds the duty.
+        expect(yield* open(ada, ada.me.id)).toMatchObject(refusedAs("notHolding"));
+        yield* Effect.promise(() => ada.run({ kind: "assume", personaId: release, model }));
+        // Kim is not ada, whatever the request says, and does not hold the duty.
+        expect(yield* open(kim, ada.me.id)).toMatchObject(refusedAs("notHolding"));
+        expect(yield* open(kim, kim.me.id)).toMatchObject(refusedAs("notHolding"));
+        // A note of ada's that is not shared stays out of the run.
+        yield* ada.desk.personal.propose("persona-chat-own", release, model, "My own note.");
+        expect(yield* open(ada, ada.me.id)).toMatchObject({
+          _tag: "Success",
+          success: { bundle: { instructions: "Review release notes." }, notes: [] },
+        });
+        // A persona the company does not keep to shared machines is not run on one.
+        yield* Effect.promise(() => approve("Review release notes and dates."));
+        expect(yield* open(ada, ada.me.id)).toMatchObject(refusedAs("forbidden"));
+      }),
+    ),
+  );
+
   it.live("holds duty through heartbeats, refuses a second holder and hands over the note", () =>
     Effect.scoped(
       Effect.gen(function* () {

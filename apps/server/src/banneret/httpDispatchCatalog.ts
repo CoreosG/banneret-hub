@@ -1,6 +1,7 @@
 export const ownerConfirmationsPath = "/api/links/owner-confirmations";
 export const linkedAgentActivityPath = "/api/links/agent-activity";
 export const linkedRestartImpactPath = "/api/links/restart-impact";
+export const linkedPersonaRunPath = "/api/links/persona-run";
 export const restartImpactPath = "/api/banneret/restart-impact";
 export const peerPairingPath = "/api/peer-link/client-pairing";
 export const peerPairingApprovalPath = `${peerPairingPath}/approval`;
@@ -28,6 +29,7 @@ export const httpRead = [
   "GET /api/guest/stream",
   `GET ${linkedAgentActivityPath}`,
   `GET ${linkedRestartImpactPath}`,
+  `GET ${linkedPersonaRunPath}/state`,
   "GET /api/links/thread/history",
   "GET /api/links/thread/item",
   "GET /api/links/thread/stream",
@@ -48,6 +50,8 @@ export const httpRead = [
 
 // Protocol dispatchers and bearer, signature or one-time credential routes keep their own gates.
 export const httpSafe = [
+  `POST ${linkedPersonaRunPath}/start`,
+  `POST ${linkedPersonaRunPath}/stop`,
   "* /banneret/plugins/:source",
   "* /mcp",
   "* /mcp/up/*",
