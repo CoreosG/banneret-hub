@@ -15,9 +15,9 @@ The fork ships nine **default skills** (layer `default`) as examples a company c
 
 **Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). The Hub reads them to
 list what a chat follows, to look for contradictions and to match memory notes. It writes the personal ones only
-on a computer whose person turned [one instructions file](#one-instructions-file) on, and a project's only when
-its person [merges them](#a-projects-files). The one Hub line a company adds to a repository's instructions is the
-**join line**.
+on a computer whose person turned [one instructions file](#one-instructions-file) on, and in a project only
+[files git does not track](#a-projects-files). The one Hub line a company adds to a repository's instructions is
+the **join line**.
 
 ## Parts
 
@@ -268,8 +268,8 @@ A local edit is found at the next check or status read, not as it is typed.
 it there. It keeps their personal instructions in `~/AGENTS.md` and makes each installed provider follow that
 file, as its profile allows: a provider that imports files gets a three-line pointer, one that cannot gets a copy
 in a marked block of its own file, and one without a personal file gets nothing. The
-[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. No file a repository
-tracks is written among the personal ones.
+[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. Nothing a repository
+tracks is written.
 
 The preview sorts the text that would move into **For every agent**, **Only for** that agent (moved to its own
 rules file) and **Said twice**, above each file's changes. A line is an agent's own when it, or a heading above
@@ -291,16 +291,18 @@ Every request is the person's own, including reading the state, because the answ
 file that is linked, tracked by a repository, managed, or looks like it holds a secret is left alone and named.
 Files are read when the settings open and when a turn ends, with no timer; an open settings page then shows any
 drift. With **Keep in step automatically** on, that check also updates each untouched copy of `AGENTS.md`, and
-nothing else [apps/server/src/banneret/instructions/Instructions.ts],
+nothing else. So an agent's edit of `~/AGENTS.md` reaches the providers that cannot import it, which the switch's
+help text says [apps/server/src/banneret/instructions/Instructions.ts],
 [apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx].
 
 #### A project's files
 
-**Project instructions**, under the personal group: the person picks a project, and the same preview, cards,
-backups and undo work on the files in its root folder. A provider that does not read `AGENTS.md` there but imports
-files (Claude Code) has its own project files turned into pointers. The files may be tracked by the repository;
-nothing is staged or committed, and the Hub never writes them by itself. The rules are in
-[project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files).
+**Project instructions**, under the personal group: the person picks a project and previews the same merge for the
+files in its root folder. A provider that does not read `AGENTS.md` there but imports files (Claude Code) has its
+own project files turned into pointers. The Hub never writes a file git tracks. When the merge would change one,
+the preview offers **Copy merged text** and **Ask an agent to apply**, which opens a new thread in that project
+with the merged files as its prompt. A merge of untracked files only is applied and undone like the personal one.
+The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files).
 
 ## Interactions
 

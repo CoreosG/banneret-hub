@@ -129,9 +129,8 @@ export const layer = Layer.effect(
         stateDir,
         home,
         project: root,
-        // A project's files are usually in its repository. The person sees every change first,
-        // and nothing is staged or committed.
-        files: nativeFiles(root, platform, invocation, { writeTracked: true }),
+        // Refuses to write a file git tracks: those are handed to an agent instead.
+        files: nativeFiles(root, platform, invocation),
         supported: writableOn(platform),
         targets: () => run(targets),
       });

@@ -1,10 +1,18 @@
 import type { InstructionsPreviewView, InstructionsView } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { followers, previewModel, savedLabel, sectionStatus } from "./instructions.logic";
+import {
+  applyPrompt,
+  followers,
+  mergedText,
+  previewModel,
+  savedLabel,
+  sectionStatus,
+} from "./instructions.logic";
 
 const preview: InstructionsPreviewView = {
   id: "p1",
+  tracked: [],
   merged: ["Claude"],
   shared: ["Run the tests.", "Write short commit messages."],
   only: [{ agent: "Claude", lines: ["Use plan mode."] }],
@@ -61,12 +69,25 @@ describe("instructions settings", () => {
     ]);
   });
 
-  it("says a project's changes are the person's to commit", () => {
+  it("says whether the Hub can write a project's merge itself", () => {
     const model = previewModel(preview, true);
-    expect(model.summary).toBe(
-      "2 files change. Originals are saved first. Nothing is committed: review the change in git.",
-    );
+    expect(model.summary).toBe("2 files change. Originals are saved first. Nothing is committed.");
     expect(model.sorted).toBe("This project's Claude file, sorted");
+    expect(previewModel({ ...preview, tracked: ["CLAUDE.md"] }, true).summary).toBe(
+      "Git tracks CLAUDE.md, so the Hub writes none of this. Copy the merged text, or ask an agent to apply it.",
+    );
+  });
+
+  it("hands an agent each file's path and whole new text", () => {
+    const files = [
+      { ...preview.files[0]!, before: null, after: "Run:\n```sh\nmake\n```\n" },
+      { ...preview.files[1]!, after: "@AGENTS.md\n" },
+    ];
+    expect(mergedText(files)).toBe(
+      "AGENTS.md (new file)\n\n````markdown\nRun:\n```sh\nmake\n```\n````\n\nCLAUDE.md\n\n```markdown\n@AGENTS.md\n```",
+    );
+    expect(applyPrompt(files)).toContain("don't commit");
+    expect(applyPrompt(files).endsWith(mergedText(files))).toBe(true);
   });
 
   it("asks for the person when an applied file drifted", () => {

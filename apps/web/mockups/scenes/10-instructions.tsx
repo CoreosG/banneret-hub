@@ -121,6 +121,18 @@ const scene: Scene = {
         onCancel={noop}
         onApply={noop}
       />
+      <InstructionsPreviewDialog
+        open={state === "projectTracked"}
+        preview={{
+          ...PREVIEW,
+          summary:
+            "Git tracks CLAUDE.md, so the Hub writes none of this. Copy the merged text, or ask an agent to apply it.",
+          sorted: "This project's Claude file, sorted",
+        }}
+        handOver={{ copied: false, onCopy: noop, onAsk: noop }}
+        onCancel={noop}
+        onApply={noop}
+      />
       <UndoInstructionsDialog
         open={state === "undo"}
         files={["AGENTS.md", "CLAUDE.md"]}

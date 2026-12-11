@@ -11,8 +11,8 @@ ways of reaching a provider without writing a file.
 ## Current behaviour
 
 - On a computer that opted in, the Hub writes the personal instruction files in the [shim spec](#shim-spec)
-  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting. It changes a project's files
-  only when the person applies a preview of [that project](#project-files).
+  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting. In a project it writes only
+  files git does not track, and only when the person applies a preview of [that project](#project-files).
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
@@ -30,13 +30,12 @@ ways of reaching a provider without writing a file.
 - R4. **Personal level.** `AGENTS.md` is the personal source. A provider that can import gets a three-line shim
   in its personal file that imports `AGENTS.md`; the shim's visible line says to edit `AGENTS.md`. Provider-only
   text goes in that provider's own rules file, never in the shim.
-- R5. **Project and folder level.** The Hub writes nothing a repository tracks by itself; the person may merge a
-  project's files themselves ([project files](#project-files)). A provider that does not read
+- R5. **Project and folder level.** The Hub writes nothing a repository tracks. A provider that does not read
   `AGENTS.md` gets it, in order: its own setting (set for Hub sessions, and in its settings if the person
   ticks it), the text at session start through the hook adapter, a Hub note.
 - R6. **Existing personal content.** On an opted-in machine, the Hub offers once to merge the provider's
   personal file into `AGENTS.md`, sorted into shared, provider-only and duplicate parts. Nothing changes until
-  the person confirms. In a repository the Hub never offers the merge unasked; the person starts it from the
+  the person confirms. In a repository the Hub never offers the merge unasked; the person may preview it from the
   project card.
 - R7. **Edits are never overwritten.** An edited shim raises a card (move to `AGENTS.md`, keep for this
   provider, discard). "Keep in step automatically" may rewrite only a shim or a Hub-marked block.
@@ -241,8 +240,8 @@ like it holds a secret. Pointers need no update. **Undo** turns it off.
 
 ## Project files
 
-**Settings → Memory → Project instructions**: the person picks a project, and the same preview, apply, cards,
-backups and undo work on the files in its root folder.
+**Settings → Memory → Project instructions**: the person picks a project and previews the same merge for the files
+in its root folder.
 
 | In the project                           | What the merge does                                                    |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
@@ -253,19 +252,34 @@ backups and undo work on the files in its root folder.
 | A provider that reads `AGENTS.md`        | Nothing to write                                                       |
 | A linked, managed or secret-looking file | Left alone and named                                                   |
 
-- Files a repository tracks are written, because a project's instruction files normally are tracked. Only an apply,
-  an undo or a choice on a card does it. Nothing is staged or committed.
+Who writes depends on whether git tracks a file the merge would change
+([MEM-04](../decisions/MEM-04-one-instructions-source.md): the Hub never writes a tracked file).
+
+| The merge would change        | The person can                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| Only files git does not track | **Apply**, with the same cards, backups and undo as the personal files               |
+| Any file git tracks           | **Copy merged text**, or **Ask an agent to apply**. The Hub writes none of the merge |
+
+- **Ask an agent to apply** opens a new thread in the project's own folder with each file's path and new text as the
+  prompt. The person sends it, and the agent edits under that thread's permission mode.
+- A file committed after an apply is no longer written: **Undo** is not offered, and an edit to it is reported
+  without a choice that would write it.
 - A provider file that does not exist is not created.
 - A project whose folder is the home folder offers nothing: those files are the personal ones.
 - Each project folder has its own state and backups, under `<stateDir>/banneret/instructions-projects/`.
 - Line endings alone (a Git checkout) do not count as an edit.
 
+Open question for the owner: should the Hub write tracked instruction files when the person clicks **Apply**?
+MEM-04 says never.
+
 ## Decisions made while building
 
 - Agent decision, pending review: **Keep in step** is set per computer and checked when a turn ends and when the
   settings open, with no file watcher.
-- Agent decision, pending review: the person may merge a project's tracked files, from a preview they apply. This
-  narrows [MEM-04](../decisions/MEM-04-one-instructions-source.md) point 4 to writes the Hub makes by itself.
+- Agent decision, pending review: a merge that would change any tracked file is handed over whole, because writing
+  only its untracked files could leave a pointer to text that is not there.
+- Agent decision, pending review: **Ask an agent to apply** fills in a new thread and leaves sending it to the
+  person, who picks the model and permission mode first.
 - Agent decision, pending review: the project merge covers the root folder only, creates no provider file, and
   never moves a `.local.` file.
 - Agent decision, pending review: no card choice writes anything while the source is missing or empty.

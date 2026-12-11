@@ -261,19 +261,21 @@ describe("one instructions file", () => {
 
 const git = NodeUtil.promisify(NodeChildProcess.execFile);
 
-/** A repository whose instruction files are committed, as a project's usually are. */
-async function repository(files: Record<string, string>) {
+/** A project that is a repository: `committed` files are tracked, `local` ones are not. */
+async function repository(committed: Record<string, string>, local: Record<string, string> = {}) {
   const m = await machine();
   const repo = NodePath.join(m.root, "repo");
   const at = (file: string) => NodePath.join(repo, file);
-  for (const [file, text] of Object.entries(files)) await m.write(at(file), text);
   const run = async (...args: string[]) =>
     (await git("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]))
       .stdout;
+  for (const [file, text] of Object.entries({ "README.md": "A project.\n", ...committed }))
+    await m.write(at(file), text);
   await run("init", "-q");
   await run("config", "core.autocrlf", "false");
   await run("add", "-A");
   await run("commit", "-qm", "start");
+  for (const [file, text] of Object.entries(local)) await m.write(at(file), text);
   return {
     ...m,
     at,
@@ -282,7 +284,7 @@ async function repository(files: Record<string, string>) {
       stateDir: m.state,
       home: m.home,
       project: repo,
-      files: nativeFiles(repo, platform, worker, { writeTracked: true }),
+      files: nativeFiles(repo, platform, worker),
       supported: true,
       targets: async () =>
         ["claudeAgent", "codex", "cursor"].flatMap((driver) => projectTargetsFor(driver, repo)),
@@ -292,37 +294,72 @@ async function repository(files: Record<string, string>) {
 
 describe("one instructions file in a project", () => {
   const own = "- Run the tests.\n- Use plan mode for large changes.\n@docs/style.md\n";
+  const rules = ".claude/rules/banneret-only.md";
 
-  it("merges committed files only when applied, stages nothing, and undoes it", async () => {
-    const r = await repository({ "CLAUDE.md": own, "CLAUDE.local.md": "- Just for me.\n" });
+  it("shows the merge of committed files and writes none of it", async () => {
+    const r = await repository({ "CLAUDE.md": own });
     expect(await r.project.status(now)).toMatchObject({ state: "off", agents: ["Claude"] });
     const { preview } = await r.project.preview(now);
-    expect(preview!.files.map((file) => file.label)).toEqual([
-      "AGENTS.md",
-      "CLAUDE.md",
-      "Claude's own rules",
+    expect(preview!.files.map((file) => file.label)).toEqual(["AGENTS.md", "CLAUDE.md", rules]);
+    expect(preview!.tracked).toEqual(["CLAUDE.md"]);
+    expect(preview!.files.map((file) => file.after)).toEqual([
+      "- Run the tests.\n",
+      shim("AGENTS.md"),
+      "- Use plan mode for large changes.\n\n@../../docs/style.md\n",
     ]);
-    expect(await r.run("status", "--porcelain")).toBe("");
 
-    expect(await r.project.apply(preview!.id, now)).toMatchObject({ state: "applied", drift: [] });
+    // Not even the new files: a half-written merge would lose lines.
+    await expect(r.project.apply(preview!.id, now)).rejects.toMatchObject({ reason: "tracked" });
+    expect(await r.run("status", "--porcelain", "--untracked-files=all")).toBe("");
+    expect((await r.project.status(now)).state).toBe("off");
+  });
+
+  it("writes files git does not track, and undoes them", async () => {
+    const r = await repository({}, { "CLAUDE.md": own, "CLAUDE.local.md": "- Just for me.\n" });
+    const { preview } = await r.project.preview(now);
+    expect(preview!.tracked).toEqual([]);
+    expect(await r.project.apply(preview!.id, now)).toMatchObject({
+      state: "applied",
+      drift: [],
+      canUndo: true,
+    });
     expect(await r.read(r.at("AGENTS.md"))).toBe("- Run the tests.\n");
     expect(await r.read(r.at("CLAUDE.md"))).toBe(shim("AGENTS.md"));
-    expect(await r.read(r.at(".claude/rules/banneret-only.md"))).toBe(
-      "- Use plan mode for large changes.\n\n@../../docs/style.md\n",
-    );
     expect(await r.read(r.at("CLAUDE.local.md"))).toBe("- Just for me.\n");
-    expect(await r.run("diff", "--cached", "--name-only")).toBe("");
     // The person's own files and their switch are separate.
     expect((await r.engine.status(now)).state).toBe("off");
     await expect(r.project.keepInStep(true, now)).rejects.toMatchObject({ reason: "refused" });
 
     await r.project.undo(now);
     expect(await r.read(r.at("CLAUDE.md"))).toBe(own);
-    expect(await r.run("status", "--porcelain")).toBe("");
+    expect(await r.read(r.at("AGENTS.md"))).toBeNull();
+    expect(await r.read(r.at(rules))).toBeNull();
+  });
+
+  it("stops writing a file once it is committed", async () => {
+    const r = await repository({}, { "CLAUDE.md": own });
+    const { preview } = await r.project.preview(now);
+    await r.project.apply(preview!.id, now);
+    await r.run("add", "-A");
+    await r.run("commit", "-qm", "merge");
+
+    expect(await r.project.status(now)).toMatchObject({ drift: [], canUndo: false });
+    await expect(r.project.undo(now)).rejects.toMatchObject({ reason: "tracked" });
+
+    const edited = `${shim("AGENTS.md")}Show the plan first.\n`;
+    await r.write(r.at("CLAUDE.md"), edited);
+    expect((await r.project.status(now)).drift).toMatchObject([
+      { label: "CLAUDE.md", state: "protected" },
+    ]);
+    await expect(r.project.resolve(r.at("CLAUDE.md"), "discard", now)).rejects.toMatchObject({
+      reason: "stale",
+    });
+    expect(await r.read(r.at("CLAUDE.md"))).toBe(edited);
+    expect(await r.read(r.at("AGENTS.md"))).toBe("- Run the tests.\n");
   });
 
   it("changes an edited pointer only from its card, and does not count line endings as an edit", async () => {
-    const r = await repository({ "CLAUDE.md": own });
+    const r = await repository({}, { "CLAUDE.md": own });
     const { preview } = await r.project.preview(now);
     await r.project.apply(preview!.id, now);
 
@@ -342,10 +379,10 @@ describe("one instructions file in a project", () => {
   });
 
   it("points a second file in the .claude folder at the same AGENTS.md", async () => {
-    const r = await repository({
-      "AGENTS.md": "- Be brief.\n",
-      ".claude/CLAUDE.md": "- Run the tests.\n",
-    });
+    const r = await repository(
+      {},
+      { "AGENTS.md": "- Be brief.\n", ".claude/CLAUDE.md": "- Run the tests.\n" },
+    );
     const { preview } = await r.project.preview(now);
     await r.project.apply(preview!.id, now);
     expect(await r.read(r.at("AGENTS.md"))).toBe("- Be brief.\n- Run the tests.\n");
@@ -358,6 +395,7 @@ describe("one instructions file in a project", () => {
     const r = await repository({ "AGENTS.md": "- Be brief.\n", "CLAUDE.md": secret });
     expect((await r.project.preview(now)).preview).toMatchObject({
       files: [],
+      tracked: [],
       skipped: [{ label: "CLAUDE.md", reason: "unsafe" }],
     });
     expect(await r.read(r.at("CLAUDE.md"))).toBe(secret);

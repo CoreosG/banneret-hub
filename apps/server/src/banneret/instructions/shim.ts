@@ -3,7 +3,8 @@
 // AGENTS.md, with each provider's file following it, only after the person previewed and applied that
 // (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec). A file edited since the Hub
 // wrote it is never overwritten. Provider files go through setup sync's guarded reads and writes, so
-// links stay untouched, and so do git-tracked files among the personal ones.
+// links and git-tracked files are never written. A project merge that would change a tracked file is
+// only shown, for the person to copy or hand to an agent.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -86,6 +87,8 @@ interface Plan {
   readonly changes: ReadonlyArray<Planned>;
   /** The hash of every file the preview was made from. */
   readonly watched: ReadonlyMap<string, string | null>;
+  /** It would change a file git tracks, so none of it is written. */
+  readonly tracked: boolean;
 }
 
 /** The lines of a followed file that the Hub did not put there. */
@@ -189,14 +192,24 @@ export function makeInstructions(options: {
     }
   };
 
-  /** `allowTracked` for a file that is only compared, never written because of this read. */
   const look = async (path: string, allowTracked = false): Promise<Read | "protected"> => {
     try {
-      return await files.read(path, allowTracked ? { allowTracked } : undefined);
+      return await files.read(path, { allowTracked });
     } catch {
       return "protected";
     }
   };
+
+  /** Only a tracked file reads when tracked files are allowed and not otherwise. */
+  const isTracked = async (path: string) =>
+    (await look(path)) === "protected" && (await look(path, true)) !== "protected";
+
+  /** Whether git now tracks a project file the Hub changed, so undoing would write it. */
+  async function committed(saved: Saved) {
+    for (const [path, entry] of Object.entries(saved.files))
+      if ((await original(entry)) !== entry.wrote && (await isTracked(path))) return true;
+    return false;
+  }
 
   const replace = (path: string, from: Read, after: string | null) =>
     files.replace(
@@ -238,6 +251,11 @@ export function makeInstructions(options: {
           ...(entry.kind === "copy" && { copy: true }),
         });
       const file = await look(path);
+      if (file === "protected" && project) {
+        // Committed since it was applied: only a change to it is worth saying.
+        const current = await look(path, true);
+        if (current !== "protected" && current && !edited(entry, current.text)) continue;
+      }
       if (file === "protected") report("protected");
       else if (!file) report("missing");
       else if (edited(entry, file.text))
@@ -330,7 +348,8 @@ export function makeInstructions(options: {
       agents: [...new Set(agents)],
       drift: applied ? await driftOf(saved) : [],
       backups: savedBackups,
-      canUndo: applied && now - saved.appliedAt <= RETENTION_MS,
+      canUndo:
+        applied && now - saved.appliedAt <= RETENTION_MS && !(project && (await committed(saved))),
       keepInStep: applied && saved.keepInStep === true,
       left: saved?.state === "undone" ? saved.left : [],
     };
@@ -366,7 +385,8 @@ export function makeInstructions(options: {
         : target.mode === "pointer"
           ? NodePath.basename(target.file)
           : `${target.agent}'s AGENTS.md`;
-      const file = await look(target.file);
+      // A project's tracked files are read too: the preview shows them, nothing here writes them.
+      const file = await look(target.file, project !== undefined);
       if (target.existingOnly && file === null && !applied[target.file]) continue;
       if (file === "protected" || (file && !safeText(file.text))) {
         skipped.push({ label, reason: file === "protected" ? "protected" : "unsafe" });
@@ -403,8 +423,10 @@ export function makeInstructions(options: {
       const knownWithThis = new Set(known);
       const sorted = sort(kept, target.words, knownWithThis);
       if (sorted.only.length) {
-        const rulesLabel = `${target.agent}'s own rules`;
-        const current = await look(target.rules!);
+        const rulesLabel = project
+          ? NodePath.relative(project, target.rules!).replaceAll(NodePath.sep, "/")
+          : `${target.agent}'s own rules`;
+        const current = await look(target.rules!, project !== undefined);
         // With nowhere to move its own lines, the file stays as it is.
         if (current === "protected" || (current && !safeText(current.text))) {
           skipped.push({ label, reason: current === "protected" ? "protected" : "unsafe" });
@@ -471,20 +493,23 @@ export function makeInstructions(options: {
         overrides: target.overrides,
       })),
     ];
+    const changed = changes.filter((change) => change.before !== change.after);
+    const tracked = [];
+    if (project)
+      for (const change of changed) if (await isTracked(change.path)) tracked.push(change.label);
     const id = NodeCrypto.randomUUID();
-    pending = { id, changes, watched };
+    pending = { id, changes, watched, tracked: tracked.length > 0 };
     const preview: InstructionsPreviewView = {
       id,
-      files: changes
-        .filter((change) => change.before !== change.after)
-        .map(({ path, kind, label, agent, before, after }) => ({
-          path,
-          kind,
-          label,
-          agent,
-          before,
-          after,
-        })),
+      tracked,
+      files: changed.map(({ path, kind, label, agent, before, after }) => ({
+        path,
+        kind,
+        label,
+        agent,
+        before,
+        after,
+      })),
       merged,
       shared: [...new Set(said.map(plain))],
       only,
@@ -520,6 +545,8 @@ export function makeInstructions(options: {
       await refuseReferenceOnly();
       const planned = pending;
       if (!planned || planned.id !== previewId) throw new InstructionsError({ reason: "stale" });
+      // Its files depend on each other, so writing only the untracked ones would lose lines.
+      if (planned.tracked) throw new InstructionsError({ reason: "tracked" });
       for (const [path, hash] of planned.watched) {
         const file = await look(path, true);
         if (file === "protected" || (file?.stamp.hash ?? null) !== hash) {
@@ -600,6 +627,7 @@ export function makeInstructions(options: {
       const saved = await load();
       if (saved?.state !== "applied" || now - saved.appliedAt > RETENTION_MS)
         throw new InstructionsError({ reason: "stale" });
+      if (project && (await committed(saved))) throw new InstructionsError({ reason: "tracked" });
       const left: string[] = [];
       for (const [path, entry] of Object.entries(saved.files)) {
         const before = await original(entry);

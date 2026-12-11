@@ -121,7 +121,7 @@ export function InstructionsSection({
       {applied ? (
         <SettingsRow
           title="Keep in step automatically"
-          description="Update the copies of AGENTS.md when it changes. A file you edited waits for you."
+          description="When AGENTS.md changes, even by an agent's edit, copy it to the agents that can't import it. A file you edited waits for you."
           control={
             <Switch
               aria-label="Keep in step automatically"
@@ -161,7 +161,7 @@ export function ProjectPicker({
   return (
     <SettingsSection
       title={machine ? `Project instructions · ${machine}` : "Project instructions"}
-      description="The files in a project's own folder. Nothing is committed for you."
+      description="The files in a project's own folder. The Hub never writes one that git tracks."
     >
       <SettingsRow title="Project" control={picker} />
       {children}
@@ -211,7 +211,7 @@ export function ProjectInstructionsSection({
               ? "Nothing to merge: your agents have no separate instructions file in this project."
               : status === "undone"
                 ? "The original files are back."
-                : "Keep this project's instructions in its AGENTS.md and point your other agents' files to it. Nothing is written until you apply."
+                : "Keep this project's instructions in its AGENTS.md and point your other agents' files to it. Preview first: nothing changes until you choose."
         }
         status={referenceOnly ? referenceOnlyNote : undefined}
         control={
@@ -361,12 +361,17 @@ export function InstructionsPreviewDialog({
   open,
   preview,
   applying = false,
+  handOver,
   onCancel,
   onApply,
 }: {
   readonly open: boolean;
   readonly preview: InstructionsPreview;
   readonly applying?: boolean;
+  /** For a merge the Hub does not write itself: these stand in place of Apply. */
+  readonly handOver?:
+    | { readonly copied: boolean; readonly onCopy: () => void; readonly onAsk: () => void }
+    | undefined;
   readonly onCancel: () => void;
   readonly onApply: () => void;
 }) {
@@ -411,9 +416,18 @@ export function InstructionsPreviewDialog({
           <Button variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button disabled={applying} onClick={onApply}>
-            Apply
-          </Button>
+          {handOver ? (
+            <>
+              <Button variant="outline" onClick={handOver.onCopy}>
+                {handOver.copied ? "Copied" : "Copy merged text"}
+              </Button>
+              <Button onClick={handOver.onAsk}>Ask an agent to apply</Button>
+            </>
+          ) : (
+            <Button disabled={applying} onClick={onApply}>
+              Apply
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

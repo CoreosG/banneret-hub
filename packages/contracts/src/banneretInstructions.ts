@@ -5,7 +5,7 @@ import { ProjectId } from "./baseSchemas.ts";
 
 // One instructions file for every agent, on a machine whose person turned it on
 // (docs/hub/map/skills-and-instructions.md#one-instructions-file). The same merge works on one
-// project's own files, each time its person asks.
+// project's own files, but the Hub never writes one git tracks.
 
 /**
  * `source` is the shared AGENTS.md, `pointer` a provider's file that imports it, `rules` that
@@ -30,6 +30,8 @@ export const InstructionsPreviewView = Schema.Struct({
   /** Apply names this, so a file that changed in between is not written. */
   id: Schema.String,
   files: Schema.Array(InstructionsChange),
+  /** The changed files of a project that git tracks. With any, the Hub writes none of the merge. */
+  tracked: Schema.Array(Schema.String),
   /** The providers whose own files were merged. */
   merged: Schema.Array(Schema.String),
   /** What those files hold: lines for every agent, lines for one only, and lines said twice. */
@@ -108,8 +110,11 @@ export type InstructionsInput = typeof InstructionsInput.Type;
 export class InstructionsError extends Schema.TaggedError<InstructionsError>()(
   "InstructionsError",
   {
-    /** `empty`: there are no instructions anywhere to put in the shared file. */
-    reason: Schema.Literals(["stale", "refused", "empty", "failed"]),
+    /**
+     * `empty`: there are no instructions anywhere to put in the shared file. `tracked`: it would
+     * write a file git tracks.
+     */
+    reason: Schema.Literals(["stale", "refused", "empty", "tracked", "failed"]),
     /** The file that could not be written or read. */
     file: Schema.optionalKey(Schema.String),
   },

@@ -1,7 +1,9 @@
 // Banneret Hub: Settings → Memory → Instructions, one group for each connected computer, then one
 // for a project's own files. It reads the files when the page opens and again when a turn ends, and
-// writes only what the person asks for.
+// writes only what the person asks for. A project merge that would change a file git tracks is copied
+// or handed to an agent in a new thread instead.
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -36,10 +38,14 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useThreadShells } from "../state/entities";
 import {
+  applyPrompt,
   driftNotice,
+  mergedText,
   previewModel,
   problemText,
   savedLabel,
@@ -113,6 +119,8 @@ function InstructionsFiles({
   const [confirmingUndo, setConfirmingUndo] = useState(false);
   const [backup, setBackup] = useState<{ file: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const openThread = useNewThreadHandler();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load this computer's files when its group mounts
   useEffect(() => {
@@ -159,6 +167,15 @@ function InstructionsFiles({
   async function apply(previewId: string) {
     await act({ kind: "apply", previewId, ...target });
     setPreview(null);
+  }
+
+  /** A new thread in the project's own folder, with the merge as its prompt, for the person to send. */
+  async function askAgent(id: ProjectId, files: InstructionsPreviewView["files"]) {
+    setPreview(null);
+    await openThread(scopeProjectRef(environmentId, id), {
+      prompt: applyPrompt(files),
+      envMode: "local",
+    });
   }
 
   async function openBackup(path: string, file: string) {
@@ -229,7 +246,7 @@ function InstructionsFiles({
             />
           );
         }
-        const notice = driftNotice(drift.state, shown(drift.label), drift.agent ?? "", inProject);
+        const notice = driftNotice(drift.state, shown(drift.label), drift.agent ?? "");
         return (
           <Alert key={`${drift.state}:${drift.path}`} variant="warning">
             <TriangleAlertIcon />
@@ -304,6 +321,15 @@ function InstructionsFiles({
           open
           preview={previewModel(preview, inProject)}
           applying={busy}
+          handOver={
+            projectId && preview.tracked.length
+              ? {
+                  copied: isCopied,
+                  onCopy: () => copyToClipboard(mergedText(preview.files), undefined),
+                  onAsk: () => void askAgent(projectId, preview.files),
+                }
+              : undefined
+          }
           onCancel={() => setPreview(null)}
           onApply={() => void apply(preview.id)}
         />
