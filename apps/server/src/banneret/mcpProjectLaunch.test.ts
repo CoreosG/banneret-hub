@@ -201,7 +201,7 @@ const move = (root: string, workspace: string, shareWithCompany = false) =>
         projectAt(root),
         cloneOf("company"),
         // The relay confirms no membership.
-        Layer.mock(BanneretEnrolment)({ relay: () => Effect.succeed(undefined) }),
+        Layer.mock(BanneretEnrolment)({ relay: () => Effect.undefined }),
       ),
     ),
   );
