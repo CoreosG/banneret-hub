@@ -35,6 +35,9 @@ type Entry = {
   stop?: PauseStatus["stop"];
   noticeDismissed?: boolean | undefined;
   noticeOpener?: (() => HTMLElement | null) | undefined;
+  /** The person's last company-wide change did not take. */
+  companyFailed?: boolean;
+  companyNoticeDismissed?: boolean | undefined;
 };
 export const usePause = create<Record<string, Entry>>(() => ({}));
 export const pauseKey = (id: EnvironmentId, origin?: string) =>
@@ -47,6 +50,9 @@ function update(key: string, patch: Entry) {
       ...patch,
       ...(patch.status && !patch.status.paused
         ? { noticeDismissed: undefined, noticeOpener: undefined }
+        : {}),
+      ...(patch.status && !patch.status.company?.paused
+        ? { companyNoticeDismissed: undefined }
         : {}),
     },
   }));
@@ -103,25 +109,39 @@ export async function changePause(
     update(key, { busy: false });
   }
 }
-async function resumeCompanyPause(id: EnvironmentId, relayOrigin: string) {
+export async function changeCompanyPause(id: EnvironmentId, relayOrigin: string, paused: boolean) {
   const key = pauseKey(id, relayOrigin);
   if (usePause.getState()[key]?.busy) return;
-  update(key, { busy: true, error: "" });
+  update(key, { busy: true, error: "", companyFailed: false });
   const result = await runAtomCommand(appAtomRegistry, changeCompany, {
     environmentId: id,
-    input: { relayOrigin, paused: false },
+    input: { relayOrigin, paused },
   }).catch(() => null);
-  update(
-    key,
-    result?._tag === "Success"
-      ? { status: result.value, busy: false }
-      : { error: "Could not resume company work.", busy: false },
-  );
+  if (result?._tag === "Success") {
+    update(key, { status: result.value, readError: "", busy: false });
+    return;
+  }
+  update(key, { busy: false });
+  // The relay may have taken the change before a later step failed, so ask what holds now.
+  await refreshPause(id, relayOrigin);
+  if (usePause.getState()[key]?.status?.company?.paused !== paused)
+    update(key, { companyFailed: true });
+  else if (!paused) update(key, { error: "Could not send held messages." });
+}
+
+export function dismissCompanyNotice(key: string) {
+  update(key, { companyNoticeDismissed: true });
+}
+
+/** Whether this client's person may pause and resume their whole company from this machine. */
+export function useControlsCompanyPause(id: EnvironmentId, company: PauseStatus["company"]) {
+  const permitted = useAtomValue(changeCompany.permissionAtom(id));
+  return permitted && company?.canChange === true;
 }
 
 const unsupportedPause = "This company's relay doesn't support pause yet";
 
-function useSelectedRelay() {
+export function useSelectedRelay() {
   const workspaces = useWorkspaces();
   const active = useScopedWorkspaceChoice();
   return workspaces.find(
@@ -293,7 +313,12 @@ export function PauseBanner({
     </section>
   );
 }
-function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: boolean) {
+export function usePauseStatus(
+  id: EnvironmentId,
+  selected: string | undefined,
+  poll: boolean,
+  everyMs = 3000,
+) {
   const connected = useConnectedEnvironmentIds().includes(id);
   const allowed = useAtomValue(read.permissionAtom(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe changes from the MCP tool and other clients
@@ -303,14 +328,14 @@ function usePauseStatus(id: EnvironmentId, selected: string | undefined, poll: b
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       await refreshPause(id, selected, () => current);
-      if (current && poll) timer = setTimeout(() => void refresh(), 3000);
+      if (current && poll) timer = setTimeout(() => void refresh(), everyMs);
     }
     void refresh();
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [id, allowed, connected, selected, poll]);
+  }, [id, allowed, connected, selected, poll, everyMs]);
   return allowed;
 }
 
@@ -419,7 +444,7 @@ export function PauseRecovery({
   const entry = usePause((state) => state[key]);
   const readable = usePauseStatus(id, origin, false);
   const writable = useAtomValue(change.permissionAtom(id));
-  const canResumeCompany = useAtomValue(changeCompany.permissionAtom(id));
+  const controlsCompany = useControlsCompanyPause(id, entry?.status?.company);
   const resume = resumeAction(entry?.status, origin);
   const connected = useConnectedEnvironmentIds().includes(id);
   if (!readable) return null;
@@ -461,21 +486,9 @@ export function PauseRecovery({
           }
         />
       )}
-      {company?.paused && (
-        <SettingsRow
-          title="Your company has paused automatic work"
-          control={
-            company.canChange && canResumeCompany ? (
-              <Button
-                variant="outline"
-                disabled={!connected || entry?.busy}
-                onClick={() => void resumeCompanyPause(id, company.relayOrigin)}
-              >
-                Resume company work
-              </Button>
-            ) : null
-          }
-        />
+      {/* Whoever can resume it does so in the Company section above. */}
+      {company?.paused && !controlsCompany && (
+        <SettingsRow title="Your company has paused automatic work" />
       )}
       {entry?.error && (
         <p role="alert" className="px-3 text-sm text-destructive">

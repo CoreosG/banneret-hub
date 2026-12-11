@@ -98,14 +98,16 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
         ...(waiting && { waiting }),
       })),
       ...(waiting && { waiting }),
-      ...(selected?.state?.supported && {
-        company: {
-          relayOrigin: selected.relayOrigin,
-          name: selected.name,
-          paused: selected.state.companyPaused,
-          canChange: selected.canChange,
-        },
-      }),
+      ...(selected?.state &&
+        (selected.state.supported || selected.canChange) && {
+          company: {
+            relayOrigin: selected.relayOrigin,
+            name: selected.name,
+            paused: selected.state.companyPaused,
+            canChange: selected.canChange,
+            ...(!selected.state.supported && { supported: false as const }),
+          },
+        }),
     };
   });
 

@@ -1,5 +1,5 @@
 // Banneret Hub: an admin's company-wide pause (Settings → Banneret) and what members see of it.
-// Props-driven and not wired to a route yet; shown in the dev-only mockups.
+// Props-driven; CompanyPauseControls.tsx wires it.
 import { InboxIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
@@ -20,6 +20,7 @@ export function CompanyPauseSection({
   company,
   state,
   failed = false,
+  disabled = false,
   onPause,
   onResume,
 }: {
@@ -27,6 +28,8 @@ export function CompanyPauseSection({
   readonly state: "running" | "paused" | "unsupported";
   /** The last change did not reach the relay. */
   readonly failed?: boolean;
+  /** A change is on its way, or the machine is disconnected. */
+  readonly disabled?: boolean;
   readonly onPause: () => void;
   readonly onResume: () => void;
 }) {
@@ -61,8 +64,13 @@ export function CompanyPauseSection({
             </span>
           ) : failed ? (
             <span role="alert" className="text-destructive-foreground">
-              Could not pause company work. Nothing changed.{" "}
-              <button type="button" className="underline underline-offset-2" onClick={onPause}>
+              Could not {paused ? "resume" : "pause"} company work. Nothing changed.{" "}
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                disabled={disabled}
+                onClick={paused ? onResume : onPause}
+              >
                 Try again
               </button>
             </span>
@@ -70,7 +78,7 @@ export function CompanyPauseSection({
         }
         control={
           paused ? (
-            <Button size="sm" variant="outline" onClick={onResume}>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onResume}>
               <PlayIcon />
               Resume company work
             </Button>
@@ -78,7 +86,7 @@ export function CompanyPauseSection({
             <Button
               size="sm"
               variant="outline"
-              disabled={state === "unsupported"}
+              disabled={disabled || state === "unsupported"}
               onClick={onPause}
             >
               <PauseIcon />
