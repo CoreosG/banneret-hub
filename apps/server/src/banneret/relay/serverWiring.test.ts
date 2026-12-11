@@ -532,11 +532,7 @@ it.live("sends files from a company machine once the company's relay lists it", 
       expect(yield* read).toMatchObject({ contents: "notes\nchanged line\n" });
       expect((yield* search).matches.map((match) => match.lineContent)).toEqual(["changed line"]);
       expect(JSON.stringify((yield* diff).sources)).toContain("changed line");
-      const afterJoin = yield* diffContents.pipe(
-        Effect.map(() => undefined),
-        Effect.catch((error) => Effect.succeed("reason" in error ? error.reason : undefined)),
-      );
-      expect(afterJoin).not.toBe("company_locked");
+      expect(String(yield* Effect.exit(diffContents))).not.toContain("locked file transfer");
       expect(yield* httpDiffReason).not.toBe("company_locked");
     }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),

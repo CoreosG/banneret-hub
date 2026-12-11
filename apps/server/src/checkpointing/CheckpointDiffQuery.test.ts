@@ -456,7 +456,7 @@ it.effect("sends no thread diff while the company that provides the machine lock
   let hostUnlocked = false;
   const diffCheckpoints = vi.fn(() => Effect.succeed("diff"));
   const layer = layerFor({ projection: Effect.succeed(makeProjection()), diffCheckpoints });
-  const range = { threadId, fromTurnCount: 1, toTurnCount: 2 };
+  const range = { threadId, fromTurnCount: 0, toTurnCount: 2 };
 
   return Effect.gen(function* () {
     yield* Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1"));
