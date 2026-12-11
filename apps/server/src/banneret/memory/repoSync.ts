@@ -29,6 +29,8 @@ import { withNotes } from "./store.ts";
 
 const work = new Map<string, Promise<unknown>>();
 const timers = new Map<string, AbortController>();
+/** The stores this process has already searched for a copy an earlier one did not make. */
+const resumed = new Set<string>();
 function serialize<T>(file: string, run: () => Promise<T>) {
   const next = (work.get(file) ?? Promise.resolve()).catch(() => {}).then(run);
   work.set(file, next);
@@ -91,20 +93,26 @@ export function repoCommands(
     withNotes(ctx.file, ctx.project, ctx.now(), f);
   const runSync = async () => {
     if (ctx.enabled && !(await ctx.enabled())) return "Memory is off in this workspace.";
-    const { url } = open((s) => s.repo.setting());
+    const { url, owed } = open((s) => ({
+      url: s.repo.setting().url,
+      owed: s.repo.owed(ctx.project),
+    }));
     let status: string;
     try {
       status = await syncCopy(ctx, verify);
     } catch (e) {
       status = e instanceof Error ? e.message : "Git copy failed.";
     }
-    open((s) => s.repo.status(url, status));
+    open((s) => {
+      s.repo.status(url, status);
+      // Settled when it failed too: the status says so, and Sync now or the next change tries again.
+      if (owed !== undefined) s.repo.settle(ctx.project, owed);
+    });
     return status;
   };
   const sync = () => serialize(ctx.file, runSync);
-  const schedule = () => {
-    if (!open((s) => s.repo.setting().url)) return;
-    const key = JSON.stringify([ctx.file, ctx.project]);
+  const key = JSON.stringify([ctx.file, ctx.project]);
+  const start = () => {
     timers.get(key)?.abort();
     const timer = new AbortController();
     timers.set(key, timer);
@@ -116,6 +124,23 @@ export function repoCommands(
         return sync();
       })
       .catch(() => {});
+  };
+  const schedule = () => {
+    const wanted = open((s) => {
+      if (!s.repo.setting().url) return false;
+      s.repo.owe(ctx.project);
+      return true;
+    });
+    if (wanted) start();
+  };
+  /** Schedules a copy that was still waiting when the Hub last stopped. Looks once per run. */
+  const resume = () => {
+    if (resumed.has(key) || timers.has(key)) return;
+    const waiting = open(
+      (s) => Boolean(s.repo.setting().url) && s.repo.owed(ctx.project) !== undefined,
+    );
+    resumed.add(key);
+    if (waiting) start();
   };
 
   const keyView = async (extra: Partial<MemoryGitKeyView> = {}): Promise<MemoryGitKeyView> => {
@@ -187,6 +212,7 @@ export function repoCommands(
   return {
     sync,
     schedule,
+    resume,
     /** Set up, change or enter the recovery phrase of an encrypted copy. */
     key: (input: MemoryGitKeyInput) =>
       serialize(ctx.file, async () => {
