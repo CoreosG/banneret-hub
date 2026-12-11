@@ -7904,9 +7904,11 @@ components:
         reason:
           description: |
             Why a pairing is `refused` (`declined`, `not_staff`, `network_identity_mismatch`,
-            `environment_enrolled`) or `expired` (`code_expired`, `too_many_attempts`, `approval_expired`).
+            `environment_enrolled`, or for an outside collaborator `outside_grant_lost`, `outside_entry_removed`,
+            `outside_2fa_off`, `outside_identity_mismatch`) or `expired` (`code_expired`, `too_many_attempts`,
+            `approval_expired`).
           type: string
-          enum: [declined, not_staff, network_identity_mismatch, environment_enrolled, code_expired, too_many_attempts, approval_expired]
+          enum: [declined, not_staff, network_identity_mismatch, environment_enrolled, outside_grant_lost, outside_entry_removed, outside_2fa_off, outside_identity_mismatch, code_expired, too_many_attempts, approval_expired]
       allOf:
         - if: { properties: { state: { const: approved } } }
           then: { required: [machineId] }
@@ -7915,7 +7917,7 @@ components:
           else: { not: { required: [reason] } }
         - if: { properties: { state: { const: refused } } }
           else: {not: {required: [account]}}
-          then: { properties: { reason: { enum: [declined, not_staff, network_identity_mismatch, environment_enrolled] } } }
+          then: { properties: { reason: { enum: [declined, not_staff, network_identity_mismatch, environment_enrolled, outside_grant_lost, outside_entry_removed, outside_2fa_off, outside_identity_mismatch] } } }
         - if: { properties: { state: { const: expired } } }
           then: { properties: { reason: { enum: [code_expired, too_many_attempts, approval_expired] } } }
         - if: { properties: { state: { not: { const: approved } } } }

@@ -1379,6 +1379,10 @@ describe("BanneretEnrolment", () => {
   it.live.each([
     ["declined", "refuse"],
     ["not_staff", "refuse"],
+    ["outside_grant_lost", "refuse"],
+    ["outside_entry_removed", "refuse"],
+    ["outside_2fa_off", "refuse"],
+    ["outside_identity_mismatch", "refuse"],
     ["code_expired", "expire"],
     ["approval_expired", "expire-awaiting"],
     ["too_many_attempts", "wrong-codes"],

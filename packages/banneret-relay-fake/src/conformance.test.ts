@@ -1611,14 +1611,27 @@ describe("enrolment", () => {
     expect((await poll(started)).state).toBe("approved");
   });
 
-  it.each(["declined", "not_staff"])("reports a %s refusal as a poll state", async (reason) => {
-    const started = await startPairing();
-    const login = newLogin();
-    await client.control(`/pairings/${started.pairingId}/refuse`, { reason, login });
-    const refused = await poll(started);
-    expect(refused).toMatchObject({ state: "refused", reason, account: { login } });
-    expect(refused.token).toBeUndefined();
-  });
+  // Only the fake's refuse control is known to take these.
+  const fakeOnlyRefusals = [
+    "network_identity_mismatch",
+    "environment_enrolled",
+    "outside_grant_lost",
+    "outside_entry_removed",
+    "outside_2fa_off",
+    "outside_identity_mismatch",
+  ];
+
+  it.each(["declined", "not_staff", ...(external ? [] : fakeOnlyRefusals)])(
+    "reports a %s refusal as a poll state",
+    async (reason) => {
+      const started = await startPairing();
+      const login = newLogin();
+      await client.control(`/pairings/${started.pairingId}/refuse`, { reason, login });
+      const refused = await poll(started);
+      expect(refused).toMatchObject({ state: "refused", reason, account: { login } });
+      expect(refused.token).toBeUndefined();
+    },
+  );
 
   it("reports an expired code as a poll state", async () => {
     const started = await startPairing();

@@ -85,7 +85,8 @@ All under `/relay/v1`.
    retries.
 7. **One representation for outcomes.** A refused or expired pairing is a 200 poll response with `state` and
    `reason`:
-   - refused: `declined`, `not_staff`, `network_identity_mismatch`, `environment_enrolled`;
+   - refused: `declined`, `not_staff`, `network_identity_mismatch`, `environment_enrolled`, and for an outside
+     collaborator `outside_grant_lost`, `outside_entry_removed`, `outside_2fa_off`, `outside_identity_mismatch`;
    - expired: `code_expired`, `too_many_attempts`, `approval_expired`.
 
    Error responses from the enrolment calls mean only a malformed request (400), a missing, malformed or

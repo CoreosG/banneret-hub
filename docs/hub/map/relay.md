@@ -311,7 +311,7 @@ inline in the capabilities response, so it has the same `capabilitiesVersion`.
   the full workflow template, including configurable review and admission rules.
   [enrolment/machines.go:263-275; internal/hub/config/config.go:113-242]
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
-- The contract carries persona and dispatcher items, and its pairing `reason` enum misses some reasons.
+- The contract carries persona and dispatcher items.
   [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)
 - The network identity check is on unless switched off, and the browser pages need it.
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)

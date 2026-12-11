@@ -164,7 +164,8 @@ export type Refusal =
   | "declined"
   | "not_staff"
   | "network_identity_mismatch"
-  | "environment_enrolled";
+  | "environment_enrolled"
+  | Exclude<OutsideReason, "outside_check_pending">;
 type Expiry = "code_expired" | "too_many_attempts" | "approval_expired";
 type PairingState = "pending" | "awaiting_approval" | "approved" | "refused" | "expired";
 type ErrorCode =
@@ -8784,7 +8785,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }
       if (method === "PUT" && (route === "/team/office" || (board && !roomPath?.[2]))) {
         if (!has(caller.person, "relay.admin"))
-          throw new RelayError("forbidden", "Only founders can set meeting links.");
+          throw new RelayError("forbidden", "Only a holder of relay.admin can set meeting links.");
         const { meetingUrl } = parseJson(body, "TeamMeeting") as { meetingUrl: string | null };
         if (meetingUrl === null) meetings.delete(board ?? "");
         else meetings.set(board ?? "", meetingUrl);
@@ -8920,7 +8921,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         throw new RelayError("not_found", "No such machine.");
       }
       if (!canRevoke) {
-        throw new RelayError("forbidden", "Only the machine's owner or a founder may revoke it.");
+        throw new RelayError(
+          "forbidden",
+          "Only the machine's owner or a holder of relay.admin may revoke it.",
+        );
       }
       if (target.revokedAt === null) revokeMachine(target);
       response.writeHead(204);
