@@ -47,7 +47,7 @@ It never shows human activity [relay-v1/README.md:1840-1842].
   **Offer a machine** in the sidebar and opens its page when the environment grants maintain access and
   the relay advertises this section for a holder. On older relays that omit support for `pool.manage`,
   the client uses the `pool` section and `relay.admin`.
-  [relay-v1/README.md](../../banneret/relay-v1/README.md#founder-pool-controls)
+  [relay-v1/README.md](../../banneret/relay-v1/README.md#pool-management-controls)
 - A relay schema change of any pool table drops and recreates all four tables [relay internal/hub/pool/schema.go:21-50].
 - At start the relay ends bookings on hosts no longer configured (reason `host_removed`) and deletes their
   reports, quotas and requests [relay internal/hub/pool/schema.go:62-71].

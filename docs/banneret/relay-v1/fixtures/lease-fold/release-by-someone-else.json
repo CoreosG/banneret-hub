@@ -1,6 +1,6 @@
 {
   "name": "release-by-someone-else",
-  "description": "A release by a person who neither holds the lease nor is a founder is ignored.",
+  "description": "A release by a person who neither holds the lease nor holds leases.releaseOthers is ignored.",
   "input": {
     "comments": [
       {

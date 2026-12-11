@@ -2726,7 +2726,8 @@ paths:
         With a valid signed device token it adds `sections`, `mcpTools`, `adapters` and `me`. A call
         that sends a token which fails (revoked, unknown, badly signed) is refused with 401 and its code, such as
         `token_revoked`; it never falls back to the public document. Nothing in this document is a secret. A client renders only the sections
-        listed here and ignores section kinds it does not know. All enrolled 200 and 304 responses
+        listed here and ignores section kinds it does not know. Sections and their flags say which features the relay
+        has, never which contract version. All enrolled 200 and 304 responses
         carry the per-request signature described in README.md, Authenticating the enrolled response.
       security:
         - {}
@@ -3098,8 +3099,9 @@ paths:
       summary: The Team machines list.
       description: |
         Owners always see their own machines, including `poolHostId` when configured, regardless of sharing.
-        Founders see all machines. Other callers see a colleague's machine only when it is shared with its name. A revoked machine
-        is listed only to its owner and to founders, with `revokedAt` set; everyone else never sees it. Live machines
+        Callers with `hub.machinesAll` see a colleague's machine when it is shared with its name, and every machine when
+        they also hold `relay.admin`. A revoked machine is listed only to its owner and to holders of `relay.admin`, with
+        `revokedAt` set; everyone else never sees it. Live machines
         come first, newest heartbeat first (machines never heard from last); revoked machines follow, most recently
         revoked first.
       parameters:
@@ -3126,9 +3128,9 @@ paths:
       operationId: revokeMachine
       summary: Revoke a machine.
       description: |
-        Allowed for the machine's owner and for a founder. The machine's token is refused within 1 minute, open
+        Allowed for the machine's owner and for a holder of `relay.admin`. The machine's token is refused within 1 minute, open
         event streams from it are closed, and it leaves the Machines list of everyone except its owner and
-        founders. Revoking is final; the machine enrols again to return. Owners and founders receive 204 even if the machine was already revoked.
+        holders of `relay.admin`. Revoking is final; the machine enrols again to return. Those allowed to revoke receive 204 even if the machine was already revoked.
         Other callers receive 403 `forbidden` for a visible machine. A hidden machine or an unknown or
         malformed id returns 404 `not_found`.
       parameters:
@@ -7870,7 +7872,7 @@ components:
         state:
           description: |
             `pending`: waiting for the person to confirm the code (at most 10 minutes). `awaiting_approval`:
-            confirmed, waiting for a founder to approve a person new to the relay (at most 7 days). `approved`,
+            confirmed, waiting for a holder of `relay.admin` to approve a person new to the relay (at most 7 days). `approved`,
             `refused`, `expired`: final.
           type: string
           enum: [pending, awaiting_approval, approved, refused, expired]
@@ -7971,7 +7973,7 @@ components:
         connected: { type: boolean, description: "False after 90 seconds without a heartbeat (\"not heard from\") and once revoked." }
         revocable: { type: boolean, description: True when the caller may revoke it; false once revoked. }
         revokedAt:
-          description: When the machine was revoked. Present only on a revoked machine, which only its owner and founders see.
+          description: When the machine was revoked. Present only on a revoked machine, which only its owner and holders of `relay.admin` see.
           allOf: [{ $ref: "#/components/schemas/Timestamp" }]
     MachinesPage:
       type: object

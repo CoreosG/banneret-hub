@@ -258,6 +258,8 @@ inline in the capabilities response, so it has the same `capabilitiesVersion`.
 - The name `/relay/v1` and every `version` field are labels for the current shape. Before launch a contract
   change moves the relay, the Hub, the fake and the spec together, with no compatibility kept
   ([RELAY-02](../decisions/RELAY-02-no-backwards-compatibility-before-launch.md)).
+- Capabilities and their feature flags say which features a relay has. They never stand for a contract version
+  [relay-v1/README.md, "Capabilities"].
 - Clients ignore unknown response fields and enum values; `kind`, section kinds, adapter kinds, role ids and error
   codes are open strings. Request bodies are closed [relay-v1/README.md:909-913].
 - Ids are opaque, `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC ending in `Z` [relay-v1/README.md:915-920].
@@ -309,7 +311,7 @@ inline in the capabilities response, so it has the same `capabilitiesVersion`.
   the full workflow template, including configurable review and admission rules.
   [enrolment/machines.go:263-275; internal/hub/config/config.go:113-242]
   [provider seams PRD](../prd/PRD-PLUG-neutral-1-provider-seams.md)
-- The contract carries persona and dispatcher items, and names a role for some powers.
+- The contract carries persona and dispatcher items, and its pairing `reason` enum misses some reasons.
   [PRD-RELAY-contract-current-shape](../prd/PRD-RELAY-contract-current-shape.md)
 - The network identity check is on unless switched off, and the browser pages need it.
   [PRD-RELAY-admission-settings](../prd/PRD-RELAY-admission-settings.md)
