@@ -74,7 +74,7 @@ plain mention of another owner's agent still wakes it under `everyone` when the 
 | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hub chat composer                                                                     | Before the Hub server forwards a post, edit, reply, DM, answer or decline reason, it checks the content. The composer shows “This message looks like it contains a secret. It was not sent.” The draft stays editable. |
 | Hub agent chat writes                                                                 | Posts, asks, replies and progress updates fail with `secret_detected` and the same message. The Hub checks progress before holding an update for later.                                                                |
-| Hub agent answers                                                                     | The Hub replaces matches in answer text and choice with `[redacted]` before the write.                                                                                                                                 |
+| Hub agent answers                                                                     | The Hub replaces matches in answer text and choice with `[redacted]`, says so in the answer, and tells the agent.                                                                                                      |
 | Hub posts from chat to a tracker                                                      | The Hub checks the text again before posting a message to an issue or posting a review.                                                                                                                                |
 | Hub private memory                                                                    | A matching proposal, edit, import or Git copy is refused. A company workspace uses its relay's effective list.                                                                                                         |
 | Relay chat writes                                                                     | The relay refuses matching content before storage and events, with HTTP 400 `secret_detected`. The Hub uses the same notice and keeps the draft. The write is attempted once.                                          |
@@ -89,6 +89,13 @@ approval store masks matches across approval row text on writes and reads, inclu
 existing rows. An unavailable machine policy blocks the creation of a new approval.
 A masked call's original arguments and transport stay in the live request. The call expires if that request is
 lost. The Hub scans strings in every kind of activity item before storing or emitting it.
+
+A match never drops a thread item. The matching part is masked and the rest is kept; ids are kept as written.
+A message, task result or request card that had a part masked ends with a line that says so. A text that was
+only a secret reads “Withheld: looked like a secret.”, and so does an item that cannot be masked. While a
+company policy is unavailable, the thread shows “Withheld: could not check for secrets.” in place of new
+content and keeps what it had already stored. `t3_thread_send` and `banneret_agent_answer` return a `notice`
+to the sender when their text was masked.
 
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
 above the 1 MiB size budget or the scanner's match budget is replaced with a fixed notice. Provider event
@@ -116,7 +123,8 @@ Local diagnostics use built-in patterns and the current published policies of en
 company policy is unavailable, the Hub withholds diagnostic content while it waits for the policy. Extracted
 attachment text is scanned before caching and whenever a cached sidecar is resolved. A cache lookup deletes
 a sidecar that exceeds the match budget. An over-budget extraction returns no text and writes no sidecar.
-An MCP app document that needs masking is skipped so it cannot change meaning in the cache.
+An MCP app document that needs masking is not cached, so it cannot change meaning; a withheld notice is
+shown in its place.
 
 A private Git copy reports a scan refusal without the note key.
 

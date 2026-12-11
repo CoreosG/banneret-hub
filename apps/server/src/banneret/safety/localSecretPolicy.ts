@@ -7,6 +7,10 @@ type PolicyReader = () => SecretScanner | null | undefined;
 
 export const REDACTED = "[redacted]";
 export const REDACTED_JSON = JSON.stringify(REDACTED);
+// None of these may match a pattern, such as the word "secret" followed by a colon.
+export const MASKED_NOTE = "_Part of this message was masked because it looked like a secret._";
+export const WITHHELD_NOTICE = "Withheld: looked like a secret.";
+export const UNCHECKED_NOTICE = "Withheld: could not check for secrets.";
 
 // Local records can contain data from several companies, including in the global provider log.
 export class LocalSecretPolicy extends Context.Reference<{
@@ -131,4 +135,67 @@ export function* redactSecretTextSteps(
     safe = next;
   }
   return safe;
+}
+
+/** Masked text with the line that says so. Text that was nothing but a secret becomes the notice. */
+export function noteMaskedText(masked: string): string {
+  return masked === WITHHELD_NOTICE || masked.replaceAll(REDACTED, "").trim() === ""
+    ? WITHHELD_NOTICE
+    : `${masked}\n\n${MASKED_NOTE}`;
+}
+
+/** Masks a string so that neither it nor its JSON form matches. `undefined` when it cannot. */
+export function maskSecretString(
+  value: string,
+  scanners: readonly SecretScanner[],
+): string | undefined {
+  let safe = value;
+  for (const scanner of scanners) {
+    const [raw] = scanner.redactAll([safe]) ?? [];
+    const next = raw === undefined ? undefined : scanner.redactEncoded(raw);
+    if (next === undefined) return undefined;
+    safe = next;
+  }
+  return safe;
+}
+
+/**
+ * Masks every match in a record's strings and keeps the rest. A string with too many matches to
+ * mask is replaced whole. Untouched values stay shared with the input.
+ */
+export function maskSecretValues(value: unknown, scanners: readonly SecretScanner[]): unknown {
+  if (typeof value === "string") return maskSecretString(value, scanners) ?? WITHHELD_NOTICE;
+  if (Array.isArray(value)) {
+    const values = value.map((item) => maskSecretValues(item, scanners));
+    return values.some((item, index) => item !== value[index]) ? values : value;
+  }
+  if (value === null || typeof value !== "object") return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, nested]) => {
+    const safeKey = maskSecretString(key, scanners) ?? REDACTED;
+    let safe = maskSecretValues(nested, scanners);
+    // A pattern can span a name and its value, such as a password field.
+    if (typeof safe === "string" || typeof safe === "number") {
+      const pair = JSON.stringify({ [safeKey]: safe });
+      if (scanners.some((scanner) => scanner.has(pair))) safe = REDACTED;
+    }
+    changed ||= safeKey !== key || safe !== nested;
+    return [safeKey, safe] as const;
+  });
+  return changed ? Object.fromEntries(entries) : value;
+}
+
+/** What a sender is told when the thread's history will not show their message as written. */
+export function sentMessageSecretNotice(
+  text: string,
+  scanners: readonly SecretScanner[] | undefined,
+): string | undefined {
+  if (!scanners)
+    return "This message could not be checked for secrets, so the thread history withholds it.";
+  const sent = redactLaneBriefText(text);
+  const masked = maskSecretString(sent, scanners);
+  if (masked === sent) return;
+  return masked === undefined || noteMaskedText(masked) === WITHHELD_NOTICE
+    ? `${WITHHELD_NOTICE} The thread history does not show this message.`
+    : "Part of this message looked like a secret and is masked in the thread history.";
 }
