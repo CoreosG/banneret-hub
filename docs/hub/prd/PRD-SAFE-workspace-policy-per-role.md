@@ -247,6 +247,12 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
 - Agent decision, pending review: Sharing & access has no field to type a code, so the member's prompt says to
   confirm this device there from a device already in use, and shows the code only while a terminal is asking
   for it.
+- Agent decision, pending review: an empty company workspace on an unconfirmed device shows that same prompt on
+  the home screen in place of **Add project**, and its title in the sidebar's empty line (H5 counts opening a view
+  of a company workspace). It asks about the primary machine when that one requires confirmation, else the first
+  connected machine that does.
+- Agent decision, pending review: a thread refused for lack of confirmation asks again every 5 seconds while it
+  is open. Other permission refusals still wait for a new connection.
 
 ## Open points
 

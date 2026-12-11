@@ -58,6 +58,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  DEVICE_UNCONFIRMED_ERROR,
   makeEnvironmentThreadState,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
@@ -718,6 +719,41 @@ describe("EnvironmentThreads", () => {
         expect(settled.status).toBe(status);
         expect(yield* Ref.get(harness.loaderCalls)).toBe(after);
       }),
+  );
+
+  it.effect("opens a refused thread once the device is confirmed", () =>
+    Effect.gen(function* () {
+      const refusal = new EnvironmentAuthorizationError({
+        code: "device_unconfirmed",
+        message: "Not confirmed",
+        requiredScope: "orchestration:read",
+      });
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        // The second retry is the first one after the confirmation.
+        httpSnapshots: [
+          { _tag: "unavailable" },
+          { _tag: "present", snapshot: { snapshotSequence: 1, projection: BASE_PROJECTION } },
+        ],
+        streamFor: (subscription) =>
+          subscription < 3 ? (Stream.fail(refusal) as never) : undefined,
+      });
+      const refused = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+      expect(Option.getOrThrow(refused.error)).toBe(DEVICE_UNCONFIRMED_ERROR);
+
+      yield* TestClock.adjust("5 seconds");
+      yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
+        Stream.filter((count) => count === 2),
+        Stream.runHead,
+      );
+      yield* TestClock.adjust("5 seconds");
+      const opened = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(Option.getOrThrow(opened.data)).toEqual(BASE_PROJECTION);
+      expect(Option.isNone(opened.error)).toBe(true);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(2);
+    }),
   );
 
   it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>

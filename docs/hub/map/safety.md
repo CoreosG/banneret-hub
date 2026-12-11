@@ -100,8 +100,10 @@ A company sets them per role in Settings → Accounts → Safeguards
 
 While a workspace asks for device confirmation, a paired phone, browser or linked machine that nobody has
 confirmed gets nothing that workspace owns. Default, Personal and Solo threads work as before. Settings →
-Banneret, and a company thread opened directly, say **Confirm this device to open <workspace>**. Company threads
-appear in the list once it is confirmed [apps/server/src/banneret/deviceGate.ts].
+Banneret, a company thread opened directly, and the home screen and sidebar of the empty company workspace say
+**Confirm this device to open <workspace>**. Once it is confirmed, company threads appear in the list and an open
+thread that was refused loads within seconds [apps/server/src/banneret/deviceGate.ts]
+[packages/client-runtime/src/state/threads.ts].
 
 | Read path                                         | What an unconfirmed device gets                                   |
 | ------------------------------------------------- | ----------------------------------------------------------------- |

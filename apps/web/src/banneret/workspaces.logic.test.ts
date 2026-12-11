@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  type BanneretEnrolmentView,
   type BanneretWorkspace,
   type RepositoryIdentity,
   ThreadId,
@@ -20,6 +21,7 @@ import {
   filterThreadsForWorkspace,
   workspaceIdForThread,
   joinedWorkspaces,
+  machineAskingConfirmation,
   notSignedInWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
@@ -819,5 +821,31 @@ describe("sidebar search over No project threads", () => {
   it("finds the copy left behind in a workspace that does not list the continuation", () => {
     expect(searched("personal", client.id)).toEqual(["copy"]);
     expect(searched("personal", null)).toEqual(["continuation"]);
+  });
+});
+
+describe("machineAskingConfirmation", () => {
+  const relay = "https://relay.example";
+  const linked = EnvironmentId.make("linked");
+  const primary = EnvironmentId.make("primary");
+  const view = (deviceConfirmation: boolean, relayOrigin = relay) => ({
+    relayOrigin,
+    state: "configured" as const,
+    safeguards: { deviceConfirmation } as NonNullable<BanneretEnrolmentView["safeguards"]>,
+  });
+
+  it("takes the primary machine when it asks, else any that does", () => {
+    const both = { [linked]: [view(true)], [primary]: [view(true)] };
+    expect(machineAskingConfirmation(both, relay, primary)).toBe(primary);
+    expect(machineAskingConfirmation({ ...both, [primary]: [view(false)] }, relay, primary)).toBe(
+      linked,
+    );
+    expect(machineAskingConfirmation(both, relay, null)).toBe(linked);
+  });
+
+  it("is null without a relay, for another relay and when no confirmation is asked", () => {
+    const machines = { [primary]: [view(true, "https://other.example"), view(false)] };
+    expect(machineAskingConfirmation(machines, relay, primary)).toBeNull();
+    expect(machineAskingConfirmation({ [primary]: [view(true)] }, undefined, primary)).toBeNull();
   });
 });
