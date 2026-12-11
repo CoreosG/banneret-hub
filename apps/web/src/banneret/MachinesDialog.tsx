@@ -208,8 +208,9 @@ function CompanyMachines(props: {
   // True from the moment the relay drops until a list read after it came back has landed.
   const [outdated, setOutdated] = useState(false);
   if (unreachable && !outdated) setOutdated(true);
+  const stopped = machineListBlock(view?.health);
   // An unreachable relay has its own words, in the rows and in place of the list.
-  const block = unreachable ? null : machineListBlock(view?.health);
+  const block = unreachable ? null : stopped;
   // Where the relay may still list them, only a list that failed says why.
   const refusal = block?.mayStillList && (items !== null || error === null) ? null : block;
 
@@ -222,9 +223,9 @@ function CompanyMachines(props: {
     } else setError(result.message);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens, and again when the relay comes back
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens, and again when what stops the list changes or clears
   useEffect(() => {
-    if (unreachable) return;
+    if (stopped === machineListBlock("unreachable")) return;
     let current = true;
     void enrolmentRpc.machines({ environmentId, relayOrigin: props.origin }).then((result) => {
       if (!current) return;
@@ -238,7 +239,7 @@ function CompanyMachines(props: {
     return () => {
       current = false;
     };
-  }, [environmentId, props.origin, unreachable]);
+  }, [environmentId, props.origin, stopped]);
 
   const loadMore = async () => {
     if (nextCursor === null) return;

@@ -77,10 +77,12 @@ succeeds [apps/web/src/banneret/MachinesDialog.tsx]. Until then no other machine
 behind on the company's policy keeps its badge without the "when it's back online" note
 [apps/web/src/banneret/machinePolicy.logic.ts, `machinePolicyRow`].
 
-When the relay refuses or does not allow the machine, or the machine's clock is off, the rows keep the values they
-had and a line above the list says why it can't be listed or updated. A relay that does not allow one call may
-still list the machines, so then the line shows only when the list failed
-[apps/web/src/banneret/enterprise.logic.ts, `machineListBlock`].
+When the relay refuses, does not allow or no longer knows the machine, or the machine's clock is off, the rows
+keep the values they had and a line above the list says why it can't be listed or updated. The same goes for a
+relay whose answers don't match this version or whose settings can't be verified. "Does not allow" and those last
+two can come from one call while the relay still lists the machines, so then the line shows only when the list
+failed [apps/web/src/banneret/enterprise.logic.ts, `machineListBlock`]. The open panel reads the list again
+whenever the state changes or clears.
 
 | Status (UI text)                        | Condition                                                                                                                               | Stored where             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
