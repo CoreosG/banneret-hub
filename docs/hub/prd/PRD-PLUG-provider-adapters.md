@@ -24,11 +24,13 @@ integrated.
   session starts. While a company policy cannot be read, tool calls that change something are refused where no
   approval list holds them, and the refusal says the settings couldn't be read
   ([safety map](../map/safety.md)).
+- A company thread says when its provider uses its own permission prompts and Hub guards apply only when it
+  asks (R3). The line follows what the provider's session reports, so it shows for Antigravity; OpenCode reports
+  that it enforces the policy itself.
 - The [providers map](../map/providers.md) describes the shipped integration.
 
-Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); unloading a copy that
-Antigravity loads from its own config (R4); and a run of the OpenCode and Antigravity integrations against the
-real agents.
+Still open: unloading a copy that Antigravity loads from its own config (R4); and a run of the OpenCode and
+Antigravity integrations against the real agents.
 
 ## Agent decisions
 
@@ -61,6 +63,9 @@ real agents.
 - Agent decision, pending review: the instruction comparison leaves out files meant to differ from the shared one (`.local.md`, `.override.md`) and fallback names.
 - Agent decision, pending review: the Cursor profile takes its commands folder and its two CLI permission files from the Hub's earlier code, because the pages read do not name them.
 - Agent decision, pending review: setup sync still uses each provider's usual home folder and does not follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, as before.
+- Agent decision, pending review: R3's notice follows the session's `client-boundary` enforcement and not the profile's `cannotCarry`, because every shipped profile can carry the one shipped guard.
+- Agent decision, pending review: the notice says Hub guards apply only when the provider asks, because the Hub still decides the calls Antigravity asks about.
+- Agent decision, pending review: the notice shows only in a company thread, once the provider has a session, and cannot be dismissed.
 
 ## For the security review:
 
