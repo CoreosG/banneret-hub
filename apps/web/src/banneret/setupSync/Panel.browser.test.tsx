@@ -320,3 +320,13 @@ it("offers the AGENTS.md setting with sync off, and writes only after its previe
     [{ kind: "cancel", token: "setting-preview" }],
   ]);
 });
+
+it("can undo the saved setting from its row while sync is off", async () => {
+  const { Example, send } = harness(
+    { ...off, canUndo: true, agentsSetting: { state: "saved", providers: ["claudeCode"] } },
+    () => off,
+  );
+  await using screen = await render(<Example />);
+  await screen.getByRole("button", { name: "Undo last change" }).click();
+  expect(send.mock.calls).toEqual([[{ kind: "undo" }]]);
+});

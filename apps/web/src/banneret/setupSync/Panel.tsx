@@ -393,20 +393,32 @@ export function SetupSyncPanel({
             title="Read AGENTS.md in your own sessions"
             description={`${view.agentsSetting.providers.map((id) => providers[id]).join(", ")}. ${agentsSettingText[view.agentsSetting.state]}`}
             control={
-              view.agentsSetting.state !== "own" && (
-                <Button
-                  variant="outline"
-                  disabled={disabled || busy || view.referenceOnly}
-                  onClick={() =>
-                    void act(
-                      { kind: "agentsSetting", on: view.agentsSetting?.state === "off" },
-                      { kind: "preview" },
-                    )
-                  }
-                >
-                  {view.agentsSetting.state === "off" ? "Preview change" : "Preview removal"}
-                </Button>
-              )
+              <div className="flex flex-wrap justify-end gap-2">
+                {/* With sync off there are no sync details to hold the Undo button. */}
+                {view.canUndo && !view.enabled && (
+                  <Button
+                    variant="ghost"
+                    disabled={disabled || busy}
+                    onClick={() => void act({ kind: "undo" }, { kind: "preview" })}
+                  >
+                    Undo last change
+                  </Button>
+                )}
+                {view.agentsSetting.state !== "own" && (
+                  <Button
+                    variant="outline"
+                    disabled={disabled || busy || view.referenceOnly}
+                    onClick={() =>
+                      void act(
+                        { kind: "agentsSetting", on: view.agentsSetting?.state === "off" },
+                        { kind: "preview" },
+                      )
+                    }
+                  >
+                    {view.agentsSetting.state === "off" ? "Preview change" : "Preview removal"}
+                  </Button>
+                )}
+              </div>
             }
           />
         </SettingsSection>

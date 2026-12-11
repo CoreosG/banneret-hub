@@ -101,6 +101,15 @@ describe.skipIf(windows)("the session hook", () => {
     ).toBeUndefined();
   });
 
+  it("gives nothing to a session started without the project's files", async () => {
+    const { root, repo } = await project({ "AGENTS.md": "Be brief." });
+    const old = await executable(root, "2.1.276");
+    const options = { cwd: repo, env: { HOME: root }, pathToClaudeCodeExecutable: old };
+    expect(await sessionHook(options)).toBeDefined();
+    // As a chat run outside the workspace sandbox is started.
+    expect(await sessionHook({ ...options, settingSources: [] })).toBeUndefined();
+  });
+
   it("covers a settings file from the launch arguments, unless the person's settings decide", async () => {
     const { root, repo } = await project({ "AGENTS.md": "Be brief.", "CLAUDE.md": "Tabs." });
     const settings = NodePath.join(root, "settings.json");

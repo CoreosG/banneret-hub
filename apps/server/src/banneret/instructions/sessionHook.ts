@@ -116,11 +116,13 @@ async function decided(settingsFile: string, cwd: string, env: Options["env"]) {
 
 /**
  * The hook for a session the setting cannot reach, or undefined when it reaches it. A resumed
- * session still holds what its first message got, so it gets nothing again.
+ * session still holds what its first message got, so it gets nothing again. A session started
+ * without the project's files gets none from here either.
  */
 export async function sessionHook(options: Options): Promise<HookCallback | undefined> {
   const { cwd, settings, resume, pathToClaudeCodeExecutable: executable, env } = options;
-  if (!cwd || resume !== undefined) return undefined;
+  if (!cwd || resume !== undefined || options.settingSources?.includes("project") === false)
+    return undefined;
   const old = executable !== undefined && (await tooOld(executable, env));
   // A settings file named in the launch arguments cannot take the setting.
   if (!old && (typeof settings !== "string" || (await decided(settings, cwd, env))))
