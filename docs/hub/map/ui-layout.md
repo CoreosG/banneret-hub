@@ -482,7 +482,7 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 A mockup of a new screen is drawn by the app itself, so it looks like the app. `T3CODE_MOCKUPS=1 vp dev` in
 `apps/web` serves `/__mockups/<screen>?state=<state>&theme=light|dark`: the real shell and pages boot against an
 in-memory environment with sample data, and no server runs. A build never includes it
-[apps/web/vite/mockups.ts:12]. The screens and their states are listed in [apps/web/mockups/manifest.ts:17], and
+[apps/web/src/banneret/mockupsEntry.ts:17]. The screens and their states are listed in [apps/web/mockups/manifest.ts:17], and
 `node mockups/capture.ts <folder>` screenshots them and writes a review page.
 
 The new pieces a mockup shows live in `apps/web/src/banneret/`, where the feature will use them. No product route

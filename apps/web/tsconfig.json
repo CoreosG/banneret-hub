@@ -42,8 +42,5 @@
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
     "../../scripts/lib/third-party-licenses.ts"
-  ],
-  // Loaded only by path (vite/mockups.ts). It names a client-runtime source file, which a composite
-  // project may not pull in.
-  "exclude": ["mockups/driver.ts"]
+  ]
 }
