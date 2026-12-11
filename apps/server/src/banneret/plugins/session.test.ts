@@ -1,4 +1,4 @@
-// What a new agent session gets when the Hub cannot look up its thread's company servers.
+// What a new agent session gets when the Hub cannot look up its thread's company servers or policy.
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -6,7 +6,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import { McpServer } from "effect/ai";
 
-import { breakFile, environmentId, inThread, makeHub } from "../sources/company.testkit.ts";
+import { Features } from "../Features.ts";
+import {
+  breakFile,
+  companyPolicy,
+  environmentId,
+  inThread,
+  makeHub,
+} from "../sources/company.testkit.ts";
 import { isUnchecked } from "../sources/ownCopies.ts";
 import { put, workspacesFilePath } from "../Workspaces.ts";
 
@@ -17,6 +24,30 @@ const own = [
   ["t3-code", {}],
 ] as const;
 
+/** Issues a session and checks it got a company's limits, with one line in the log. */
+const expectFailedClosed = Effect.fn("Test.expectFailedClosed")(function* (
+  issue: Effect.Success<typeof hub>["issue"],
+) {
+  const lines: string[] = [];
+  const logger = Logger.make(({ message }) => void lines.push(JSON.stringify(message)));
+
+  const plugins = (yield* issue.pipe(
+    Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+  ))!;
+
+  expect(plugins).toMatchObject({ companyOwned: true, companyWorkspace: true });
+  expect(plugins.pluginOpenCode).toEqual({});
+  expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
+  expect(plugins.switchOffInAntigravity!(own, own)).toEqual({
+    servers: {},
+    leaveOut: ["mine"],
+    refuse: ["mine"],
+  });
+  expect(isUnchecked(threadId)).toBe(true);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("Could not look up a thread's company servers");
+});
+
 it.live.each(["workspaces", "company servers"] as const)(
   "fails closed and logs once when the Hub's %s file cannot be read",
   (file) =>
@@ -25,26 +56,75 @@ it.live.each(["workspaces", "company servers"] as const)(
       Effect.gen(function* () {
         const { issue } = yield* hub;
         yield* breakFile(file);
-        const lines: string[] = [];
-        const logger = Logger.make(({ message }) => void lines.push(JSON.stringify(message)));
 
-        const plugins = (yield* issue.pipe(
-          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-        ))!;
-
-        expect(plugins).toMatchObject({ companyOwned: true, companyWorkspace: true });
-        expect(plugins.pluginOpenCode).toEqual({});
-        expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
-        expect(plugins.switchOffInAntigravity!(own, own)).toEqual({
-          servers: {},
-          leaveOut: ["mine"],
-          refuse: ["mine"],
-        });
-        expect(isUnchecked(threadId)).toBe(true);
-        expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain("Could not look up a thread's company servers");
+        yield* expectFailedClosed(issue);
       }),
     ),
+);
+
+const unreadablePolicies = [
+  { problem: "its feature policy cannot be parsed", state: { featurePolicy: null } },
+  { problem: "its saved join cannot be read", state: { damagedJoin: true } },
+];
+
+it.live.each(unreadablePolicies)("fails closed and logs once when $problem", ({ state }) =>
+  inThread(
+    threadId,
+    Effect.gen(function* () {
+      const { issue } = yield* hub;
+      yield* companyPolicy(state);
+
+      yield* expectFailedClosed(issue);
+    }),
+  ),
+);
+
+// The running server provides `Features` above the layer that issues sessions.
+it.live.each(unreadablePolicies)(
+  "fails closed without the feature service when $problem",
+  ({ state }) =>
+    inThread(
+      threadId,
+      Effect.gen(function* () {
+        const { issue } = yield* hub;
+        yield* companyPolicy(state);
+
+        yield* expectFailedClosed(issue);
+      }).pipe(Effect.provideService(Features, Features.defaultValue())),
+    ),
+);
+
+it.live("keeps the person's servers when a readable policy turns plugins off", () =>
+  inThread(
+    threadId,
+    Effect.gen(function* () {
+      const { issue } = yield* hub;
+      yield* companyPolicy({ featurePolicy: { plugins: { enabled: false } } });
+
+      const plugins = (yield* issue)!;
+
+      expect(plugins).toMatchObject({ companyOwned: true, pluginOpenCode: {} });
+      expect(plugins.switchOffInOpenCode).toBeUndefined();
+      expect(isUnchecked(threadId)).toBe(false);
+    }),
+  ),
+);
+
+it.live("lifts the limits at the next session once the policy can be read", () =>
+  inThread(
+    threadId,
+    Effect.gen(function* () {
+      const { issue } = yield* hub;
+      yield* companyPolicy({ featurePolicy: null });
+      yield* issue;
+      yield* companyPolicy({});
+
+      const plugins = (yield* issue)!;
+
+      expect(isUnchecked(threadId)).toBe(false);
+      expect(Object.keys(plugins.pluginOpenCode!)).toEqual(["co-fixture-gw"]);
+    }),
+  ),
 );
 
 it.live("lifts the limits at the next session once the lookup works again", () =>
@@ -64,7 +144,13 @@ it.live("lifts the limits at the next session once the lookup works again", () =
   ),
 );
 
-it.live("leaves a personal chat alone when only the orchestrator file is broken", () =>
+it.live.each([
+  { problem: "only the orchestrator file is broken", damage: breakFile("orchestrators") },
+  {
+    problem: "a company's policy cannot be read",
+    damage: companyPolicy({ featurePolicy: null, damagedJoin: true }),
+  },
+])("leaves a personal chat alone when $problem", ({ damage }) =>
   inThread(
     threadId,
     Effect.gen(function* () {
@@ -73,7 +159,7 @@ it.live("leaves a personal chat alone when only the orchestrator file is broken"
         yield* workspacesFilePath,
         '{"workspaces":[]}',
       );
-      yield* breakFile("orchestrators");
+      yield* damage;
 
       const plugins = (yield* issue)!;
 

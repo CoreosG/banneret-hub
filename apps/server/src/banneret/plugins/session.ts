@@ -10,10 +10,12 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ServerConfig } from "../../config.ts";
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import { isOutsideThread } from "../sandbox/OutsideThread.ts";
+import { BanneretEnrolment, enterpriseWorkspaceId } from "../relay/Enrolment.ts";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -77,15 +79,35 @@ export const pluginsForThread = Effect.fn(function* (
   return plugins;
 });
 
+class CompanyPolicyUnreadable extends Schema.TaggedError<CompanyPolicyUnreadable>()(
+  "CompanyPolicyUnreadable",
+  { relayOrigin: Schema.String, unreadable: Schema.Literals(["featurePolicy", "savedJoin"]) },
+) {}
+
+/**
+ * Fails when the company's feature policy cannot be read: it did not parse or verify (`null`), or the
+ * saved join that holds it is damaged. Asks the enrolment, because `Features` is provided above the
+ * layer that issues sessions.
+ */
+const requireCompanyPolicy = Effect.fn(function* (relayOrigin: string) {
+  const enrolment = yield* BanneretEnrolment;
+  if ((yield* enrolment.unreadableWorkspaces).includes(enterpriseWorkspaceId(relayOrigin)))
+    return yield* new CompanyPolicyUnreadable({ relayOrigin, unreadable: "savedJoin" });
+  if ((yield* enrolment.status(relayOrigin)).featurePolicy === null)
+    return yield* new CompanyPolicyUnreadable({ relayOrigin, unreadable: "featurePolicy" });
+});
+
 /**
  * What a new agent session gets. `company` is true for a company workspace and for a thread whose
- * owner cannot be told. Fails when that company's servers cannot be looked up.
+ * owner cannot be told. Fails when that company's policy or servers cannot be looked up.
  */
 const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: EnvironmentId) {
   const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
   // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
   const company = found === null || found.owner?.kind === "enterprise";
+  const relay = found?.owner?.relay;
+  if (relay && offersPlugins(thread)) yield* requireCompanyPolicy(relay.origin);
   const lookup = offersPlugins(thread)
     ? pluginsForOwner(found?.owner, loadSourcesFor)
     : Effect.succeed([]);

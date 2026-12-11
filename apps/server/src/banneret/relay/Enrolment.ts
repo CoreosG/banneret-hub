@@ -515,7 +515,7 @@ const heldOf = (state: Persisted, withhold = false) => {
 };
 
 /** `ent-` + the first 16 hex of sha256(origin): one Enterprise workspace per relay, on every environment. */
-const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
+export const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
 
 const sanitize = (
   value: string,
