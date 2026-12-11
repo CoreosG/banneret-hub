@@ -378,10 +378,11 @@ const storeUpload = Effect.fn("WorkspaceFiles.storeUpload")(function* (
           await NodeFSP.copyFile(partPath, entry.absolutePath, NodeFSP.constants.COPYFILE_EXCL);
         }
       },
-      catch: (cause) => cause as NodeJS.ErrnoException,
+      // Wrapped so the retry can still read the system's error code.
+      catch: (cause) => ({ cause }),
     });
     yield* retryLockedRename(publish).pipe(
-      Effect.mapError(ioError(`'${claims.relativePath}' already exists.`)),
+      Effect.mapError(({ cause }) => ioError(`'${claims.relativePath}' already exists.`)(cause)),
     );
   }).pipe(Effect.ensuring(Effect.promise(() => NodeFSP.rm(partPath, { force: true }))));
 });

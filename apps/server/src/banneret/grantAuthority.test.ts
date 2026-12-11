@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - names a Windows pipe for a plain socket server
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";

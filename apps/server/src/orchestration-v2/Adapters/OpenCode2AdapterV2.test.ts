@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - joins expected paths as the adapter does
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
