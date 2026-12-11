@@ -38,6 +38,8 @@ export function useHandoffProject(
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   /** The chosen machine's name. */
   machine = "",
+  /** `projectChoices` is all the move may go to. */
+  complete = false,
 ) {
   const gt = useGT();
   const thread = useThreadShell(threadRef);
@@ -53,7 +55,11 @@ export function useHandoffProject(
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-  const candidates = handoffProjectCandidates(needsProject ? projectChoices : undefined, synced);
+  const candidates = handoffProjectCandidates(
+    needsProject ? projectChoices : undefined,
+    synced,
+    complete,
+  );
   const titleOf = (candidate: ThreadHandoffProjectChoice) =>
     handoffNewProjectName(candidate.id) !== null
       ? gt`New project on ${{ machine }}`

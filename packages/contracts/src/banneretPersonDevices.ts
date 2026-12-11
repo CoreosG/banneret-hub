@@ -131,6 +131,8 @@ export const firstDeviceChangesRpc = Rpc.make(FIRST_DEVICE_CHANGES_WS_METHOD, {
     confirmedAt: Schema.NullOr(Schema.Int),
     confirmationRevision: Schema.optionalKey(Schema.String),
     challenge: Schema.NullOr(Schema.String),
+    /** Present while the subscribing device needs confirming before it opens company work. */
+    unconfirmed: Schema.optionalKey(Schema.Literal(true)),
   }),
   error: Schema.Union([EnvironmentAuthorizationError, PersonDeviceError]),
   stream: true,

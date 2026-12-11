@@ -476,13 +476,23 @@ describe("machineListBlock", () => {
     ["refused", "the relay refused this machine"],
     ["forbidden", "the relay does not allow this machine"],
     ["clock_wrong", "this machine's clock is off"],
+    ["unknown_machine", "the relay no longer knows this machine"],
+    ["invalid_reply", "the relay's answers don't match this version of Banneret Hub"],
+    ["invalid_capabilities", "the relay's settings could not be verified"],
   ] as const)("says why no machines are listed while the relay is %s", (health, reason) => {
     expect(machineListBlock(health)?.reason).toBe(reason);
   });
 
-  it("expects a list anyway only from a relay that forbids single calls", () => {
-    expect(machineListBlock("forbidden")?.mayStillList).toBe(true);
-    expect(machineListBlock("refused")?.mayStillList).toBe(false);
+  it.each([
+    ["unreachable", false],
+    ["refused", false],
+    ["clock_wrong", false],
+    ["unknown_machine", false],
+    ["forbidden", true],
+    ["invalid_reply", true],
+    ["invalid_capabilities", true],
+  ] as const)("knows whether a list can still come while the relay is %s", (health, may) => {
+    expect(machineListBlock(health)?.mayStillList).toBe(may);
   });
 
   it("gives no reason while the relay lists them", () => {

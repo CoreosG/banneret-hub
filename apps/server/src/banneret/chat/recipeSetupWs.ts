@@ -2,7 +2,6 @@ import {
   policyTargetOf,
   resolveWorkspacePolicy,
   WorkspacePolicyContext,
-  anyWorkspacePolicy,
 } from "../workspacePolicy.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
@@ -13,6 +12,7 @@ import {
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Rpc from "effect/rpc/Rpc";
 import { installPeerTranscriptViewer } from "../peerTranscriptViewer.ts";
@@ -22,8 +22,8 @@ import {
   makeSetupOwnerCheck,
   onlySetupOwnerShell,
   onlySetupOwnerThread,
-  publicThread,
   RecipeSetupOwner,
+  visibleSnapshot,
   withSetupOwner,
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
@@ -36,6 +36,8 @@ import {
 } from "../sensitiveActions.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 import { isUnconfirmedDevice } from "../personSession.ts";
+import { installDeviceGate } from "../deviceGateWs.ts";
+import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -78,12 +80,13 @@ export function installRecipeRpcPrivacy(handlers: object, owner: Effect.Effect<b
         }
         const effect =
           method === methods.getArchivedShellSnapshot
-            ? Effect.map(
+            ? Effect.flatMap(
                 response as Effect.Effect<
                   { threads: ReadonlyArray<{ id: string }> },
                   EnvironmentAuthorizationError
                 >,
-                (snapshot) => ({ ...snapshot, threads: snapshot.threads.filter(publicThread) }),
+                // The archive hides private chats even from their person.
+                (snapshot) => visibleSnapshot(snapshot, false),
               )
             : response;
         return guardSetupRpc(method, input, effect).pipe(withSetupOwner(owner));
@@ -116,11 +119,12 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
   const threads = yield* ThreadManagementService;
-  installCompanyDeviceGate(
-    handlers,
+  // Cached for a moment: a filtered stream asks once per row.
+  const unconfirmed = yield* Effect.cachedWithTTL(
     isUnconfirmedDevice(auth[0], auth[1]).pipe(Effect.provideContext(deviceContext)),
-    yield* localMachineLabel,
+    "1 second",
   );
+  installDeviceGate(handlers, unconfirmed, yield* folderOwners(threads), yield* localMachineLabel);
   installSensitiveWsDispatch(
     handlers,
     person,
@@ -161,41 +165,32 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   }
 });
 
-type RuntimeQuestion = NonNullable<ReturnType<typeof runtimeQuestionTarget>>;
+/** Which thread or project each folder on this machine belongs to. Unreadable means none. */
+const folderOwners = Effect.fnUntraced(function* (threads: ThreadManagementService["Service"]) {
+  const projects = yield* Effect.serviceOption(ProjectStoreV2);
+  if (Option.isNone(projects)) return Effect.succeed([]);
+  return Effect.all([projects.value.listShells(), threads.getShellSnapshot()]).pipe(
+    Effect.map(([roots, { threads: active, archivedThreads }]) => [
+      ...roots.map((project) => ({
+        path: project.workspaceRoot,
+        target: { projectId: project.id },
+      })),
+      ...[...active, ...archivedThreads].flatMap((thread) =>
+        thread.worktreePath
+          ? [
+              {
+                path: thread.worktreePath,
+                target: { threadId: thread.id, projectId: thread.projectId },
+              },
+            ]
+          : [],
+      ),
+    ]),
+    Effect.orElseSucceed(() => []),
+  );
+});
 
-/**
- * A company workspace that asks for device confirmation is closed to a device nobody has confirmed:
- * any call naming its thread, project or relay is refused. Everything else stays open.
- */
-function installCompanyDeviceGate(
-  handlers: object,
-  unconfirmed: Effect.Effect<boolean>,
-  machine = "this machine",
-) {
-  const table = handlers as Record<string, Handler>;
-  for (const [name, handle] of Object.entries(table)) {
-    table[name] = (input, options) => {
-      const target = policyTargetOf(input);
-      if (Object.keys(target).length === 0) return handle(input, options);
-      const authorize = Effect.gen(function* () {
-        if (
-          (yield* anyWorkspacePolicy("deviceConfirmation")) &&
-          (yield* resolveWorkspacePolicy("deviceConfirmation", target)) &&
-          (yield* unconfirmed)
-        )
-          return yield* new EnvironmentAuthorizationError({
-            message: deviceConfirmationRefusal(machine).message,
-            requiredScope: AuthOrchestrationOperateScope,
-          });
-      });
-      return Rpc.wrapMap(handle(input, options), (response) =>
-        isStream(response)
-          ? Stream.unwrap(Effect.as(authorize, response))
-          : Effect.andThen(authorize, response),
-      );
-    };
-  }
-}
+type RuntimeQuestion = NonNullable<ReturnType<typeof runtimeQuestionTarget>>;
 
 /** Apply the registry to the complete handler table before the RPC transport registers it. */
 export function installSensitiveWsDispatch(
@@ -226,7 +221,7 @@ export function installSensitiveWsDispatch(
           return;
         if (question && (yield* isRuntimeQuestion(question.threadId, question.requestId))) return;
         return yield* new EnvironmentAuthorizationError({
-          message: deviceConfirmationRefusal(machine).message,
+          ...deviceConfirmationRefusal(machine),
           requiredScope: AuthOrchestrationOperateScope,
         });
       });

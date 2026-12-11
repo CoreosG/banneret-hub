@@ -215,6 +215,9 @@ an approval or a thread question.
 Needs you is the one place that lists what waits on the person's decision. A background wait that only the
 person can end counts as a thread question: the relay is told the agent waits on a question, and the item stays
 until the wait ends [apps/server/src/banneret/NeedsWorkspace.ts] [apps/server/src/banneret/relay/Facts.ts].
+It has no question card in the thread, so its row on the Work tab reads **Waiting** and "Opens the thread", and
+this machine titles the relay's item "An agent is waiting for you"
+[apps/web/src/banneret/orchestratorSurface/needsYou.ts].
 
 **Workflow questions.** In a company workspace, each open question of a workflow run is listed under **Workflow
 questions** (All and Questions), on the Work tab, and in the Needs you count. **Open in Workflows** opens the

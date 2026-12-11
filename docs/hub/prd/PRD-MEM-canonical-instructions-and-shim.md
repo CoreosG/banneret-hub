@@ -6,14 +6,20 @@ Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R1
 personal level (R1 to R4, R6, R7, R11) with its screen
 ([map](../map/skills-and-instructions.md#one-instructions-file)), **Keep in step automatically**, the drift check
 when a turn ends, a [merge of a project's own files](#project-files), in its root folder and the folders below,
-and **What this chat follows** in the chat's Memory panel. Not built: R5's ways of reaching a provider without
-writing a file, and R9's list in the switch notice and in Settings → Memory.
+**What this chat follows** in the chat's Memory panel, and two of R5's
+[ways of reaching a provider](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd):
+its own setting for Hub sessions, and a Hub note. Not built: R5's tick that writes the setting into the provider's
+settings, the text at session start through the hook adapter, and R9's list in the switch notice and in
+Settings → Memory.
 
 ## Current behaviour
 
 - On a computer that opted in, the Hub writes the personal instruction files in the [shim spec](#shim-spec)
-  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting. In a project it writes only
-  files git does not track, and only when the person applies a preview of [that project](#project-files).
+  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider settings file. In a project it writes
+  only files git does not track, and only when the person applies a preview of [that project](#project-files).
+- On every computer, a session the app server starts is brought to the project's `AGENTS.md` with a session setting or a
+  note, and no file changes
+  ([map](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd)).
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
@@ -350,6 +356,13 @@ MEM-04 says never.
   the Hub; not `CLAUDE.local.md` or rule files, and not files in folders below the chat's folder.
 - Agent decision, pending review: the Hub does not send a file that links outside its repository, or outside its own
   folder when it is not in one.
+
+- Agent decision, pending review: a Hub session gets the provider's `AGENTS.md` setting on every computer, opted in
+  or not, because no file changes. The session's own value wins.
+- Agent decision, pending review: R5's Hub note goes only to a provider without a profile, since nothing says
+  whether it reads `AGENTS.md`. It names the files and never carries their text.
+- Agent decision, pending review: the note is added to the person's message, because those providers ignore other
+  added notes. It is not repeated when the provider shortens its context.
 
 ## Folds into
 

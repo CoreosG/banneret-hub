@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { withPointerNote } from "../instructions/pointerNote.ts";
 import { inlineIndexDrivers, promptReminders } from "../memory/promptHook.ts";
 import { personaReminder } from "../personas/turnGate.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
@@ -136,7 +137,7 @@ export const prepareTurn = Effect.fnUntraced(function* (
   appContext: NonNullable<ProviderAdapterV2TurnInput["appContext"]>[number][],
 ) {
   appContext.push(...(yield* turnReminders(input)));
-  const message = withInlineMemoryIndex(input, appContext);
+  const message = yield* withPointerNote(input, withInlineMemoryIndex(input, appContext));
   const policy = yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy);
   return { ...policy, ...(message === input.message ? {} : { message }) };
 });

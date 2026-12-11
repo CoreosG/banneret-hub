@@ -13,7 +13,9 @@ import claude from "../../../../../packages/banneret-plugin-kit/src/providerProf
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as SessionSettings from "../instructions/sessionSettings.ts";
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
+import { isPersonaSession, narrowClaude, personaCodexConfig } from "../personas/narrowing.ts";
 import {
   hasCompanyEntry,
   isT3Server,
@@ -57,9 +59,9 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
       const { threadId, cwd, config } = params as CodexLaunch;
       const company = hasCompanyEntry(config);
       // One app-server serves many threads; the config names the one this launch is for.
-      const unchecked = isUnchecked(
-        config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`],
-      );
+      const hubThread = config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`];
+      const persona = typeof hubThread === "string" && isPersonaSession(hubThread);
+      const unchecked = persona || isUnchecked(hubThread);
       if (!config || (!company && !unchecked)) return send(params as never);
       return Effect.gen(function* () {
         const folder = cwd || (threadId ? yield* savedFolder(threadId) : undefined);
@@ -73,7 +75,10 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
             return yield* CodexErrors.CodexAppServerRequestError.internalError(
               `This chat did not start: the Hub could not check your company's servers, and cannot switch off these MCP servers of yours: ${off.stillOn.join(", ")}. Try again, or rename them.`,
             );
-          return yield* send({ ...(params as object), config: off.config } as never);
+          return yield* send({
+            ...(params as object),
+            config: persona ? { ...off.config, ...personaCodexConfig } : off.config,
+          } as never);
         }
         const plan = switchOffInCodex(config, read.config.mcp_servers);
         const response = yield* send({ ...(params as object), config: plan.config } as never);
@@ -103,6 +108,16 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const claudeMcpFile = (level: "user" | "project") =>
   claude.mcp.configs.value.find((config) => config.level === level)!.path.replace(/^~\//, "");
 
+/** A folder and every folder over it. */
+const foldersUp = (path: Path.Path, from: string) => {
+  const folders = [from];
+  for (let folder = from; path.dirname(folder) !== folder;) {
+    folder = path.dirname(folder);
+    folders.push(folder);
+  }
+  return folders;
+};
+
 /**
  * The MCP servers in the person's Claude settings for one folder: their own and per-project ones in
  * `.claude.json`, and each `.mcp.json` from the folder up. Read only. A file that cannot be read or
@@ -122,12 +137,7 @@ const readClaudeServers = Effect.fn("BanneretOwnCopies.readClaudeServers")(funct
       Effect.map(record),
       Effect.orElseSucceed(() => record(undefined)),
     );
-  const folders: string[] = [];
-  for (let folder = cwd; folder;) {
-    folders.push(folder);
-    const parent = path.dirname(folder);
-    folder = parent === folder ? undefined : parent;
-  }
+  const folders = cwd ? foldersUp(path, cwd) : [];
   const user = yield* read(path.join(configDir || home, claudeMcpFile("user")));
   const shared = yield* Effect.forEach(folders, (folder) =>
     read(path.join(folder, claudeMcpFile("project"))),
@@ -137,6 +147,26 @@ const readClaudeServers = Effect.fn("BanneretOwnCopies.readClaudeServers")(funct
     ...folders.map((folder) => record(record(user.projects)[folder])),
     ...shared,
   ].flatMap((file): ReadonlyArray<OwnServer> => Object.entries(record(file.mcpServers)));
+});
+
+/**
+ * A persona's session, with the person's settings file read only for how they sign in. A file that
+ * cannot be read carries nothing over.
+ */
+const narrowedForPersona = Effect.fn("BanneretPersona.narrowClaude")(function* (
+  options: Parameters<typeof narrowClaude>[0],
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home =
+    options.env?.CLAUDE_CONFIG_DIR?.trim() ||
+    path.join(options.env?.HOME || (yield* HostProcess.HomeDirectory), ".claude");
+  const own = yield* fs.readFileString(path.join(home, "settings.json")).pipe(
+    Effect.flatMap(decodeJson),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const above = options.cwd ? foldersUp(path, path.dirname(options.cwd)) : [];
+  return narrowClaude(options, own, home, above);
 });
 
 /** Exported for its test, which puts a stand-in runner under it. */
@@ -150,21 +180,29 @@ export const claudeGuard = Layer.effect(
       input: Parameters<typeof runner.open>[0],
     ) {
       const { options } = input;
+      const persona = isPersonaSession(input.threadId);
       // The company's servers could not be looked up: only T3's own server, and none from a
       // settings file, plugin or claude.ai connector. managed-mcp.json already shuts those out,
       // and Claude refuses the flag beside it.
-      if (isUnchecked(input.threadId)) {
+      if (persona || isUnchecked(input.threadId)) {
         const managed = yield* hasClaudeManagedMcpConfig().pipe(Effect.provideContext(services));
+        const env: NodeJS.ProcessEnv = {
+          ...(options.env ?? hostEnvironment),
+          ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+        };
+        const ownOnly = {
+          ...options,
+          mcpServers: Object.fromEntries(
+            Object.entries(options.mcpServers ?? {}).filter(([name]) => isT3Server(name)),
+          ),
+          ...(managed ? {} : { strictMcpConfig: true }),
+          env,
+        };
         return yield* runner.open({
           ...input,
-          options: {
-            ...options,
-            mcpServers: Object.fromEntries(
-              Object.entries(options.mcpServers ?? {}).filter(([name]) => isT3Server(name)),
-            ),
-            ...(managed ? {} : { strictMcpConfig: true }),
-            env: { ...(options.env ?? hostEnvironment), ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-          },
+          options: persona
+            ? yield* narrowedForPersona(ownOnly).pipe(Effect.provideContext(services))
+            : ownOnly,
         });
       }
       if (!hasCompanyEntry(options.mcpServers)) return yield* runner.open(input);
@@ -202,6 +240,10 @@ const codexGuard = Layer.effect(
 );
 
 export const layer = Layer.merge(
-  claudeGuard.pipe(Layer.provide(ClaudeAdapterV2.layerQueryRunner)),
+  claudeGuard.pipe(
+    Layer.provide(
+      SessionSettings.claudeLayer.pipe(Layer.provide(ClaudeAdapterV2.layerQueryRunner)),
+    ),
+  ),
   codexGuard.pipe(Layer.provide(CodexAdapterV2.layerAppServerClientFactory)),
 );

@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import type { HttpClientResponse } from "effect/http";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 
-const deviceUnconfirmed = "device_unconfirmed";
+const deviceUnconfirmed = "device_unconfirmed" as const;
 const isDeviceUnconfirmed = Schema.is(Schema.Struct({ code: Schema.Literal(deviceUnconfirmed) }));
 
 export const localMachineLabel = Effect.gen(function* () {

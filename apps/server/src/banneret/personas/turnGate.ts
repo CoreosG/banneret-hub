@@ -81,7 +81,7 @@ export function personaReminder(threadId: string, updatedAt: string) {
   return [
     {
       key: `banneret_persona_${version}`,
-      text: `This chat is ${persona.duty ? "a duty run for" : "a personal session with"} the company persona "${persona.personaName}". Its approved instructions (version ${version}) are in AGENTS.md in your working folder. Read and follow them.`,
+      text: `This chat is ${persona.duty ? "a duty run for" : "a personal session with"} the company persona "${persona.personaName}". Its approved instructions (version ${version}) are in AGENTS.md in your working folder. Read and follow them. It also says what is and is not limited in this chat: never claim a limit it does not list.`,
       updatedAt,
     },
   ];

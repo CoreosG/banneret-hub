@@ -32,7 +32,8 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { readActiveAgentThreads } from "./activeAgentThreads.ts";
 import { linkedAgentActivityPath } from "./httpDispatchCatalog.ts";
 import { signOwnerConfirmation, verifyOwnerConfirmation } from "./linkedOrchestratorProof.ts";
-import { confirmedIncomingDevice } from "./personSession.ts";
+import { confirmedIncomingDevice, isUnconfirmedLink } from "./personSession.ts";
+import { UnconfirmedCaller } from "./deviceGate.ts";
 
 const noStore = { "cache-control": "no-store" };
 const denied = HttpServerResponse.empty({ status: 403, headers: noStore });
@@ -88,12 +89,18 @@ export const linkedAgentActivityRoute = HttpRouter.add(
       (ceiling === undefined || ceiling === "full-access") &&
       (yield* isSignedOwnerRead(caller.sessionId, request.headers));
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const device = yield* Effect.context<Effect.Services<ReturnType<typeof isUnconfirmedLink>>>();
     const threads = yield* readActiveAgentThreads({
       sessionId: caller.sessionId,
       environmentId,
       access: caller.access,
       owner,
-    });
+    }).pipe(
+      Effect.provideService(
+        UnconfirmedCaller,
+        isUnconfirmedLink(caller.sessionId).pipe(Effect.provideContext(device)),
+      ),
+    );
     if (threads === undefined) return denied;
     return HttpServerResponse.jsonUnsafe(
       { threads },

@@ -3,6 +3,7 @@
 // company workspace (docs/hub/map/skills-and-instructions.md#what-this-chat-follows). Which files, and
 // how much of each, is what "What this chat follows" lists as read.
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import { instructionChain, type ChainInput } from "./instructionChain.ts";
 
 async function start(path: string, length: number) {
@@ -20,13 +21,23 @@ async function start(path: string, length: number) {
   }
 }
 
-/** The text to add to the chat's instructions, or undefined when there is no file to send. */
-export async function sentInstructions(input: Omit<ChainInput, "company">) {
-  const { files } = await instructionChain({ ...input, company: true });
+/**
+ * The text to add to the chat's instructions, or undefined when there is no file to send.
+ * `startFolderOnly` leaves out every file above or beside the chat's folder, as a persona needs.
+ */
+export async function sentInstructions(
+  input: Omit<ChainInput, "company"> & { readonly startFolderOnly?: boolean },
+) {
+  const { startFolderOnly, ...chain } = input;
+  const { files } = await instructionChain({ ...chain, company: true });
   const sent = new Set<string>();
   const blocks: string[] = [];
   for (const file of files) {
     if (file.state !== "loaded" && file.state !== "cut") continue;
+    if (startFolderOnly) {
+      const within = NodePath.relative(input.startFolder ?? "", file.path);
+      if (within.startsWith("..") || NodePath.isAbsolute(within)) continue;
+    }
     const text = (await start(file.path, file.loadedBytes ?? file.bytes)).trim();
     // The same text twice, as with a CLAUDE.md that links to AGENTS.md, is sent once.
     if (!text || sent.has(text)) continue;

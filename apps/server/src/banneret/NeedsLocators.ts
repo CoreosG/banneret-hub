@@ -257,7 +257,12 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
                 threadId: thread.id,
                 title: thread.title,
                 updatedAt: DateTime.formatIso(thread.updatedAt),
-                kind: pending.kind === "user_input" ? ("question" as const) : ("approval" as const),
+                kind:
+                  "backgroundWait" in pending
+                    ? ("wait" as const)
+                    : pending.kind === "user_input"
+                      ? ("question" as const)
+                      : ("approval" as const),
               },
             ];
       });

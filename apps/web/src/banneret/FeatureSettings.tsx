@@ -34,6 +34,7 @@ import {
 import { CompanyPauseSettings } from "./CompanyPauseControls";
 import { PauseRecovery, PauseSetting } from "./Pause";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
+import { ConfirmThisDevice } from "./ConfirmThisDevice";
 import { memberSafeguardsLine } from "./safeguards.logic";
 import { hasRelayPermission } from "./useEnterpriseFeed";
 import { useWorkspaces } from "./workspacesStore";
@@ -257,6 +258,9 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
             Set by a workspace admin for your role. Your Personal workspace is not affected.
           </p>
         </div>
+      )}
+      {safeguardsLine && enrolment?.safeguards?.deviceConfirmation && workspace && (
+        <ConfirmThisDevice environmentId={environmentId} workspace={workspace.name} />
       )}
       {origin && joined && <CompanyPauseSettings key={origin} id={environmentId} origin={origin} />}
       <SettingsSection title="Workspace features">

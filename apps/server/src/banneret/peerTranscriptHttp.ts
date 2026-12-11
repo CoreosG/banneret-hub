@@ -27,6 +27,9 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import { isPrivateThread } from "./chat/recipeSetupPrivacy.ts";
 import { makePeerReach } from "./crossWorkspacePeers.ts";
+import { UnconfirmedCaller, withheldFromDevice } from "./deviceGate.ts";
+import { deviceConfirmationRefusal, localMachineLabel } from "./deviceConfirmationRefusal.ts";
+import { isUnconfirmedLink } from "./personSession.ts";
 import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import { unassignedScratchIds } from "./ScratchOwnership.ts";
 
@@ -111,6 +114,18 @@ const admitLink = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
   if (!(yield* allowed(link.access, false))) return missing;
+  const device = yield* Effect.context<Effect.Services<ReturnType<typeof isUnconfirmedLink>>>();
+  const withheld = withheldFromDevice({ threadId }).pipe(
+    Effect.provideService(
+      UnconfirmedCaller,
+      isUnconfirmedLink(link.sessionId).pipe(Effect.provideContext(device)),
+    ),
+  );
+  if (yield* withheld)
+    return HttpServerResponse.jsonUnsafe(deviceConfirmationRefusal(yield* localMachineLabel), {
+      status: 403,
+      headers: NO_STORE,
+    });
 
   const canRead = Effect.gen(function* () {
     const current = yield* verify;
@@ -120,6 +135,7 @@ const admitLink = Effect.gen(function* () {
       current.value.sessionId === link.sessionId &&
       current.value.access === link.access &&
       (yield* linksEnabled) &&
+      !(yield* withheld) &&
       (yield* allowed(current.value.access, true))
     );
   });

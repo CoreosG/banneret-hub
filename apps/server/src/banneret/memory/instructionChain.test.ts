@@ -161,14 +161,12 @@ describe("Claude Code", () => {
     expect(found).toBe(true);
   });
 
-  it("says when CLAUDE.md and AGENTS.md differ", async () => {
+  // The Hub gives its sessions the setting that makes Claude read AGENTS.md too.
+  it("reads AGENTS.md beside CLAUDE.md, and says when they differ", async () => {
     await write({ "repo/CLAUDE.md": "Use tabs.", "repo/AGENTS.md": "Use spaces." });
     const { files, checks, found } = await chain("claudeAgent");
-    expect(states(files)).toEqual(["repo/CLAUDE.md loaded", "repo/AGENTS.md notLoaded"]);
-    expect(checks.map(({ kind, path }) => `${kind} ${path}`)).toEqual([
-      "notLoaded repo/AGENTS.md",
-      "differ repo/CLAUDE.md",
-    ]);
+    expect(states(files)).toEqual(["repo/CLAUDE.md loaded", "repo/AGENTS.md loaded"]);
+    expect(checks.map(({ kind, path }) => `${kind} ${path}`)).toEqual(["differ repo/CLAUDE.md"]);
     expect(found).toBe(false);
   });
 
@@ -441,10 +439,10 @@ describe("what the Hub sends a company Cursor chat", () => {
 });
 
 describe("a provider with no profile", () => {
-  it("lists nothing", async () => {
-    await write({ "repo/AGENTS.md": "Rules." });
+  it("lists only the AGENTS.md files the Hub asks it to read", async () => {
+    await write({ "repo/AGENTS.md": "Rules.", "repo/CLAUDE.md": "Other." });
     const { files, unknownLevels } = await chain("someNewProvider");
-    expect(files).toEqual([]);
+    expect(states(files)).toEqual(["repo/AGENTS.md onDemand"]);
     expect(unknownLevels).toEqual(["managed", "user", "project", "subdirectory"]);
   });
 });

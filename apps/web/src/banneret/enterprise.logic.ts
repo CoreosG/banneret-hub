@@ -255,7 +255,7 @@ export function joinLine(view: BanneretEnrolmentView): EnrolmentLine {
   }
 }
 
-// `mayStillList`: a relay forbids single calls, so it may still answer with the machines.
+// `mayStillList`: the state can come from one call, so the relay may still answer with the machines.
 const MACHINE_LIST_BLOCKS = {
   unreachable: { summary: "Relay unreachable", reason: "relay unreachable", mayStillList: false },
   refused: {
@@ -272,6 +272,21 @@ const MACHINE_LIST_BLOCKS = {
     summary: "Clock is off",
     reason: "this machine's clock is off",
     mayStillList: false,
+  },
+  unknown_machine: {
+    summary: "Machine unknown",
+    reason: "the relay no longer knows this machine",
+    mayStillList: false,
+  },
+  invalid_reply: {
+    summary: "Versions differ",
+    reason: "the relay's answers don't match this version of Banneret Hub",
+    mayStillList: true,
+  },
+  invalid_capabilities: {
+    summary: "Settings unverified",
+    reason: "the relay's settings could not be verified",
+    mayStillList: true,
   },
 } as const;
 

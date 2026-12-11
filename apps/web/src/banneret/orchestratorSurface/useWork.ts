@@ -32,6 +32,7 @@ import {
   feedRows,
   heldCallRows,
   recipeDraftRows,
+  waitingThreadRows,
   workflowQuestionRows,
   type NeedsRow,
 } from "./needsYou";
@@ -117,21 +118,10 @@ export function useWork(
       shell.lineage.parentThreadId === thread.threadId,
   );
   const pending = useNeedsWaiting(thread.environmentId, workspaceId, thread.threadId, children);
-  const asking = pending.flatMap((row): NeedsRow[] => {
-    if (threadPlace(thread.environmentId, row.threadId, here) === "other") return [];
-    const approval = row.kind === "approval";
-    return [
-      {
-        id: `thread:${row.threadId}`,
-        kind: approval ? "thread_approval" : "thread_question",
-        label: approval ? "Approval" : "Question",
-        title: `${row.title} is waiting for you`,
-        meta: "Opens at the question",
-        at: row.updatedAt,
-        source: { kind: "thread", environmentId: thread.environmentId, threadId: row.threadId },
-      },
-    ];
-  });
+  const asking = waitingThreadRows(
+    thread.environmentId,
+    pending.filter((row) => threadPlace(thread.environmentId, row.threadId, here) !== "other"),
+  );
   const workflows = workflowQuestionRows(useWorkflowQuestionNeeds(here));
   const recipeTarget =
     companyChat && recipesOffered(companyChat.feed.chatFlags ?? []) ? companyChat.target : null;
