@@ -22,6 +22,12 @@ describe("knownMcpServers", () => {
     ]);
   });
 
+  it("offers no own server under the company's co- prefix", () => {
+    expect(
+      knownMcpServers([{ sourceId: "Wiki", title: "Company wiki" }], ["co-wiki", "wiki"], null),
+    ).toEqual([{ name: "wiki", title: "Company wiki" }]);
+  });
+
   it("marks the person's own servers whose calls skip the Hub", () => {
     const servers = knownMcpServers([], ["Linear", "files"], gateway);
     expect(servers).toEqual([

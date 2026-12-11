@@ -2,7 +2,11 @@
 // list asks about a server (docs/hub/map/safety.md#safeguards). A server added again under another
 // name at a listed address keeps asking. Names and addresses are only ever added, so this can only
 // add cards.
-import { safeguardServerNames, type ServerSettings } from "@t3tools/contracts";
+import {
+  safeguardServerNames,
+  type SafeguardServerSurface,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,6 +45,7 @@ export interface ServerAddresses {
   /** The names among `listed` that have been seen at an address `server` has been seen at. */
   readonly namesAtSameAddress: (
     server: string,
+    surface: SafeguardServerSurface,
     listed: ReadonlyArray<string>,
   ) => ReadonlyArray<string>;
 }
@@ -64,9 +69,9 @@ export const makeServerAddresses = Effect.gen(function* () {
   const writing = yield* Semaphore.make(1);
 
   const addresses: ServerAddresses = {
-    namesAtSameAddress: (server, listed) => {
+    namesAtSameAddress: (server, surface, listed) => {
       const own = new Set(
-        safeguardServerNames(server).flatMap((name) => [...(known.get(name) ?? [])]),
+        safeguardServerNames(server, surface).flatMap((name) => [...(known.get(name) ?? [])]),
       );
       return listed.filter((name) => [...(known.get(name) ?? [])].some((url) => own.has(url)));
     },
@@ -76,7 +81,9 @@ export const makeServerAddresses = Effect.gen(function* () {
     sightings: ReadonlyArray<ServerSighting>,
   ) {
     let added = false;
-    for (const [name, url] of sightings) {
+    for (const [server, url] of sightings) {
+      // A list names servers in lowercase; a company's source id may not be.
+      const name = server.toLowerCase();
       const address = addressOf(url);
       const seen = known.get(name) ?? new Set<string>();
       if (seen.has(address)) continue;

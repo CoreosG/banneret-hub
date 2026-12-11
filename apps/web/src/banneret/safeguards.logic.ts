@@ -87,12 +87,13 @@ export function knownMcpServers(
   gateway: McpGatewayServers | null,
 ): ReadonlyArray<McpServerChoice> {
   const theirs: ReadonlyArray<McpServerChoice> = company.map((source) => ({
-    name: source.sourceId,
+    name: source.sourceId.toLowerCase(),
     title: source.title,
   }));
   const mine = own.flatMap((name): ReadonlyArray<McpServerChoice> => {
     const key = name.toLowerCase();
-    if (theirs.some((server) => server.name === key)) return [];
+    // `co-` is the company's prefix: such a key would name a company server.
+    if (key.startsWith("co-") || theirs.some((server) => server.name === key)) return [];
     const listed = gateway?.servers.find((server) => server.name === name);
     const routed =
       gateway?.enabled === true &&
