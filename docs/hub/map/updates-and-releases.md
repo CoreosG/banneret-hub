@@ -147,7 +147,7 @@ By default every update path reads the fork's releases on GitHub (`CoreosG/banne
 | Update dialog, remote servers | same API, cached 1 minute, 15 s timeout                              | same                           | a track from the feed file; an exact version from its `SHA256SUMS` | [apps/server/src/banneret/releaseLookup.ts]                                       |
 | `banneret service install`    | its own version                                                      | `releases/download/v<version>` | `v<version>/` on the mirror, when the runtime is not already there | [apps/server/src/banneret/releaseSource.ts; apps/server/src/cloud/bootService.ts] |
 | SSH hosts the desktop sets up | the desktop's version                                                | `releases/download/v<version>` | `v<version>/` on the mirror                                        | [apps/desktop/src/main.ts; packages/ssh/src/tunnel.ts]                            |
-| Installers                    | `releases/latest`                                                    | `releases/download/v<version>` | `BANNERET_RELEASE_BASE_URL` for files; versions still from GitHub  | [make-install-scripts.mjs]                                                        |
+| Installers                    | `releases/latest`                                                    | `releases/download/v<version>` | `BANNERET_RELEASE_BASE_URL`: the platform's feed file and files    | [make-install-scripts.mjs; install-mirror.sh, .ps1]                               |
 
 **Update mirror.** A managed policy's `limits.updates.feedUrl`, an https URL, names it; without a policy there is
 none. It follows GitHub's release layout: `latest*.yml` and installers at the root, `t3-*` archives and
@@ -156,10 +156,15 @@ none. It follows GitHub's release layout: `latest*.yml` and installers at the ro
 - A downloaded archive is installed only when its SHA-256 matches `SHA256SUMS` from the same source; the desktop
   updater checks the SHA-512 in the feed file. A GitHub token is never sent to a mirror.
 - Error text names the organization or the file, never the mirror URL, which can hold a token.
+- The mirror URL may carry a query, such as a signed URL's token; a file's path goes before it
+  [packages/shared/src/cliRelease.ts].
 - A policy that cannot be read turns desktop updates off and fails `banneret update` and a download by
   `banneret service install`.
 - An installed app ignores `BANNERET_RELEASE_BASE_URL`; only the installers read it, and they refuse a URL
   that is not https [scripts/banneret/egress/brand.mjs; make-install-scripts.mjs].
+- With it set, the installers never contact GitHub. Without `BANNERET_VERSION` they read the newest version from
+  the platform's feed file (`latest*.yml`, or `nightly*.yml` with `BANNERET_CHANNEL=nightly`), and stop if it
+  cannot be read. They refuse the preview channel [scripts/banneret/install-mirror.sh, install-mirror.ps1].
 
 Upstream's managed-policy refusals still work: `updates.mode: "off"` and `allowNightly: false`
 [apps/server/src/policy/managedUpdates.ts:24-35].
@@ -228,10 +233,6 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 
 ## Known gaps
 
-- The installers ask GitHub for the newest version even with `BANNERET_RELEASE_BASE_URL` set:
-  [PRD-MACH-update-mirror](../prd/PRD-MACH-update-mirror.md).
-- A mirror URL with a query string does not work for the installers or for SSH hosts, which append the version
-  path to it [packages/ssh/src/tunnel.ts].
 - Releases do not start as prereleases, and lookups do not skip them, until their switches are turned on; the
   mobile apps' version lookups have no switch:
   [PRD-MACH-prerelease-then-latest](../prd/PRD-MACH-prerelease-then-latest.md).

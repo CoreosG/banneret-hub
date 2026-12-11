@@ -46,6 +46,14 @@ const PS1_REQUIRE_HTTPS_MIRROR = `if (-not $baseUrl.StartsWith("https://", [Stri
 
 `;
 
+// A mirror also answers which version is newest, and its URL may carry a query. The snippets go
+// right after each script reads the requested version, ahead of upstream's GitHub lookup.
+const MIRROR_COMMENT = "mirror for releases/download (default: GitHub)";
+const MIRROR_COMMENT_SHIPPED =
+  "https mirror of releases/download and its latest*.yml feeds (default: GitHub)";
+const SH_AFTER_VERSION_ANCHOR = 'version="${BANNERET_VERSION:-}"\n';
+const PS1_AFTER_VERSION_ANCHOR = "$version = $env:BANNERET_VERSION\n";
+
 /** [from, to, minimum count]: a count of 0 found means upstream changed the script; fail loudly. */
 const shRules = [
   ["T3CODE_", "BANNERET_", 15],
@@ -54,9 +62,14 @@ const shRules = [
   [SH_AFTER_FAIL_ANCHOR, `${SH_REQUIRE_HTTPS_MIRROR}${SH_AFTER_FAIL_ANCHOR}`, 1],
   [
     String.raw`printf 'GET %s returned HTTP %s\n' "$1"`,
-    `printf 'GET %s returned HTTP %s\\n' "\${1##*/}"`,
+    // The file name alone: the query is dropped first, since it may hold a "/" of its own.
+    'shown="${1%%\\?*}"; printf \'GET %s returned HTTP %s\\n\' "${shown##*/}"',
     1,
   ],
+  [SH_AFTER_VERSION_ANCHOR, `${SH_AFTER_VERSION_ANCHOR}${shText("install-mirror.sh")}`, 1],
+  ['"${base_url}/v${version}/SHA256SUMS"', '"$(release_url "v${version}/SHA256SUMS")"', 1],
+  ['"${base_url}/v${version}/${archive}"', '"$(release_url "v${version}/${archive}")"', 1],
+  [MIRROR_COMMENT, MIRROR_COMMENT_SHIPPED, 1],
   [`repo="pingdotgg/t3code"`, `repo="${REPO}"`, 1],
   [`$HOME/.t3}`, `$HOME/.banneret}`, 1],
   ["https://t3.codes/install.sh", `${INSTALL_BASE}/install.sh`, 1],
@@ -85,6 +98,12 @@ const ps1Rules = [
   ["T3CODE_", "BANNERET_", 15],
   ["(default: ~\\.t3)", "(default: ~\\.banneret)", 1],
   [PS1_AFTER_FAIL_ANCHOR, `${PS1_REQUIRE_HTTPS_MIRROR}${PS1_AFTER_FAIL_ANCHOR}`, 1],
+  // Get-ReleaseUrl trims the path; trimming the whole value would cut into a query.
+  ['$env:BANNERET_RELEASE_BASE_URL.TrimEnd("/")', "$env:BANNERET_RELEASE_BASE_URL", 1],
+  [PS1_AFTER_VERSION_ANCHOR, `${PS1_AFTER_VERSION_ANCHOR}${shText("install-mirror.ps1")}`, 1],
+  ['"$baseUrl/v$version/SHA256SUMS"', '(Get-ReleaseUrl "v$version/SHA256SUMS")', 1],
+  ['"$baseUrl/v$version/$archive"', '(Get-ReleaseUrl "v$version/$archive")', 1],
+  [MIRROR_COMMENT, MIRROR_COMMENT_SHIPPED, 1],
   [`$repo = "pingdotgg/t3code"`, `$repo = "${REPO}"`, 1],
   [`Join-Path $HOME ".t3"`, `Join-Path $HOME ".banneret"`, 1],
   ["https://t3.codes/install.ps1", `${INSTALL_BASE}/install.ps1`, 1],
