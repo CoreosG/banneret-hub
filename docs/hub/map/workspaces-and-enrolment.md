@@ -96,6 +96,10 @@ advertised lock support open immediately with no company locks. Leaving or losin
 discards its policy.
 A machine set to [fail closed](relay.md#capabilities) instead turns a pinned company workspace's features
 off while its relay's answers fail verification.
+A damaged saved join counts as a policy that cannot be read, not as no company rules: that workspace's
+features are off and its tool and Memory rules are unreadable until it is joined again or removed. It still
+counts as a company this machine has joined
+[apps/server/src/banneret/Features.ts].
 Policy changes use the same feature-change stream as member edits. Background work and cached tool
 calls check the effective value, and connected agents receive MCP `tools/list_changed`. Turning a
 feature off suspends new work and leaves the safety controls and limits on running work in force.

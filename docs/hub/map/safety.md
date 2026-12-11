@@ -218,6 +218,9 @@ that applies wins:
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
   directly as a workspace transfer reads it. In Default there is no company layer.
+- While a company policy cannot be read (it does not parse or verify, or its saved join is damaged), a tool
+  call that changes something is refused in that company's threads, and in threads whose owner cannot be told,
+  where no approval list holds it [apps/server/src/banneret/plugins/threadSettings.ts].
 - An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
   the company locks them, the screens show a warning, and no change is saved over the file.
 - **Company Off rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities. Only `off` is

@@ -1,11 +1,13 @@
-import { featureEnabled } from "../Features.ts";
+import { featureEnabled, readCompanyPolicy } from "../Features.ts";
 import { isLinkedThread } from "../linkedThread.ts";
-import type {
-  BanneretWorkspace,
-  OrchestrationV2AppThread,
-  EnvironmentId,
-  ThreadId,
-  ProviderInstanceId,
+import {
+  banneretFeatureEnabled,
+  banneretFeatureValue,
+  type BanneretWorkspace,
+  type OrchestrationV2AppThread,
+  type EnvironmentId,
+  type ThreadId,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,7 +17,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ServerConfig } from "../../config.ts";
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import { isOutsideThread } from "../sandbox/OutsideThread.ts";
-import { BanneretEnrolment, enterpriseWorkspaceId } from "../relay/Enrolment.ts";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -85,16 +86,20 @@ class CompanyPolicyUnreadable extends Schema.TaggedError<CompanyPolicyUnreadable
 ) {}
 
 /**
- * Fails when the company's feature policy cannot be read: it did not parse or verify (`null`), or the
- * saved join that holds it is damaged. Asks the enrolment, because `Features` is provided above the
- * layer that issues sessions.
+ * Whether the company's locks leave its servers on for a new session. Fails when its feature policy
+ * cannot be read. Reads the enrolment, because `Features` is provided above the layer that issues
+ * sessions; so a person's own feature switches do not apply here.
  */
-const requireCompanyPolicy = Effect.fn(function* (relayOrigin: string) {
-  const enrolment = yield* BanneretEnrolment;
-  if ((yield* enrolment.unreadableWorkspaces).includes(enterpriseWorkspaceId(relayOrigin)))
-    return yield* new CompanyPolicyUnreadable({ relayOrigin, unreadable: "savedJoin" });
-  if ((yield* enrolment.status(relayOrigin)).featurePolicy === null)
-    return yield* new CompanyPolicyUnreadable({ relayOrigin, unreadable: "featurePolicy" });
+const companyAllowsServers = Effect.fn(function* (relayOrigin: string) {
+  const { damaged, policy } = yield* readCompanyPolicy(relayOrigin);
+  if (policy === null)
+    return yield* new CompanyPolicyUnreadable({
+      relayOrigin,
+      unreadable: damaged ? "savedJoin" : "featurePolicy",
+    });
+  return (["plugins", "providerIntegrations"] as const).every((feature) =>
+    banneretFeatureEnabled(feature, (key) => banneretFeatureValue(key, policy, undefined)),
+  );
 });
 
 /**
@@ -107,10 +112,9 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
   const company = found === null || found.owner?.kind === "enterprise";
   const relay = found?.owner?.relay;
-  if (relay && offersPlugins(thread)) yield* requireCompanyPolicy(relay.origin);
-  const lookup = offersPlugins(thread)
-    ? pluginsForOwner(found?.owner, loadSourcesFor)
-    : Effect.succeed([]);
+  const offered =
+    offersPlugins(thread) && (relay === undefined || (yield* companyAllowsServers(relay.origin)));
+  const lookup = offered ? pluginsForOwner(found?.owner, loadSourcesFor) : Effect.succeed([]);
   // A personal chat goes on without plugins that cannot be read.
   const plugins: ReadonlyArray<ThreadPlugin> = yield* company
     ? lookup
