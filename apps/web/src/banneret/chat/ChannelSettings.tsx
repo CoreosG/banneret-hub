@@ -222,7 +222,10 @@ export function ChannelSettings({
                 change={(outsiders) => setAccess({ ...access, outsiders })}
               />
             ) : (
-              <p>Outside collaborators: {access.outsiders}. Ask a founder to change this.</p>
+              <p>
+                Outside collaborators: {access.outsiders}. Changing this needs the
+                channels.openToOutside permission.
+              </p>
             )}
             <Choice
               label="Who can post"
@@ -241,7 +244,7 @@ export function ChannelSettings({
                   required
                   value={roleIds}
                   onChange={(e) => setRoleIds(e.target.value)}
-                  placeholder="founder, staff"
+                  placeholder="staff, contractor"
                 />
               </label>
             )}
