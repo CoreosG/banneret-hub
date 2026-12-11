@@ -2510,7 +2510,9 @@ paths:
     put:
       tags: [memory]
       operationId: putMemoryCopyNote
-      description: Creates or replaces an encrypted note belonging to the caller. Requires memory.relayCopy.
+      description: |
+        Creates or replaces an encrypted note belonging to the caller. Requires memory.relayCopy. The relay caps
+        each person's copy, by default at 5,000 notes and 64 MiB, and may be configured otherwise.
       parameters:
         - name: revision
           in: query
@@ -2529,6 +2531,13 @@ paths:
         '200': *memoryCopyNoteReply
         '201': *memoryCopyNoteReply
         '400': { $ref: '#/components/responses/Error' }
+        '409':
+          description: |
+            `capacity`, not retryable: the write would put the caller's copy over a cap. Nothing changes. Reads and
+            deletes keep working.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '412': { $ref: '#/components/responses/Error' }
         '428': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -3599,7 +3608,8 @@ components:
       description: |
         Any failure. 400 malformed, search_query_too_long; 401 unauthenticated, token_revoked, bad_signature, signature_invalid,
         clock_skew, counter_reused; 403 forbidden, network_identity_mismatch, not_offered; 404 not_found; 413 too_large; 429 rate_limited,
-        capacity (with `Retry-After`); 503 unavailable (with `Retry-After`); 500 internal.
+        capacity (with `Retry-After`); 503 unavailable (with `Retry-After`); 500 internal. A full private memory
+        copy is also `capacity`, with status 409 and no retry (PUT /memory/notes/{id}).
       headers:
         Retry-After:
           description: Seconds to wait, on 429 and 503.
@@ -7147,7 +7157,7 @@ components:
                 `network_identity_mismatch`, `feature_unavailable`, `not_offered`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
                 Persona codes: persona_model_not_allowed (403); persona_bundle_outdated, persona_duty_held,
                 persona_decision_closed and persona_grant_condition_failed (409).
-                Memory copy codes: revision_mismatch (412), revision_required (428).
+                Memory copy codes: capacity (409, the caller's copy is full), revision_mismatch (412), revision_required (428).
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
                 Role and chat codes: secret_detected (400), invalid_safeguards (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.

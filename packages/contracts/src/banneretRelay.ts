@@ -556,6 +556,8 @@ export {
   type ProviderSwitchSide,
   type MemoryReviewAction,
   type MemoryContradiction,
+  type MemoryPersonalCandidate,
+  type MemoryRetargetInput,
   type MemoryReviewNote,
   type PersonalNotesRequest,
   type MemoryProposalConfirmation,

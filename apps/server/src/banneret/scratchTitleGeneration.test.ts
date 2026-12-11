@@ -44,10 +44,10 @@ const world = (reply: (cwd: string) => string = () => "OK Reply") =>
     const generation = yield* Effect.service(TextGeneration).pipe(
       Effect.provide(scratchTitleCwd.pipe(Layer.provide(fake))),
     );
-    const generate = (cwd: string, projectTitle = "No project") =>
+    const generate = (cwd: string, projectTitle = "No project", message = FIRST_MESSAGE) =>
       generation.generateThreadTitle({
         cwd,
-        message: FIRST_MESSAGE,
+        message,
         projectTitle,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
       });
@@ -123,6 +123,26 @@ it.layer(testLayer)("Generated titles", (it) => {
       const project = w.path.join(w.baseDir, "other-project");
       yield* w.fs.makeDirectory(project);
       expect((yield* w.generate(project)).title).toBe("UITEST X1 No project: OK Reply");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drop a copied workspace prefix even when the message mentions a workspace", () =>
+    Effect.gen(function* () {
+      const message = "UITEST X1: edit the README in this workspace";
+      for (const candidate of [
+        "workspace: UITEST X1 README Edit",
+        "UITEST X1 Workspace: README Edit",
+      ]) {
+        const w = yield* world(() => candidate);
+        const { title } = yield* w.generate(w.path.join(w.root, FOLDER), "No project", message);
+        expect(title).toBe("UITEST X1 README Edit");
+      }
+      // A label the person wrote is theirs.
+      const w = yield* world(() => "Workspace: README Edit");
+      const folder = w.path.join(w.root, FOLDER);
+      expect((yield* w.generate(folder, "No project", "workspace: edit the README")).title).toBe(
+        "Workspace: README Edit",
+      );
     }).pipe(Effect.scoped),
   );
 

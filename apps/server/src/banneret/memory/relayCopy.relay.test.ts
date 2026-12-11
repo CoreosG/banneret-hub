@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as Enrolment from "../relay/Enrolment.ts";
 import * as Facts from "../relay/Facts.ts";
 import { withFake } from "../relay/relayHarness.testkit.ts";
 import { scanMemory } from "./files.ts";
+import { COPY_FULL } from "./relayCopy.ts";
 import { relayCopyCommands } from "./relayCopyService.ts";
 import { machine } from "./relayCopy.testkit.ts";
 
@@ -62,47 +64,54 @@ const freshHub = <A, E, R>(effect: (baseDir: string) => Effect.Effect<A, E, R>) 
     Effect.scoped,
   );
 
+/** A Hub enrolled with the fake relay, and note stores that copy to it. */
+const enrolledHub = (fake: FakeRelay, relay: { origin: string }, baseDir: string) =>
+  Effect.gen(function* () {
+    const enrolment = yield* Enrolment.BanneretEnrolment;
+    const view = yield* enrolment.start({
+      origin: relay.origin,
+      label: "Laptop",
+      kind: "laptop",
+    });
+    fake.approve(view.confirmCode!, { login: "ada-example", role: "founder" });
+    yield* Effect.gen(function* () {
+      for (;;) {
+        const changed = yield* enrolment.nextChange;
+        if ((yield* enrolment.status(relay.origin)).state === "configured") return;
+        yield* changed;
+      }
+    }).pipe(Effect.timeout(5000));
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- the copy service schedules its Promise work through this runner, as the server does.
+    const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    const commands = (name: string) => {
+      const notes = machine(baseDir, name, async () => ({ status: 0, body: undefined }));
+      return {
+        ...notes,
+        copy: relayCopyCommands({
+          file: notes.file,
+          project: "project",
+          now: () => 123,
+          scan: async () => scanMemory,
+          origin: relay.origin,
+          run,
+          relay: enrolment.relay,
+          secrets: Option.some(secrets),
+          delay: () => new Promise(() => {}),
+          enabled: async () => true,
+        }),
+      };
+    };
+    return { commands };
+  });
+
 describe("relay memory copy", () => {
   it.live("sets up, syncs and restores through the signed client and the fake relay", () =>
     withFake(
       (fake, relay) =>
         freshHub((baseDir) =>
           Effect.gen(function* () {
-            const enrolment = yield* Enrolment.BanneretEnrolment;
-            const view = yield* enrolment.start({
-              origin: relay.origin,
-              label: "Laptop",
-              kind: "laptop",
-            });
-            fake.approve(view.confirmCode!, { login: "ada-example", role: "founder" });
-            yield* Effect.gen(function* () {
-              for (;;) {
-                const changed = yield* enrolment.nextChange;
-                if ((yield* enrolment.status(relay.origin)).state === "configured") return;
-                yield* changed;
-              }
-            }).pipe(Effect.timeout(5000));
-            const secrets = yield* ServerSecretStore.ServerSecretStore;
-            // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- the copy service schedules its Promise work through this runner, as the server does.
-            const run = Effect.runPromiseWith(yield* Effect.context<never>());
-            const commands = (name: string) => {
-              const notes = machine(baseDir, name, async () => ({ status: 0, body: undefined }));
-              return {
-                ...notes,
-                copy: relayCopyCommands({
-                  file: notes.file,
-                  project: "project",
-                  now: () => 123,
-                  scan: async () => scanMemory,
-                  origin: relay.origin,
-                  run,
-                  relay: enrolment.relay,
-                  secrets: Option.some(secrets),
-                  delay: () => new Promise(() => {}),
-                  enabled: async () => true,
-                }),
-              };
-            };
+            const { commands } = yield* enrolledHub(fake, relay, baseDir);
             const a = commands("a");
             const b = commands("b");
             a.add("style", "Prefer short answers.");
@@ -143,6 +152,26 @@ describe("relay memory copy", () => {
           }),
         ),
       { memory: { relayCopy: true } },
+    ),
+  );
+
+  it.live("reads the relay's 409 capacity as a full copy", () =>
+    withFake(
+      (fake, relay) =>
+        freshHub((baseDir) =>
+          Effect.gen(function* () {
+            const { commands } = yield* enrolledHub(fake, relay, baseDir);
+            const a = commands("a");
+            a.add("style", "Prefer short answers.");
+            a.add("tools", "Use the targeted checks.");
+            const setup = yield* Effect.promise(() => a.copy.setup());
+            expect(yield* Effect.promise(() => a.copy.confirm(setup.pendingId!))).toEqual({
+              state: "active",
+              status: COPY_FULL,
+            });
+          }),
+        ),
+      { memory: { relayCopy: true }, memoryCopyCap: { notes: 1 } },
     ),
   );
 });

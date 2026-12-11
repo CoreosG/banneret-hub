@@ -1,5 +1,5 @@
 // Banneret Hub: notes about the person that sit in a company workspace, offered once in their
-// orchestrator's review to move to Personal. Nothing moves unless they pick it. Not wired yet.
+// orchestrator's review to move to Personal. Nothing moves unless they pick it. PromoteNotes wires it.
 import { BrainIcon, CheckIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
@@ -89,7 +89,7 @@ export function PromoteNotesAnswer({
     <p className="flex flex-wrap items-center gap-2 text-muted-foreground text-sm">
       <Icon className="size-4 shrink-0" aria-hidden />
       {answer === "moved"
-        ? `${moved} notes moved to Personal.`
+        ? `${moved} ${moved === 1 ? "note" : "notes"} moved to Personal.`
         : answer === "kept"
           ? `Kept in ${company}. You can still move a note from the Memory page.`
           : "Nothing to review."}
@@ -104,12 +104,14 @@ export function PromoteNotesAnswer({
 
 export function PromoteNotesFailed({
   note,
+  failed,
   tried,
   company,
   onRetry,
 }: {
-  /** The note that did not move. */
+  /** The first note that did not move. */
   readonly note: string;
+  readonly failed: number;
   readonly tried: number;
   readonly company: string;
   readonly onRetry: () => void;
@@ -117,9 +119,12 @@ export function PromoteNotesFailed({
   return (
     <Alert variant="error">
       <TriangleAlertIcon />
-      <AlertTitle>1 of {tried} notes didn't move</AlertTitle>
+      <AlertTitle>
+        {failed} of {tried} {tried === 1 ? "note" : "notes"} didn't move
+      </AlertTitle>
       <AlertDescription>
         “{note}” is still in {company}.
+        {failed > 1 ? ` So ${failed === 2 ? "is 1 other" : `are ${failed - 1} others`}.` : ""}
       </AlertDescription>
       <AlertAction>
         <Button size="xs" variant="outline" onClick={onRetry}>

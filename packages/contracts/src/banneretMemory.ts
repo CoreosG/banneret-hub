@@ -160,6 +160,40 @@ const memoryConfirmProposalsInput = Schema.Union([
   Schema.Struct({ threadId: ThreadId, confirmationId: bounded(64) }),
 ]);
 export type MemoryConfirmProposalsInput = typeof memoryConfirmProposalsInput.Type;
+/** A confirmed note about the person that sits in a company workspace, so it may move to Personal. */
+const personalCandidate = Schema.Struct({
+  key: Schema.String,
+  version: Schema.String,
+  text: Schema.String,
+  /** `user` is about the person; `feedback` is how they like to work. */
+  about: Schema.Literals(["user", "feedback"]),
+});
+export type MemoryPersonalCandidate = typeof personalCandidate.Type;
+const noteKeys = Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(256));
+/**
+ * Change, the layer a queued proposal saves into. The cases with a `kind` move confirmed notes about
+ * the person out of a company workspace: one call for both, for the server's RPC type-depth limit.
+ */
+const retargetInput = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    key: Schema.String,
+    version: bounded(64),
+    scope: Schema.Literals(["project", "workspace", "personal"]),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    kind: Schema.Literal("toPersonal"),
+    notes: Schema.Array(
+      Schema.Struct({ key: Schema.String, version: Schema.String.check(Schema.isMaxLength(64)) }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  }),
+  /** Closes the card that offers the move, for good. */
+  Schema.Struct({ threadId: ThreadId, kind: Schema.Literal("keepHere") }),
+  /** Undo: moves back notes that `toPersonal` moved, and no others. */
+  Schema.Struct({ threadId: ThreadId, kind: Schema.Literal("undo"), keys: noteKeys }),
+]);
+export type MemoryRetargetInput = typeof retargetInput.Type;
 export const memoryReviewInput = Schema.Struct({
   threadId: ThreadId,
   key: Schema.String,
@@ -507,6 +541,13 @@ export const MEMORY_RPCS = [
         dropped: Schema.optional(Schema.Int),
         main: Schema.optional(Schema.Boolean),
         cardsOnly: Schema.optional(Schema.Boolean),
+        /**
+         * At the main orchestrator of a company workspace: the notes that may move to Personal, and
+         * whether the one card offering them is still unanswered.
+         */
+        promote: Schema.optional(
+          Schema.Struct({ offer: Schema.Boolean, notes: Schema.Array(personalCandidate) }),
+        ),
         total: Schema.Int,
         proposed: Schema.Int,
         disputed: Schema.Int,
@@ -562,15 +603,10 @@ export const MEMORY_RPCS = [
     success: Schema.NullOr(Schema.Struct({ place: Schema.String, text: Schema.String })),
     error,
   }),
-  /** Change: moves a queued proposal to another layer it may save into. */
+  /** Change, and the move of notes about the person to Personal. `failed` are the keys that stayed. */
   Rpc.make("memory.retarget", {
-    payload: Schema.Struct({
-      threadId: ThreadId,
-      key: Schema.String,
-      version: bounded(64),
-      scope: Schema.Literals(["project", "workspace", "personal"]),
-    }),
-    success: Schema.Void,
+    payload: retargetInput,
+    success: Schema.Struct({ failed: Schema.Array(Schema.String) }),
     error,
   }),
   /** + New note: a confirmed note the person wrote, "added by you". */

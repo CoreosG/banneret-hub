@@ -41,7 +41,9 @@ function Item({ state }: { readonly state: string }) {
       />
     );
   if (state === "partial")
-    return <PromoteNotesFailed note={TESTS} tried={2} company="Northstar" onRetry={noop} />;
+    return (
+      <PromoteNotesFailed note={TESTS} failed={1} tried={2} company="Northstar" onRetry={noop} />
+    );
   return (
     <PromoteNotesAnswer
       answer={state === "moved" ? "moved" : state === "kept" ? "kept" : "nothing"}

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { scanMemory } from "./files.ts";
-import { isCopyCallError } from "./relayCopy.ts";
+import { COPY_FULL, isCopyCallError } from "./relayCopy.ts";
 import { relayCopyCommands } from "./relayCopyService.ts";
 import { machine, memoryRelay, tempDir } from "./relayCopy.testkit.ts";
 
@@ -22,6 +22,8 @@ function hub(offered = true) {
   const dir = tempDir(dirs);
   const relay = memoryRelay();
   const targets: string[] = [];
+  /** One entry for each sync the Hub scheduled on its own. */
+  const delays: AbortSignal[] = [];
   const enrolment = {
     signedGet: (target: string) => {
       targets.push(target);
@@ -67,12 +69,15 @@ function hub(offered = true) {
         run: (effect) => Effect.runPromise(effect),
         relay: () => Effect.succeed(enrolment),
         secrets: Option.some(store),
-        delay: () => new Promise(() => {}),
+        delay: (signal) => {
+          delays.push(signal);
+          return new Promise(() => {});
+        },
         enabled: async () => true,
       }),
     };
   };
-  return { dir, relay, secrets, writes, targets, a: commands("a"), b: commands("b") };
+  return { dir, relay, secrets, writes, targets, delays, a: commands("a"), b: commands("b") };
 }
 
 function captureOutput() {
@@ -126,6 +131,34 @@ it("never stores, logs or sends the recovery phrase through setup, sync and rest
     expect(NodeFS.readFileSync(NodePath.join(dir, file)).includes(phrase)).toBe(false);
   expect(JSON.stringify([relay.requests, targets])).not.toContain(phrase);
   expect(output.join("\n")).not.toContain(phrase);
+});
+
+it("says a full copy is full, stops writing and waits for the person to sync again", async () => {
+  const { relay, delays, a } = hub();
+  relay.holdAtMost(1);
+  a.add("style", "One.");
+  await a.copy.confirm((await a.copy.setup()).pendingId!);
+  a.add("tools", "Two.");
+  a.add("tone", "Three.");
+  relay.requests.length = 0;
+  await a.copy.sync();
+  expect(await a.copy.view()).toEqual({ state: "active", status: COPY_FULL });
+  expect(COPY_FULL).toBe(
+    "Your private memory copy is full. Remove notes or ask an admin, then sync again.",
+  );
+  // The second new note is not sent once the first is refused.
+  expect(relay.requests.filter(({ method }) => method === "PUT")).toHaveLength(1);
+  a.copy.schedule();
+  expect(delays).toEqual([]);
+
+  // The delete is sent first, so the note that is left fits in the same sync.
+  a.remove("style");
+  a.remove("tone");
+  await a.copy.sync();
+  expect(await a.copy.view()).toEqual({ state: "active", status: "Up to date." });
+  expect(relay.notes.size).toBe(1);
+  a.copy.schedule();
+  expect(delays).toHaveLength(1);
 });
 
 it("pauses without touching the relay and removes the copy, its key and its baseline", async () => {

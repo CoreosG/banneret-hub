@@ -1332,3 +1332,23 @@ it.effect(
       ).toBeDefined();
     }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
+
+it.effect("never offers or allows the move to Personal outside a company workspace", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    yield* saveThreadMemory(threadId, ["chat", "project", "workspace", "personal"]);
+    const access = yield* memoryAccess(threadId, environmentId);
+    yield* access.open((s) =>
+      s.addNote({ key: "mine", kind: "feedback", scope: "workspace", text: "Answer briefly." }),
+    );
+    const summary = yield* rpcHandlers["memory.summary"]({ threadId });
+    expect(summary).toMatchObject({ main: true });
+    expect(summary).not.toHaveProperty("promote");
+    const [note] = yield* access.open((s) => s.promote.candidates());
+    const refused = yield* Effect.flip(
+      rpcHandlers["memory.retarget"]({ threadId, kind: "toPersonal", notes: [note!] }),
+    );
+    expect(refused).toMatchObject({ detail: expect.stringContaining("not available here") });
+    expect(yield* access.open((s) => s.has("mine"))).toBe(true);
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
+);

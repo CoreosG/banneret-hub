@@ -38,6 +38,10 @@ export interface CopyPreview {
   unreadable: number;
 }
 
+/** What the person reads when the relay refuses a note because their copy is full (409 `capacity`). */
+export const COPY_FULL =
+  "Your private memory copy is full. Remove notes or ask an admin, then sync again.";
+
 const FILE = "note.md";
 const UNRESOLVED = "unresolved";
 
@@ -256,9 +260,15 @@ export async function syncRelayCopy(
     }
     return out;
   });
-  if (options.dryRun) return { preview, issues: [...issues] };
+  if (options.dryRun) return { preview, issues: [...issues], full: false };
 
-  for (const upload of uploads) {
+  let full = false;
+  // Deletes go first, so the room they free is there for the notes that follow.
+  for (const upload of uploads.toSorted(
+    (a, b) => Number(a.kind === "put") - Number(b.kind === "put"),
+  )) {
+    // A full copy takes no more notes; each further write would only be refused again.
+    if (full && upload.kind === "put") break;
     try {
       if (upload.kind === "put") {
         const envelope = sealCopyNote(copyKey.key, copyKey.salt, upload.id, upload.copy.plaintext);
@@ -279,10 +289,11 @@ export async function syncRelayCopy(
       if (upload.kind === "delete" && error.status === 404) open((s) => s.copy.forget(upload.key));
       else if (error.status === 412)
         issues.add(upload.key + " changed on another machine. Sync again to review it.");
+      else if (error.status === 409 && error.code === "capacity") full = true;
       else issues.add("Some notes were not copied. Sync again to retry.");
     }
   }
-  return { preview, issues: [...issues] };
+  return { preview, issues: [...issues], full };
 }
 
 /** Delete every note this person has on the relay. Each delete names the revision it removes. */

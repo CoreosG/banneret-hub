@@ -147,6 +147,30 @@ const isModeRefusal = (error: OrchestratorMcpFailure) =>
   error.code === "interaction_mode_escalation_denied";
 
 /**
+ * `isolation: "worktree"` there. That machine may not have the parent's commit, so the worktree
+ * starts from the commit its own project has checked out.
+ */
+const REMOTE_WORKTREE = { type: "worktree", baseRef: "HEAD", startFromOrigin: false } as const;
+
+/** Why a worktree launch there failed, in terms of what `delegate_task` takes. */
+const worktreeLaunchFailure = (error: OrchestratorMcpFailure) => {
+  if (PeerForwarding.refusesArgument(error, "t3_thread_launch", "workspaceStrategy")) {
+    return new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
+    });
+  }
+  // A refused worktree's own advice names t3_thread_launch arguments.
+  return error.message.includes("No thread was created.")
+    ? new OrchestratorMcpFailure({
+        code: error.code,
+        message: `${error.message} With delegate_task, omit isolation.`,
+      })
+    : error;
+};
+
+/**
  * Refusals that following again cannot change: the link was revoked, expired
  * or forgotten, or the thread or run there is gone. Anything else (the other
  * machine asleep, a dropped route) is worth retrying.
@@ -293,15 +317,6 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
-      // A worktree there would branch from a commit this checkout has and the
-      // other may not, so a remote task runs in that project's checkout.
-      if (input.isolation === "worktree") {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
-        });
-      }
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
@@ -367,16 +382,15 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
-      const launched = yield* forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_launch,
-        target.environmentId,
-        {
+      const worktree = input.isolation === "worktree";
+      const launched = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
+          ...(worktree ? { workspaceStrategy: REMOTE_WORKTREE } : {}),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -385,8 +399,8 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
-        },
-      );
+        })
+        .pipe(Effect.mapError((error) => (worktree ? worktreeLaunchFailure(error) : error)));
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
