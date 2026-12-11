@@ -302,10 +302,8 @@ const PersistedJson = Schema.fromJsonString(Persisted);
 const decodePersisted = Schema.decodeUnknownEffect(PersistedJson);
 const encodePersisted = Schema.encodeEffect(PersistedJson);
 
-/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
-export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
-  stateDir: string,
-) {
+/** Each saved join as its file has it; undefined for a file that cannot be read. */
+const readStoredJoins = Effect.fn("Banneret.readStoredJoins")(function* (stateDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = path.join(stateDir, "banneret", "relays");
@@ -316,24 +314,44 @@ export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(f
         error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.die(error),
       ),
     );
-  const found: Array<BanneretSafeguards> = [];
-  for (const name of names) {
-    if (!/^[0-9a-f]{16}\.json$/.test(name)) continue;
-    const state = Option.getOrUndefined(
-      yield* fs
+  return yield* Effect.forEach(
+    names.filter((name) => /^[0-9a-f]{16}\.json$/.test(name)),
+    (name) =>
+      fs
         .readFileString(path.join(dir, name))
-        .pipe(Effect.flatMap(decodePersisted), Effect.option),
-    );
+        .pipe(Effect.flatMap(decodePersisted), Effect.option, Effect.map(Option.getOrUndefined)),
+  );
+});
+
+/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
+export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
+  stateDir: string,
+) {
+  return (yield* readStoredJoins(stateDir)).flatMap((state) => {
     const safeguards =
       state?.state === "configured"
         ? state.safeguards
         : state === undefined || state.state === "revoked"
           ? undefined
           : state.held?.safeguards;
-    if (safeguards !== undefined) found.push(safeguards);
-  }
-  return found;
+    return safeguards === undefined ? [] : [safeguards];
+  });
 });
+
+/**
+ * Whether this machine belongs to a company: a join that is approved, set up or being replaced.
+ * A join file that cannot be read counts.
+ */
+export const hasStoredCompanyJoin = (stateDir: string) =>
+  Effect.map(readStoredJoins(stateDir), (joins) =>
+    joins.some(
+      (join) =>
+        join === undefined ||
+        join.state === "approved" ||
+        join.state === "configured" ||
+        (join.state !== "revoked" && join.held !== undefined),
+    ),
+  );
 
 const StartReply = Schema.Struct({
   pairingId: Schema.String,

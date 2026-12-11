@@ -77,6 +77,10 @@ A company sets them per role in Settings → Accounts → Safeguards
 - **The `co-` prefix is the company's.** A company server is listed as `mcp:<id>`; the name threads run it by,
   `co-<id>`, matches too. A member's own server called `co-<id>` does not match `mcp:<id>` by name, a new plugin
   cannot take the prefix, and the screen's Add list leaves such a server out.
+- **No new `co-` server in a company.** On a machine that joined a company, saving or renaming a server in T3's
+  MCP settings to a `co-` name fails with "Names starting with co- are reserved for company servers. Choose
+  another name." One saved earlier can still be edited or removed, but a thread that has the company's server
+  of that name leaves the member's out [apps/server/src/banneret/companyServerNames.ts].
 - **Same server, another name.** A listed server also matches by address. The Hub keeps each name's addresses
   in `banneret/safeguard-servers.json`; entries are only added, so they can only add cards.
 - **Which workspace.** A thread or project takes its own workspace's safeguards. A check that names no
