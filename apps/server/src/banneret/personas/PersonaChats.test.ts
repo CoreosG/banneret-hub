@@ -23,6 +23,7 @@ import type { PersonaDesk } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { makePersonaAudit, personaRpcHandlers } from "./PersonaChats.ts";
+import { savedToolCalls } from "./savedToolCalls.ts";
 
 // The mocks answer nothing, so a call that got past its refusal would fail the test.
 const layer = Layer.mergeAll(
@@ -92,6 +93,7 @@ it.layer(layer)("persona chat actions", (it) => {
 
 /** What reached the relay's audit log, and whose lineage was read. */
 const audited: Array<ReadonlyArray<string>> = [];
+const uses = new Set<string>();
 const lineageReads: string[] = [];
 const auditLayer = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({
@@ -107,8 +109,11 @@ const auditLayer = Layer.mergeAll(
     personaDesk: () =>
       Effect.succeed({
         personal: {
-          toolUsed: (chatId: string, tool: string) =>
-            Effect.sync(() => void audited.push([chatId, tool])),
+          toolUsed: (chatId: string, tool: string, use: string) =>
+            Effect.sync(() => {
+              uses.add(use);
+              audited.push([chatId, tool]);
+            }),
         },
       } as unknown as PersonaDesk),
   }),
@@ -125,6 +130,34 @@ const toolCall = (threadId: string, id: string, type: string, status = "complete
   }) as unknown as OrchestrationV2DomainEvent;
 
 it.layer(auditLayer)("persona audit", (it) => {
+  it.effect("reads back the unsent calls it saved", () =>
+    Effect.gen(function* () {
+      const session = {
+        personaId: "release-guide",
+        proof: {
+          sessionId: "session-1",
+          bundleHash: "a".repeat(64),
+          model: { provider: "codex", id: "release-model" },
+        },
+      };
+      const calls = {
+        sessions: { "persona-chat-1": session },
+        unsent: [
+          {
+            ...session,
+            callId: "call-1",
+            calledAt: "2026-01-01T00:00:00.000Z",
+            tool: "web_search",
+          },
+        ],
+      };
+      const origin = "https://relay.example.com";
+      expect(yield* (yield* savedToolCalls(origin)).read).toBeNull();
+      yield* (yield* savedToolCalls(origin)).write(calls);
+      expect(yield* (yield* savedToolCalls(origin)).read).toEqual(calls);
+    }),
+  );
+
   it.effect("records the calls of a chat and of the threads it delegates to, under the chat", () =>
     Effect.gen(function* () {
       yield* saveChats({ "persona-chat-1": {} });
@@ -140,6 +173,11 @@ it.layer(auditLayer)("persona audit", (it) => {
         ["persona-chat-1", "web_search"],
         ["persona-chat-1", "command_execution"],
       ]);
+      // Two threads can give their calls the same item id: they are still two calls.
+      yield* audit(toolCall("persona-chat-1", "item_0", "web_search"));
+      yield* audit(toolCall("child-thread", "item_0", "web_search"));
+      expect(audited).toHaveLength(5);
+      expect(uses.size).toBe(5);
       // A thread's lineage is read once.
       yield* audit(toolCall("someone-else", "another", "file_change"));
       expect(lineageReads).toEqual(["child-thread", "child-of-child", "someone-else"]);
