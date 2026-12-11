@@ -1,8 +1,12 @@
 // Banneret Hub: the one provider behind `workspacePolicyFor` (docs/hub/map/safety.md#safeguards),
-// read from what each company join's capabilities document last said validly.
+// read from what each company join's capabilities document last said validly. It also answers the
+// machine policy gate, since both ask which company workspace a thread or project is in.
 import {
   type BanneretSafeguards,
+  type MachinePolicyLimits,
+  managedPolicyDeniedMessage,
   ProjectId,
+  ProviderDriverKind,
   safeguardAsksAnything,
   safeguardAsksFirst,
   safeguardsOn,
@@ -14,7 +18,9 @@ import * as Stream from "effect/Stream";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { knownDriverLabels } from "../policy/managedProviders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { installMachinePolicyGate, type MachinePolicyGate } from "./machinePolicyGate.ts";
 import { strictRepositoryIdentity } from "./plugins/strictIdentity.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment, readStoredSafeguards } from "./relay/Enrolment.ts";
@@ -133,6 +139,66 @@ export const layer = Layer.effectDiscard(
         ),
       ),
     );
+
+    const limited = Effect.map(enrolment.list, (views) =>
+      views.flatMap((view) =>
+        view.machinePolicyLimits ? [{ ...view, limits: view.machinePolicyLimits }] : [],
+      ),
+    );
+
+    /** The company whose machine policy forbids this here; undefined when none does. */
+    const forbiddenBy = Effect.fn("Banneret.machinePolicyForbiddenBy")(function* (
+      threadId: string | undefined,
+      projectId: string | undefined,
+      forbids: (limits: MachinePolicyLimits) => boolean,
+    ) {
+      const strict = (yield* limited).filter((view) => forbids(view.limits));
+      // Nothing forbids it anywhere: answer without reading a thread, project or repository.
+      if (strict.length === 0) return undefined;
+      const place = yield* placeOf(threadId, projectId);
+      const found = strict.find((view) => place === "unknown" || view.workspaceId === place);
+      return found && (found.displayName ?? "Your company");
+    });
+
+    const turnRefusal = Effect.fn("Banneret.machinePolicyTurn")(
+      function* ({ threadId, modelSelection }: Parameters<MachinePolicyGate["turn"]>[0]) {
+        if (!(yield* limited).some((view) => view.limits.providers)) return null;
+        const { providerInstances } = yield* settings.getSettings;
+        // A default instance has no settings entry; its id is its driver's.
+        const driver =
+          providerInstances[modelSelection.instanceId]?.driver ??
+          ProviderDriverKind.make(modelSelection.instanceId);
+        const company = yield* forbiddenBy(
+          threadId,
+          undefined,
+          ({ providers }) => providers !== undefined && !providers.allowedDrivers.includes(driver),
+        );
+        if (company === undefined) return null;
+        const label = knownDriverLabels().find((known) => known.driver === driver)?.label;
+        return managedPolicyDeniedMessage(company, `${label ?? driver} in this workspace`);
+      },
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check the company's machine policy", error).pipe(
+          Effect.as("The company's machine policy could not be checked. Try again."),
+        ),
+      ),
+    );
+    const layoutRefusal = Effect.fn("Banneret.machinePolicyLayoutCommands")(function* (
+      projectId: string,
+    ) {
+      const company = yield* forbiddenBy(
+        undefined,
+        projectId,
+        (limits) => limits.worktreeLayoutCommands === false,
+      );
+      return company === undefined
+        ? null
+        : managedPolicyDeniedMessage(company, "project worktree layout commands");
+    });
+    yield* installMachinePolicyGate({
+      turn: (turn) => turnRefusal(turn).pipe(Effect.provideContext(context)),
+      layoutCommands: (projectId) => layoutRefusal(projectId).pipe(Effect.provideContext(context)),
+    });
 
     const resolve = Effect.fn("Banneret.resolveSafeguards")(function* (
       target: WorkspacePolicyTarget,

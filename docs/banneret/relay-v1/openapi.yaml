@@ -7930,6 +7930,12 @@ components:
           description: Standard base64 Ed25519 signature. README.md, "Signed machine policy", gives the signed bytes.
           type: string
           pattern: "^[A-Za-z0-9+/]{86}==$"
+        keyRotation:
+          description: |
+            Only after a rotation, until the next one: the next public key, a space, and the previous key's
+            signature. README.md, "Rotating the admin key", gives the signed bytes.
+          type: string
+          pattern: "^[A-Za-z0-9+/]{43}= [A-Za-z0-9+/]{86}==$"
     MachinePolicyDocument:
       type: object
       additionalProperties: false
@@ -7942,6 +7948,19 @@ components:
           type: array
           minItems: 1
           items: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        limits:
+          description: |
+            Managed-policy keys a Hub applies to work in this company's workspace. None limits the permission mode.
+          type: object
+          additionalProperties: false
+          properties:
+            worktreeLayoutCommands: { type: boolean }
+            providers:
+              type: object
+              additionalProperties: false
+              required: [allowedDrivers]
+              properties:
+                allowedDrivers: { type: array, minItems: 1, items: { type: string } }
     Machine:
       type: object
       required: [id, environmentId, ownerId, ownerLogin, label, kind, hostname, os, hubVersion, policyFingerprint, sandbox, enrolledAt, lastHeardAt, connected]

@@ -40,6 +40,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import { machinePolicyLayoutRefusal } from "../banneret/machinePolicyGate.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -495,6 +496,9 @@ const make = Effect.gen(function* () {
         return refuse(
           `and ${managedPolicyDeniedMessage(layoutCommandsOffBy, "project worktree layout commands")}`,
         );
+      // Banneret Hub: a company's signed policy can turn them off for its own projects.
+      const companyRefusal = yield* machinePolicyLayoutRefusal(project.projectId);
+      if (companyRefusal !== null) return refuse(`and ${companyRefusal}`);
       const approved = yield* (
         approvals
           .isApproved({ projectId: project.projectId, kind, command: text })

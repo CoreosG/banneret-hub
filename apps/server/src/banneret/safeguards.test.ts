@@ -1,9 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { type BanneretSafeguards, EnvironmentId } from "@t3tools/contracts";
+import {
+  type BanneretSafeguards,
+  EnvironmentId,
+  type MachinePolicyLimits,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -12,6 +21,7 @@ import { ProcessRunner } from "../processRunner.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { machinePolicyLayoutRefusal, machinePolicyTurnRefusal } from "./machinePolicyGate.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Safeguards from "./safeguards.ts";
 import { hasWorkspacePolicy, toolAsksFirst, workspacePolicyFor } from "./workspacePolicy.ts";
@@ -27,18 +37,38 @@ const asking: BanneretSafeguards = {
 };
 const gated: BanneretSafeguards = { ...off, deviceConfirmation: true };
 
-const join = (workspaceId: string, safeguards?: BanneretSafeguards) => ({
+const join = (
+  workspaceId: string,
+  safeguards?: BanneretSafeguards,
+  machinePolicyLimits?: MachinePolicyLimits,
+) => ({
   workspaceId,
   relayOrigin: `https://${workspaceId}.example.test`,
+  displayName: workspaceId,
   ...(safeguards && { safeguards }),
+  ...(machinePolicyLimits && { machinePolicyLimits }),
 });
+
+/** Claims `/work/<workspace id>` for each company, so a project there is placed in it. */
+const claimFolders = (ids: ReadonlyArray<string>) =>
+  JSON.stringify({
+    workspaces: ids.map((id) => ({
+      id,
+      name: id,
+      kind: "enterprise",
+      projectKeys: [`path:env-safeguards:/work/${id}`],
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      relay: { origin: `https://${id}.example.test`, displayName: id },
+    })),
+  });
 
 const withJoins = <A, E, R>(
   joins: ReadonlyArray<ReturnType<typeof join>>,
   effect: Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
-    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
     const services = Layer.mergeAll(
       Layer.succeed(BanneretEnrolment, {
         list: Effect.succeed(joins),
@@ -47,9 +77,20 @@ const withJoins = <A, E, R>(
       Layer.succeed(ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("env-safeguards")),
       }),
-      Layer.mock(ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
-      Layer.mock(ProjectService)({}),
-      Layer.mock(ProjectEnrichmentService)({}),
+      // A thread `in-<folder>` belongs to the project at `/work/<folder>`; no other thread is known.
+      Layer.mock(ProjectionStoreV2)({
+        getThreadShell: (id) =>
+          Effect.succeed(
+            id.startsWith("in-") ? ({ projectId: ProjectId.make(id.slice(3)) } as never) : null,
+          ),
+      }),
+      Layer.mock(ProjectService)({
+        getShell: (id) =>
+          Effect.succeed(Option.some({ id, workspaceRoot: `/work/${id}` } as never)),
+      }),
+      Layer.mock(ProjectEnrichmentService)({
+        readRepositoryIdentity: () => Effect.succeed(null),
+      }),
       Layer.mock(ProcessRunner)({}),
       // One server under the listed name, and the same address again under another.
       ServerSettingsService.layerTest({
@@ -60,13 +101,15 @@ const withJoins = <A, E, R>(
         },
       }),
     );
+    const config = ServerConfig.layerTest(process.cwd(), dir);
+    const { stateDir } = yield* Effect.provide(ServerConfig.ServerConfig, config);
+    yield* fs.makeDirectory(`${stateDir}/banneret`, { recursive: true });
+    yield* fs.writeFileString(
+      `${stateDir}/banneret/workspaces.json`,
+      claimFolders(joins.map((joined) => joined.workspaceId)),
+    );
     return yield* effect.pipe(
-      Effect.provide(
-        Safeguards.layer.pipe(
-          Layer.provide(services),
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
-        ),
-      ),
+      Effect.provide(Safeguards.layer.pipe(Layer.provide(services), Layer.provideMerge(config))),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -124,6 +167,56 @@ it.effect("keeps asking about a listed server added again under another name", (
       expect(yield* asks("linear")).toBe(true);
       expect(yield* asks("tracker")).toBe(true);
       expect(yield* asks("other")).toBe(false);
+    }),
+  ),
+);
+
+const turnIn = (threadId: string, instanceId: string) =>
+  machinePolicyTurnRefusal({
+    threadId: ThreadId.make(threadId),
+    modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model: "any" },
+  });
+const codexOnly: MachinePolicyLimits = {
+  providers: { allowedDrivers: [ProviderDriverKind.make("codex")] },
+};
+
+it.effect("stops nothing without a machine policy limit", () =>
+  withJoins(
+    [join("ent-a", asking)],
+    Effect.gen(function* () {
+      for (const threadId of ["in-ent-a", "unknown-thread"])
+        expect(yield* turnIn(threadId, "claudeAgent")).toBeNull();
+      expect(yield* machinePolicyLayoutRefusal(ProjectId.make("ent-a"))).toBeNull();
+    }),
+  ),
+);
+
+it.effect("runs only the signed policy's providers in that company's workspace", () =>
+  withJoins(
+    [join("ent-a", undefined, codexOnly), join("ent-b")],
+    Effect.gen(function* () {
+      expect(yield* turnIn("in-ent-a", "claudeAgent")).toBe(
+        "ent-a's policy does not allow Claude in this workspace.",
+      );
+      expect(yield* turnIn("in-ent-a", "codex")).toBeNull();
+      // Another company's work, and work no company claims, are not this policy's.
+      expect(yield* turnIn("in-ent-b", "claudeAgent")).toBeNull();
+      expect(yield* turnIn("in-home", "claudeAgent")).toBeNull();
+      // A thread that cannot be placed takes every company's limits.
+      expect(yield* turnIn("unknown-thread", "claudeAgent")).not.toBeNull();
+    }),
+  ),
+);
+
+it.effect("turns off the layout commands of that company's projects only", () =>
+  withJoins(
+    [join("ent-a", undefined, { worktreeLayoutCommands: false }), join("ent-b")],
+    Effect.gen(function* () {
+      expect(yield* machinePolicyLayoutRefusal(ProjectId.make("ent-a"))).toBe(
+        "ent-a's policy does not allow project worktree layout commands.",
+      );
+      expect(yield* machinePolicyLayoutRefusal(ProjectId.make("ent-b"))).toBeNull();
+      expect(yield* turnIn("in-ent-a", "claudeAgent")).toBeNull();
     }),
   ),
 );

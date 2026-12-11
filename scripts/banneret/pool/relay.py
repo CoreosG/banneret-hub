@@ -136,16 +136,52 @@ def refresh_machine_policy(state, path):
     return held
 
 
+def verify_with(key, signature, message):
+    Ed25519PublicKey.from_public_bytes(base64.b64decode(key, validate=True)).verify(
+        base64.b64decode(signature, validate=True), message)
+
+
+def rotated_key(key, origin, record):
+    """The next admin key a rotation record names, when `key` signed it for this relay."""
+    if not isinstance(record, str):
+        raise InvalidSignature
+    following, signature = record.split(" ")
+    verify_with(key, signature,
+                f"relay/v1/machine-policy/key-rotation\n{origin}\n{key}\n{following}\n".encode())
+    return following
+
+
+def supported_limits(limits):
+    """The limits a Hub enforces. A host enforces none of them, but refuses what a Hub would."""
+    if not isinstance(limits, dict) or not set(limits) <= {"worktreeLayoutCommands", "providers"}:
+        return False
+    if "worktreeLayoutCommands" in limits and type(limits["worktreeLayoutCommands"]) is not bool:
+        return False
+    providers = limits.get("providers", {"allowedDrivers": ["any"]})
+    if not isinstance(providers, dict) or set(providers) != {"allowedDrivers"}:
+        return False
+    drivers = providers["allowedDrivers"]
+    return isinstance(drivers, list) and bool(drivers) and all(isinstance(driver, str) for driver in drivers)
+
+
 def receive_machine_policy(held, state, reply):
-    """A policy that fails verification keeps the applied one and marks the record refused."""
+    """A policy that fails verification keeps the applied one and marks the record refused. One signed
+    with the next key of a valid rotation record applies, and the host keeps that key from then on."""
     try:
         data = base64.b64decode(reply["document"], validate=True)
-        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(state["machinePolicyPublicKey"], validate=True))
-        key.verify(base64.b64decode(reply["signature"], validate=True),
-                   f"relay/v1/machine-policy\n{state['origin']}\n".encode() + data)
+        message = f"relay/v1/machine-policy\n{state['origin']}\n".encode() + data
+        joined = state["machinePolicyPublicKey"]
+        # A new join with another key starts from that key again.
+        key = held["publicKey"] if held.get("joinKey") == joined else joined
+        try:
+            verify_with(key, reply["signature"], message)
+        except InvalidSignature:
+            key = rotated_key(key, state["origin"], reply.get("keyRotation"))
+            verify_with(key, reply["signature"], message)
         document = json.loads(data)
         revision, images = document["revision"], document.get("sandboxImages")
-        if (not set(document) <= {"schemaVersion", "revision", "sandboxImages"}
+        if (not set(document) <= {"schemaVersion", "revision", "sandboxImages", "limits"}
+                or "limits" in document and not supported_limits(document["limits"])
                 or document["schemaVersion"] != 1 or type(revision) is not int or revision < 1
                 or "sandboxImages" in document and not (isinstance(images, list) and images and all(
                     re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in images))):
@@ -156,7 +192,8 @@ def receive_machine_policy(held, state, reply):
             raise ValueError("Older machine policy")
     except (InvalidSignature, KeyError, TypeError, ValueError):
         return {**held, "refused": True}
-    return dict(revision=revision, fingerprint=fingerprint, images=images)
+    rotated = {} if key == joined else dict(joinKey=joined, publicKey=key)
+    return dict(revision=revision, fingerprint=fingerprint, images=images, **rotated)
 
 
 def allows_image(held, digest):

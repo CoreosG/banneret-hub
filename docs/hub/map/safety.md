@@ -568,9 +568,25 @@ capabilities for every user of that machine [docs/user/managed-policy.md:1-12]. 
 relay-v1/examples/facts-request.json].
 
 A company can also publish a **signed machine policy**, signed with an admin key the relay never holds; a
-machine gets the public half when it joins. Today it carries sandbox image pins only, and its fingerprint
-replaces the managed policy's in `policyFingerprint`. A document that fails verification turns the workspace's
-company features off on that machine until one verifies. Without an admin key at join, nothing changes
+machine gets the public half when it joins. Without that key, nothing changes. Its fingerprint replaces the
+managed policy's in `policyFingerprint`. It carries only:
+
+| Key                                    | Effect                                                                                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandboxImages`                        | The only images a sandbox on a shared machine starts from                                                                                                       |
+| `limits.providers.allowedDrivers`      | In that company's workspace, a turn with another provider does not start, and the thread says "<company>'s policy does not allow <provider> in this workspace." |
+| `limits.worktreeLayoutCommands: false` | No `worktreeLayout` command of a project in that workspace runs                                                                                                 |
+
+- **The stricter wins.** The machine's own managed policy still applies in full; the signed one only adds
+  refusals. No key limits the permission mode, and a document with any other key is refused.
+- **Which workspace.** As for [safeguards](#safeguards): a thread or project the Hub cannot place takes every
+  joined company's limits [apps/server/src/banneret/safeguards.ts].
+- **A document that fails verification** turns the workspace's company features off on that machine until one
+  verifies. The limits already applied stay.
+- **Key rotation.** The admin publishes a record the current key signed, naming the next one. A machine stores
+  the next key once a policy signed with it verifies and refuses the old one from then on. A machine that
+  missed two rotations needs a new join.
+
 [apps/server/src/banneret/relay/MachinePolicy.ts; relay-v1/README.md, "Signed machine policy"].
 
 ### Outside clients
@@ -707,8 +723,9 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   ([PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md), H5).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- The signed machine policy has no relay side yet, sets no managed-policy limit and has no `policy outdated`
-  label in the UI: [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
+- The signed machine policy has no relay side yet. Its provider limit does not cover the text generation behind
+  thread titles and commit messages, and the model picker still offers a refused provider:
+  [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - A company server with auth `none` accepts any process on a member's machine, an agent's shell in Full access
   included. Only a per-person sign-in on the server refuses it:
   [plugins-and-capabilities.md](plugins-and-capabilities.md#signing-in-to-a-company-source).

@@ -2,12 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. The Hub and the pool host verify a signed policy, report it and apply its
-sandbox image pins (R2, R5), and the app shows an outdated or refused policy (R4)
-[docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side (not deployed), managed-policy
-keys (R1, R3, R6, acceptance 2) and rotation of the admin key (designed below). Rotation of
-the relay's own capabilities key is built; this policy does not use that key. The Hub's side of relay-issued tokens
-for company servers is also built (below).
+Approved PRD · 2026-12-01. The Hub's and the pool host's side is built; the relay's is not deployed. Both verify a
+signed policy, report it, apply its sandbox image pins (R2, R5) and follow an [admin key rotation](#key-rotation).
+The Hub applies its managed-policy keys to that company's workspace (R1, R3, R6), and the app shows an outdated or
+refused policy (R4) [docs/banneret/relay-v1/README.md, "Signed machine policy"]. Acceptance 2 is superseded: a
+document that limits the permission mode is refused. Rotation of the relay's own capabilities key is also built;
+this policy does not use that key. So is the Hub's side of relay-issued tokens for company servers (below).
 
 Every permission mode limit here is superseded by [SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md):
 a company never limits a person's permission mode.
@@ -104,8 +104,15 @@ member's machine; a per-person sign-in on the server is what refuses it.
 
 ## Agent decisions
 
-- Agent decision, pending review: the document carries sandbox image pins only; one with any other key,
-  managed-policy keys included, is refused until the Hub can enforce them per workspace.
+- Agent decision, pending review: the document takes two managed-policy keys, the ones the Hub can enforce per
+  workspace: `limits.providers.allowedDrivers` and `limits.worktreeLayoutCommands`. A document with any other key is
+  refused, the settings, the machine-wide limits and `limits.webhookTasks` included.
+- Agent decision, pending review: the keys are checked where a turn starts and where a worktree command would run,
+  not loaded into T3's managed policy, which covers the whole machine. A running turn finishes.
+- Agent decision, pending review: a refused or not yet fetched policy keeps the limits of the applied one, and turns
+  keep starting while the machine is outdated.
+- Agent decision, pending review: a thread or project the Hub cannot place takes every joined company's limits.
+- Agent decision, pending review: a pool host accepts `limits` and enforces nothing from it.
 - Agent decision, pending review: the applied fingerprint goes in the existing `policyFingerprint` fact, in place of
   the local managed policy's.
 - Agent decision, pending review: no feature flag, since nothing runs unless a join approval offers an admin key.
@@ -124,8 +131,8 @@ member's machine; a per-person sign-in on the server is what refuses it.
 
 ## Mechanism vs default
 
-- Mechanism: the signed document, verification, status, pins.
-- Default: no policy, no pins.
+- Mechanism: the signed document, verification, status, pins, limits, key rotation.
+- Default: no policy, no pins, no limits.
 
 ## Out of scope
 
@@ -141,6 +148,13 @@ carrying the next public key; a machine stores the next key once a policy signed
   key and the next key, so it cannot be replayed from another relay or from the capabilities key.
 - The relay only carries the record. It cannot make one, so R2 holds.
 - A lost admin key, or a machine that missed two rotations, needs a new join.
+
+Built, 2026-12-11 ([Rotating the admin key](../../banneret/relay-v1/README.md#rotating-the-admin-key)).
+
+- Agent decision, pending review: the record travels as `keyRotation` in the `GET /machine-policy` reply, in the
+  same form as the capabilities key's header.
+- Agent decision, pending review: a Hub never rotates to the relay's capabilities key. A pool host does not keep
+  that key, so it relies on the admin's signature alone.
 
 Agent decision, pending review: the relay's capabilities key rotates the same way, without a flag, because a
 record acts only on a pinned join and only when the pinned key signed it

@@ -1,6 +1,6 @@
 import { ServedSetupState } from "./banneretServedSkills.ts";
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
-import { BanneretMachinePolicyStatus } from "./banneretMachinePolicy.ts";
+import { BanneretMachinePolicyStatus, MachinePolicyLimits } from "./banneretMachinePolicy.ts";
 import { BanneretSafeguards } from "./banneretSafeguards.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
@@ -189,6 +189,8 @@ export const BanneretEnrolmentView = Schema.Struct({
   safeguards: Schema.optionalKey(BanneretSafeguards),
   /** Absent without a company machine policy. */
   machinePolicy: Schema.optionalKey(BanneretMachinePolicyStatus),
+  /** What the applied machine policy limits in this workspace; kept while the join is repaired. */
+  machinePolicyLimits: Schema.optionalKey(MachinePolicyLimits),
   staleLogin: Schema.optional(Schema.String),
   replacedLabel: Schema.optional(Schema.String),
   health: Schema.optional(BanneretRelayHealth),

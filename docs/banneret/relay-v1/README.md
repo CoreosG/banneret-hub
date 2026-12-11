@@ -1449,20 +1449,48 @@ bytes and the signature and serves them unchanged.
   `capabilitiesPublicKey`.
 - **Advertising.** Enrolled capabilities carry `machinePolicy: {fingerprint}`, the `sha256:` digest of the
   document bytes. `GET /machine-policy` returns `{document, signature}`, both base64, or 404 when none is
-  published.
+  published. After a [key rotation](#rotating-the-admin-key) it also returns `keyRotation`.
 - **Signature.** Ed25519 over the UTF-8 bytes `relay/v1/machine-policy\n<origin>\n` followed by the exact
   document bytes, where `<origin>` is the enrolled origin.
-- **Document.** `{"schemaVersion": 1, "revision": 3, "sandboxImages": ["sha256:..."]}`. `sandboxImages` is
-  optional. A machine refuses a document with any other key, since it cannot enforce what it does not know.
+- **Document.** `{"schemaVersion": 1, "revision": 3, "sandboxImages": ["sha256:..."], "limits": {...}}`.
+  `sandboxImages` and `limits` are optional. A machine refuses a document with any other key, at any depth,
+  since it cannot enforce what it does not know.
 - **Revisions** only go up. The same revision must be the same bytes.
 - **Outdated.** A Hub fetches when the advertised fingerprint differs from the one it applies, and reports the
   applied one as `policyFingerprint` in its facts. A pool host reads the policy after each facts call and
   reports it the same way. A machine whose reported fingerprint differs from the advertised one is outdated.
 - **Sandbox pins.** A Hub books no shared sandbox while it is outdated, and never one with an image outside
   `sandboxImages`. A pool host starts only listed images. The Hub does not pin bookings on personal hosts.
+- **Limits.** Managed-policy keys the Hub applies to work in that company's workspace, and nowhere else:
+  `limits.providers.allowedDrivers` (provider driver ids; a turn with any other driver does not start) and
+  `limits.worktreeLayoutCommands: false` (no `worktreeLayout` command of a project there runs). A machine's
+  own managed policy still applies, so the stricter of the two wins. No key limits the permission mode. A pool
+  host accepts `limits` and enforces nothing from it.
 - **Failure.** A document that fails verification keeps the applied policy. Until one verifies, the Hub turns
   company features off and a pool host starts no sandbox. A 404 or an unreachable relay keeps the applied
   policy. A pool host that holds the key, has applied nothing and gets no clear answer starts nothing.
+
+### Rotating the admin key
+
+The admin changes keys without a new approval by publishing a rotation record next to the policy:
+`keyRotation` holds the next public key (standard padded base64 of the raw 32 bytes), one space, then the
+standard padded base64 of the previous key's Ed25519 signature over these fields, each followed by one LF
+(0x0A):
+
+1. Literal `relay/v1/machine-policy/key-rotation`
+2. Enrolled origin, as in the policy signature
+3. The previous public key, base64
+4. The next public key, base64
+
+A machine reads the record only when a policy does not verify with its stored key. It applies the policy when
+the stored key signed the record and the key the record names signed the policy, and then stores that key in
+place of the old one. A Hub refuses a record that names the relay's `capabilitiesPublicKey`. A record alone
+changes nothing, so the admin may publish it while still signing with the previous key.
+
+The relay keeps serving the record until the next rotation, and offers the current key as
+`machinePolicyPublicKey` in new approvals. Machines fetch only when the fingerprint changes, so the first
+policy signed with the next key needs a higher revision. A machine that missed two rotations, like every
+machine when the previous private key is lost, needs a new join.
 
 ## Workflow document
 
