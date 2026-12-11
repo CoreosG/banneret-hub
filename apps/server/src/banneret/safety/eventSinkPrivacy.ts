@@ -10,7 +10,7 @@ import { openWorkAuthority } from "../workAuthority.ts";
 export const eventSinkPrivacy = Effect.fn("Banneret.eventSinkPrivacy")(function* (
   projection?: Pick<ProjectionStoreV2["Service"], "listActiveThreads" | "getThreadRecords">,
 ) {
-  const { normalizeEvents } = yield* makeToolActivityRedactor;
+  const { normalizeEvents, effects } = yield* makeToolActivityRedactor;
   const { onCommitted } = yield* ProviderLogCleanup;
   const authority = yield* openWorkAuthority();
   const credentials = yield* Effect.serviceOption(McpSessionRegistry);
@@ -40,6 +40,8 @@ export const eventSinkPrivacy = Effect.fn("Banneret.eventSinkPrivacy")(function*
       .pipe(Effect.andThen(normalizeEvents(events, normalizeEvent, options, projection)));
   return {
     normalizeEvents: normalize,
+    /** Effects as their outbox rows may hold them. */
+    effects,
     onCommitted: (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
       Effect.andThen(revokeEndedThreads(events), onCommitted(events)),
     transaction: authority.transaction,

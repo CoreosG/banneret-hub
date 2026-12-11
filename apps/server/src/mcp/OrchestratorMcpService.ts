@@ -159,6 +159,7 @@ import {
 } from "../banneret/safety/localSecretPolicy.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { HeldOriginals, OUTPUT_NOT_KEPT } from "../banneret/safety/heldOriginals.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1494,6 +1495,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const secretPolicy = yield* LocalSecretPolicy;
+  const originals = yield* HeldOriginals;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -4121,6 +4123,8 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      const output = result.run === null ? null : originals.runOutput(result.run);
+      if (output?.kept === false) return yield* failure("orchestration_error", OUTPUT_NOT_KEPT);
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -4132,7 +4136,7 @@ const make = Effect.gen(function* () {
           : {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
-        ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
+        ...(output === null ? {} : { output: output.value }),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {

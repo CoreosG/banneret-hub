@@ -54,6 +54,7 @@ import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
 import type { writeRecipeReport } from "./RecipeReport.ts";
 import type { loadRecipeRunContext } from "./RecipeRunContext.ts";
 import { makeRecipes, recipeChecks, recipeContext, type RecipeRow } from "./Recipes.ts";
+import { HeldOriginals, OUTPUT_NOT_KEPT } from "../safety/heldOriginals.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const failed = new Set(["failed", "cancelled", "interrupted", "stopped"]);
@@ -683,6 +684,7 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   const store = yield* makeRecipeRunStore;
   const recipes = yield* makeRecipes;
   const threads = yield* ThreadManagementService;
+  const originals = yield* HeldOriginals;
   // The services that choose a model for a new chat, read once so a run needs nothing more later.
   const modelContext = yield* Effect.context<
     ServerSettingsService | ProviderRegistry | ProjectService
@@ -983,10 +985,13 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
         yield* settleStopping(relay, row, run, now);
       return;
     }
-    const output = run?.output && Option.getOrUndefined(decodeResult(run.output.value));
+    const returned = run === undefined ? null : originals.runOutput(run);
+    const output = returned?.kept ? Option.getOrUndefined(decodeResult(returned.value)) : undefined;
     yield* reportFinished(
       row,
-      output?.report?.trim() || output?.result?.trim() || "The recipe run ended without a result.",
+      output?.report?.trim() ||
+        output?.result?.trim() ||
+        (returned?.kept === false ? OUTPUT_NOT_KEPT : "The recipe run ended without a result."),
     );
     if (!output || failed.has(run?.status ?? "failed")) {
       if (yield* store.move(row, ["running"], "failed", now, { reason: "no_result" })) {

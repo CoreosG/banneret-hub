@@ -1,5 +1,6 @@
 import { guardTurnStart, providerPromptAuthority } from "../banneret/providerTurn.ts";
 import { NOT_KEPT_FAILURE, notKept, SentMessages } from "../banneret/safety/sentMessages.ts";
+import { HeldOriginals } from "../banneret/safety/heldOriginals.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -437,6 +438,7 @@ export const layer: Layer.Layer<
     const authorizeProviderPrompt = yield* providerPromptAuthority;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const sentMessages = yield* SentMessages;
+    const originals = yield* HeldOriginals;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -706,7 +708,11 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
       const { runId, threadId } = input;
-      const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
+      // Handoff history and a provider's goal are stored masked; the provider gets them as written.
+      const projection = originals.turnStart(
+        input.threadId,
+        yield* projectionStore.getTurnStartContext(input.threadId, runId),
+      );
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });

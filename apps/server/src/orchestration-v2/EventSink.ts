@@ -548,7 +548,7 @@ const layerBase: Layer.Layer<
             events: normalized,
           });
           const outcomes = yield* applyStoredEvents(committed);
-          yield* effectOutbox.enqueue(input.effects);
+          yield* effectOutbox.enqueue(privacy.effects(input.effects));
           return { committed, outcomes };
         }).pipe(Effect.withTracerEnabled(false)),
         ({ committed, outcomes }) =>
@@ -626,7 +626,7 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
-            yield* effectOutbox.enqueue(input.effects ?? []);
+            yield* effectOutbox.enqueue(privacy.effects(input.effects ?? []));
             return { committed: true as const, storedEvents, outcomes };
           }),
           (result) =>
@@ -879,7 +879,7 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
-          yield* effectOutbox.enqueue(input.effects);
+          yield* effectOutbox.enqueue(privacy.effects(input.effects));
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,

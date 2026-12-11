@@ -63,7 +63,13 @@ Hub's use of the effective list for memory notes, ask answers, task-thread text 
 - Agent decision, pending review: a message still undelivered when the Hub restarts reaches the agent masked;
   if nothing of it is left, its turn fails and says to send it again.
 - Agent decision, pending review: a guest's waiting message, the history handed to another provider, a
-  provider's goal and a run's structured output are still stored as written.
+  provider's goal, a run's structured result and an answer waiting in the effect outbox are stored masked too.
+  The originals are held in memory only, 200 of each kind.
+- Agent decision, pending review: after a restart, guest messages, handed-over history and goals are delivered
+  as stored. A run's result that was masked is not returned at all, because a program would read the mask as
+  data.
+- Agent decision, pending review: the person who approves a guest's message sees it masked, and the agent gets
+  it as the guest wrote it.
 - Agent decision, pending review: an agent that is handed another agent's delegated-task result gets the
   masked result.
 - Agent decision, pending review: while a company's patterns are unavailable, a record other than a thread
