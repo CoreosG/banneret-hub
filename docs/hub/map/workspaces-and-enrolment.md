@@ -24,6 +24,10 @@ project matches by two keys, its folder and its repository, and claim times neve
   while the web app shows it in one workspace. Hand-off, thread move, moving a No project thread into it, file
   transfer and starting a thread there from an agent are refused, agent thread lists leave its threads out, and
   worktree housekeeping skips any check that includes it.
+- A project whose folder has no Git remote is not such a project: no repository claim can match it, so its
+  folder claim alone decides, and an agent can start a thread there. An agent launch that is refused says why:
+  no such project, an unreadable remote, an unclear owner, or a company relay that did not confirm membership.
+  [apps/server/src/banneret/mcpProjectLaunch.ts]
 
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 

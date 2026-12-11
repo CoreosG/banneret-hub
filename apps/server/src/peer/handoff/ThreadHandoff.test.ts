@@ -35,6 +35,7 @@ import { FetchHttpClient } from "effect/http";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { importLayer } from "../../banneret/handoffGuard.ts";
 import { attemptRefusedHandoff, refusalCases } from "../../banneret/handoffRefusal.testkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -158,6 +159,8 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
       return ProjectService.ProjectService.of({
         getById: (id: ProjectId) =>
           Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+        getShell: (id: ProjectId) =>
+          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
         listPage: () =>
           Effect.forEach(projects, (project) =>
@@ -236,6 +239,8 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  // Set for a box that runs the Hub's import checks and has a No project.
+  noProject?: ManagedProjectFolders.ManagedProjectFolders["Service"],
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -267,15 +272,30 @@ const serveBox = (
         Layer.build,
       ),
     );
-    const tools = Layer.mergeAll(
+    const layerBoxProjects = layerProjects(projects).pipe(
+      Layer.provideMerge(RepositoryIdentityResolver.layer),
+    );
+    const registrations = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
+    );
+    const tools = (
+      noProject === undefined
+        ? registrations
+        : registrations.pipe(
+            Layer.provide(importLayer),
+            Layer.provide(Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, noProject)),
+            Layer.provide(
+              Layer.succeed(ServerEnvironment.ServerEnvironment, {
+                getEnvironmentId: Effect.succeed(descriptor.environmentId),
+                getDescriptor: Effect.succeed(descriptor),
+              }),
+            ),
+          )
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
-      Layer.provide(
-        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
-      ),
+      Layer.provide(layerBoxProjects),
       Layer.provide(
         Layer.mock(GitVcsDriver.GitVcsDriver)({
           listWorktreePaths: () => Effect.succeed([]),
@@ -831,6 +851,65 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread arrives in the other machine's No project with its edit", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // The thread's folder is a repository whose history is already pushed, with one edit.
+      const { root, laptopRepo } = yield* makeRepos;
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      const boxScratch = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(boxScratch);
+      const scratchId = ProjectId.make("project:box-scratch");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxScratch,
+        path.join(root, "box-state"),
+        turns,
+        [projectAt(scratchId, boxScratch)],
+        box,
+        {
+          namedProjectsRoot: path.join(root, "box-projects"),
+          ensureScratchProject: Effect.succeed({ projectId: scratchId }),
+          isScratchProject: (id: ProjectId) => Effect.succeed(id === scratchId),
+          folderForThread: () => {
+            const folder = path.join(boxScratch, "moved-thread");
+            return fileSystem
+              .makeDirectory(folder)
+              .pipe(Effect.as(Option.some(folder)), Effect.orDie);
+          },
+        } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"],
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("banneret:no-project"),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved).toMatchObject({ state: "departed" });
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.projectId).toBe(scratchId);
+      const cwd = there.thread.worktreePath!;
+      // The thread works in its own No project folder, like any No project thread.
+      expect(cwd).toBe(path.join(boxScratch, "moved-thread"));
+      expect(yield* fileSystem.readFileString(path.join(cwd, "app.ts"))).toBe(
+        "export const version = 2;\n",
+      );
+      expect(yield* git(cwd, ["branch", "--show-current"])).toBe("main\n");
+      expect(yield* git(cwd, ["status", "--porcelain"])).toBe(" M app.ts\n");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

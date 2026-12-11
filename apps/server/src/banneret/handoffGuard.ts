@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
   type OrchestrationProjectShell,
   type OrchestratorMcpThreadImportInput,
-  ProjectId,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -17,13 +17,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-// @effect-diagnostics nodeBuiltinImport:off - the id upstream derives is a plain SHA-256.
-import * as NodeCrypto from "node:crypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { importedThreadId, SCRATCH_DESTINATION } from "./handoffDestination.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
@@ -61,12 +60,6 @@ import {
 } from "./ScratchOwnership.ts";
 
 const MACHINE_PAGES = 10;
-
-/**
- * The destination a No project thread names: this machine's own No project, which the sender cannot name by id.
- * The receiver maps it to its scratch project and records which workspace the thread belongs to.
- */
-const SCRATCH_DESTINATION = ProjectId.make("banneret:no-project");
 
 /** Whether the company's relay lists `environmentId` as one of its machines. Unreadable reads no. */
 const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
@@ -517,11 +510,14 @@ const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
   );
   if (company?.relay === undefined)
     return yield* deny("This thread belongs to a company workspace this machine has not joined.");
-  if (
-    source.environmentId === null ||
-    !(yield* relayHasMachine(company.relay.origin, source.environmentId))
-  )
-    return yield* deny(`This thread belongs to ${company.name}; the sending machine is not in it.`);
+  if (source.environmentId === null)
+    return yield* deny(
+      `This thread belongs to ${company.name}, and this link does not record which machine it comes from. Link the two machines again, then move the thread.`,
+    );
+  if (!(yield* relayHasMachine(company.relay.origin, source.environmentId)))
+    return yield* deny(
+      `This thread belongs to ${company.name}; the sending machine is not in it, or ${company.name}'s relay could not be reached to confirm it.`,
+    );
   return { unassigned: false };
 });
 
@@ -533,13 +529,6 @@ const asNoCaller = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Context.omit(McpInvocationContext)(context) as Context.Context<R>,
     ),
   );
-
-/** The id upstream gives the thread an import of `source` creates, so its folder can be named before it lands. */
-const importedThreadId = (source: OrchestratorMcpThreadImportInput["source"]) =>
-  `thread:import:${NodeCrypto.createHash("sha256")
-    .update(`${source.environmentId}\n${source.threadId}\n${source.handoffId}`)
-    .digest("hex")
-    .slice(0, 32)}`;
 
 /** The machine this receiver's own record names for a link session; the payload's claim is not used. */
 const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
@@ -554,9 +543,17 @@ const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
   );
 });
 
+/**
+ * The guarded import again, under a name the server's own services do not use. An HTTP call's services
+ * win over the ones a tool was registered with, so the tool call is handed this one (`advertisingServer`).
+ */
+export const GuardedThreadImport = Context.Reference<ThreadImportService["Service"] | undefined>(
+  "banneret/GuardedThreadImport",
+  { defaultValue: () => undefined },
+);
+
 /** Upstream's thread import, behind the receiving half of the check. */
-export const importLayer = Layer.effect(
-  ThreadImportService,
+export const importLayer = Layer.effectContext(
   Effect.gen(function* () {
     const imports = yield* ThreadImportService;
     const projects = yield* ProjectService;
@@ -611,21 +608,25 @@ export const importLayer = Layer.effect(
             { environmentId: sender, workspaceId: claim },
             { environmentId },
           )).unassigned;
-          const folder = yield* folders.value
-            .folderForThread({
-              projectId: scratch.projectId,
-              threadId: importedThreadId(input.source) as ThreadId,
-              text: input.title,
-            })
-            .pipe(
-              Effect.mapError(() => deny("This machine could not make a folder for the thread.")),
-            );
+          // A bundle brings its own folder (`handoffCheckout`).
+          const folder =
+            input.bundle !== undefined
+              ? Option.none<string>()
+              : yield* folders.value
+                  .folderForThread({
+                    projectId: scratch.projectId,
+                    threadId: importedThreadId(input.source),
+                    text: input.title,
+                  })
+                  .pipe(
+                    Effect.mapError(() =>
+                      deny("This machine could not make a folder for the thread."),
+                    ),
+                  );
           landing = {
             ...input,
             projectId: scratch.projectId,
-            ...(Option.isSome(folder) && input.bundle === undefined
-              ? { worktreePath: folder.value }
-              : {}),
+            ...(Option.isSome(folder) ? { worktreePath: folder.value } : {}),
           };
           scratchOwner = unassigned ? null : (claim ?? "personal");
         }
@@ -641,7 +642,7 @@ export const importLayer = Layer.effect(
           )).unassigned;
         // The thread keeps its group only where every thread of it here is in the same workspace.
         if (landing.group !== undefined) {
-          const joined = { id: importedThreadId(input.source) as ThreadId, ...landing };
+          const joined = { id: importedThreadId(input.source), ...landing };
           const groupId = landing.group.id;
           const keeps =
             !unassigned &&
@@ -664,7 +665,7 @@ export const importLayer = Layer.effect(
          */
         const importUnassigned = (input: typeof landing) => {
           const { continuationPrompt, ...held } = input;
-          const threadId = importedThreadId(input.source) as ThreadId;
+          const threadId = importedThreadId(input.source);
           // Read as no caller, so a hidden (unassigned) thread still reads as there.
           const shell = asNoCaller(threads.getThreadShell(threadId));
           // One attempt at a time per thread: a failed attempt settles only the mark it reserved.
@@ -737,6 +738,9 @@ export const importLayer = Layer.effect(
         );
         return arrived;
       })) as ThreadImportService["Service"]["importThread"];
-    return ThreadImportService.of({ importThread });
+    const guarded = ThreadImportService.of({ importThread });
+    return Context.make(ThreadImportService, guarded).pipe(
+      Context.add(GuardedThreadImport, guarded),
+    );
   }),
 );
