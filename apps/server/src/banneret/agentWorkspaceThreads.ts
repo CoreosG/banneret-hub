@@ -36,6 +36,7 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
+import { readForMemory } from "./Workspaces.ts";
 import { LocalCliSendDispatch } from "./localCliDispatch.ts";
 import {
   LocalThreadCliCall,
@@ -90,6 +91,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const ownership = yield* Effect.context<Effect.Services<typeof readScratchOwners>>();
   const folders = yield* ManagedProjectFolders;
   const scratchOwners = readScratchOwners.pipe(Effect.provideContext(ownership), Effect.option);
+  const workspaceFile = yield* Effect.context<Effect.Services<typeof readForMemory>>();
+  // An unreadable list may hold a company workspace.
+  const noWorkspaces = readForMemory.pipe(
+    Effect.provideContext(workspaceFile),
+    Effect.map((workspaces) => workspaces.length === 0),
+    Effect.orElseSucceed(() => false),
+  );
   // Cross-workspace reach still requires a workspace for No project threads.
   const assigned = <T extends Pick<ThreadShell, "id" | "projectId">>(targets: ReadonlyArray<T>) =>
     Effect.flatMap(scratchOwners, (owners) =>
@@ -141,8 +149,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     }).pipe(Effect.option);
     const workspaceUnknown =
       "The Hub could not resolve the thread's workspace. Check the project's workspace and repository in the Hub app.";
+    const named = (id: ThreadId) => call.namesRun === true || call.target === id;
     const refuse = (id: ThreadId, message: string) =>
-      call.target === id && call.targetRefusal !== undefined
+      named(id) && call.targetRefusal !== undefined
         ? Ref.set(call.targetRefusal, message)
         : Effect.void;
     if (Option.isNone(resolved)) {
@@ -158,7 +167,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         continue;
       }
       const matches = selected === null || (workspace?.id ?? "personal") === selected;
-      if (!matches && call.target !== thread.id) continue;
+      if (!matches && !named(thread.id)) continue;
       // The shell only counts pending guest messages. Read the share itself, even when it is empty.
       const records = yield* engine.getThreadRecords(thread.id, []).pipe(Effect.option);
       if (Option.isNone(records) || records.value.thread.guestShare != null) continue;
@@ -401,7 +410,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   ) {
     const owner = yield* ownerLink(caller);
     caller = yield* actingFor(caller);
-    if (owner || (yield* reachesEveryWorkspace(caller))) {
+    const cli = yield* localCliWorkspace(caller);
+    // With no workspace set up there is nothing to limit but a link and an explicit --workspace, so
+    // items naming a deleted or remote thread show, as in stock T3.
+    const unlimited = linkOf(caller) === undefined && !cli && (yield* noWorkspaces);
+    if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
       if (Option.isSome(owners))
         return items.map((ids) =>
@@ -411,7 +424,15 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
       return items.map((ids) => ids.every((id) => known.has(id)));
     }
-    const ids = yield* discoverableIds(caller, items.flat());
+    // The local CLI reaches what its thread commands reach: by current membership, within --workspace.
+    const ids =
+      cli === undefined
+        ? yield* discoverableIds(caller, items.flat())
+        : new Set(
+            (yield* localCliThreads(caller, cli, yield* loadShellBatches(items.flat()))).map(
+              (shell) => shell.id,
+            ),
+          );
     return items.map((threads) =>
       threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
     );

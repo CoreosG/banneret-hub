@@ -647,21 +647,32 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   verified, nothing is granted and each thread keeps its own workspace
   [apps/server/src/banneret/crossWorkspace.ts; docs/banneret/grant-authority.md].
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Default and company
-  workspaces. A `thread send` to a thread waiting on a question answers it, under the same rule. Enterprise access and MCP launches into Enterprise projects require a current member response
-  from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
-  owner. If Git confirms that the project folder has no repository or remote, the CLI uses the folder's claim.
-  When a repository claim could apply, the CLI requires a verified identity or a confirmed absence.
-  Threads started through Full access links are eligible even
+  workspaces. A `thread send` to a thread waiting on a question answers it, under the same rule. Enterprise access
+  and MCP launches into Enterprise projects require a current member response from the enrolled relay. The CLI
+  resolves an existing thread's workspace from its project or its No project owner. If Git confirms that the project
+  folder has no repository or remote, the CLI uses the folder's claim. When a repository claim could apply, the CLI
+  requires a verified identity or a confirmed absence. Threads started through Full access links are eligible even
   after their pairing ends. Threads from links with less or unknown access and threads shared with a guest are
   excluded. A named thread whose workspace or current membership cannot be checked returns the reason and where
-  to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
-  the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
-  Listing still filters by the selected project. Text rows show the workspace name between status and title.
-  The JSON output keeps the thread fields. Show and send resolve a thread ID without switching workspaces.
-  An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
-  minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
-  keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
-  [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
+  to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If
+  it cannot look up the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to
+  narrow the command. Listing still filters by the selected project. Text rows show the workspace name between
+  status and title. The JSON output keeps the thread fields. Show and send resolve a thread ID without switching
+  workspaces. An explicit mismatch says the thread is in another workspace.
+
+  `t3 workflow` follows the same rules for runs, with the same `--workspace` flag. A run is reached through the
+  threads it and its child runs name: all of them must pass. A run that names no thread belongs to no workspace and
+  shows with any `--workspace`. Once a workspace is set up, a run naming a thread that is not on this machine
+  (deleted, or on a linked one) is hidden, because it cannot be placed. With none set up and no `--workspace`, every
+  caller but a link sees such a run, and such a scheduled task. Starting a run, hooks, the store and a signal sent to
+  a channel are not limited by workspace.
+
+  The CLI binds this access to its short-lived session, renewed each minute while the command runs and revoked at
+  the end. `feedback`, other MCP clients and peer links keep their own workspace rules. CLI sessions cannot confirm
+  a device or grant, or change MAIN
+  [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts]
+  [apps/server/src/banneret/scopedTasksAndWorkflows.ts].
+
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send,
   wait and interrupt a running turn in Default and company workspaces. Interrupts respect the target's runtime and
   interaction mode limits. The sending Hub signs the request and its thread assertion with the host key recorded at

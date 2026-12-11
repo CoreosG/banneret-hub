@@ -1,6 +1,8 @@
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import { ScenarioError } from "../../scenarios/shell.ts";
 import { environmentId, makeState, runPromise } from "../../scenarios/t3.ts";
@@ -8,10 +10,30 @@ import { HUB_HOME, test, WEB } from "./hub.ts";
 import { personClient } from "./sessions.ts";
 import { joinCompany, startThread } from "./support.ts";
 
+/** A run about one thread, which then waits. */
+const ABOUT_THREAD = `export default T3.workflow("about-thread",
+  { version: 1, payload: Schema.Struct({ threadId: Schema.String }) },
+  Effect.fn(function* (payload) {
+    yield* T3.subject({ threadId: payload.threadId });
+    yield* T3.wait("go", { returns: Schema.String });
+  }));
+`;
+
+const workflowsOn = (origin: string, on: boolean) =>
+  runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const person = yield* personClient(origin);
+        yield* person["server.updateSettings"]({ patch: { workflowsEnabled: on } });
+      }),
+    ),
+  );
+
 test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
   const project = await t3.project("Local CLI company project");
   const origin = app.baseUrl ?? "";
   const login = "cli-owner";
+  const definition = `${HUB_HOME}/workflows/about-thread.ts`;
   const relay = await joinCompany(
     origin,
     {
@@ -81,8 +103,43 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
     expect(shown.messages).toEqual(
       expect.arrayContaining([expect.objectContaining({ role: "user", text: message })]),
     );
+
+    // `t3 workflow` reaches a run through the thread it is about, by the same rules.
+    await runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.makeDirectory((yield* Path.Path).dirname(definition), { recursive: true });
+        yield* fs.writeFileString(definition, ABOUT_THREAD);
+      }),
+    );
+    await workflowsOn(origin, true);
+    const input = JSON.stringify({ threadId });
+    const { run } = JSON.parse(
+      (
+        await runPromise(
+          cli(["workflow", "start", "about-thread", "--key", threadId, "--input", input, "--json"]),
+        )
+      ).stdout,
+    );
+    const runs = async (workspace: ReadonlyArray<string>) =>
+      (
+        JSON.parse(
+          (await runPromise(cli(["workflow", "list", "--json", ...workspace]))).stdout,
+        ) as ReadonlyArray<{ runId: string }>
+      ).map((entry) => entry.runId);
+    // Until the run says what it is about, it belongs to no workspace.
+    await expect.poll(() => runs(["--workspace", "personal"])).not.toContain(run.runId);
+    expect(await runs([])).toContain(run.runId);
+    expect(await runs(["--workspace", company])).toContain(run.runId);
+    const showRun = ["workflow", "show", run.runId];
+    const elsewhere = await runPromise(cli([...showRun, "--workspace", "personal"], [1]));
+    expect(elsewhere.stderr).toContain("That run is in another workspace");
+
     relay.removeStaff(login);
     expect(await list([])).toEqual([]);
+    expect(await runs([])).not.toContain(run.runId);
+    const unverified = await runPromise(cli(showRun, [1]));
+    expect(unverified.stderr).toContain("could not verify membership in Local CLI Company");
     for (const command of [show, send]) {
       const refused = await runPromise(cli(command, [1]));
       expect(refused.stderr).toContain("could not verify membership in Local CLI Company");
@@ -108,6 +165,12 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
     );
     expect(refusedLaunch.stderr).toContain("Could not confirm with Local CLI Company's relay");
   } finally {
+    await workflowsOn(origin, false);
+    await runPromise(
+      Effect.gen(function* () {
+        yield* (yield* FileSystem.FileSystem).remove(definition, { force: true });
+      }),
+    );
     await relay.close();
   }
 });

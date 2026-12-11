@@ -143,7 +143,7 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "tool-call-ove
 );
 
 /** What reached the unscoped services, which a refused call must leave empty. */
-const makeServices = () => {
+const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => {
   const ran: string[] = [];
   const forwarded: string[] = [];
   const dispatched: string[] = [];
@@ -172,7 +172,9 @@ const makeServices = () => {
     Layer.mock(OrchestratorV2)({
       getThreadRecords: () => Effect.succeed({ thread: { guestShare: null } } as never),
     }),
-    Layer.mock(BanneretEnrolment)({ relay: () => Effect.succeed(memberRelay) }),
+    Layer.mock(BanneretEnrolment)({
+      relay: () => Effect.succeed(member ? memberRelay : undefined),
+    }),
     Layer.mock(ThreadSearch)({}),
     Layer.mock(ThreadImportService)({}),
     Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) }),
@@ -287,6 +289,15 @@ const setUp = Effect.fn("test.setUp")(function* (shared: boolean) {
     (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
 });
 
+/** Registers the "cli" session as `t3`'s own, narrowed to `workspace` as `--workspace` does. */
+const asLocalCli = Effect.fn("test.asLocalCli")(function* (workspace: Option.Option<string>) {
+  const sql = yield* SqlClient;
+  yield* sql`CREATE TABLE auth_sessions (session_id TEXT, revoked_at TEXT, expires_at TEXT)`;
+  yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+    Effect.provideService(threadWorkspaceFlag, workspace),
+  );
+});
+
 const overHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped);
 
@@ -381,8 +392,6 @@ it.live.each([
 ] as const)("answers a company thread's question over HTTP as %s", ([, cli, listed, answers]) =>
   Effect.gen(function* () {
     yield* setUp(true);
-    const sql = yield* SqlClient;
-    yield* sql`CREATE TABLE auth_sessions (session_id TEXT, revoked_at TEXT, expires_at TEXT)`;
     const { layer, dispatched } = makeServices();
     const call = yield* serve(
       withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
@@ -390,10 +399,7 @@ it.live.each([
       (yield* Layer.build(layer)) as never,
       true,
     );
-    if (Option.isSome(cli))
-      yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
-        Effect.provideService(threadWorkspaceFlag, cli.value),
-      );
+    if (Option.isSome(cli)) yield* asLocalCli(cli.value);
     expect(
       yield* call("t3_pending_request", { action: "list", threadId: companyThread }),
     ).toContain(listed);
@@ -447,6 +453,84 @@ it.live.each(machines)(
         yield* call("t3_workflow", { action: "signal", runId, wait: "answer", value: "yes" });
       expect(ran).toEqual(shared ? ["own-run"] : ["company-run", "own-run"]);
     }).pipe(overHttp),
+);
+
+const workflowTools = () =>
+  withThreadScope(
+    withUpstreamOverrides(
+      McpHttpServer.toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer),
+    ),
+  ) as never;
+const answer = (runId: string) => ({ action: "signal", runId, wait: "answer", value: "yes" });
+
+// The --workspace selection, and the runs it reaches.
+const cliSelections: ReadonlyArray<
+  readonly [string, Option.Option<string>, ReadonlyArray<string>]
+> = [
+  ["no --workspace", Option.none(), ["company-run", "own-run"]],
+  ["--workspace company", Option.some(company.id), ["company-run"]],
+  ["--workspace personal", Option.some("personal"), ["own-run"]],
+];
+
+// `t3 workflow` judges a run by the threads it names, as `t3 thread` judges a thread.
+it.live.each(cliSelections)(
+  "reaches workflow runs from the person's CLI with %s",
+  ([, workspace, reached]) =>
+    Effect.gen(function* () {
+      yield* setUp(true);
+      const { layer, ran } = makeServices();
+      const call = yield* serve(
+        workflowTools(),
+        client,
+        (yield* Layer.build(layer)) as never,
+        true,
+      );
+      yield* asLocalCli(workspace);
+      for (const runId of ["company-run", "own-run"]) {
+        const result = yield* call("t3_workflow", answer(runId));
+        if (!reached.includes(runId)) expect(result).toContain("That run is in another workspace.");
+      }
+      expect(ran).toEqual(reached);
+    }).pipe(overHttp),
+);
+
+it.live("refuses the CLI a company run it cannot verify membership for", () =>
+  Effect.gen(function* () {
+    yield* setUp(true);
+    const { layer, ran } = makeServices({ member: false });
+    const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, true);
+    yield* asLocalCli(Option.none());
+    expect(yield* call("t3_workflow", answer("company-run"))).toContain(
+      "could not verify membership in Company",
+    );
+    expect(ran).toEqual([]);
+  }).pipe(overHttp),
+);
+
+// A run whose agent's thread is gone, as after a clean-up, or lives on a linked machine.
+it.live.each([
+  ["the person's CLI", true],
+  ["another client", false],
+])("shows %s a run naming a thread not here, with no workspace set up", ([, cli]) =>
+  Effect.gen(function* () {
+    yield* setUp(false);
+    const { layer, ran } = makeServices();
+    const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, false);
+    if (cli) yield* asLocalCli(Option.none());
+    yield* call("t3_workflow", answer("deleted-run"));
+    expect(ran).toEqual(["deleted-run"]);
+  }).pipe(overHttp),
+);
+
+it.live("hides from the CLI a run naming a thread not here, once a workspace is set up", () =>
+  Effect.gen(function* () {
+    yield* setUp(true);
+    const { layer, ran } = makeServices();
+    const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, true);
+    yield* asLocalCli(Option.none());
+    expect(yield* call("t3_workflow", answer("deleted-run"))).toContain("was not found");
+    expect(ran).toEqual([]);
+  }).pipe(overHttp),
 );
 
 it.live.each([
