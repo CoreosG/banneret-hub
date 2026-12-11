@@ -70,13 +70,17 @@ sending it.
 
 ### Machine status
 
-The relay derives a machine's status; the app shows it [apps/web/src/banneret/MachinesDialog.tsx:43-46].
+The relay derives a machine's status; the app shows it [apps/web/src/banneret/enterprise.logic.ts, `machineStatus`].
+While the Hub reading the list cannot reach the relay, what it read before is not shown as current: every machine that
+was not removed reads Unknown. The list is read again when the relay answers, and rows stay Unknown until that read
+succeeds [apps/web/src/banneret/MachinesDialog.tsx].
 
-| Status (UI text) | Condition                                                                                                                               | Stored where             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Connected        | not revoked, and last heard less than 90 s ago [relay internal/hub/enrolment/machines.go:92; relay internal/hub/store/relay_team.go:18] | derived on each read     |
-| Not heard from   | not revoked, never heard or heard 90 s ago or more                                                                                      | derived on each read     |
-| Removed          | `revokedAt` set                                                                                                                         | relay store (persistent) |
+| Status (UI text)                        | Condition                                                                                                                               | Stored where             |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Connected                               | not revoked, and last heard less than 90 s ago [relay internal/hub/enrolment/machines.go:92; relay internal/hub/store/relay_team.go:18] | derived on each read     |
+| Not heard from                          | not revoked, never heard or heard 90 s ago or more                                                                                      | derived on each read     |
+| Unknown: relay unreachable, last seen … | not revoked, and the Hub reading the list reports relay health `unreachable`, or has not read the list again since                      | in the open dialog only  |
+| Removed                                 | `revokedAt` set                                                                                                                         | relay store (persistent) |
 
 Removed is final. The machine gets 401 `token_revoked` on its next call and its own join state moves to `revoked`
 [Enrolment.ts:31]. To use the relay again, the server joins again.
