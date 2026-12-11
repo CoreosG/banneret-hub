@@ -5,6 +5,7 @@ import { ChatComposer as Composer, type ChatComposerProps } from "../components/
 import type { ProviderInstanceEntry } from "../providerInstances";
 import { memoryThreadKey, useMemoryAvailability, openMemoryCommand } from "./memoryCommand";
 import { isWorkflowPhrase } from "./WorkflowReview";
+import { useProviderGuardBanner } from "./ProviderGuardNotice";
 import { useSwitchBanner } from "./ProviderSwitchNotice";
 import { useProviderNotices } from "./UnsupportedProviderNotice";
 import { useDecisionBanner } from "./ThreadCards";
@@ -26,16 +27,18 @@ export const ChatComposer = memo(function ChatComposer({
 }) {
   const decision = useDecisionBanner();
   const switching = useSwitchBanner(props);
+  const guard = useProviderGuardBanner(props, providerNotice.selectedProviderEntry);
   const notices = useProviderNotices(
     props,
     providerNotice.selectedProviderEntry,
     providerNotice.providerInstanceEntries,
   );
   const bannerItems =
-    switching || notices.length > 0 || decision
+    switching || guard || notices.length > 0 || decision
       ? [
           ...props.bannerItems,
           ...(switching ? [switching] : []),
+          ...(guard ? [guard] : []),
           ...notices,
           ...(decision ? [decision] : []),
         ]
