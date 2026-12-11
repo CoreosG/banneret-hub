@@ -22,7 +22,10 @@ export function machineView(report: ResourceReport | null, contention: Contentio
   const machine = report?.machine;
   const pressure = machine ? report.host : (contention ?? report?.host ?? null);
   const windows = report?.own.notMeasured === "windows";
-  const hostOnly = windows || report?.own.notMeasured === "macos";
+  const macos = report?.own.notMeasured === "macos";
+  const hostOnly = windows || macos;
+  // The server sizes folders only on Linux.
+  const noFolderSizes = windows ? "Windows" : macos ? "macOS" : null;
   const unavailable = windows ? "Not available on Windows" : "Not measured";
   const severe = machine ? severeHostPressureKinds(machine.pressure) : [];
   const busy = machine ? severe.length > 0 : (pressure?.busy ?? false);
@@ -68,5 +71,16 @@ export function machineView(report: ResourceReport | null, contention: Contentio
           warn: machine.pressure.memory === "severe",
         }
       : null;
-  return { pressure, measured, busy, chip, detail, windows, hostOnly, unavailable, hostMemory };
+  return {
+    pressure,
+    measured,
+    busy,
+    chip,
+    detail,
+    windows,
+    hostOnly,
+    noFolderSizes,
+    unavailable,
+    hostMemory,
+  };
 }

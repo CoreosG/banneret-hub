@@ -62,3 +62,14 @@ it("says what Windows cannot read", () => {
   expect(view.detail).toBe("Memory, CPU and I/O pressure: Not available on Windows");
   expect(view.hostMemory).toEqual({ used: 10 * GiB, limit: 16 * GiB, warn: false });
 });
+
+it("names the systems that cannot size folders", () => {
+  const on = (system: ResourceReport["own"]["notMeasured"]) =>
+    machineView(report(CALM_HOST_PRESSURE, system), undefined).noFolderSizes;
+  expect([on("windows"), on("macos"), on("missing_files"), on(null)]).toEqual([
+    "Windows",
+    "macOS",
+    null,
+    null,
+  ]);
+});

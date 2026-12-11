@@ -198,6 +198,17 @@ export const PersonaHubDelegation = Schema.Struct({
 export type PersonaHubDelegation = typeof PersonaHubDelegation.Type;
 
 const bundleRef = Schema.Struct({ bundleHash: Schema.String, version: Schema.Int });
+/** What one bundle version holds. */
+export const PersonaHubBundle = Schema.Struct({
+  /** Its content hash; an edit says which one it started from. */
+  hash: Schema.String,
+  instructions: Schema.String,
+  skills: Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.String })),
+  tools: Schema.Array(PersonaHubTool),
+  /** Its settings as JSON text; empty when it has none. */
+  settings: Schema.String,
+});
+export type PersonaHubBundle = typeof PersonaHubBundle.Type;
 const proposal = Schema.Struct({ id, text: Schema.String, proposedBy: person });
 const activity = Schema.Struct({
   id,
@@ -225,17 +236,7 @@ export const PersonaHubSettings = Schema.Struct({
   /** A newer version than the approved one, waiting for review. */
   pending: Schema.NullOr(bundleRef),
   /** What the newest version holds: the one a manager would approve. */
-  bundle: Schema.NullOr(
-    Schema.Struct({
-      /** Its content hash; an edit says which one it started from. */
-      hash: Schema.String,
-      instructions: Schema.String,
-      skills: Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.String })),
-      tools: Schema.Array(PersonaHubTool),
-      /** Its settings as JSON text; empty when it has none. */
-      settings: Schema.String,
-    }),
-  ),
+  bundle: Schema.NullOr(PersonaHubBundle),
   /** Every version before the newest one, newest first. */
   earlierVersions: Schema.Array(Schema.Struct({ ...bundleRef.fields, createdAt: Schema.String })),
   proposals: Schema.Array(proposal),
@@ -336,6 +337,8 @@ export const PersonaHubAction = Schema.Union([
     tools: Schema.Array(PersonaHubTool).check(Schema.isMaxLength(200)),
     settings: Schema.String.check(Schema.isMaxLength(100_000)),
   }),
+  /** One version's content, to read before restoring it. */
+  Schema.Struct({ kind: Schema.Literal("bundleVersion"), ...on, bundleHash: id }),
   /** Copies an earlier version into a new one, which waits for approval. History stays. */
   Schema.Struct({ kind: Schema.Literal("restoreBundle"), ...on, bundleHash: id }),
   Schema.Struct({ kind: Schema.Literal("decideMemory"), ...on, memoryId: id, decision }),
@@ -376,6 +379,7 @@ export const PersonaHubResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("chat"), chat: PersonaHubChat }),
   Schema.Struct({ kind: Schema.Literal("shared"), chat: PersonaHubChat }),
   Schema.Struct({ kind: Schema.Literal("settings"), settings: PersonaHubSettings }),
+  Schema.Struct({ kind: Schema.Literal("bundleVersion"), bundle: PersonaHubBundle }),
   Schema.Struct({ kind: Schema.Literal("templates"), items: Schema.Array(PersonaHubTemplate) }),
   Schema.Struct({ kind: Schema.Literal("created"), personaId }),
   /** Refusals the screens explain. Anything else the relay answers is `unavailable`. */

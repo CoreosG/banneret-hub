@@ -21,7 +21,9 @@ import {
   refusal,
   runPersonaHeartbeats,
   type PersonaCallError,
+  type PersonaRelay,
 } from "./Personas.ts";
+import type { SavedToolCalls } from "./PersonaToolCalls.ts";
 
 const model = { provider: "codex", id: "release-model" };
 const note = { goal: "Ship the notes.", done: "Checked links.", next: "Confirm the date." };
@@ -35,6 +37,9 @@ const company = (
     dutyLoop?: boolean;
     /** What ada's machine reports about its provider usage. */
     usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
+    toolCalls?: PersonaRelay["toolCalls"];
+    lateToolCalls?: boolean;
+    network?: { down: boolean; losesReplies: boolean };
   } = {},
 ) => {
   const clock = { now: 1_800_000_000_000 };
@@ -47,12 +52,39 @@ const company = (
 };
 const release = PERSONA_ID;
 
+/** Where a desk saves unsent tool calls, and the names of the ones waiting. */
+const toolCallStore = () => {
+  let saved: SavedToolCalls | null = null;
+  return {
+    read: Effect.sync(() => saved),
+    write: (calls: SavedToolCalls) => Effect.sync(() => void (saved = calls)),
+    unsent: () => saved?.unsent.map(({ tool }) => tool) ?? [],
+  };
+};
+/** The tool calls in the persona's audit log on the relay. */
+const recordedTools = (manager: {
+  readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;
+}) =>
+  Effect.promise(() => manager.call("POST", "personas/" + release, { op: "audit" })).pipe(
+    Effect.map((reply) =>
+      (reply as { items: Array<{ target?: { kind: string; name?: string } }> }).items.flatMap(
+        ({ target }) => (target?.kind === "tool" ? [target.name] : []),
+      ),
+    ),
+  );
+
 describe("readPersonaCapability", () => {
   it("turns personas on only for version 1 with a positive whole timeout", () => {
     const me = { id: "p1", permissions: ["persona.assume", "persona.unknown", "chat.post"] };
     expect(readPersonaCapability({ personas: { version: 1, dutyTimeoutSeconds: 60 }, me })).toEqual(
       { feature: { dutyTimeoutSeconds: 60, permissions: ["assume"] }, meId: "p1" },
     );
+    expect(
+      readPersonaCapability({
+        personas: { version: 1, dutyTimeoutSeconds: 60, lateToolCalls: true },
+        me,
+      }),
+    ).toMatchObject({ lateToolCalls: true });
     for (const personas of [
       undefined,
       { version: 2, dutyTimeoutSeconds: 60 },
@@ -243,8 +275,6 @@ describe("persona desk against the fake relay", () => {
         const chat = "persona-chat-1";
         const reports = () =>
           Effect.promise(() => kim.run({ kind: "reports", personaId: release }));
-        const audit = () =>
-          Effect.promise(() => kim.call("POST", "personas/" + release, { op: "audit" }));
 
         expect(yield* ada.desk.personal.open(chat, release, model)).toMatchObject({
           personaName: "Release guide",
@@ -255,8 +285,9 @@ describe("persona desk against the fake relay", () => {
         );
         expect(other).toMatchObject({ result: { kind: "modelNotAllowed" } });
 
-        yield* ada.desk.personal.toolUsed(chat, "command_execution");
-        expect(JSON.stringify(yield* audit())).toContain("command_execution");
+        yield* ada.desk.personal.toolUsed(chat, "command_execution", "item-1");
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
         // Nothing of the chat is in the reports until the person shares it.
         expect(yield* reports()).toMatchObject({ kind: "reports", items: [] });
         yield* ada.desk.personal.report(chat, release, model, "The notes are ready.");
@@ -269,6 +300,140 @@ describe("persona desk against the fake relay", () => {
         expect(yield* ada.desk.personal.open(chat, release, model)).toMatchObject({
           bundle: { instructions: "Review release notes and dates." },
         });
+      }),
+    ),
+  );
+
+  it.live("keeps a tool call until the relay has it, and has it recorded once", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = { down: false, losesReplies: false };
+        const store = toolCallStore();
+        const { people } = yield* company({ network, toolCalls: store });
+        const { ada, kim } = people;
+        const chat = "persona-chat-1";
+        yield* ada.desk.personal.open(chat, release, model);
+
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(chat, "command_execution", "item-1");
+        yield* ada.desk.sendToolCalls;
+        expect(store.unsent()).toEqual(["command_execution"]);
+        expect(yield* recordedTools(kim)).toEqual([]);
+
+        // The relay records it, but its answer never arrives.
+        network.down = false;
+        network.losesReplies = true;
+        yield* ada.desk.sendToolCalls;
+        expect(store.unsent()).toEqual(["command_execution"]);
+
+        network.losesReplies = false;
+        const calledAt = (yield* store.read)?.unsent[0]?.calledAt;
+        yield* ada.desk.sendToolCalls;
+        expect(store.unsent()).toEqual([]);
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
+        // The relay keeps the time the call ran, not only the time it arrived.
+        expect(
+          yield* Effect.promise(() => kim.call("POST", "personas/" + release, { op: "audit" })),
+        ).toMatchObject({
+          items: expect.arrayContaining([expect.objectContaining({ calledAt })]),
+        });
+      }),
+    ),
+  );
+
+  it.live("records after a restart what was not sent, and a call before the chat's next turn", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = { down: false, losesReplies: false };
+        const store = toolCallStore();
+        const { people } = yield* company({ network, toolCalls: store });
+        const { ada, kim } = people;
+        const chat = "persona-chat-1";
+        yield* ada.desk.personal.open(chat, release, model);
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(chat, "command_execution", "item-1");
+
+        const restarted = ada.restart();
+        yield* restarted.desk.personal.toolUsed(chat, "web_search", "item-2");
+        network.down = false;
+        yield* restarted.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution", "web_search"]);
+        expect(store.unsent()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("records a late call of a duty that ended, and drops one the relay cannot take", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = { down: false, losesReplies: false };
+        const store = toolCallStore();
+        // First in line: a session the relay never started.
+        const unknown = { sessionId: "ses_unknown", bundleHash: "0".repeat(64), model };
+        yield* store.write({
+          sessions: {},
+          unsent: [
+            {
+              callId: "gone",
+              calledAt: "2026-01-01T00:00:00.000Z",
+              tool: "web_search",
+              personaId: release,
+              proof: unknown,
+            },
+          ],
+        });
+        const { people, clock, approve } = yield* company({ network, toolCalls: store });
+        const { ada, kim } = people;
+        const run = "persona-chat-duty";
+        yield* Effect.promise(() => ada.run({ kind: "assume", personaId: release, model }));
+        yield* ada.desk.duty.open(run, release, model, ada.desk.duty.held()[0]!.session);
+
+        // The outage outlasts the hold, and a new version is approved meanwhile.
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(run, "file_change", "item-1");
+        clock.now += 120_000;
+        yield* Effect.promise(() => approve("Review release notes and dates."));
+        network.down = false;
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["file_change"]);
+        expect(store.unsent()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("sends an older relay no call id or time, and only while the session can act", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = { down: false, losesReplies: false };
+        const store = toolCallStore();
+        const { people, clock } = yield* company({
+          network,
+          toolCalls: store,
+          lateToolCalls: false,
+        });
+        const { ada, kim } = people;
+        const chat = "persona-chat-1";
+        yield* ada.desk.personal.open(chat, release, model);
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(chat, "command_execution", "item-1");
+        yield* ada.desk.sendToolCalls;
+        expect(store.unsent()).toEqual(["command_execution"]);
+        // This relay refuses a request with a call id or time, so its recording shows neither went.
+        network.down = false;
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
+
+        // A duty that ended while its call waited: the relay takes it no more.
+        const run = "persona-chat-duty";
+        yield* Effect.promise(() => ada.run({ kind: "assume", personaId: release, model }));
+        yield* ada.desk.duty.open(run, release, model, ada.desk.duty.held()[0]!.session);
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(run, "file_change", "item-2");
+        clock.now += 120_000;
+        network.down = false;
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
+        expect(store.unsent()).toEqual([]);
       }),
     ),
   );
@@ -724,6 +889,37 @@ describe("persona settings", () => {
       expect(yield* restore(restored.bundle!.hash)).toEqual({ kind: "invalid" });
       // The same version can be restored again, and still makes a new one.
       expect(settingsOf(yield* restore(first.hash)).pending).toMatchObject({ version: 4 });
+    }),
+  );
+
+  it.effect("shows a manager what an earlier version holds", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, ria } = people;
+      const run = (action: PersonaHubAction, as = ada) => Effect.promise(() => as.run(action));
+      const read = Effect.map(run({ kind: "settings", personaId: release }), settingsOf);
+      const first = (yield* read).bundle!;
+      const second = settingsOf(
+        yield* run({
+          kind: "saveBundle",
+          personaId: release,
+          baseHash: first.hash,
+          instructions: "The second.",
+          skills: [],
+          tools: [],
+          settings: "",
+        }),
+      ).bundle!;
+      yield* run({ kind: "approveBundle", personaId: release, bundleHash: second.hash });
+      const open: PersonaHubAction = {
+        kind: "bundleVersion",
+        personaId: release,
+        bundleHash: first.hash,
+      };
+      expect(yield* run(open)).toEqual({ kind: "bundleVersion", bundle: first });
+      // A replaced version is for managers only, and reading it changes nothing.
+      expect(yield* run(open, ria)).toEqual({ kind: "forbidden" });
+      expect(yield* read).toMatchObject({ approvedVersion: 2, pending: null, bundle: second });
     }),
   );
 

@@ -30,7 +30,9 @@ const unknown = (detail: string): ProcessCheck => ({ kind: "unknown", detail });
 
 const runLsof = async () => {
   const run = NodeUtil.promisify(NodeChildProcess.execFile);
-  const options = { timeout: 30_000, maxBuffer: 128 * 1024 * 1024 };
+  // The C locale makes lsof escape every byte above ASCII, whatever locale the server runs in.
+  const env = { ...process.env, LC_ALL: "C" };
+  const options = { env, timeout: 30_000, maxBuffer: 128 * 1024 * 1024 };
   try {
     return (
       await run("lsof", ["-n", "-P", "-w", "-F", "pcn", "-u", `${process.getuid?.()}`], options)
@@ -82,6 +84,12 @@ async function checkProc(folder: string, probe: ProcessProbe): Promise<ProcessCh
   return none;
 }
 
+/** lsof writes an escaped byte as `\xNN` and a backslash as `\\`. */
+const lsofName = (value: string) =>
+  value.replace(/(?:\\x[0-9a-f]{2})+|\\\\/g, (escaped) =>
+    escaped === "\\\\" ? "\\" : Buffer.from(escaped.replaceAll("\\x", ""), "hex").toString(),
+  );
+
 async function checkLsof(folder: string, probe: ProcessProbe): Promise<ProcessCheck> {
   const output = await probe.lsof();
   let pid = "";
@@ -95,7 +103,11 @@ async function checkLsof(folder: string, probe: ProcessProbe): Promise<ProcessCh
       listed = true;
     } else if (line[0] === "c") name = value;
     // The default macOS volume ignores case.
-    else if (line[0] === "n" && Number(pid) !== probe.selfPid && contains(folder, value, true))
+    else if (
+      line[0] === "n" &&
+      Number(pid) !== probe.selfPid &&
+      contains(folder, lsofName(value), true)
+    )
       return { kind: "inside", detail: `${name}, pid ${pid}` };
   }
   return listed ? none : unknown("lsof listed no process");

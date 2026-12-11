@@ -19,7 +19,13 @@ import { approvalRequests } from "./ApprovalRequests.ts";
 import { dutyLoopEnabled } from "../personas/dutyLoop.ts";
 import { dutyUsage } from "../personas/dutyUsage.ts";
 import { savedDutyReports } from "../personas/savedReports.ts";
-import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
+import { savedToolCalls } from "../personas/savedToolCalls.ts";
+import {
+  makePersonaDesk,
+  runPersonaHeartbeats,
+  runPersonaToolCalls,
+  type PersonaDesk,
+} from "./Personas.ts";
 import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
@@ -878,6 +884,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const personaDesk = makePersonaDesk({
     saved: yield* savedDutyReports(enrolment.origin),
     dutyLoop: yield* dutyLoopEnabled,
+    toolCalls: yield* savedToolCalls(enrolment.origin),
     get: (path) => enrolment.signedGet(path),
     post: (personaId, command) => enrolment.signedPersona(personaId, command),
     // Whether the usage ran out is always reported; the percentage only where usage is shared.
@@ -2196,6 +2203,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   );
   // Persona duty heartbeats, on a timer only (Personas.ts).
   yield* Effect.forkIn(runPersonaHeartbeats(personaDesk), layerScope);
+  yield* Effect.forkIn(runPersonaToolCalls(personaDesk), layerScope);
 
   const events = Stream.callback<BanneretFeedState>(
     (mailbox) =>

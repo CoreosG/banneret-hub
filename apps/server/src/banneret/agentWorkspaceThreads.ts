@@ -772,6 +772,12 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         () => new OrchestrationV2ForceStopThreadError({ threadId: input.threadId }),
         "command",
       ),
+    isRunTurnOpen: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.isRunTurnOpen(input),
+        () => new OrchestrationV2ForceStopThreadError({ threadId: input.threadId }),
+      ),
     awaitBackgroundTasks: (input) =>
       checkedWith(
         input.threadId,

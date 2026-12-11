@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { askProjectOrchestrators } from "./projectOffers";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { personKey, useSurfaceState } from "./orchestratorSurface/surfaceState";
@@ -210,6 +211,31 @@ describe("the thread menu's Banneret items", () => {
     expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({
       input: { action: "set", threadId: "in-mine" },
     });
+  });
+
+  it("undoes Never for this project on the first click, from what was already read", async () => {
+    const list = (neverFor: ReadonlyArray<string>) =>
+      AsyncResult.success({ offers: [], neverFor }) as never;
+    vi.mocked(runAtomCommand).mockResolvedValue(list(["mine"]));
+    await askProjectOrchestrators(env, { kind: "list", workspaceId: "personal" });
+    vi.mocked(runAtomCommand).mockClear();
+
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    // Building the menu asked the server nothing.
+    expect(vi.mocked(runAtomCommand)).not.toHaveBeenCalled();
+    expect(labels(menu.items)).toContain("Offer a project orchestrator again");
+    expect(labels(banneretThreadMenu(ref("in-co"))!.items)).not.toContain(
+      "Offer a project orchestrator again",
+    );
+
+    vi.mocked(runAtomCommand).mockResolvedValue(list([]));
+    await menu.run("banneret-offer-again");
+    expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({
+      input: { kind: "offersOn", workspaceId: "personal", projectId: "mine" },
+    });
+    expect(labels(banneretThreadMenu(ref("in-mine"))!.items)).not.toContain(
+      "Offer a project orchestrator again",
+    );
   });
 
   it("offers nothing without the operate scope", async () => {

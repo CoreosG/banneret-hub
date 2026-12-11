@@ -266,8 +266,10 @@ offer, and a project declined with Not now until it grows heavier. The web app s
 the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
 project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
 the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
-day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-orchestrator again**. The server's list also gives each project orchestrator's status,
+day, while the answer still holds. After Never, the menu of each of that project's threads has **Offer a project
+orchestrator again**, and so does the project's menu in the grouped sidebar. The app keeps the list read for each
+workspace with a main orchestrator, so the item is there on the first click
+[apps/web/src/banneret/threadMenu.ts]. The server's list also gives each project orchestrator's status,
 running agents and last report (the newest open item it raised, tagged with its project) and suggests demoting
 one after 14 days with no agents and no report. The main orchestrator's chat shows each suggestion as a card with
 the reasons, **Demote** and **Keep**. Demote leaves the thread an ordinary thread; Keep asks again after another
@@ -902,7 +904,9 @@ The current tab and folded sections are remembered on the device. Empty sections
   checks for changes without a model call and sends a note when something changes. The first check sets the
   baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
   Machines, Rules and skills, and Access in Default. Company Machines lists the person’s machines enrolled
-  there. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
+  there. While the company's relay is unreachable, refuses or does not allow the machine, or the machine's clock is
+  off, it says the machines can't be listed and why, until the tab has been read again. A relay that does not
+  allow one call may still list them, and then they are shown. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
   orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. The server
   accepts changes to these settings from a verified person. **Save changes** sends the changed values and
   preserves the chat name. The section shows the machine memory setting with a link to Settings and offers
@@ -1106,10 +1110,10 @@ or its held reports
   (each with a name, whether it works on a repository, and an optional permission the person running the persona
   must hold) and the settings, typed as one JSON object. Saving makes a new version that waits for approval. An edit
   that started from an older version than the newest is refused, and so is putting back the exact content of an
-  earlier version, which the relay would not store again. **Restore this version**, under **Earlier versions**,
-  copies that version into a new one that waits for approval; every earlier version stays. Because the relay stores
-  nothing new for content it already has, the copy's settings also record `restoredFromVersion` and
-  `restoredOverVersion`.
+  earlier version, which the relay would not store again. Under **Earlier versions**, **View** shows a version's
+  instructions, skills, tools and settings, read only. **Restore this version**, there or in the list, copies it
+  into a new version that waits for approval; every earlier version stays. Because the relay stores nothing new for
+  content it already has, the copy's settings also record `restoredFromVersion` and `restoredOverVersion`.
 - **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
   `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
   in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
@@ -1232,7 +1236,24 @@ starts with `persona-chat-`, a namespace only the server creates
   agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
   servers. The provider's own tools run under the chat's permission mode, as in any thread.
 - **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output. That
-  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too.
+  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too. The
+  Hub saves each call before sending it, so an outage or a restart does not lose it
+  [apps/server/src/banneret/relay/PersonaToolCalls.ts]:
+
+  | The call is | Event                                                    | Then                                  |
+  | ----------- | -------------------------------------------------------- | ------------------------------------- |
+  | none        | a tool call finishes                                     | saved, under the chat's relay session |
+  | saved       | the relay records it                                     | gone                                  |
+  | saved       | the relay cannot be reached, or its answer is lost       | saved; sent again every minute        |
+  | saved       | the Hub restarts                                         | saved; sent once the relay answers    |
+  | saved       | sent a second time                                       | the relay keeps one entry for it      |
+  | saved       | the relay refuses it, such as after a permission is lost | dropped, with a line in the Hub's log |
+  | saved       | 1,000 newer calls are waiting                            | dropped, oldest first                 |
+
+  The table is for a relay that says it takes tool calls late. To any other relay the Hub sends no call id or
+  time: a call still waits and is sent again, but the relay takes it only while its session can act, and one whose
+  answer was lost may be recorded twice.
+
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
 
@@ -1400,12 +1421,12 @@ Besides "Moving a thread", what ships:
   R1, R26.
 - A change to delegated permissions needs no second approval, because the relay keeps them in the persona's
   settings, not in a bundle version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R26, R27.
-- An earlier version cannot be read before it is restored; the copy shows in full before anyone approves it
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R2.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
-- A persona tool call is missing from the audit log when the relay cannot be reached at that moment, or when the
-  Hub has restarted and the chat has had no turn since → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
+- A persona tool call is still missing from the audit log if the Hub stops before saving it, if the relay refuses
+  it, or if more than 1,000 are waiting. With a relay that does not take late calls, one is also missing when its
+  session ends first. **Activity** shows when the relay received a call; the time it ran is stored on the relay
+  and not shown → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions

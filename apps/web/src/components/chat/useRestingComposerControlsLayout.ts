@@ -1,6 +1,9 @@
 import { measureRestingComposerControls } from "./restingComposerControlsMeasurement";
 import { observeResize } from "~/lib/observeResize";
-import { resolveRestingComposerControlsLayout } from "../composerFooterLayout";
+import {
+  resolveRestingComposerControlsLayout,
+  restingComposerControlsHaveRoomForLabels,
+} from "../composerFooterLayout";
 import { useLayoutEffect, useRef, useState } from "react";
 
 export function useRestingComposerControlsLayout(
@@ -31,6 +34,13 @@ export function useRestingComposerControlsLayout(
       (Number.parseFloat(style.paddingInlineStart) || 0) -
       (Number.parseFloat(style.paddingInlineEnd) || 0);
 
+    // Banneret Hub: set on the element, since the decision changes nothing else that React draws.
+    const chips = controls.querySelector<HTMLElement>("[data-composer-fixed-controls]");
+    if (chips)
+      chips.dataset.composerBlockIconOnly = String(
+        !restingComposerControlsHaveRoomForLabels({ ...measurement, hostWidth }),
+      );
+
     setLayout((current) => {
       const next = resolveRestingComposerControlsLayout({
         ...measurement,
@@ -57,7 +67,7 @@ export function useRestingComposerControlsLayout(
           currentHost,
           controls,
           ...controls.querySelectorAll<HTMLElement>(
-            "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]",
+            "[data-resting-block], [data-composer-fixed-controls], [data-composer-control-label], [data-chat-provider-model-picker-label]",
           ),
         ],
         measure,

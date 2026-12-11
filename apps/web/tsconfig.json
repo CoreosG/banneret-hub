@@ -43,6 +43,8 @@
     "../../scripts/lib/tagged-source-version.ts",
     "../../scripts/lib/third-party-licenses.ts",
     // The persona browser tests run the server's persona desk, so what it imports is listed here.
+    "../server/src/banneret/relay/Personas.ts",
+    "../server/src/banneret/relay/PersonaToolCalls.ts",
     "../server/src/banneret/personas/handOff.ts"
   ]
 }

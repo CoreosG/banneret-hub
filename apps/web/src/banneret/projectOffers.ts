@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -25,7 +26,7 @@ const SEP = "\u0000";
 export const projectOffersKey = (environmentId: EnvironmentId, workspaceId: string) =>
   `${environmentId}${SEP}${workspaceId}`;
 
-/** The projects with offers off, as the last reply had them: the sidebar's menu cannot wait for one. */
+/** The projects with offers off, as the last reply had them: a menu cannot wait for one. */
 const neverFor = new Map<string, ReadonlyArray<ProjectId>>();
 export const offersAreOff = (
   environmentId: EnvironmentId,
@@ -74,4 +75,25 @@ export async function answerProjectOffer(
   const done = (await askProjectOrchestrators(environmentId, input)) !== null;
   appAtomRegistry.refresh(projectOffersAtom(projectOffersKey(environmentId, input.workspaceId)));
   return done;
+}
+
+/** "Offer a project orchestrator again", from a menu: turns offers back on in each place. */
+export async function offerAgain(
+  places: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly workspaceId: string;
+    readonly projectId: ProjectId;
+  }>,
+) {
+  const done = await Promise.all(
+    places.map(({ environmentId, workspaceId, projectId }) =>
+      answerProjectOffer(environmentId, { kind: "offersOn", workspaceId, projectId }),
+    ),
+  );
+  if (done.includes(false))
+    toastManager.add({
+      type: "error",
+      title: "Could not turn offers back on",
+      description: "Nothing changed. Try again.",
+    });
 }
