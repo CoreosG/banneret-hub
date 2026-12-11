@@ -47,7 +47,8 @@ vi.mock("./useNeedsWaiting", () => ({
       .map(({ id, updatedAt }) => ({
         threadId: id,
         title: `Thread ${id}`,
-        kind: "question",
+        // A child named `t-wait…` has a background wait, the rest asked a question.
+        kind: id.startsWith("t-wait") ? "wait" : "question",
         updatedAt,
       })),
 }));
@@ -104,6 +105,22 @@ it("shows Needs you rows that only open their source, never an approve button", 
   await expect.poll(() => r.state.location.pathname).toBe("/desk/t-release");
   await rows.nth(2).getByRole("button", { name: "Open" }).click();
   await expect.poll(() => r.state.location.href).toBe("/channels/c1?thread=r1");
+});
+
+it("calls a child's background wait Waiting and opens its thread", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  setUp({ shells: [shell("t-wait-signin", { hasPendingUserInput: true })] });
+  const r = router();
+  await using screen = await mount(r);
+  const row = screen.getByTestId("needs-row");
+  await expect.element(row.getByText("Thread t-wait-signin is waiting for you")).toBeVisible();
+  const text = row.element().textContent;
+  expect(text).toContain("Waiting");
+  expect(text).toContain("Opens the thread");
+  expect(text).not.toMatch(/Question|Opens at the question/);
+  await row.getByRole("button", { name: "Open" }).click();
+  await expect.poll(() => r.state.location.pathname).toBe("/desk/t-wait-signin");
 });
 
 const ID1 = "oi_000000000000000000000001";
