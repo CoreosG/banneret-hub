@@ -48,6 +48,9 @@ const memoryChoices = (): HandoffChoices => {
 };
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
+import { readRelayDesignations, slotFor } from "../relay/Designations.ts";
+import { projectKeyFromRemote } from "../relay/projectKey.ts";
+import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
 import {
   NO_WORKFLOW_DOCUMENTS,
   WorkflowDocuments,
@@ -79,6 +82,29 @@ class HandoffWaits extends Schema.TaggedError<HandoffWaits>()("HandoffWaits", {}
 }
 const isHandoffWaits = Schema.is(HandoffWaits);
 type ReadTask = (id: string) => Effect.Effect<BanneretTaskRead>;
+/** A hand-off with no orchestrator to send it to, on this machine or on the one chosen to take it. */
+type Waiting = { readonly h: Handoff; readonly where: "here" | "elsewhere" };
+
+/** The Needs you item of an accepted one. The relay lists such a hand-off only once it has stalled. */
+const waitingNeed = ({ h, where }: Waiting): BanneretFeedNeedsItem => {
+  // Only a rule's acceptance is sure to send: the choice made by a click stays on the machine taking it.
+  const why =
+    where === "here"
+      ? "No orchestrator is set up, so it waits until you set one up."
+      : h.byRule
+        ? "No orchestrator is set up on the machine chosen to take it, so it waits until you set one up there."
+        : "The machine chosen to take it has no orchestrator. If you sent the task to one, set it up there.";
+  const item = {
+    id: h.id,
+    kind: "handoff_waiting",
+    handoffId: h.id,
+    step: "waiting_take" as const,
+    title: `Hand-off from ${h.from.login}. ${why}`,
+    goal: h.note.goal.slice(0, 300),
+    createdAt: h.createdAt,
+  };
+  return { ...item, locator: locatorForNeedsItem(item) };
+};
 type Action = Extract<
   ChannelAction,
   { kind: "offerHandoff" | "acceptHandoff" | "advanceHandoff" | "withdrawHandoff" }
@@ -165,36 +191,45 @@ export function handoffsForMachine(
   const lock = Semaphore.makeUnsafe(1);
   // By relay: the hand-offs to this person that wait only for an orchestrator, either an offer their rule
   // would accept or an accepted one not yet taken. Every pass works them out again, so nothing is stored.
-  const unsent = new Map<string, ReadonlySet<string>>();
-  const waitsForOrchestrator = (origin: string, id: string | undefined) =>
-    id !== undefined && unsent.get(origin)?.has(id) === true;
-  /** The receiver's Needs you item for such a hand-off says why it still waits. */
-  const explainNeeds = (origin: string, items: ReadonlyArray<BanneretFeedNeedsItem>) =>
-    items.map((item) => {
-      const next =
-        item.kind === "handoff_offer"
-          ? "it waits for you to accept it."
-          : item.kind === "handoff_stalled"
-            ? "it waits until you set one up."
-            : undefined;
-      return next && waitsForOrchestrator(origin, item.handoffId)
-        ? { ...item, title: `${item.title}. No orchestrator is set up, so ${next}` }
-        : item;
-    });
+  const unsent = new Map<string, ReadonlyMap<string, Waiting>>();
+  /** The receiver's Needs you list: an accepted one has an item at once, and an offer's item says why. */
+  const explainNeeds = (
+    origin: string,
+    items: ReadonlyArray<BanneretFeedNeedsItem>,
+    firstPage: boolean,
+  ) => {
+    const waiting = unsent.get(origin);
+    if (!waiting?.size) return items;
+    const accepted = [...waiting.values()].filter(({ h }) => h.state === "accepted");
+    const replaced = new Set(accepted.map(({ h }) => h.id));
+    const rest = items
+      .filter((item) => !replaced.has(item.handoffId ?? ""))
+      .map((item) =>
+        item.kind === "handoff_offer" && waiting.has(item.handoffId ?? "")
+          ? {
+              ...item,
+              title: item.title + ". No orchestrator is set up, so it waits for you to accept it.",
+            }
+          : item,
+      );
+    return firstPage ? [...accepted.map(waitingNeed), ...rest] : rest;
+  };
   /** The hand-offs read, with the same ones marked for their cards. */
   const explainList = (origin: string, result: ChannelResult): ChannelResult => {
-    if (!result.ok || !unsent.get(origin)?.size) return result;
+    const waiting = unsent.get(origin);
+    if (!result.ok || !waiting?.size) return result;
     const page = Option.getOrUndefined(decodeRead(result.value));
     if (!page) return result;
     return {
       ok: true,
       value: {
         ...page,
-        items: page.items.map((h) =>
-          (h.state === "offered" || h.step === "waiting_take") && waitsForOrchestrator(origin, h.id)
-            ? { ...h, waitsForOrchestrator: true }
-            : h,
-        ),
+        items: page.items.map((h) => {
+          const where = waiting.get(h.id)?.where;
+          return where && (h.state === "offered" || h.step === "waiting_take")
+            ? { ...h, waitsForOrchestrator: where }
+            : h;
+        }),
       },
     };
   };
@@ -282,7 +317,7 @@ export function handoffsForMachine(
     read: ReadTask,
     me: string,
   ) {
-    const noOrchestrator = new Set<string>();
+    const noOrchestrator: Handoff[] = [];
     const incoming = (yield* list(relay, "offered")).filter((h) => h.to.id === me);
     if (!incoming.length) return noOrchestrator;
     const settings = yield* relay
@@ -305,12 +340,38 @@ export function handoffsForMachine(
             Effect.asVoid,
             Effect.catch((e) =>
               Effect.sync(() => {
-                if (isNoOrchestrator(e)) noOrchestrator.add(h.id);
+                if (isNoOrchestrator(e)) noOrchestrator.push(h);
               }),
             ),
           ),
         );
     return noOrchestrator;
+  });
+  /**
+   * Of the hand-offs another of this person's machines is to take, those with no orchestrator there. Only
+   * that machine can try the take, so the others go by the orchestrators the relay lists for it.
+   */
+  const withoutOrchestratorThere = Effect.fn("Handoffs.withoutOrchestratorThere")(function* (
+    relay: RelayEnrolment,
+    read: ReadTask,
+    others: ReadonlyArray<Handoff>,
+  ) {
+    const found: Handoff[] = [];
+    if (!others.length) return found;
+    const designations = yield* readRelayDesignations(relay);
+    // A relay that keeps no designations cannot say.
+    if (designations === null) return found;
+    for (const h of others) {
+      const there = designations.filter((role) => role.machineId === h.machineId);
+      if (there.some((role) => role.slot === "main")) continue;
+      if (there.length) {
+        const ref = yield* taskRef(relay, read, h.taskId);
+        const projectKey = projectKeyFromRemote(`https://${ref.host}/${ref.scope}`);
+        if (projectKey && there.some((role) => role.slot === slotFor({ projectKey }))) continue;
+      }
+      found.push(h);
+    }
+    return found;
   });
   /** `changed` runs when the hand-offs waiting for an orchestrator are not the ones of the last pass. */
   const reconcile = (
@@ -321,24 +382,46 @@ export function handoffsForMachine(
     lock
       .withPermits(1)(
         Effect.gen(function* () {
-          const { me } = yield* relay.status;
-          if (!me) return;
-          const now = new Set<string>();
-          for (const h of yield* list(relay, "accepted"))
+          const { me, machineId } = yield* relay.status;
+          if (!me) return void unsent.delete(relay.origin);
+          const before = unsent.get(relay.origin) ?? new Map<string, Waiting>();
+          const now = new Map<string, Waiting>();
+          const accepted = yield* list(relay, "accepted");
+          for (const h of accepted)
             yield* admit(
               relay,
               advance(relay, read, h).pipe(
                 Effect.catch((e) =>
                   isHandoffWaits(e)
-                    ? Effect.sync(() => void now.add(h.id))
+                    ? Effect.sync(() => void now.set(h.id, { h, where: "here" }))
                     : Effect.logWarning("Hand-off still waiting", h.id, e.message),
                 ),
               ),
             );
-          for (const id of yield* acceptByRule(relay, read, me.id)) now.add(id);
-          const before = unsent.get(relay.origin) ?? new Set<string>();
+          for (const h of yield* acceptByRule(relay, read, me.id))
+            now.set(h.id, { h, where: "here" });
+          const others = accepted.filter(
+            (h) =>
+              h.step === "waiting_take" &&
+              h.to.id === me.id &&
+              h.machineId !== undefined &&
+              h.machineId !== machineId,
+          );
+          const there = yield* withoutOrchestratorThere(relay, read, others).pipe(
+            // A failed read changes nothing: what was said last pass stands.
+            Effect.catch((e) =>
+              Effect.logWarning("Could not check another machine's orchestrator", e.message).pipe(
+                Effect.as(others.filter((h) => before.has(h.id))),
+              ),
+            ),
+          );
+          for (const h of there) now.set(h.id, { h, where: "elsewhere" });
           unsent.set(relay.origin, now);
-          if (now.size !== before.size || [...now].some((id) => !before.has(id))) yield* changed;
+          if (
+            now.size !== before.size ||
+            [...now].some(([id, w]) => before.get(id)?.where !== w.where)
+          )
+            yield* changed;
         }),
       )
       .pipe(Effect.ignore);

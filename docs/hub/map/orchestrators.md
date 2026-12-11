@@ -1277,11 +1277,21 @@ this hand-off waits for you to accept it.", and the receiver's Needs you item fo
 here** and **Just claim it** still work on the click. Once there is an orchestrator, the next check accepts the offer.
 
 A hand-off already accepted for **Send to my orchestrator**, by rule or by click, whose orchestrator is gone before the
-take, waits too, with nothing claimed. Its card says "No orchestrator is set up, so this hand-off waits. Your Hub takes
-the task once you set one up.", and **Take now** answers "Nothing was taken. No orchestrator is set up." with the **Set
-up orchestrator** action. Once the relay lists it as stalled, that Needs you item gives the reason as well. Each machine
-works this out for itself and keeps it in memory [apps/server/src/banneret/chat/Handoffs.ts]
-[apps/web/src/banneret/chat/HandoffCards.tsx].
+take, waits too, with nothing claimed. Its card says why, and Needs you has an item for it from the next check, without
+waiting for the relay to call it stalled; that item takes the place of the relay's stalled one. **Take now** answers
+"Nothing was taken. No orchestrator is set up." with the **Set up orchestrator** action.
+
+Each of the receiver's machines works this out for itself, every few seconds, and keeps it in memory. The machine chosen
+to take the task knows from its own check. Any other goes by the relay's
+[designations](../../banneret/relay-v1/README.md#orchestrator-designations): the chosen machine holds neither the main
+role nor the one for the task's repository. The choice made by a click never leaves the chosen machine, so only a rule's
+acceptance is sure to send [apps/server/src/banneret/chat/Handoffs.ts]:
+
+| Where it is read          | How it was accepted | The card says                                                                                                                                          |
+| ------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The machine taking it     | rule or click       | "No orchestrator is set up, so this hand-off waits. Your Hub takes the task once you set one up."                                                      |
+| Another of their machines | rule                | "No orchestrator is set up on the machine chosen to take this task, so this hand-off waits. Set one up there."                                         |
+| Another of their machines | click               | "The machine chosen to take this task has no orchestrator. If you sent the task to your orchestrator, this hand-off waits until you set one up there." |
 
 `banneret_route_task` tells the main orchestrator to find the project orchestrator here or on a linked machine,
 and, if none exists, to agree with the person where to create one and ask the person to mark it
@@ -1333,8 +1343,9 @@ Besides "Moving a thread", what ships:
 
 ## Known gaps
 
-- An accepted hand-off that waits for an orchestrator is not in Needs you until the relay lists it as stalled, and its
-  card gives the reason only when read through the machine chosen to take the task →
+- Another machine knows only the orchestrators the relay lists: one it does not list (a second main, or a project no
+  workspace claims) reads as none there. After a click that chose **Start working here** or **Just claim it**, it also
+  shows the conditional line until the chosen machine takes the task →
   [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R50.
 - Default designation is per machine: a person with three machines can have three Default mains, and a Default
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
