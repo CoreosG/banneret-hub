@@ -34,6 +34,7 @@ import { requestUrl } from "../requestUrl.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 
+import { retryLockedRename } from "../banneret/retryLockedRename.ts";
 import { checkTransfer, transferAccess } from "../banneret/files/transferAccess.ts";
 
 const filesError = (failure: WorkspaceFilesFailure, message: string) =>
@@ -360,22 +361,28 @@ const storeUpload = Effect.fn("WorkspaceFiles.storeUpload")(function* (
     if (received !== claims.sizeBytes) {
       return yield* filesError("invalid", `Received ${received} of ${claims.sizeBytes} bytes.`);
     }
-    yield* io(`'${claims.relativePath}' already exists.`, async () => {
-      if (claims.overwrite) {
-        if ((await lstatOrNull(entry.absolutePath))?.isDirectory()) {
-          throw Object.assign(new Error("A folder has this name."), { code: "EEXIST" });
+    const publish = Effect.tryPromise({
+      try: async () => {
+        if (claims.overwrite) {
+          if ((await lstatOrNull(entry.absolutePath))?.isDirectory()) {
+            throw Object.assign(new Error("A folder has this name."), { code: "EEXIST" });
+          }
+          await NodeFSP.rename(partPath, entry.absolutePath);
+          return;
         }
-        await NodeFSP.rename(partPath, entry.absolutePath);
-        return;
-      }
-      try {
-        await NodeFSP.link(partPath, entry.absolutePath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
-        // Some filesystems (FAT, network shares) refuse hard links.
-        await NodeFSP.copyFile(partPath, entry.absolutePath, NodeFSP.constants.COPYFILE_EXCL);
-      }
+        try {
+          await NodeFSP.link(partPath, entry.absolutePath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+          // Some filesystems (FAT, network shares) refuse hard links.
+          await NodeFSP.copyFile(partPath, entry.absolutePath, NodeFSP.constants.COPYFILE_EXCL);
+        }
+      },
+      catch: (cause) => cause as NodeJS.ErrnoException,
     });
+    yield* retryLockedRename(publish).pipe(
+      Effect.mapError(ioError(`'${claims.relativePath}' already exists.`)),
+    );
   }).pipe(Effect.ensuring(Effect.promise(() => NodeFSP.rm(partPath, { force: true }))));
 });
 

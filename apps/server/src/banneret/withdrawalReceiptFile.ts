@@ -24,19 +24,22 @@ export const withdrawalReceiptFilename = (id: string) => {
   return name;
 };
 
+// .NET calls only: `Get-Acl` does not load when PowerShell 7 started the server. Only the access
+// rules are written. `Set-Acl` also writes parts left unchanged, which fails on a second run, and
+// writing the owner needs a permission that a drive granting "Modify" does not give.
 const privateWindowsAcl = `
 $ErrorActionPreference = 'Stop'
 $path = $env:BANNERET_RECEIPTS_DIR
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier])
+$current = [System.IO.Directory]::GetAccessControl($path)
+$owner = $current.GetOwner([System.Security.Principal.SecurityIdentifier])
 if ($owner -ne $user) { throw 'Incorrect receipts directory owner.' }
 $acl = [System.Security.AccessControl.DirectorySecurity]::new()
-$acl.SetOwner($user)
 $acl.SetAccessRuleProtection($true, $false)
 $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
   $user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $path -AclObject $acl
+[System.IO.Directory]::SetAccessControl($path, $acl)
 `;
 
 export const privateHostStateDirectory = Effect.fn("Banneret.privateHostStateDirectory")(function* (

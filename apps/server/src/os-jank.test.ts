@@ -66,6 +66,13 @@ effectIt.effect("falls back to existing CLI dirs when probes return no PATH", ()
 
     for (const testCase of cases) {
       const home = yield* fileSystem.makeTempDirectoryScoped();
+      // A POSIX PATH cannot hold a Windows home: the drive's colon splits it.
+      if (
+        HostProcess.Platform.defaultValue() === "win32" &&
+        testCase.expected(home).includes(home)
+      ) {
+        continue;
+      }
       if (testCase.localBin) {
         yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
       }

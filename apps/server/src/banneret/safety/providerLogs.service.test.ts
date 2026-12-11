@@ -20,7 +20,8 @@ function startService(baseDir: string, preload?: string) {
     NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url)),
     ["serve", "--base-dir", baseDir, "--host", "127.0.0.1"],
     {
-      execArgv: preload ? ["--import", preload] : [],
+      // `--import` takes a URL: Windows reads the drive letter of a path as a scheme.
+      execArgv: preload ? ["--import", NodeURL.pathToFileURL(preload).href] : [],
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       env: {
         ...process.env,

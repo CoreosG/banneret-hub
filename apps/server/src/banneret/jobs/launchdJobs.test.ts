@@ -121,7 +121,10 @@ const fakeLaunchd = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("jobs on macOS", (it) => {
-  it.effect("starts its own launchd agent that runs the caller's command and records its end", () =>
+  // For a test that runs the macOS job script with a real /bin/sh, which Windows does not have.
+  const withShell = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+  withShell("starts its own launchd agent that runs the caller's command and records its end", () =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const fs = yield* FileSystem.FileSystem;
@@ -170,7 +173,7 @@ it.layer(NodeServices.layer)("jobs on macOS", (it) => {
     }),
   );
 
-  it.effect("records a command ended by a signal", () =>
+  withShell("records a command ended by a signal", () =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const home = launchd.home("a");
