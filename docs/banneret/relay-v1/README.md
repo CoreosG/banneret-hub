@@ -287,7 +287,8 @@ Every failure has one shape:
 The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (400); `unauthenticated`, `token_revoked`,
 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable`, `not_offered` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
-people; clients act on `code` and `retryable` only.
+people; clients act on `code` and `retryable` only. A write refused because a person's
+[private memory copy](memory-copies.md#capacity) is full is `capacity` with status 409 and is not retryable.
 
 **Body limit.** A request body over 1 MiB (1,048,576 bytes) is refused with 413 `too_large`. [Orchestrator]
 

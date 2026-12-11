@@ -42,6 +42,29 @@ against the current note state. The Hub decodes every note and list reply agains
 `MemoryCopyPage` schema. It refuses a note whose ID differs from the requested ID or whose envelope
 version the relay did not advertise.
 
+## Capacity
+
+The relay caps each person's copy: 5,000 notes and 64 MiB by default, both configurable. Bytes are those
+of the stored envelopes. A PUT that would add a note past the note cap, or grow the copy past the byte cap,
+returns 409 `capacity` with `retryable: false` and changes nothing:
+
+```json
+{
+  "error": {
+    "code": "capacity",
+    "message": "Your private memory copy is full.",
+    "retryable": false
+  }
+}
+```
+
+A replacement that does not grow the copy is accepted, even over a cap that was lowered. GET and DELETE are
+never refused for capacity. The revision condition is checked first.
+
+On 409 `capacity` the Hub sends no further PUT in that sync, still sends its deletes, tells the person
+"Your private memory copy is full. Remove notes or ask an admin, then sync again.", and starts no sync of
+its own while that message stands.
+
 ## Envelope version 1
 
 The same closed JSON envelope works for a relay copy or an encrypted Git copy.

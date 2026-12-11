@@ -34,6 +34,8 @@ const settings: { chat?: Extract<FakeRelayOptions["chat"], object> } & Pick<
   | "criticalRecipients"
   | "alarmDatabase"
   | "approvalRequests"
+  | "memory"
+  | "memoryCopyCap"
 > = values.config === undefined ? {} : JSON.parse(NodeFS.readFileSync(values.config, "utf8"));
 const relay = await startFakeRelay({
   ...(settings.owners !== undefined && { owners: settings.owners }),
@@ -49,6 +51,8 @@ const relay = await startFakeRelay({
   ...(settings.criticalRecipients && { criticalRecipients: settings.criticalRecipients }),
   ...(settings.alarmDatabase && { alarmDatabase: settings.alarmDatabase }),
   ...(settings.approvalRequests && { approvalRequests: settings.approvalRequests }),
+  ...(settings.memory && { memory: settings.memory }),
+  ...(settings.memoryCopyCap && { memoryCopyCap: settings.memoryCopyCap }),
   chat: {
     ...settings.chat,
     enabled: values.chat || settings.chat?.enabled === true,

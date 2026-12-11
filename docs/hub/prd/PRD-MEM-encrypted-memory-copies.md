@@ -16,6 +16,8 @@ in [RELAY-05](../decisions/RELAY-05-opt-in-features-safety-on.md).
 - Agent decision, pending review: rotation covers the Git copy only; relay copy rotation waits for its own design.
 - Agent decision, pending review: saving a repository address syncs at once, so the row can say whether the
   repository is already encrypted.
+- Agent decision, pending review: when the relay says a person's copy is full, the Hub stops sending notes and
+  syncs again only when the person asks. A replacement that does not grow the copy is still accepted by the relay.
 
 ## Requirements
 
