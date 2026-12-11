@@ -14,7 +14,12 @@ import * as Predicate from "effect/Predicate";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
-import { LocalSecretPolicy, redactSecretText } from "../banneret/safety/localSecretPolicy.ts";
+import {
+  LocalSecretPolicy,
+  redactSecretText,
+  UNCHECKED_NOTICE,
+  WITHHELD_NOTICE,
+} from "../banneret/safety/localSecretPolicy.ts";
 
 const encoder = new TextEncoder();
 
@@ -74,12 +79,17 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (in
           relativePath: `${attachmentId}.html`,
         });
   if (attachmentId === null || filePath === null) return undefined;
-  const html = document.html;
-  const ui = Predicate.isObject(document.meta) ? document.meta : {};
-  const csp = readMcpAppCsp(ui.csp);
   const fileSystem = yield* FileSystem.FileSystem;
-  const markup = injectMcpAppCsp(html, csp);
-  if (redactSecretText(markup, (yield* LocalSecretPolicy).scanners()) !== markup) return;
+  const scanners = (yield* LocalSecretPolicy).scanners();
+  const meta = Predicate.isObject(document.meta) ? document.meta : {};
+  const appMarkup = injectMcpAppCsp(document.html, readMcpAppCsp(meta.csp));
+  // Masking could change what the app does, so a notice takes its place, with none of its access.
+  const withheld = redactSecretText(appMarkup, scanners) !== appMarkup;
+  const ui = withheld ? {} : meta;
+  const csp = readMcpAppCsp(ui.csp);
+  const markup = withheld
+    ? injectMcpAppCsp(`<p>${scanners ? WITHHELD_NOTICE : UNCHECKED_NOTICE}</p>`, undefined)
+    : appMarkup;
   // Failed or interrupted writes remove documents that thread deletion cannot yet find.
   yield* fileSystem
     .writeFileString(filePath, markup)

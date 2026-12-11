@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readBanneretSafeguards, safeguardAsksFirst } from "./banneretSafeguards.ts";
+import {
+  readBanneretSafeguards,
+  safeguardAsksFirst,
+  safeguardMcpKey,
+  type SafeguardServerSurface,
+} from "./banneretSafeguards.ts";
 
 describe("safeguardAsksFirst", () => {
   const tools = {
@@ -9,8 +14,17 @@ describe("safeguardAsksFirst", () => {
     "mcp:linear/list_issues": "auto",
     "mcp:github/merge": "ask",
   } as const;
-  const asks = (tool: string, server?: string, otherNames?: ReadonlyArray<string>) =>
-    safeguardAsksFirst(tools, { tool, server }, otherNames);
+  const asks = (
+    tool: string,
+    server?: string,
+    otherNames?: ReadonlyArray<string>,
+    surface: SafeguardServerSurface = "upstream",
+  ) =>
+    safeguardAsksFirst(
+      tools,
+      server === undefined ? { tool } : { tool, server, surface },
+      otherNames,
+    );
 
   it("runs anything the list does not name", () => {
     expect(asks("pull_request_merge")).toBe(true);
@@ -26,8 +40,26 @@ describe("safeguardAsksFirst", () => {
   });
 
   it("matches a company server under the name threads run it by", () => {
-    expect(asks("create_issue", "co-linear")).toBe(true);
-    expect(asks("create_issue", "Linear")).toBe(true);
+    expect(asks("create_issue", "co-linear", [], "plugin")).toBe(true);
+    expect(asks("create_issue", "Linear", [], "plugin")).toBe(true);
+  });
+
+  it("keeps the co- prefix for the company: a member's own server under it is another one", () => {
+    expect(asks("create_issue", "co-linear")).toBe(false);
+    expect(asks("create_issue", "linear")).toBe(true);
+    // At the company server's address it is that server under another name.
+    expect(asks("create_issue", "co-linear", ["linear"])).toBe(true);
+  });
+
+  it("keys an imported server by the name the import gave it", () => {
+    expect(asks("create_issue", "linear-2")).toBe(false);
+    expect(safeguardMcpKey("linear-2", "create_issue")).toBe("mcp:linear-2/create_issue");
+  });
+
+  it("covers a tool whose name holds a slash only by its server's key", () => {
+    expect(safeguardMcpKey("github", "repos/merge")).toBeNull();
+    expect(asks("repos/merge", "linear")).toBe(true);
+    expect(asks("repos/merge", "github")).toBe(false);
   });
 
   it("asks when another name for the same address asks", () => {

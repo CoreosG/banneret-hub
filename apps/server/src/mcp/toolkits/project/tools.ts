@@ -26,6 +26,7 @@ import {
   OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -195,6 +196,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ProviderRegistry.ProviderRegistry,
     DocumentText.DocumentText,
     Digest.Digest,
+    // `prepareMcpThreadLaunch` asks git whether the project has a remote.
+    ChildProcessSpawner.ChildProcessSpawner,
   ],
 })
   .annotate(Tool.Destructive, true)
@@ -213,6 +216,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     HandoffImport.HandoffImport,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
+    ManagedProjectFolders.ManagedProjectFolders,
   ],
 })
   .annotate(Tool.Destructive, true)

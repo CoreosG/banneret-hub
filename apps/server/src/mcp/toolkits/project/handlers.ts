@@ -24,6 +24,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import { prepareMcpThreadLaunch } from "../../../banneret/mcpProjectLaunch.ts";
+import { handoffCheckout, handoffDestination } from "../../../banneret/handoffDestination.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -621,14 +622,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message: "Every message needs a createdAt that is a date.",
           });
         const projects = yield* access;
-        const project = yield* projects
-          .getById(input.projectId)
-          .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
-        if (project === undefined)
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "The project was not found.",
-          });
+        const project = yield* handoffDestination(projects, input.projectId);
         if (input.subagentBranches?.length && input.bundle === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -674,9 +668,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const workspace =
           bundle === undefined
             ? undefined
-            : handoffs.applyBundle({
-                projectId: input.projectId,
-                repoRoot: project.workspaceRoot,
+            : yield* handoffCheckout(handoffs, project, input, {
                 handoffId: input.source.handoffId,
                 fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
                 bundle,

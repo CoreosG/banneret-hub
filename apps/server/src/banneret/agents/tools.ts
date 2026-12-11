@@ -717,7 +717,7 @@ export const AgentToolkit = Toolkit.make(
         choice: Schema.optional(Schema.String),
         verdict: Schema.optional(Schema.Literals(["clean", "findings", "could_not_review"])),
       }),
-      success: Schema.Struct({ askId: ChatId }),
+      success: Schema.Struct({ askId: ChatId, notice: Schema.optionalKey(Schema.String) }),
     }),
   ),
   writes(

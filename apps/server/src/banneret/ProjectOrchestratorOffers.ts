@@ -21,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const DAY = 86_400_000;
 
@@ -118,7 +119,7 @@ const writeFile = Effect.fn("BanneretProjectOffers.write")(function* (next: Offe
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encodeFile(next));
-  yield* fs.rename(file + ".new", file);
+  yield* retryLockedRename(fs.rename(file + ".new", file));
 });
 const changeEntry = (workspace: string, project: string, change: (entry: Entry) => Entry) =>
   lock.withPermits(1)(

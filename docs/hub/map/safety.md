@@ -71,8 +71,12 @@ A company sets them per role in Settings → Accounts → Safeguards
 - **Off until a company turns it on.** With no company, or none whose role turns anything on, no card, code or
   confirmation appears, and the check reads no thread, project or repository.
 - **The list.** A key is a tool name (`pull_request_merge`), `mcp:<server>` or `mcp:<server>/<tool>`. The most
-  specific key wins. Anything not listed runs on its own, including tools added later. A company server is
-  listed as `mcp:<id>`; the name threads run it by, `co-<id>`, matches too.
+  specific key wins. Anything not listed runs on its own, including tools added later. A tool whose name holds
+  a `/` is covered only by `mcp:<server>`. `<server>` is the name the Hub has it under, so an imported server
+  goes by the name the import gave it, and a provider's prefixed tool name is never a key.
+- **The `co-` prefix is the company's.** A company server is listed as `mcp:<id>`; the name threads run it by,
+  `co-<id>`, matches too. A member's own server called `co-<id>` does not match `mcp:<id>` by name, a new plugin
+  cannot take the prefix, and the screen's Add list leaves such a server out.
 - **Same server, another name.** A listed server also matches by address. The Hub keeps each name's addresses
   in `banneret/safeguard-servers.json`; entries are only added, so they can only add cards.
 - **Which workspace.** A thread or project takes its own workspace's safeguards. A check that names no

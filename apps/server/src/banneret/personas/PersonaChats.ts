@@ -34,7 +34,9 @@ import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
+import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Chat = Schema.Struct({
   relayOrigin: Schema.String,
@@ -76,7 +78,7 @@ const saveChat = (threadId: string, change: (chat: Chat | undefined) => Chat) =>
         yield* encodeChats({ chats: { ...chats, [threadId]: chat } }),
         { mode: 0o600 },
       );
-      yield* fs.rename(file + ".new", file);
+      yield* retryLockedRename(fs.rename(file + ".new", file));
       return chat;
     }),
   );
@@ -229,13 +231,32 @@ const info = Effect.fn("PersonaChats.info")(function* (threadId: string) {
   return chat ? ({ kind: "chat", chat: view(threadId, chat) } as const) : UNAVAILABLE;
 });
 
-/** The actions that only read; every other one needs the person, never an agent. */
+const TEMPLATES = {
+  kind: "templates",
+  items: PERSONA_TEMPLATES.map(({ id, name, description }) => ({ id, name, description })),
+} as const;
+
+const useTemplate = Effect.fn("PersonaChats.useTemplate")(function* (
+  relayOrigin: string,
+  templateId: string,
+) {
+  const template = PERSONA_TEMPLATES.find(({ id }) => id === templateId);
+  if (!template) return UNAVAILABLE;
+  const desk = yield* (yield* BanneretRelayFeed).personaDesk(relayOrigin);
+  return desk ? yield* desk.create(template) : ({ kind: "off" } as const);
+});
+
+/**
+ * The actions that only read; every other one needs the person, never an agent. A persona's
+ * settings are not here: they hold the instructions and the audit log.
+ */
 const READS: ReadonlySet<PersonaHubAction["kind"]> = new Set([
   "catalog",
   "models",
   "queue",
   "reports",
   "approvals",
+  "templates",
 ]);
 
 const isRefused = (error: unknown): error is Refused =>
@@ -257,6 +278,10 @@ export const personaRpcHandlers = (person: Effect.Effect<boolean>) => ({
           return yield* info(action.threadId);
         case "shareReply":
           return yield* share(action.threadId, action.messageId);
+        case "templates":
+          return TEMPLATES;
+        case "useTemplate":
+          return yield* useTemplate(relayOrigin, action.templateId);
         default:
           return yield* (yield* BanneretRelayFeed).personas(relayOrigin, action);
       }

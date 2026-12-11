@@ -54,6 +54,8 @@ interface Access {
 interface Persona {
   config: Config;
   bundles: Map<string, Input<"put_bundle">["bundle"]>;
+  /** When each bundle was first stored; their order is the version numbers. */
+  bundleTimes: Map<string, string>;
   approvedHash: string | null;
   sessions: Map<string, { view: Session; machineId: string }>;
   duty?: { sessionId: string; deadline: number; usagePercent?: number | undefined };
@@ -309,6 +311,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         p = {
           config,
           bundles: new Map(),
+          bundleTimes: new Map(),
           approvedHash: null,
           sessions: new Map(),
           note: { goal: "", done: "", next: "" },
@@ -380,6 +383,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       op === "settings" ||
       op === "put_bundle" ||
       op === "approve_bundle" ||
+      op === "bundles" ||
       op === "audit" ||
       op === "memory_proposals" ||
       op === "decide_memory"
@@ -394,9 +398,19 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           .update(canonical(input.bundle))
           .digest("hex");
         p.bundles.set(bundleHash, input.bundle);
+        if (!p.bundleTimes.has(bundleHash)) p.bundleTimes.set(bundleHash, iso(now()));
         record();
         return { op: "bundle", bundleHash };
       }
+      case "bundles":
+        return {
+          op,
+          items: [...p.bundleTimes].map(([bundleHash, createdAt], index) => ({
+            bundleHash,
+            version: index + 1,
+            createdAt,
+          })),
+        };
       case "approve_bundle":
         if (!p.bundles.has(input.bundleHash)) access.fail("not_found", "Unknown bundle.");
         p.approvedHash = input.bundleHash;

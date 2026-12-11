@@ -90,7 +90,8 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
   // A body that cannot be read could carry any tool, a listed one included.
   if (action.kind === "invalid" || body === undefined) return "refused" as const;
   const { name, transport } = upstream;
-  const tool = { server: name, tool: action.tool };
+  // The gateway runs only the member's own servers; a company's go through the plugin proxy.
+  const tool = { server: name, tool: action.tool, surface: "upstream" as const };
   if (!approvals.asksFirst(tool)) return "auto" as const;
   return (yield* requestSensitiveDispatch(scope.environmentId, {
     surface: "upstream",

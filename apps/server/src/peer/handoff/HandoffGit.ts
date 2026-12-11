@@ -93,9 +93,11 @@ export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARe
 /** The unpushed work is more than one upload carries. */
 export class HandoffTooLargeError extends Schema.TaggedError<HandoffTooLargeError>()(
   "HandoffTooLargeError",
-  { bundleBytes: Schema.Number },
+  { bundleBytes: Schema.Number, wholeHistory: Schema.optional(Schema.Boolean) },
 ) {
   override get message(): string {
+    if (this.wholeHistory)
+      return `This thread's repository is ${Math.ceil(this.bundleBytes / 1024 / 1024)} MiB with its history, over the ${MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB a handoff carries. A No project thread brings its whole repository: move it into a project for that repository first, then hand off.`;
     return `The unpushed work is ${Math.ceil(this.bundleBytes / 1024 / 1024)} MiB, over the ${MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB a handoff carries. Push the branch, then hand off again.`;
   }
 }
@@ -176,6 +178,8 @@ export class HandoffGit extends Context.Service<
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
+      /** Carry the whole history, for a receiver that has no clone to fetch the rest into. */
+      readonly selfContained?: boolean;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
@@ -183,6 +187,11 @@ export class HandoffGit extends Context.Service<
      */
     readonly apply: (input: {
       readonly repoRoot: string;
+      /**
+       * `repoRoot` is an empty folder, also given as `worktreePath`: make the repository there
+       * and check the work out in it, with no extra worktree. The package must be self-contained.
+       */
+      readonly newRepository?: boolean | undefined;
       readonly worktreePath: string;
       readonly handoffId: string;
       readonly bundlePath: string;
@@ -1391,7 +1400,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       const packed = yield* packExtra(
-        { topLevel, repository, snapshot, remote },
+        { topLevel, repository, snapshot, remote: input.selfContained ? null : remote },
         extra,
         `${input.handoffId}-${asked.length}`,
       ).pipe(
@@ -1444,7 +1453,7 @@ const make = Effect.gen(function* () {
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            ...(remote === null || input.selfContained ? [] : ["--not", `--remotes=${remote}`]),
           ]),
         ),
         Effect.ensuring(
@@ -1490,7 +1499,7 @@ const make = Effect.gen(function* () {
     }
     if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
-      return yield* new HandoffTooLargeError({ bundleBytes });
+      return yield* new HandoffTooLargeError({ bundleBytes, wholeHistory: input.selfContained });
     }
     return {
       bundlePath,
@@ -1924,6 +1933,15 @@ const make = Effect.gen(function* () {
       return Effect.forEach(undo.toReversed(), (step) => step, { discard: true });
     });
     return yield* Effect.gen(function* () {
+      if (input.newRepository) {
+        // Its own unborn branch, so the moved branch is free for the checkout.
+        yield* git(input.repoRoot, [
+          ...NO_HOOKS_ARGS,
+          "init",
+          "--quiet",
+          "--initial-branch=t3code/no-project",
+        ]);
+      }
       const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]);
       const resolvedCommonDir = yield* outPath(repoRoot, [
         "rev-parse",
@@ -2207,31 +2225,49 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          // The removal below is forced, so it must never meet a checkout that was already there.
-          if (yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))) {
-            return yield* new HandoffGitStepError({
-              step: "worktree",
-              detail: "A checkout already sits where this one would go.",
-            });
+          if (input.newRepository) {
+            // The new repository is its own checkout: point HEAD, the files follow below.
+            yield* git(
+              repoRoot,
+              [
+                ...NO_HOOKS_ARGS,
+                ...(targetBranch === null
+                  ? ["update-ref", "--no-deref", "HEAD", input.tip]
+                  : ["symbolic-ref", "HEAD", `refs/heads/${targetBranch}`]),
+              ],
+              { env: noHooksEnv },
+            );
+          } else {
+            // The removal below is forced, so it must never meet a checkout that was already there.
+            if (
+              yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))
+            ) {
+              return yield* new HandoffGitStepError({
+                step: "worktree",
+                detail: "A checkout already sits where this one would go.",
+              });
+            }
+            // Registered first: a failing checkout leaves the worktree behind.
+            undo.push(
+              git(
+                repoRoot,
+                [...NO_HOOKS_ARGS, "worktree", "remove", "--force", input.worktreePath],
+                { env: noHooksEnv },
+              ).pipe(Effect.ignore),
+            );
+            // Create without checking out first so worktree-scoped includeIf hooks are read before
+            // any checkout runs inside the new worktree.
+            yield* git(
+              repoRoot,
+              [
+                ...NO_HOOKS_ARGS,
+                ...(targetBranch === null
+                  ? ["worktree", "add", "--no-checkout", "--detach", input.worktreePath, input.tip]
+                  : ["worktree", "add", "--no-checkout", input.worktreePath, targetBranch]),
+              ],
+              { env: noHooksEnv },
+            );
           }
-          // Registered first: a failing checkout leaves the worktree behind.
-          undo.push(
-            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", input.worktreePath], {
-              env: noHooksEnv,
-            }).pipe(Effect.ignore),
-          );
-          // Create without checking out first so worktree-scoped includeIf hooks are read before
-          // any checkout runs inside the new worktree.
-          yield* git(
-            repoRoot,
-            [
-              ...NO_HOOKS_ARGS,
-              ...(targetBranch === null
-                ? ["worktree", "add", "--no-checkout", "--detach", input.worktreePath, input.tip]
-                : ["worktree", "add", "--no-checkout", input.worktreePath, targetBranch]),
-            ],
-            { env: noHooksEnv },
-          );
           // The branch may have moved between the check above and the checkout.
           if ((yield* out(input.worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {
             return yield* new HandoffGitStepError({

@@ -196,6 +196,11 @@ export const pluginHandlers = {
     const { refused } = checkContractVersion(declared, yield* currentDate);
     if (refused) return yield* failure(refused);
     const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
+    // Checked here, not in the schema, so a plugin saved earlier still loads.
+    if (manifest.source.toLowerCase().startsWith("co-"))
+      return yield* failure(
+        "A plugin's source cannot start with co-. That prefix is for company servers.",
+      );
     const token = Redacted.value(input.token);
     if ((manifest.auth === "per-user-token" && !token) || /[\r\n]/.test(token))
       return yield* failure("Enter a valid plugin token.");

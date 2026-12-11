@@ -115,8 +115,6 @@ import {
   parseBanneretRelayAddress,
   MACHINE_POLICY_PATH,
 } from "@t3tools/contracts";
-import { isWindowsRenameLock } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -128,7 +126,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -139,6 +136,7 @@ import packageJson from "../../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { PersistenceDecodeError } from "../../persistence/Errors.ts";
 import * as ServerConfig from "../../config.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { readRelayPause } from "../RelayPause.ts";
@@ -894,7 +892,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const stateFile = path.join(shared.relaysDir, `${relayHash(origin)}.json`);
   const workspaceId = enterpriseWorkspaceId(origin);
   const recovering = () => unreadable.has(workspaceId);
-  const platform = yield* HostProcess.Platform;
   const KEY_SECRET = keySecret(origin);
   const TOKEN_SECRET = tokenSecret(origin);
   const NEXT_KEY_SECRET = nextKeySecret(origin);
@@ -991,15 +988,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         .link(stateFile, stateFile + ".unreadable-" + NodeCrypto.randomUUID())
         .pipe(Effect.orDie);
     }
-    // Windows refuses to replace a file while anything, here or a virus scanner, has it open.
-    yield* fs.rename(staging, stateFile).pipe(
-      Effect.retry({
-        times: 20,
-        schedule: Schedule.spaced("100 millis"),
-        while: (error) => platform === "win32" && isWindowsRenameLock(error),
-      }),
-      Effect.orDie,
-    );
+    yield* retryLockedRename(fs.rename(staging, stateFile)).pipe(Effect.orDie);
     if (repairPending) unreadable.add(workspaceId);
     else unreadable.delete(workspaceId);
     if (!isEnrolled(next)) {

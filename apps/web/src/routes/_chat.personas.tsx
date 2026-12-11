@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { PersonasPage, type PersonaTab } from "../banneret/personas/PersonasPage";
 
-const TABS: ReadonlyArray<unknown> = ["overview", "queue", "reports"];
+const TABS: ReadonlyArray<unknown> = ["overview", "queue", "reports", "settings"];
 
 export const Route = createFileRoute("/_chat/personas")({
   validateSearch: (search: Record<string, unknown>): { persona?: string; tab?: PersonaTab } => ({

@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const WorkspacesFileJson = Schema.fromJsonString(BanneretWorkspaceList);
 const decodeFile = Schema.decodeUnknownEffect(WorkspacesFileJson);
@@ -50,7 +51,7 @@ const writeFile = Effect.fn("BanneretWorkspaces.writeFile")(function* (
   const staging = `${file}.staging-${process.pid}`;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(staging, contents);
-  yield* fs.rename(staging, file);
+  yield* retryLockedRename(fs.rename(staging, file));
 }, Effect.orDie);
 
 export const list = Effect.fn("BanneretWorkspaces.list")(function* () {

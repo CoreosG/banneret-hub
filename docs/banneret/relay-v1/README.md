@@ -1186,6 +1186,7 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | `configure`, `settings` | `persona.manage` | `configured`, `settings` |
 | `put_bundle`, `approve_bundle` | `persona.manage` | `bundle` |
 | `read_bundle` | `persona.manage` for any version, `persona.use` or `persona.assume` for the approved version | `bundle_content` |
+| `bundles` | `persona.manage` | `bundles` |
 | `start`, `session_state` | `persona.use` in personal mode, `persona.assume` in duty mode | `session` |
 | `assume`, `heartbeat`, `release` | Session mode permission. Only duty sessions assume. Only the current holder can change the hand-off note. | `duty` |
 | `request` | Enrolled workspace member with access to the source and repository, if specified | `request` |
@@ -1201,6 +1202,9 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 
 ### Bundle, session and action admission
 
+- `bundles` lists every bundle stored for the persona, oldest first, as `{bundleHash, version, createdAt}`.
+  Versions count from 1 in the order their content was first stored; storing the same content again adds none.
+  The catalog's `approvedHash` says which one is approved.
 - A bundle contains instructions, skills, a tool list and settings. The relay computes its lowercase SHA-256 hash
   over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
 - A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model

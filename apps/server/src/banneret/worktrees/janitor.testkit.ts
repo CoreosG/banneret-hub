@@ -3,6 +3,7 @@
 // temporary repositories. Threads, settings and the database are stand-ins. Nothing here reads
 // or writes outside the test's own temporary folders.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -161,7 +162,11 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
   yield* command(repo, ["push", "-u", "origin", "main"]);
   yield* command(repo, ["remote", "set-head", "origin", "main"]);
   yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
-  const worktree = `${yield* fs.realPath(config.worktreesDir)}/${options.name ?? "feature"}`;
+  // Native separators, as the server stores them: cleanup reports paths it has resolved.
+  const worktree = NodePath.join(
+    yield* fs.realPath(config.worktreesDir),
+    options.name ?? "feature",
+  );
   yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
   if (options.pushed ?? true) yield* command(worktree, ["push", "-u", "origin", "feature"]);
 

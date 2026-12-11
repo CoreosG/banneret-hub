@@ -24,6 +24,10 @@ project matches by two keys, its folder and its repository, and claim times neve
   while the web app shows it in one workspace. Hand-off, thread move, moving a No project thread into it, file
   transfer and starting a thread there from an agent are refused, agent thread lists leave its threads out, and
   worktree housekeeping skips any check that includes it.
+- A project whose folder has no Git remote is not such a project: no repository claim can match it, so its
+  folder claim alone decides, and an agent can start a thread there. An agent launch that is refused says why:
+  no such project, an unreadable remote, an unclear owner, or a company relay that did not confirm membership.
+  [apps/server/src/banneret/mcpProjectLaunch.ts]
 
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 
@@ -169,6 +173,9 @@ Rules:
 - Starting a task in an existing folder is refused when another workspace claims the folder or its repository,
   also when its claim names the folder through a link. A new checkout of the company's own repository is
   accepted, and its folder is claimed [apps/server/src/banneret/TakeDelivery.ts].
+- **Agent decision, pending review.** Starting a task in a new folder under a chosen folder is refused, before
+  the folder is made, when another workspace claims the new path, anything inside it, the chosen folder or its
+  repository, or the nearest claimed folder above. A claim that names any of these through a link counts.
 - Deleting a workspace leaves a tombstone; its projects go to Default, never to another workspace that also
   claims them [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
@@ -357,8 +364,9 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   capabilities read, the heartbeat or the secret-pattern read it needs, a setup call, or this machine's own
   removal. Any other 403 goes to whoever asked and leaves health alone
   [apps/server/src/banneret/relay/Enrolment.ts].
-- Replacing the state file is retried for 2 s on Windows, which refuses it while anything has the file open
-  [apps/server/src/banneret/relay/Enrolment.ts].
+- Replacing the state file is retried for 2 s on Windows, which refuses it while anything has the file open.
+  The Hub's other saves that rename a new file over the old one retry the same way
+  [apps/server/src/banneret/retryLockedRename.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s

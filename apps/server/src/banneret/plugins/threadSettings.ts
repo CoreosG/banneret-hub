@@ -72,6 +72,7 @@ import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
 import { pluginsForThread } from "./session.ts";
 import { strictRepositoryIdentity } from "./strictIdentity.ts";
 import { threadWorkspace } from "./workspace.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Values = Schema.Record(Schema.String, ToolSettingValue);
 const Stored = Schema.Struct({
@@ -135,7 +136,7 @@ export const rememberPluginTools = (
 export const safeguardedTool = (source: string, name: string): SafeguardedTool =>
   source === toolkitSource
     ? { tool: name }
-    : { server: source.slice(pluginSource("").length), tool: name };
+    : { server: source.slice(pluginSource("").length), tool: name, surface: "plugin" };
 
 const plainNames: Record<string, string> = {
   banneret_board: "Change a board",
@@ -210,7 +211,7 @@ const save = (edit: (stored: Stored) => Stored) =>
         return yield* new BanneretSettingsError({ message: unreadableSettingsWarning });
       yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
       yield* fs.writeFileString(file + ".new", yield* encodeFile(edit(current.stored)));
-      yield* fs.rename(file + ".new", file);
+      yield* retryLockedRename(fs.rename(file + ".new", file));
       notify();
     }),
   );

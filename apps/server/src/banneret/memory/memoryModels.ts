@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const StoredEntry = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
 /** The person's list: written only when the person sets it. */
@@ -187,7 +188,7 @@ const writeFile = Effect.fn("BanneretMemory.models.write")(function* (
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory((yield* files).dir, { recursive: true });
   yield* fs.writeFileString(`${target}.tmp`, text);
-  yield* fs.rename(`${target}.tmp`, target);
+  yield* retryLockedRename(fs.rename(`${target}.tmp`, target));
 });
 
 /** The person's change and work's status write never interleave, so a stale write is seen as stale. */

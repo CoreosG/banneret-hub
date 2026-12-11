@@ -20,14 +20,15 @@ export const ChatInstructionFile = Schema.Struct({
   bytes: NonNegativeInt,
   /** How many of `bytes` are read, when the file is cut. */
   loadedBytes: Schema.optionalKey(NonNegativeInt),
-  /** The file whose import brought this one in. */
+  /** The file whose import, or whose setting, brought this one in. */
   importedBy: Schema.optionalKey(Schema.String),
   detail: Schema.optionalKey(Schema.String),
 });
 export type ChatInstructionFile = typeof ChatInstructionFile.Type;
 
 export const ChatInstructionCheck = Schema.Struct({
-  kind: Schema.Literals(["providerOnlyText", "overLimit", "notLoaded", "differ"]),
+  /** `remote`: `path` is a web address the provider is set to read. The Hub does not fetch it. */
+  kind: Schema.Literals(["providerOnlyText", "overLimit", "notLoaded", "differ", "remote"]),
   path: Schema.String,
   line: Schema.optionalKey(PositiveInt),
   detail: Schema.String,

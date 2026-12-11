@@ -1,5 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - builds expected paths the way the OS writes them.
+import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import type { GitCommandError, KeptWorktreeAction } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PlatformError } from "effect/PlatformError";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
@@ -17,10 +20,14 @@ import {
   worktreeTestLayer,
 } from "./janitor.testkit.ts";
 
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 type World = Effect.Success<ReturnType<typeof janitorWorld>>;
 const run = <A, E>(
   effect: Effect.Effect<A, E, Layer.Success<typeof worktreeTestLayer> | Scope.Scope>,
 ) => effect.pipe(Effect.scoped, Effect.provide(worktreeTestLayer));
+
+/** A path as it reads inside JSON text, where a Windows separator is escaped. */
+const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
 
 /** Where Archive and Delete move a worktree while they work on it. */
 const aside = (world: World) => `${world.worktree}.banneret-removing`;
@@ -265,21 +272,24 @@ describe("automatic cleanup never removes unsaved work", () => {
     ),
   );
 
-  it.live("keeps a worktree with a running process inside it, then removes it once gone", () =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* janitorWorld();
-        // Ignored files do not make the tree dirty, so only the process holds it.
-        yield* world.fs.makeDirectory(`${world.worktree}/dist`);
-        const child = yield* processIn(`${world.worktree}/dist`);
-        const kept = yield* world.sweep;
-        expect(kept).toMatchObject({ outcome: "kept" });
-        expect(kept!.reason).toMatch(/^A running process is inside it \(sleep, pid \d+\)$/);
-        expect(yield* world.fs.exists(world.worktree)).toBe(true);
-        yield* stopProcess(child);
-        expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
-      }),
-    ),
+  // Windows: the process check is opt-in (BANNERET_WINDOWS_PROCESS_CHECK); processes.test.ts covers it.
+  it.live.skipIf(isWindows)(
+    "keeps a worktree with a running process inside it, then removes it once gone",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const world = yield* janitorWorld();
+          // Ignored files do not make the tree dirty, so only the process holds it.
+          yield* world.fs.makeDirectory(`${world.worktree}/dist`);
+          const child = yield* processIn(`${world.worktree}/dist`);
+          const kept = yield* world.sweep;
+          expect(kept).toMatchObject({ outcome: "kept" });
+          expect(kept!.reason).toMatch(/^A running process is inside it \(sleep, pid \d+\)$/);
+          expect(yield* world.fs.exists(world.worktree)).toBe(true);
+          yield* stopProcess(child);
+          expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
+        }),
+      ),
   );
 });
 
@@ -320,7 +330,7 @@ describe("Needs you items for kept worktrees", () => {
         const saved = yield* world.fs.readFileString(
           `${world.config.stateDir}/banneret/worktree-janitor.json`,
         );
-        expect(saved).toContain(world.worktree);
+        expect(saved).toContain(inJson(world.worktree));
         // The same untracked file, edited: Git's status reads the same, the worktree does not.
         yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "one and two\n");
         expect(yield* world.janitor.needs).toHaveLength(1);
@@ -384,7 +394,9 @@ describe("Archive patch and Delete", () => {
         const head = (yield* world.command(world.worktree, ["rev-parse", "HEAD"])).trim();
         const { archivePath, deletedBranch } = yield* act(world, "archive");
         expect(deletedBranch).toBeNull();
-        expect(archivePath!.startsWith(`${world.config.baseDir}/archive/worktrees/`)).toBe(true);
+        expect(NodePath.dirname(archivePath!)).toBe(
+          NodePath.join(world.config.baseDir, "archive", "worktrees"),
+        );
         expect(yield* world.fs.exists(world.worktree)).toBe(false);
         expect((yield* world.command(world.repo, ["rev-parse", "feature"])).trim()).toBe(head);
         expect(world.forcedRemovals()).toEqual([]);
@@ -473,11 +485,16 @@ describe("Archive patch and Delete", () => {
       world: World,
     ) => Effect.Effect<unknown, GitCommandError | PlatformError, Scope.Scope>;
   }> = [
-    {
-      name: "a running process is inside it",
-      reason: /a running process is inside it \(sleep, pid \d+\)/,
-      arrange: (world) => processIn(world.worktree),
-    },
+    // Windows: the process check is opt-in (BANNERET_WINDOWS_PROCESS_CHECK).
+    ...(isWindows
+      ? []
+      : [
+          {
+            name: "a running process is inside it",
+            reason: /a running process is inside it \(sleep, pid \d+\)/,
+            arrange: (world: World) => processIn(world.worktree),
+          },
+        ]),
     {
       name: "a terminal is open in it",
       reason: /A terminal is open in it\./,
@@ -636,7 +653,8 @@ describe("Archive patch and Delete", () => {
       ),
   );
 
-  it.live("says where the patch is when a saved file cannot be deleted", () =>
+  // Windows: chmod cannot stop a file in a folder from being deleted.
+  it.live.skipIf(isWindows)("says where the patch is when a saved file cannot be deleted", () =>
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
@@ -759,7 +777,7 @@ describe("a worktree set aside while it is removed", () => {
         expect(yield* world.fs.exists(aside(world))).toBe(false);
         expect(yield* world.fs.readFileString(`${world.worktree}/notes.txt`)).toBe("work\n");
         expect(yield* world.command(world.repo, ["worktree", "list", "--porcelain"])).toContain(
-          `worktree ${world.worktree}\n`,
+          `worktree ${world.worktree.replaceAll("\\", "/")}\n`,
         );
         yield* world.command(world.repo, ["worktree", "prune"]);
         expect(yield* world.command(world.worktree, ["status", "--porcelain"])).toBe(
@@ -880,7 +898,11 @@ describe("files created while cleanup runs", () => {
   const scratchWorld = Effect.fnUntraced(function* (file: string) {
     const world = yield* janitorWorld();
     editedTrackedFilesOnly(world);
-    const folder = `${yield* world.fs.realPath(world.config.baseDir)}/scratch/quiet-otter`;
+    const folder = NodePath.join(
+      yield* world.fs.realPath(world.config.baseDir),
+      "scratch",
+      "quiet-otter",
+    );
     yield* world.fs.makeDirectory(`${folder}/node_modules`, { recursive: true });
     if (file !== "") yield* world.fs.writeFileString(`${folder}/${file}`, "irreplaceable\n");
     world.setThreads([threadShell({ worktreePath: folder, branch: null })]);
@@ -905,7 +927,8 @@ describe("files created while cleanup runs", () => {
       ),
   );
 
-  it.live("keeps a scratch folder with a running process inside", () =>
+  // Windows: the process check is opt-in (BANNERET_WINDOWS_PROCESS_CHECK).
+  it.live.skipIf(isWindows)("keeps a scratch folder with a running process inside", () =>
     run(
       Effect.gen(function* () {
         const world = yield* scratchWorld("");
@@ -940,7 +963,7 @@ describe("the removal log", () => {
         const world = yield* janitorWorld();
         const lines = yield* recorded(world.cleanup.runNow.pipe(Effect.flatMap(logRemovals)));
         const line = lines.find((entry) => entry.includes("removed by cleanup"))!;
-        expect(line).toContain(world.worktree);
+        expect(line).toContain(inJson(world.worktree));
         expect(line).toContain("Inactive for 8 days");
       }),
     ),
@@ -953,9 +976,11 @@ describe("the removal log", () => {
         yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "work\n");
         const lines = yield* recorded(act(world, "archive"));
         const line = lines.find((entry) => entry.startsWith('["banneret worktree removed",'))!;
-        expect(line).toContain(world.worktree);
+        expect(line).toContain(inJson(world.worktree));
         expect(line).toContain('"action":"archive"');
-        expect(line).toMatch(/archive\/worktrees\/feature-[0-9TZ]+-on-[0-9a-f]{12}\.patch/);
+        expect(line).toMatch(
+          /archive(\/|\\\\)worktrees(\/|\\\\)feature-[0-9TZ]+-on-[0-9a-f]{12}\.patch/,
+        );
       }),
     ),
   );

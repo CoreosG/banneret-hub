@@ -11,6 +11,7 @@ import { relayHash } from "../relay/Enrolment.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { sourceUrlAllowed } from "./addresses.ts";
 import { applyCredential, notifySignIns } from "./tokens.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Capability = Schema.Literals([
   "tasks",
@@ -217,7 +218,7 @@ export const writeSavedOwnership = Effect.fn("BanneretOwnership.write")(
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       const staging = `${file}.staging-${process.pid}`;
       yield* fs.writeFileString(staging, yield* encodeSaved(next));
-      yield* fs.rename(staging, file);
+      yield* retryLockedRename(fs.rename(staging, file));
     }
     notifySignIns();
   },
