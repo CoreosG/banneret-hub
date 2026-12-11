@@ -355,6 +355,7 @@ export const wsSensitive = [
   "server.banneretAutoBudgetSet",
   "server.banneretCompanyPause",
   "server.banneretFeaturesSet",
+  "server.banneretInstructions",
   "server.banneretLaneBriefSet",
   "server.banneretMemoryRoundup",
   "server.banneretOpenItemAct",

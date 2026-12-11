@@ -91,7 +91,8 @@ function MachineInstructions({
     void call(environmentId, { kind: "status" }).then((answer) => {
       if (!current) return;
       if (answer.ok) setView(answer.view);
-      else if (answer.error) setProblem(answer.error);
+      // A refused read means this caller is not the person, so there is nothing to show it.
+      else if (answer.error && answer.error.reason !== "refused") setProblem(answer.error);
     });
     return () => {
       current = false;
