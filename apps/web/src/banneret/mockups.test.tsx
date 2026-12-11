@@ -67,13 +67,18 @@ vi.mock("../hooks/useTheme", async (importOriginal) => {
   };
 });
 
-/** States that show the app as it is today, as the "before" of their screen. */
+/**
+ * States the scene adds nothing to: the app as it is today, as the "before" of its screen, or one
+ * the real page draws from the scene's answers, which a render without effects cannot show.
+ */
 const ADDS_NOTHING = new Set([
   "01-company-pause/member",
   "04-project-orchestrator-offer/none",
   "11-machine-policy/current",
   "14-plugin-warning/normal",
   "14-plugin-warning/empty",
+  "14-plugin-warning/warning",
+  "14-plugin-warning/refused",
 ]);
 
 const scenes = import.meta.glob<{ readonly default: Scene }>("../../mockups/scenes/*.tsx");
