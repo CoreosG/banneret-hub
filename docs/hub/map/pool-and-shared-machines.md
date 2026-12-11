@@ -518,7 +518,8 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
-- **Company personas** may launch sandboxes on shared machines; see [orchestrators](orchestrators.md).
+- **Company personas** book no sandbox. A persona's settings can keep its work to a seat's Hub or a sandbox's Hub;
+  see [the duty loop](orchestrators.md#the-duty-loop).
 
 ## Mechanism and shipped defaults
 

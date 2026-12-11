@@ -119,6 +119,8 @@ export const PersonaHubHeldReport = Schema.Struct({
   requester: person,
   text: Schema.String,
   at: Schema.String,
+  /** What a scheduled check found. It answers no request, and `requestId` is the Hub's own. */
+  selfDirected: Schema.optionalKey(Schema.Boolean),
 });
 export type PersonaHubHeldReport = typeof PersonaHubHeldReport.Type;
 

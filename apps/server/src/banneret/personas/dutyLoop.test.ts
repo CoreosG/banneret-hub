@@ -3,13 +3,15 @@ import { describe, expect, it } from "@effect/vitest";
 import type { PersonaHubAction } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   PERSONA_ID,
   startPersonaCompany,
 } from "../../../../../scripts/banneret/personas-browser.mjs";
 import * as ServerConfig from "../../config.ts";
-import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { type DutyMachine, type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { dutyPlan, handOffNote } from "./handOff.ts";
 import { savedDutyReports } from "./savedReports.ts";
 
 const model = { provider: "codex", id: "release-model" };
@@ -51,12 +53,15 @@ const fakeRunner = () => {
 /** A company where ada holds the duty and ria's release reviews are the persona's to judge. */
 const onDutyWith = Effect.fnUntraced(function* (
   options: Parameters<typeof startPersonaCompany>[0] = {},
+  /** The approved bundle's settings, and where ada's machine is. */
+  { settings, machine }: { settings?: Record<string, unknown>; machine?: DutyMachine } = {},
 ) {
   const company = yield* Effect.acquireRelease(
     Effect.promise(() => startPersonaCompany(options)),
     (started) => Effect.promise(() => started.close()),
   );
   const { ada } = company.people;
+  if (settings) yield* Effect.promise(() => company.approve("Review release notes.", settings));
   yield* Effect.promise(() =>
     ada.run({
       kind: "saveSettings",
@@ -66,7 +71,7 @@ const onDutyWith = Effect.fnUntraced(function* (
   );
   yield* Effect.promise(() => ada.run({ kind: "assume", personaId: PERSONA_ID, model }));
   const fake = fakeRunner();
-  const loop = makeDutyLoop(ada.desk.duty, fake.runner);
+  const loop = makeDutyLoop(ada.desk.duty, fake.runner, machine);
   const act = (action: PersonaHubAction) => Effect.promise(() => ada.run(action));
   const reports = act({ kind: "reports", personaId: PERSONA_ID });
   const held = act({ kind: "heldReports" });
@@ -85,7 +90,16 @@ const onDutyWith = Effect.fnUntraced(function* (
     yield* settled;
     yield* loop.tick;
   });
-  return { ...company, ...fake, loop, settled, act, reports, held, release, accepted };
+  /** The note the next holder is handed, once kim takes the duty. */
+  const handedOn = Effect.gen(function* () {
+    const { kim } = company.people;
+    yield* Effect.promise(() => kim.run({ kind: "assume", personaId: PERSONA_ID, model }));
+    const result = yield* Effect.promise(() => kim.run({ kind: "catalog" }));
+    return result.kind === "catalog"
+      ? result.items.find(({ id }) => id === PERSONA_ID)?.note
+      : undefined;
+  });
+  return { ...company, ...fake, loop, settled, act, reports, held, release, accepted, handedOn };
 });
 const onDuty = onDutyWith();
 
@@ -144,7 +158,7 @@ describe("the duty loop", () => {
       const post = {
         kind: "postReport",
         personaId: PERSONA_ID,
-        requestId: tasks[1]!.request.id,
+        requestId: tasks[1]!.request!.id,
       } as const;
       expect(yield* act(post)).toEqual({ kind: "decided" });
       expect(yield* reports).toMatchObject({
@@ -165,7 +179,7 @@ describe("the duty loop", () => {
         yield* act({
           kind: "discardReport",
           personaId: PERSONA_ID,
-          requestId: tasks[1]!.request.id,
+          requestId: tasks[1]!.request!.id,
         }),
       ).toEqual({ kind: "decided" });
       yield* loop.tick;
@@ -193,7 +207,8 @@ describe("the duty loop", () => {
     Effect.gen(function* () {
       const { loop, tasks, stopped, end, accepted, release, reports, held, people } = yield* onDuty;
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* people.ada.desk.duty.ended;
       yield* loop.reconcile;
@@ -218,7 +233,8 @@ describe("the duty loop", () => {
       // Even with auto-post on, which the next duty does not inherit.
       yield* act({ kind: "setAutoPost", personaId: PERSONA_ID, autoPost: true });
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* act({ kind: "assume", personaId: PERSONA_ID, model });
       end("Written for the earlier duty.");
@@ -248,7 +264,7 @@ describe("the duty loop", () => {
       yield* release;
       expect(yield* held).toMatchObject({ items: [] });
       expect(
-        yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId: tasks[1]!.request.id }),
+        yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId: tasks[1]!.request!.id }),
       ).toEqual({ kind: "notHolding" });
       expect(yield* reports).toEqual(nothing);
     }),
@@ -266,7 +282,7 @@ describe("the duty loop", () => {
       // The next request still gets its turn.
       yield* Effect.promise(() => request("Check the second note."));
       yield* loop.tick;
-      expect(tasks.map(({ request }) => request.text)).toEqual([
+      expect(tasks.map(({ request }) => request!.text)).toEqual([
         "Check the first note.",
         "Check the second note.",
       ]);
@@ -388,7 +404,7 @@ describe("the duty loop", () => {
       yield* company.accepted;
       company.end("The notes match the release.");
       yield* company.settled;
-      const requestId = company.tasks[1]!.request.id;
+      const requestId = company.tasks[1]!.request!.id;
 
       // The Hub restarts, and its duty lapses on the relay before the holder takes it again.
       const hub = company.people.ada.restart();
@@ -430,7 +446,7 @@ describe("the duty loop", () => {
       yield* accepted;
       end("The notes match the release.");
       yield* settled;
-      const requestId = tasks[1]!.request.id;
+      const requestId = tasks[1]!.request!.id;
       // The Hub posts, then restarts before it records the answer: its file still holds the report.
       const before = yield* saved.read(PERSONA_ID);
       yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId });
@@ -449,4 +465,208 @@ describe("the duty loop", () => {
       expect(yield* reports).toMatchObject({ items: [{ text: "The notes match the release." }] });
     }).pipe(Effect.provide(stateDir)),
   );
+
+  it.effect("hands over what happened to each request when the duty is released", () =>
+    Effect.gen(function* () {
+      const { accepted, settled, end, tasks, act, release, handedOn } = yield* onDuty;
+      yield* accepted;
+      end("Private finding: the notes leave out a change.");
+      yield* settled;
+      const requestId = tasks[1]!.request!.id;
+      yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId });
+      yield* release;
+
+      const note = yield* handedOn;
+      expect(note).toEqual({
+        goal: "",
+        done: `- Reported: release-review from ria [${requestId}]`,
+        next: "",
+      });
+    }),
+  );
+
+  it.effect("keeps the note current while it holds, so a lapsed duty still hands over", () =>
+    Effect.gen(function* () {
+      const clock = { now: 1_800_000_000_000 };
+      const company = yield* onDutyWith({ dutyTimeoutSeconds: 60, clock: () => clock.now });
+      yield* company.accepted;
+      company.end("Private finding: the notes leave out a change.");
+      yield* company.settled;
+      yield* company.people.ada.desk.heartbeat;
+      // The Hub is closed without a release.
+      clock.now += 61_000;
+
+      const note = yield* company.handedOn;
+      expect(note?.next).toBe(
+        `- Done, report not posted: release-review from ria [${company.tasks[1]!.request!.id}]`,
+      );
+      // Neither the request's words nor the run's leave with the note.
+      expect(JSON.stringify(note)).not.toMatch(/release notes|Private finding/);
+    }),
+  );
+
+  it.effect("hands over the note when the duty is let go for provider usage", () =>
+    Effect.gen(function* () {
+      const usage = { exhausted: false };
+      const company = yield* onDutyWith({ usage: () => Effect.sync(() => ({ ...usage })) });
+      yield* company.accepted;
+      usage.exhausted = true;
+      yield* company.people.ada.desk.heartbeat;
+
+      expect((yield* company.handedOn)?.next).toContain("Being worked on: release-review from ria");
+    }),
+  );
+
+  it.effect("leaves a note the holder wrote as they wrote it", () =>
+    Effect.gen(function* () {
+      const { accepted, people, act, handedOn } = yield* onDuty;
+      yield* accepted;
+      const note = { goal: "Ship on Friday.", done: "", next: "Ask about the changelog." };
+      yield* act({ kind: "note", personaId: PERSONA_ID, note });
+      yield* people.ada.desk.heartbeat;
+      yield* act({ kind: "release", personaId: PERSONA_ID, note });
+
+      expect(yield* handedOn).toEqual(note);
+    }),
+  );
+
+  it.effect("checks on its schedule when the persona asks, and holds what it finds", () =>
+    Effect.gen(function* () {
+      const { loop, settled, tasks, end, held, act, reports } = yield* onDutyWith(
+        {},
+        { settings: { dutyWatchMinutes: 60 } },
+      );
+      yield* loop.tick;
+      expect(tasks.map(({ phase }) => phase)).toEqual(["watch"]);
+      expect(tasks[0]!.prompt).toContain("NOTHING TO REPORT");
+      end("Nothing to report.");
+      yield* settled;
+      expect(yield* held).toMatchObject({ items: [] });
+      // Not due again until an hour after it ended.
+      yield* TestClock.adjust("59 minutes");
+      yield* loop.tick;
+      expect(tasks).toHaveLength(1);
+
+      yield* TestClock.adjust("1 minute");
+      yield* loop.tick;
+      expect(tasks).toHaveLength(2);
+      end("A release branch has no notes.");
+      yield* settled;
+      const found = yield* held;
+      expect(found).toMatchObject({
+        items: [
+          {
+            request: "Scheduled check",
+            requester: { login: "ada" },
+            text: "A release branch has no notes.",
+            selfDirected: true,
+          },
+        ],
+      });
+      // No second check while the first finding waits for the holder.
+      yield* TestClock.adjust("2 hours");
+      yield* loop.tick;
+      expect(tasks).toHaveLength(2);
+      expect(yield* reports).toEqual(nothing);
+
+      const requestId = found.kind === "heldReports" ? found.items[0]!.requestId : "";
+      expect(yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId })).toEqual({
+        kind: "decided",
+      });
+      expect(yield* reports).toMatchObject({
+        items: [{ text: "A release branch has no notes.", requester: { login: "ada" } }],
+      });
+      yield* loop.tick;
+      expect(tasks).toHaveLength(3);
+    }),
+  );
+
+  it.effect("does queued requests between its checks", () =>
+    Effect.gen(function* () {
+      const { loop, settled, tasks, end, request } = yield* onDutyWith(
+        {},
+        { settings: { dutyWatchMinutes: 15 } },
+      );
+      yield* loop.tick;
+      yield* Effect.promise(() => request("Check the release notes."));
+      end("NOTHING TO REPORT");
+      yield* settled;
+      yield* loop.tick;
+      expect(tasks.map(({ phase }) => phase)).toEqual(["watch", "judge"]);
+    }),
+  );
+
+  it.effect.each([
+    { runsOn: "shared", refused: "own" },
+    { runsOn: "sandbox", refused: "shared" },
+  ] as const)("does the work only where the settings say: $runsOn", ({ runsOn, refused }) =>
+    Effect.gen(function* () {
+      const company = yield* onDutyWith(
+        {},
+        { settings: { dutyRunsOn: runsOn, dutyWatchMinutes: 60 }, machine: refused },
+      );
+      // It judges from anywhere, and neither checks nor works from here.
+      yield* company.accepted;
+      yield* company.loop.tick;
+      expect(company.tasks.map(({ phase }) => phase)).toEqual(["judge"]);
+      expect(company.people.ada.desk.duty.held()[0]!.note?.next).toContain(
+        "Waiting for a holder on a machine the settings allow: release-review from ria",
+      );
+
+      const there = fakeRunner();
+      const loop = makeDutyLoop(company.people.ada.desk.duty, there.runner, runsOn);
+      yield* loop.tick;
+      expect(there.tasks.map(({ phase }) => phase)).toEqual(["watch"]);
+      there.end("NOTHING TO REPORT");
+      yield* Effect.andThen(loop.tick, loop.tick);
+      yield* loop.tick;
+      expect(there.tasks.map(({ phase }) => phase)).toEqual(["watch", "work"]);
+    }),
+  );
+});
+
+describe("a persona's duty settings", () => {
+  it("are off unless the bundle sets them", () => {
+    expect(dutyPlan({ maxReviewRounds: 2 })).toEqual({});
+    expect(dutyPlan({ dutyWatchMinutes: "60" })).toEqual({});
+    expect(dutyPlan({ dutyWatchMinutes: 0 })).toEqual({});
+  });
+
+  it("keep the work from every machine when they name a place the Hub does not know", () => {
+    expect(dutyPlan({ dutyRunsOn: "own" })).toEqual({ runsOn: "nowhere" });
+  });
+
+  it("never check more often than every 15 minutes", () => {
+    expect(dutyPlan({ dutyWatchMinutes: 1 })).toEqual({ watchMinutes: 15 });
+  });
+});
+
+describe("the hand-off note", () => {
+  const entry = (status: "accepted" | "reported", subject: string) => ({ status, subject });
+
+  it("replaces a request's earlier line, even one an earlier duty wrote", () => {
+    const saved = { goal: "Ship.", done: "", next: "- Accepted, not done yet: a from ria [r1]" };
+    expect(handOffNote(saved, new Map([["r1", entry("reported", "a from ria")]]))).toEqual({
+      goal: "Ship.",
+      done: "- Reported: a from ria [r1]",
+      next: "",
+    });
+  });
+
+  it("makes room by dropping its own oldest lines, never what a person wrote", () => {
+    const entries = new Map(
+      Array.from({ length: 100 }, (_, index) => [
+        `r${index}`,
+        entry("accepted", "release-review from ria"),
+      ]),
+    );
+    const next = handOffNote(
+      { goal: "", done: "", next: "Ask about the changelog." },
+      entries,
+    )!.next;
+    expect(next.length).toBeLessThanOrEqual(4000);
+    expect(next.startsWith("Ask about the changelog.\n")).toBe(true);
+    expect(next).not.toContain("[r0]");
+    expect(next).toContain("[r99]");
+  });
 });
