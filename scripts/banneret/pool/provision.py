@@ -136,7 +136,9 @@ def in_service(seat):
     return not (seat.get("removing") or seat.get("removed"))
 
 
-def provision(root, directory, person, name, uid, port, policy, call=run):
+def provision(root, directory, person, name, uid, port, policy, call=run, duty_loop=False):
+    if type(duty_loop) is not bool:
+        raise ValueError("seat_duty_loop must be true or false")
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,24}", name) or not 1000 <= uid < 60000:
         raise ValueError("Use a local login name and a dedicated UID between 1000 and 59999")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", person):
@@ -196,6 +198,7 @@ def provision(root, directory, person, name, uid, port, policy, call=run):
                 f"[Service]\nType=exec\nUser={name}\nSlice=user-{uid}.slice\nUMask=0077\n"
                 f"WorkingDirectory={HOMES}/{name}\nEnvironment=HOME={HOMES}/{name}\n"
                 f"Environment=BANNERET_POOL_HOST_ID={host_id}\n"
+                + ("Environment=BANNERET_PERSONA_DUTY_LOOP=1\n" if duty_loop else "") +
                 f"ExecStart=/usr/local/bin/banneret serve --host 127.0.0.1 --port {port}\n"
                 "StandardOutput=null\n"
                 "ExecStartPost=/usr/bin/curl --noproxy * --fail --silent --output /dev/null "

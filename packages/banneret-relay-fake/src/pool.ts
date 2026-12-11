@@ -55,6 +55,7 @@ const poolFlags: readonly PoolFlag[] = [
   "missing_sign_ins",
   "oom_kill",
   "sandbox_control",
+  "seat_machine_id",
 ];
 
 export function queueSettings({
@@ -324,6 +325,28 @@ export function createPool(
   });
   return {
     flags,
+    /** Whether the person's machine is one of their seats or running inside sandboxes. */
+    machineKind(owner: string, machineId: string): "shared" | "sandbox" | undefined {
+      for (const { facts } of hosts.values())
+        if (
+          facts.workspaces.some(
+            (seat) =>
+              seat.personId === owner &&
+              seat.machineId === machineId &&
+              (seat.state === "ready_to_join" || seat.state === "active"),
+          )
+        )
+          return "shared";
+      for (const { owner: booker, view } of bookings.values())
+        if (
+          booker === owner &&
+          view.machineId === machineId &&
+          view.state === "running" &&
+          view.control !== "outside"
+        )
+          return "sandbox";
+      return undefined;
+    },
     registerPersonal(id: string, owner: string, machine: string) {
       if (!personalEnabled || config?.hosts.some((h) => h.id === id))
         return fail("not_offered", "Personal hosts are unavailable.");
@@ -432,6 +455,8 @@ export function createPool(
         facts.workspaces.some((seat) => seat.resources.warnings.oomKill !== undefined)
       )
         fail("malformed", "oomKill requires the oom_kill Pool flag.");
+      if (!config.seat_machine_id && facts.workspaces.some((seat) => seat.machineId !== undefined))
+        fail("malformed", "machineId requires the seat_machine_id Pool flag.");
       if (
         !config.sandbox_control &&
         (facts.control !== undefined ||

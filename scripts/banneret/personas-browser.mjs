@@ -104,6 +104,7 @@ export async function startPersonaCompany(options = {}) {
     personas: {
       dutyTimeoutSeconds: options.dutyTimeoutSeconds ?? 3600,
       ...(options.lateToolCalls === false && { lateToolCalls: false }),
+      ...(options.dutyRunsOn === false && { dutyRunsOn: false }),
       ...(options.clock && { clock: options.clock }),
     },
   });

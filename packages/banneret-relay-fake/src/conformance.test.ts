@@ -12566,6 +12566,318 @@ describe.skipIf(external)("shared machines", () => {
     expect(lateStart.body).toMatchObject({ current: { sandboxId: anotherId, state: "ended" } });
     expect((await report("ended")).body).toMatchObject({ state: "ended" });
   });
+
+  describe("persona duty runs", () => {
+    const personaPath = "/relay/v1/personas/release-guide";
+    const model = { provider: "codex", id: "worker-model" };
+    const content = { instructions: "Review release notes.", skills: [], tools: [], settings: {} };
+    const operatorRole = {
+      name: "Persona operator",
+      forOutside: false,
+      permissions: {
+        "persona.manage": true,
+        "persona.assume": true,
+        "persona.use": true,
+        "hub.pool": true,
+      },
+    };
+    const invoke = (machine: Enrolled, command: unknown) =>
+      call(machine, "POST", personaPath, command);
+    const ok = async <Op extends PersonaResult["op"]>(
+      machine: Enrolled,
+      op: Op,
+      command: unknown,
+    ) => {
+      const reply = await invoke(machine, command);
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expectSchema("PersonaResult", reply.body);
+      expect(reply.body).toMatchObject({ op });
+      return reply.body as Extract<PersonaResult, { op: Op }>;
+    };
+
+    /** A persona whose duty one person holds from their laptop, beside a Pool host. */
+    async function withDuty(
+      options: { personas?: { dutyRunsOn?: boolean; dutyRuns?: boolean }; seatFlag?: boolean },
+      run: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>,
+    ) {
+      await onOwnFake(
+        {
+          personas: options.personas ?? {},
+          pool: {
+            ...poolExample,
+            enabled: true,
+            seat_machine_id: options.seatFlag ?? true,
+            hosts: [poolFacts().limits],
+          },
+        },
+        async () => {
+          await run(await setup());
+        },
+      );
+    }
+
+    async function setup() {
+      const admin = await enrol({ role: "founder" });
+      expect(
+        (await call(admin, "PUT", "/relay/v1/roles/persona_operator", operatorRole)).status,
+      ).toBe(200);
+      const laptop = await enrol({ role: "persona_operator" });
+      const mine = () => enrol({ login: laptop.login, role: "persona_operator" });
+      const seat = await mine();
+      const other = await mine();
+      const colleague = await enrol({ role: "persona_operator" });
+      await ok(laptop, "configured", {
+        op: "configure",
+        config: {
+          name: "Release guide",
+          models: [model],
+          repositories: [],
+          requestPolicies: [],
+          bufferWhileHeld: false,
+          showUsage: false,
+          delegatePermissions: {},
+        },
+      });
+      const put = async (bundle: object) =>
+        (await ok(laptop, "bundle", { op: "put_bundle", bundle })).bundleHash;
+      const approve = (bundleHash: string) =>
+        ok(laptop, "bundle", { op: "approve_bundle", bundleHash });
+      const assume = async (bundle: object) => {
+        const bundleHash = await put(bundle);
+        await approve(bundleHash);
+        const { session } = await ok(laptop, "session", {
+          op: "start",
+          mode: "duty",
+          model,
+          bundleHash,
+        });
+        const proof = { sessionId: session.sessionId, bundleHash, model };
+        await ok(laptop, "duty", { op: "assume", proof });
+        return { proof, personId: session.operator.id };
+      };
+      const host = await enrollPoolHost(admin, poolFacts().limits.id);
+      const reportSeat = (personId: string, machineId: string) => {
+        const facts = poolFacts();
+        return host("/hosts/facts", {
+          ...facts,
+          workspaces: [{ ...facts.workspaces[0]!, personId, machineId }],
+        });
+      };
+      return { laptop, seat, other, colleague, mine, put, approve, assume, host, reportSeat };
+    }
+
+    const startRun = async (machine: Enrolled, proof: unknown, phase: "judge" | "work") => {
+      const { runId, secret } = await ok(machine, "run", { op: "start_run", proof, phase });
+      return { runId, secret };
+    };
+
+    it("hashes and approves where duty work runs as part of the bundle", async () => {
+      await withDuty({}, async ({ laptop, put, approve, assume }) => {
+        expect((await call(laptop, "GET", "/relay/v1/capabilities")).body).toMatchObject({
+          personas: { dutyRunsOn: true, dutyRuns: true },
+        });
+        const { proof } = await assume(content);
+        const work = (bundleHash: string) =>
+          invoke(laptop, { op: "session_state", proof: { ...proof, bundleHash }, phase: "work" });
+        // Absent allows any machine.
+        expect((await work(proof.bundleHash)).status).toBe(200);
+        const limited = await put({ ...content, dutyRunsOn: "shared" });
+        expect(limited).not.toBe(proof.bundleHash);
+        expect(await put({ ...content, dutyRunsOn: "sandbox" })).not.toBe(limited);
+        // A version nobody approved changes nothing.
+        expect((await work(proof.bundleHash)).status).toBe(200);
+        await approve(limited);
+        expectError(await work(limited), 403, "persona_machine_not_allowed");
+        expect(
+          await ok(laptop, "bundle_content", { op: "read_bundle", bundleHash: limited }),
+        ).toMatchObject({ bundle: { dutyRunsOn: "shared" } });
+        expectError(
+          await invoke(laptop, {
+            op: "put_bundle",
+            bundle: { ...content, dutyRunsOn: "anywhere" },
+          }),
+          400,
+          "malformed",
+        );
+      });
+    });
+
+    it("keeps shared duty work to the holder's seat and judges anywhere", async () => {
+      await withDuty({}, async ({ laptop, seat, other, assume, reportSeat }) => {
+        const { proof, personId } = await assume({ ...content, dutyRunsOn: "shared" });
+        const state = (machine: Enrolled, extra: object) =>
+          invoke(machine, { op: "session_state", proof, ...extra });
+        const reported = await reportSeat(personId, seat.machineId);
+        expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+        expect(reported.body).toMatchObject({
+          flags: expect.arrayContaining(["seat_machine_id"]),
+        });
+        expect((await state(laptop, { phase: "judge" })).status).toBe(200);
+        expect((await state(laptop, {})).status).toBe(200);
+        for (const phase of ["work", "watch"])
+          expectError(await state(laptop, { phase }), 403, "persona_machine_not_allowed");
+
+        const started = await invoke(laptop, { op: "start_run", proof, phase: "work" });
+        expect(started.headers.get("cache-control")).toBe("no-store");
+        const { runId, secret } = started.body as { runId: string; secret: string };
+        const runProof = { runId, secret };
+        const admitted = await state(seat, { runProof });
+        expect(admitted.status, JSON.stringify(admitted.body)).toBe(200);
+        expect(admitted.body).toMatchObject({ bundle: { dutyRunsOn: "shared" } });
+        expect((await state(seat, { runProof, phase: "work" })).status).toBe(200);
+        // The holder's other machine is no seat.
+        expectError(await state(other, { runProof }), 403, "persona_machine_not_allowed");
+      });
+    });
+
+    it("counts only the caller's own ready seat as shared", async () => {
+      await withDuty({}, async ({ laptop, seat, assume, reportSeat }) => {
+        const { proof } = await assume({ ...content, dutyRunsOn: "shared" });
+        const runProof = await startRun(laptop, proof, "work");
+        expect((await reportSeat("p_someone_else", seat.machineId)).status).toBe(200);
+        expectError(
+          await invoke(seat, { op: "session_state", proof, runProof }),
+          403,
+          "persona_machine_not_allowed",
+        );
+      });
+    });
+
+    it("refuses a run credential that does not match the duty", async () => {
+      await withDuty({}, async ({ laptop, seat, colleague, assume }) => {
+        const { proof } = await assume(content);
+        const runProof = await startRun(laptop, proof, "work");
+        const state = (machine: Enrolled, extra: object) =>
+          invoke(machine, { op: "session_state", proof, ...extra });
+        expect((await state(seat, { runProof })).status).toBe(200);
+        // Without the credential the session stays bound to the holder's own machine.
+        expectError(await state(seat, {}), 403, "forbidden");
+        expectError(
+          await state(seat, { runProof: { ...runProof, secret: "0".repeat(64) } }),
+          403,
+          "forbidden",
+        );
+        expectError(await state(colleague, { runProof }), 403, "forbidden");
+        expectError(await state(seat, { runProof, phase: "judge" }), 403, "forbidden");
+        const { session } = await ok(laptop, "session", {
+          op: "start",
+          mode: "duty",
+          model,
+          bundleHash: proof.bundleHash,
+        });
+        const idle = { ...proof, sessionId: session.sessionId };
+        expectError(
+          await invoke(seat, { op: "session_state", proof: idle, runProof }),
+          403,
+          "forbidden",
+        );
+        // Only the holder starts a run.
+        expectError(
+          await invoke(laptop, { op: "start_run", proof: idle, phase: "work" }),
+          403,
+          "forbidden",
+        );
+        expectError(await invoke(seat, { op: "release", proof, runProof }), 400, "malformed");
+        expectError(await invoke(seat, { op: "queue", proof }), 403, "forbidden");
+
+        await ok(laptop, "duty", { op: "release", proof });
+        expectError(await state(seat, { runProof }), 403, "forbidden");
+      });
+    });
+
+    it("records a run's tool call under the duty session", async () => {
+      await withDuty({}, async ({ laptop, seat, assume }) => {
+        const { proof } = await assume(content);
+        const runProof = await startRun(laptop, proof, "work");
+        const used = (machine: Enrolled, extra: object) =>
+          ok(machine, "recorded", { op: "tool_used", proof, tool: "shell", ...extra });
+        expect((await used(seat, { runProof })).audit).toMatchObject({
+          dutySessionId: proof.sessionId,
+        });
+        expect((await used(laptop, {})).audit).not.toHaveProperty("dutySessionId");
+        expectError(
+          await invoke(seat, { op: "tool_used", proof, tool: "shell" }),
+          403,
+          "forbidden",
+        );
+        await ok(laptop, "duty", { op: "release", proof });
+        // A late record is still taken: it says what the run already did.
+        const late = { runProof, callId: "c_late", calledAt: rfc3339(1_800_000_000_000) };
+        expect((await used(seat, late)).audit).toMatchObject({ dutySessionId: proof.sessionId });
+      });
+    });
+
+    it("takes a running inside sandbox that was booked for duty runs", async () => {
+      await withDuty({}, async ({ laptop, mine, assume, host, reportSeat }) => {
+        const { proof, personId } = await assume({ ...content, dutyRunsOn: "sandbox" });
+        const sandbox = await mine();
+        expect((await reportSeat(personId, laptop.machineId)).status).toBe(200);
+        const runProof = await startRun(laptop, proof, "work");
+        const admit = () => invoke(sandbox, { op: "session_state", proof, runProof });
+        expectError(await admit(), 403, "persona_machine_not_allowed");
+        const request = {
+          hostId: poolFacts().limits.id,
+          size: "small",
+          image: poolExample.sandboxes.images[0]!.digest,
+          dutyRuns: true,
+        };
+        const booked = await call(laptop, "POST", poolPath + "/sandboxes", request);
+        expect(booked.status, JSON.stringify(booked.body)).toBe(200);
+        const { offer } = (await host("/hosts/next", { size: "small" })).body as PoolNextResponse;
+        // The host reads the choice from the bytes the owner signed.
+        expect(JSON.parse(Buffer.from(offer!.bodyBase64, "base64").toString())).toEqual(request);
+        const update = async (state: string, machineId: string | null) => {
+          const reply = await host("/sandboxes/" + offer!.id + "/state", {
+            offerId: offer!.offerId,
+            state,
+            machineId,
+            reason: null,
+          });
+          expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        };
+        await update("starting", null);
+        expectError(await admit(), 403, "persona_machine_not_allowed");
+        await update("running", sandbox.machineId);
+        expect((await admit()).status).toBe(200);
+        await update("ending", sandbox.machineId);
+        expectError(await admit(), 403, "persona_machine_not_allowed");
+      });
+    });
+
+    it("refuses the new fields where the relay does not offer them", async () => {
+      await withDuty(
+        { personas: { dutyRunsOn: false, dutyRuns: false }, seatFlag: false },
+        async ({ laptop, seat, assume, reportSeat }) => {
+          const caps = (await call(laptop, "GET", "/relay/v1/capabilities")).body as {
+            personas: object;
+          };
+          expect(caps.personas).not.toHaveProperty("dutyRunsOn");
+          expect(caps.personas).not.toHaveProperty("dutyRuns");
+          const { proof, personId } = await assume(content);
+          const runProof = { runId: "r_1", secret: "0".repeat(64) };
+          for (const command of [
+            { op: "put_bundle", bundle: { ...content, dutyRunsOn: "shared" } },
+            { op: "session_state", proof, phase: "work" },
+            { op: "session_state", proof, runProof },
+            { op: "start_run", proof, phase: "work" },
+            { op: "tool_used", proof, tool: "shell", runProof },
+          ])
+            expectError(await invoke(laptop, command), 400, "malformed");
+          expectError(
+            await call(laptop, "POST", poolPath + "/sandboxes", {
+              hostId: poolFacts().limits.id,
+              size: "small",
+              image: poolExample.sandboxes.images[0]!.digest,
+              dutyRuns: true,
+            }),
+            400,
+            "malformed",
+          );
+          expectError(await reportSeat(personId, seat.machineId), 400, "malformed");
+        },
+      );
+    });
+  });
 });
 
 describe.skipIf(external)("chat secret scan and approval requests", () => {

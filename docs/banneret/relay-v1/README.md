@@ -1204,6 +1204,7 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | `queue`, `judge` | Duty holder | `queue`, `request` |
 | `act` | Session mode permission. A request-bound action or channel post requires duty. A tool must appear in the bundle and the operator must hold its required permission. | `recorded` |
 | `report`, `reports` | Acting session for a write. `persona.reports` for a read. | `report`, `reports` |
+| `start_run` | Duty holder | `run` |
 | `tool_used` | Acting session. | `recorded` |
 | `audit` | `persona.manage` | `audit` |
 | `propose_memory`, `memory_proposals`, `decide_memory` | Acting session to propose. `persona.manage` to review. | `memory`, `memory_proposals`, `memory` |
@@ -1216,7 +1217,8 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
   Versions count from 1 in the order their content was first stored; storing the same content again adds none.
   The catalog's `approvedHash` says which one is approved.
 - `configure` returns `400 malformed` for a `minimumTier` above the number of listed models.
-- A bundle contains instructions, skills, a tool list and settings. The relay computes its lowercase SHA-256 hash
+- A bundle contains instructions, skills, a tool list and settings, and may say
+  [where duty work runs](#where-duty-work-runs). The relay computes its lowercase SHA-256 hash
   over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
 - A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model
   pair. Every session command repeats both in `proof` and passes the current permission check. A mismatched hash
@@ -1276,6 +1278,46 @@ unfinished accepted work is queued for the next holder and retains the approval 
 Personal sessions are isolated. A personal conversation produces a report only through an explicit `report` command.
 A new memory note stays proposed until a decision. An accepted note is shared. A refused note stays available to
 its proposer in their personal sessions only. Notes never replace approved instructions or locked skills.
+
+### Where duty work runs
+
+A relay that holds duty work to a kind of machine advertises `personas.dutyRunsOn: true`. A client sends
+`bundle.dutyRunsOn` and `session_state.phase` only to such a relay.
+
+- `dutyRunsOn` is `shared` or `sandbox`, and absent allows any machine. It is part of the bundle, so it is hashed,
+  reviewed and approved with the rest of a version, and only the approved version's value applies.
+- A duty session states what it is about to do with `session_state {proof, phase}`: `judge`, `work` or `watch`.
+  Judging is allowed on any machine. `work` and `watch` need a machine of the bundle's kind, and any other machine
+  gets `403 persona_machine_not_allowed`. The duty and the session stay as they were.
+- `shared` is a machine named as `machineId` on one of the caller's own seats in a Pool host's last report. The seat
+  is `ready_to_join` or `active`. `sandbox` is the machine of one of the caller's own running sandbox bookings with
+  inside control.
+- A relay that names a seat's machine this way puts `seat_machine_id` among the flags of its host reply. A host
+  sends `machineId` only after it has seen the flag.
+- Known limit: the seat's own account writes the file the host reads `machineId` from, so a member with a seat can
+  name another of their own machines. `shared` stops mistakes, not a member who sets out to get round it.
+- The relay checks the rule when a command states a phase, directly or through a `runProof`. A client that states
+  none is admitted as before.
+
+### Runs under a duty
+
+A relay that lets another of the holder's machines do one duty run advertises `personas.dutyRuns: true`. A client
+sends `start_run`, `runProof` and a booking's `dutyRuns` only to such a relay.
+
+- The holder sends `start_run {proof, phase}` from the duty session's own machine and gets
+  `run {runId, secret}`, once, with `Cache-Control: no-store`. The relay stores a verifier for the secret. The
+  holder passes the two as `runProof` in the body of the linked start request to the machine that does the run,
+  which keeps the secret out of logs.
+- That machine signs with its own key, as the same person, and adds `runProof` to `session_state` and `tool_used`.
+  `proof` names the duty session. No other command takes a `runProof`, so the run cannot assume, judge, report,
+  act or release.
+- `session_state` with a `runProof` is answered while the session holds the duty, and the run's phase decides
+  where it may run. A `phase` that differs from the run's gets `403 forbidden`, as does a wrong secret, a run of
+  another session, another person's machine, or a run whose duty has ended.
+- The audit entry of a `tool_used` with a `runProof` carries `dutySessionId`. With `personas.lateToolCalls`, it is
+  taken after the duty ended, like any late tool call.
+- A sandbox booking may set `dutyRuns: true`; absent is false. The host starts that sandbox's Hub taking duty runs
+  only then.
 
 ### Scoped grants
 
@@ -2987,6 +3029,14 @@ current offer. It contains unique provider IDs from `claudeAgent`, `codex` and `
 credentials never belong in the field. Omission leaves the list as stored. An empty list clears it.
 The booking owner can read a stored nonempty list. A successful host state acknowledgement returns
 `PoolHostStateReceipt`, with the booking ID, state, machine ID, confirmed end time and reason.
+
+With `seat_machine_id` (`pool.seat_machine_id`), each seat row of a facts report may carry `machineId`,
+the machine that seat's Hub joined this relay as. It is used for [where duty work runs](#where-duty-work-runs).
+A relay without the flag refuses the field.
+
+A booking request may set `dutyRuns: true` to have the booked sandbox take its owner's
+[duty runs](#runs-under-a-duty). A client sends it only to a relay that advertises `personas.dutyRuns`.
+The host reads it from the signed bytes in the offer, so the offer has no new field.
 
 #### Sandbox control mode
 

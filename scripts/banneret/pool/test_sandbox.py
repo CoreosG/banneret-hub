@@ -104,6 +104,20 @@ class SandboxTest(unittest.TestCase):
         for unknown in ({"maxRuntimeMode": "auto"}, {"providers": {}}):
             self.assertTrue(serve(rotated, 3, following, limits=unknown)["refused"])
 
+    def test_only_an_inside_booking_that_asks_starts_with_the_duty_loop(self):
+        self.policy["control"] = ["inside", "outside"]
+        for fields, on in (({}, False), ({"dutyRuns": False}, False), ({"dutyRuns": "yes"}, False),
+                           ({"dutyRuns": True, "control": "outside"}, False), ({"dutyRuns": True}, True)):
+            with self.subTest(fields=fields):
+                self.jobs.jobs.clear()
+                self.sign_offer(**fields)
+                job = self.jobs.jobs[self.accept()]
+                podman = Podman()
+                with (patch.object(podman, "clean_mounts"), patch.object(podman, "command") as command,
+                      patch.object(podman, "verify")):
+                    podman.create(job)
+                self.assertEqual("BANNERET_PERSONA_DUTY_LOOP=1" in command.call_args_list[0].args, on)
+
     def test_verify_before_start(self):
         self.offer["counter"]="2"
         with self.assertRaises(InvalidSignature):
@@ -128,6 +142,7 @@ class SandboxTest(unittest.TestCase):
             podman.create(job)
         args = command.call_args_list[0].args
         self.assertIn("BANNERET_SANDBOX_CONTROL=outside", args)
+        self.assertIn("BANNERET_SANDBOX_IMAGE=" + job["image"], args)  # a company host's sandbox too
         self.assertIn("--http-proxy=false", args)
         self.assertNotIn("--volume", args)
 

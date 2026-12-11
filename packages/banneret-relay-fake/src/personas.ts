@@ -25,6 +25,7 @@ type ErrorCode =
   | "not_found"
   | "persona_bundle_outdated"
   | "persona_model_not_allowed"
+  | "persona_machine_not_allowed"
   | "persona_duty_held"
   | "persona_decision_closed"
   | "persona_grant_condition_failed"
@@ -34,6 +35,10 @@ export interface FakePersonaOptions {
   readonly dutyTimeoutSeconds?: number;
   /** False stands for a relay from before late tool calls: no flag, and the fields are refused. */
   readonly lateToolCalls?: boolean;
+  /** False stands for a relay without the machine rule: no flag, and the fields are refused. */
+  readonly dutyRunsOn?: boolean;
+  /** False stands for a relay without runs: no flag, and `start_run` and `runProof` are refused. */
+  readonly dutyRuns?: boolean;
   readonly clock?: () => number;
   readonly change?: (
     scope: PullRequestScope,
@@ -50,6 +55,8 @@ interface Access {
   ownsAgent(id: string, agentId: string, environmentId?: string): boolean;
   canReadSource(id: string, source: NonNullable<Request["source"]>): boolean;
   machineActive(id: string): boolean;
+  /** Whether this machine is one of the person's seats or running sandboxes. */
+  machineKind(personId: string, machineId: string): "shared" | "sandbox" | undefined;
   scan(...fields: readonly unknown[]): void;
 }
 
@@ -70,6 +77,10 @@ interface Persona {
   started: Map<string, { readonly view: Session; readonly machineId: string }>;
   /** The audit entry each `tool_used` call id wrote, by session and call id. */
   toolCalls: Map<string, Audit>;
+  runs: Map<
+    string,
+    { sessionId: string; phase: Input<"start_run">["phase"]; secretDigest: Buffer }
+  >;
   memory: Map<string, Output<"memory">["memory"]>;
   grants: Map<string, { view: Grant; proof: Proof }>;
 }
@@ -95,6 +106,8 @@ const canonical = (value: unknown): string => {
 
 export function createPersonas(options: FakePersonaOptions, access: Access) {
   const lateToolCalls = options.lateToolCalls ?? true;
+  const dutyRunsOn = options.dutyRunsOn ?? true;
+  const dutyRuns = options.dutyRuns ?? true;
   const personas = new Map<string, Persona>();
   const agentSessions = new Map<string, AgentSession>();
   const observeHead = (repository: string, number: number, head: string) => {
@@ -307,6 +320,16 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     input: PersonaCommand,
   ): PersonaResult {
     const op = input.op;
+    if (
+      (!dutyRunsOn &&
+        ((input.op === "put_bundle" && input.bundle.dutyRunsOn !== undefined) ||
+          (input.op === "session_state" && input.phase !== undefined))) ||
+      (!dutyRuns &&
+        (input.op === "start_run" ||
+          ((input.op === "session_state" || input.op === "tool_used") &&
+            input.runProof !== undefined)))
+    )
+      access.fail("malformed", "Unknown field.");
     let p = personas.get(personaId);
     if (op === "configure") {
       requirePermission(actor, "persona.manage");
@@ -328,6 +351,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           audit: [],
           started: new Map(),
           toolCalls: new Map(),
+          runs: new Map(),
           memory: new Map(),
           grants: new Map(),
         };
@@ -341,6 +365,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       requestId?: string,
       target?: Audit["target"],
       calledAt?: string,
+      dutySessionId?: string,
     ): Audit => {
       const item = {
         id: id(),
@@ -351,6 +376,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         ...(calledAt && { calledAt }),
         ...(requestId && { requestId }),
         ...(target && { target }),
+        ...(dutySessionId && { dutySessionId }),
       };
       p.audit.push(item);
       return item;
@@ -568,23 +594,43 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     }
 
     const proof = input.proof;
+    const runProof =
+      input.op === "session_state" || input.op === "tool_used" ? input.runProof : undefined;
+    const underRun = runProof && p.runs.get(runProof.runId);
+    if (
+      runProof &&
+      (!underRun ||
+        underRun.sessionId !== proof.sessionId ||
+        !NodeCrypto.timingSafeEqual(underRun.secretDigest, digest(runProof.secret)))
+    )
+      access.fail("forbidden", "This run does not belong to that duty session.");
     // A record of what the session's agent already did: it admits no tool list, and may arrive after
     // the session ended.
     if (input.op === "tool_used" && lateToolCalls) {
       const own = p.started.get(proof.sessionId);
-      if (!own || own.machineId !== machineId || own.view.operator.id !== actor.id)
+      if (!own || (!underRun && own.machineId !== machineId) || own.view.operator.id !== actor.id)
         return access.fail("forbidden", "This device started no such persona session.");
       requirePermission(actor, modePermission(own.view.mode));
       access.scan(input.tool);
       const key = input.callId && proof.sessionId + " " + input.callId;
       const recorded = key ? p.toolCalls.get(key) : undefined;
       if (recorded) return { op: "recorded", audit: recorded };
-      const audit = record(actor, undefined, { kind: "tool", name: input.tool }, input.calledAt);
+      const audit = record(
+        actor,
+        undefined,
+        { kind: "tool", name: input.tool },
+        input.calledAt,
+        underRun && proof.sessionId,
+      );
       if (key) p.toolCalls.set(key, audit);
       return { op: "recorded", audit };
     }
     const stored = p.sessions.get(proof.sessionId);
-    if (!stored || stored.machineId !== machineId || stored.view.operator.id !== actor.id)
+    if (
+      !stored ||
+      (!underRun && stored.machineId !== machineId) ||
+      stored.view.operator.id !== actor.id
+    )
       return access.fail(
         "forbidden",
         "This persona session belongs to another device or has ended.",
@@ -621,12 +667,42 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       return request;
     };
 
+    if (input.op === "session_state" && session.mode === "duty") {
+      if (underRun && input.phase !== undefined && input.phase !== underRun.phase)
+        access.fail("forbidden", "The run was started for another phase.");
+      const phase = underRun?.phase ?? input.phase;
+      const runsOn = p.bundles.get(proof.bundleHash)!.dutyRunsOn;
+      if (
+        runsOn &&
+        (phase === "work" || phase === "watch") &&
+        access.machineKind(actor.id, machineId) !== runsOn
+      )
+        access.fail(
+          "persona_machine_not_allowed",
+          runsOn === "shared"
+            ? "This persona's duty work runs on a shared machine."
+            : "This persona's duty work runs in a sandbox.",
+        );
+    }
+
     if (session.bundleHash !== proof.bundleHash)
       stored.view = { ...session, bundleHash: proof.bundleHash };
     try {
       switch (op) {
         case "session_state":
           return sessionState(stored.view);
+        case "start_run": {
+          requireDuty();
+          const runId = id();
+          const secret = id();
+          p.runs.set(runId, {
+            sessionId: proof.sessionId,
+            phase: input.phase,
+            secretDigest: digest(secret),
+          });
+          record();
+          return { op: "run", runId, secret };
+        }
         case "heartbeat":
         case "release": {
           if (input.note && !holding)
@@ -724,9 +800,10 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         case "tool_used": {
           if (input.callId || input.calledAt) access.fail("malformed", "Unknown field.");
           access.scan(input.tool);
+          const target = { kind: "tool", name: input.tool } as const;
           return {
             op: "recorded",
-            audit: record(actor, undefined, { kind: "tool", name: input.tool }),
+            audit: record(actor, undefined, target, undefined, underRun && proof.sessionId),
           };
         }
         case "report": {
@@ -790,6 +867,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       version: 1 as const,
       dutyTimeoutSeconds,
       ...(lateToolCalls && { lateToolCalls }),
+      ...(dutyRunsOn && { dutyRunsOn }),
+      ...(dutyRuns && { dutyRuns }),
     },
     catalog: () => ({ items: [...personas].map(([id, p]) => entry(id, p)) }),
     run,

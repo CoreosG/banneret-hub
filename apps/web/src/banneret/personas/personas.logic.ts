@@ -140,6 +140,8 @@ export function refusalMessage(result: PersonaHubResult): string | null {
       return "A newer version was approved. Load the approved version first.";
     case "modelNotAllowed":
       return "This persona does not allow that model. Choose another.";
+    case "machineNotAllowed":
+      return "This persona's duty work runs on another kind of machine.";
     case "closed":
       return "Someone else already decided this.";
     case "conditionFailed":

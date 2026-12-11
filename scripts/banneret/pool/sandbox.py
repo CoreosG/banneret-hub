@@ -392,8 +392,8 @@ class Podman:
             firewall = sandbox_network.protected_network(
                 self.personal_environment(job), bridge, job["denied_routes"], job["network_allow"])
             isolation = ["--userns=auto", "--network", job["name"], "--no-hosts",
-                         "--dns", "1.1.1.1", "--dns", "9.9.9.9",
-                         "-e", "BANNERET_SANDBOX_IMAGE=" + job["image"]]
+                         "--dns", "1.1.1.1", "--dns", "9.9.9.9"]
+        duty = ["-e", "BANNERET_PERSONA_DUTY_LOOP=1"] if job.get("duty_runs") else []
         with firewall as receipt:
             if receipt is not None:
                 job["firewall"] = receipt
@@ -403,6 +403,7 @@ class Podman:
                                "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
                                "--label", "banneret.booking=" + job["name"], *isolation,
                                "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
+                               "-e", "BANNERET_SANDBOX_IMAGE=" + job["image"], *duty,
                                *runtime_arguments(job), *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
             job.update(container_id=cid, mount_inodes=identities, missing_sign_ins=missing)
             self.verify(job, running=False)
@@ -648,6 +649,9 @@ class Bookings:
             self.jobs[key].update(throwaway=seat["throwaway"], account_phase="reserved")
         if control == INSIDE and self.sign_ins:
             self.jobs[key]["sign_ins"] = self.sign_ins
+        # Read from the signed request, so only the booking's owner can turn the duty loop on.
+        if control == INSIDE and body.get("dutyRuns") is True:
+            self.jobs[key]["duty_runs"] = True
         if queue_policy is not None:
             self.jobs[key]["host_time_limit"] = local_time
         self.persist()

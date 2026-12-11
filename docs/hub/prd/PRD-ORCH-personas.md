@@ -19,6 +19,10 @@ Approved PRD · 2026-12-01. Partly built.
 - R25 is partly built: a run may use its provider's subagents, and the persona's settings can keep its work to a
   shared machine or a sandbox that the holder takes the duty from. The Hub starts no sandbox and no run on another
   machine.
+- R25 has its relay contract: a bundle version can
+  [hold duty work to a shared machine or a sandbox](../../banneret/relay-v1/README.md#where-duty-work-runs), and a
+  [run on another of the holder's machines](../../banneret/relay-v1/README.md#runs-under-a-duty) gets a credential
+  of its own. The duty loop also follows the rule where the relay enforces it.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R8 is built as far as each provider allows: [what a persona is held to](../map/orchestrators.md#what-a-persona-is-held-to).
   Claude holds all of it; the others have named gaps, which the persona is told to state.
@@ -106,6 +110,14 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: each duty request gets a new supervised thread, one at a time per persona, once a
   minute.
 - Agent decision, pending review: a request whose run gives no answer is left for the holder instead of retried.
+- Agent decision, pending review: where duty work runs is part of the bundle, so changing it needs a version's
+  approval. It holds work and checks; judging runs on any machine.
+- Agent decision, pending review (FABLE): the relay checks that rule when a command says what it is about to do, so
+  a Hub from before the rule is admitted as before.
+- Agent decision, pending review (FABLE): a run on another of the holder's machines gets a credential that reads the
+  duty session and records tool calls, and nothing else: it cannot take, judge, report or release.
+- Agent decision, pending review (FABLE): a seat counts as shared by the machine id its host reads from a file the
+  seat's own account writes. It stops mistakes, not a member who sets out to get round it.
 - Agent decision, pending review: a duty report waits for the holder to post it; auto-post is opted into for one
   duty at a time and is off at the next.
 - Agent decision, pending review: a verdict is sent without waiting, with a fixed reason unless auto-post is on.

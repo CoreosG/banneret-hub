@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { PersonaDesk } from "../relay/Personas.ts";
+import { type PersonaDesk, Refused } from "../relay/Personas.ts";
 
 /** The machine's owner turns the loop on. Anything but a clear yes leaves it off. */
 export const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
@@ -254,6 +254,7 @@ export function makeDutyLoop<E, R>(
     );
   });
 
+  /** False when the relay holds this to another kind of machine, so nothing started. */
   const begin = Effect.fn("BanneretDutyLoop.begin")(function* (
     { personaId, session, model, note }: Duty,
     work: DutyWork,
@@ -268,15 +269,22 @@ export function makeDutyLoop<E, R>(
           : { ...task, phase: work.phase, request: work.request },
       )
       .pipe(
+        // Not skipped: a newly approved version may let this machine do it.
+        Effect.catchIf(
+          (error) => error instanceof Refused && error.result.kind === "machineNotAllowed",
+          () => Effect.succeed(null),
+        ),
         Effect.tapError(() =>
           Effect.sync(() => {
             if (holds(session)) skip(personaId, session, work);
           }),
         ),
       );
+    if (runId === null) return false;
     running.set(personaId, { ...work, session, runId });
     // The duty may have ended while the run was starting.
     yield* reconcile;
+    return true;
   });
 
   const step = Effect.fn("BanneretDutyLoop.step")(function* (duty: Duty) {
@@ -294,13 +302,14 @@ export function makeDutyLoop<E, R>(
       return;
     }
     // Judging a request does none of it, so it happens wherever the duty is held.
-    const here = runsOn === undefined || runsOn === machine;
+    let here = runsOn === undefined || runsOn === machine;
     if (here && watchMinutes !== undefined && !desk.observationWaiting(personaId)) {
       const now = yield* Clock.currentTimeMillis;
       const last = watched.get(session);
       if (last === undefined || now - last >= watchMinutes * 60_000) {
         watched.set(session, now);
-        return yield* begin(duty, { phase: "watch", id: `watch-${now}` });
+        if (yield* begin(duty, { phase: "watch", id: `watch-${now}` })) return;
+        here = false;
       }
     }
     for (const request of yield* desk.queue(personaId)) {
@@ -313,7 +322,10 @@ export function makeDutyLoop<E, R>(
         desk.mark(personaId, session, request, "waiting");
         continue;
       }
-      return yield* begin(duty, { phase, request });
+      if (yield* begin(duty, { phase, request })) return;
+      // The company says this machine does none of the persona's work.
+      here = false;
+      if (phase === "work") desk.mark(personaId, session, request, "waiting");
     }
   });
 

@@ -24,6 +24,8 @@ export declare function startPersonaCompany(options?: {
   readonly dutyTimeoutSeconds?: number;
   /** False stands for a relay from before late tool calls. */
   readonly lateToolCalls?: boolean;
+  /** False stands for a relay without the machine rule for duty work. */
+  readonly dutyRunsOn?: boolean;
   readonly clock?: () => number;
   /** Whether ada's machine runs the duty loop. */
   readonly dutyLoop?: boolean;

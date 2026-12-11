@@ -9,6 +9,7 @@ import {
   PersonaResult,
   PersonaHubBundleSettings,
   type PersonaCommand,
+  type PersonaDutyPhase,
   type PersonaFeature,
   type PersonaHubAction,
   type PersonaHubHeldReport,
@@ -173,6 +174,7 @@ export function readPersonaCapability(body: unknown): {
   readonly feature: PersonaFeature;
   readonly meId: string | undefined;
   readonly lateToolCalls?: true;
+  readonly dutyRunsOn?: true;
 } | null {
   const fields = record(body);
   const personas = record(fields?.personas);
@@ -191,6 +193,7 @@ export function readPersonaCapability(body: unknown): {
   ) satisfies PersonaPermission[];
   return {
     ...(personas.lateToolCalls === true && { lateToolCalls: true as const }),
+    ...(personas.dutyRunsOn === true && { dutyRunsOn: true as const }),
     feature: { dutyTimeoutSeconds: timeout, permissions },
     meId: typeof me?.id === "string" ? me.id : undefined,
   };
@@ -205,6 +208,7 @@ export function refusal(error: PersonaCallError): PersonaHubResult {
   if (error.code === "persona_duty_held") return { kind: "held" };
   if (error.code === "persona_bundle_outdated") return { kind: "outdated" };
   if (error.code === "persona_model_not_allowed") return { kind: "modelNotAllowed" };
+  if (error.code === "persona_machine_not_allowed") return { kind: "machineNotAllowed" };
   if (error.code === "persona_decision_closed") return { kind: "closed" };
   if (error.code === "persona_grant_condition_failed") return { kind: "conditionFailed" };
   if (error.status === 403 && error.code === "forbidden") return { kind: "forbidden" };
@@ -240,6 +244,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
   let feature: PersonaFeature | null = null;
   let meId: string | undefined;
   let lateToolCalls = false;
+  // The relay holds duty work to the machines a persona's bundle names. Without it nothing new is sent.
+  let dutyRunsOn = false;
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
@@ -600,6 +606,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     personaId: string,
     model: PersonaHubModel,
     sessionId: string,
+    phase: PersonaDutyPhase | undefined,
   ) {
     const { proof } = yield* sameDuty(personaId, sessionId);
     if (proof.model.provider !== model.provider || proof.model.id !== model.id)
@@ -607,7 +614,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const entry = yield* entryOf(personaId);
     const approved = entry.approvedHash;
     if (approved === null) return yield* refused({ kind: "outdated" });
-    const reply = yield* readSession(personaId, { op: "session_state", proof });
+    // With the phase, the relay says whether this machine may do it before anything starts.
+    const reply = yield* readSession(personaId, {
+      op: "session_state",
+      proof,
+      ...(dutyRunsOn && phase && { phase }),
+    });
     const context = yield* admit("duty", entry.name, approved, reply);
     // The duty may have ended while the relay answered.
     yield* sameDuty(personaId, sessionId);
@@ -742,12 +754,19 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const parsed = decodeBundleSettings(edit.settings.trim() || "{}");
     if (Option.isNone(parsed)) return yield* refused({ kind: "invalid" });
     const { instructions, skills, tools } = edit;
-    const stored = yield* send(
-      personaId,
-      { op: "put_bundle", bundle: { instructions, skills, tools, settings: parsed.value } },
-      "bundle",
-      typed,
-    );
+    // The editor has no field for where duty work runs, so the edited version keeps its own.
+    const base = dutyRunsOn
+      ? yield* send(personaId, { op: "read_bundle", bundleHash: edit.baseHash }, "bundle_content")
+      : undefined;
+    const runsOn = base?.bundle.dutyRunsOn;
+    const bundle = {
+      instructions,
+      skills,
+      tools,
+      settings: parsed.value,
+      ...(runsOn && { dutyRunsOn: runsOn }),
+    };
+    const stored = yield* send(personaId, { op: "put_bundle", bundle }, "bundle", typed);
     // The relay adds no version for content it already has, so the newest would not be this one.
     const earlier = versions.items.some(({ bundleHash }) => bundleHash === stored.bundleHash);
     if (earlier && stored.bundleHash !== edit.baseHash)
@@ -988,8 +1007,16 @@ export function makePersonaDesk(relay: PersonaRelay) {
       Effect.flatMap(proofOf(personaId), ({ proof }) =>
         send(personaId, { op: "queue", proof }, "queue"),
       ).pipe(Effect.map((reply) => reply.items.map(request))),
-    open: (chatId: string, personaId: string, model: PersonaHubModel, sessionId: string) =>
-      lockFor("chat:" + chatId).withPermits(1)(openDutyRun(chatId, personaId, model, sessionId)),
+    open: (
+      chatId: string,
+      personaId: string,
+      model: PersonaHubModel,
+      sessionId: string,
+      phase?: PersonaDutyPhase,
+    ) =>
+      lockFor("chat:" + chatId).withPermits(1)(
+        openDutyRun(chatId, personaId, model, sessionId, phase),
+      ),
     // A run's answer goes out under the persona's lock and only on the session that started the
     // run, so nothing is sent once a release has gone through.
     judge: (
@@ -1306,6 +1333,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
       feature = read?.feature ?? null;
       meId = read?.meId;
       lateToolCalls = read?.lateToolCalls === true;
+      dutyRunsOn = read?.dutyRunsOn === true;
       if (changed) wakeLoop();
       // The relay just answered, so whatever waited for it can go now.
       if (feature) toolCalls.wake();

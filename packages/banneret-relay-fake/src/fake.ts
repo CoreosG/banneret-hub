@@ -178,6 +178,7 @@ type ErrorCode =
   | "secret_detected"
   | "persona_bundle_outdated"
   | "persona_model_not_allowed"
+  | "persona_machine_not_allowed"
   | "persona_duty_held"
   | "persona_decision_closed"
   | "persona_grant_condition_failed"
@@ -784,6 +785,7 @@ const STATUS: Record<ErrorCode, number> = {
   secret_detected: 400,
   persona_bundle_outdated: 409,
   persona_model_not_allowed: 403,
+  persona_machine_not_allowed: 403,
   persona_duty_held: 409,
   persona_decision_closed: 409,
   persona_grant_condition_failed: 409,
@@ -1591,6 +1593,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         );
       },
       machineActive: (id) => machines.get(id)?.revokedAt === null,
+      machineKind: (personId, machineId) => pool.machineKind(personId, machineId),
       scan: scanSecrets,
     });
   const personaNeeds = (person: Person): NeedsItem[] =>
@@ -5286,7 +5289,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         200,
         "PersonaResult",
         result,
-        result.op === "agent_session" ? { "cache-control": "no-store" } : {},
+        result.op === "agent_session" || result.op === "run" ? { "cache-control": "no-store" } : {},
       );
     }
     if (route === "/orchestrators" || route.startsWith("/orchestrators/")) {
@@ -5849,6 +5852,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (method === "POST" && route === "/pool/sandboxes") {
         requireFeatures("sharedMachines");
         const input = parseJson(body, "PoolSandboxRequest") as PoolSandboxRequest;
+        if (input.dutyRuns !== undefined && !personas?.capability.dutyRuns)
+          throw new RelayError("malformed", "dutyRuns needs a relay that takes duty runs.");
         return sendJson(
           response,
           200,

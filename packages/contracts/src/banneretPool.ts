@@ -43,7 +43,12 @@ export type PoolWarnings = {
   };
 };
 
-export type PoolFlag = "queue_policy" | "missing_sign_ins" | "oom_kill" | "sandbox_control";
+export type PoolFlag =
+  | "queue_policy"
+  | "missing_sign_ins"
+  | "oom_kill"
+  | "sandbox_control"
+  | "seat_machine_id";
 
 export type PoolRuntimePolicy = {
   readonly time_limit?: string;
@@ -86,6 +91,7 @@ export type PoolConfig = {
   readonly missing_sign_ins?: boolean;
   readonly oom_kill?: boolean;
   readonly sandbox_control?: boolean;
+  readonly seat_machine_id?: boolean;
   readonly hosts: ReadonlyArray<PoolHostLimits>;
   readonly warnings: PoolWarnings;
   readonly sandboxes: PoolQueuePolicy & {
@@ -293,6 +299,8 @@ export type PoolSandboxRequest = {
   readonly size: string;
   readonly image: string;
   readonly taskId?: string | null;
+  /** The booked sandbox takes its owner's duty runs. Absent is false. Needs `personas.dutyRuns`. */
+  readonly dutyRuns?: boolean;
 };
 
 export type PoolHostFacts = {
@@ -307,6 +315,8 @@ export type PoolHostFacts = {
     readonly personId: string;
     readonly state: "asked" | "approved" | "ready_to_join" | "active" | "suspended" | "removed";
     readonly resources: PoolQuota;
+    /** The machine the seat's Hub joined as. Sent under the `seat_machine_id` flag. */
+    readonly machineId?: string;
   }>;
   readonly running: ReadonlyArray<string>;
 };

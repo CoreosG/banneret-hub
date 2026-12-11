@@ -77,6 +77,11 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 - With `oom_kill`, a host that has received the flag in its facts reply can report a seat OOM-kill warning.
   The relay sends it only to that seat's owner. If the relay refuses the field with 400, the host
   clears its cached flag and retries once without the warning.
+- With `seat_machine_id`, the host names the machine each ready seat joined as, so the relay can hold a persona's
+  [duty work](orchestrators.md#the-duty-loop) to seats [scripts/banneret/pool/relay.py].
+- Persona duty runs on a host are off by default. `"seat_duty_loop": true` in the host file turns the duty loop on
+  for seats, and a booking whose signed request says `dutyRuns` turns it on in that sandbox, with inside control
+  only [scripts/banneret/pool/sandbox.py]. Every sandbox's Hub is told its image, so it knows it is a sandbox.
 
 See the [shared-machine contract](../../banneret/relay-v1/README.md#shared-machines).
 

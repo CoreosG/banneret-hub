@@ -84,6 +84,27 @@ def joined_machine(saved):
     return joined.get("machineId") if isinstance(joined, dict) else None
 
 
+def seat_machine(origin, home, uid):
+    """The machine the seat's Hub joined this relay as, or None. The seat's own account writes the file."""
+    key_id = hashlib.sha256(origin.encode()).hexdigest()[:16]
+    try:
+        machine = joined_machine(seat_file(home / ".banneret/userdata/banneret/relays" / f"{key_id}.json", uid))
+    except (OSError, ValueError, RecursionError):
+        return None  # a seat's own broken file must not stop the host's report
+    return machine if isinstance(machine, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", machine) else None
+
+
+def add_seat_machines(rows, seats, origin, homes):
+    """Names each ready seat's joined machine on its report row, so the relay can tell a seat apart."""
+    accounts = {seat["person"]: seat for seat in seats}
+    for row in rows:
+        seat = accounts[row["personId"]]
+        if row["state"] == "ready_to_join":
+            machine = seat_machine(origin, homes / seat["name"], seat["uid"])
+            if machine:
+                row["machineId"] = machine
+
+
 def revoke_seat_machine(origin, home, uid):
     """Revoke the seat Hub's machine at this host's relay, signed as that machine (its Leave).
 

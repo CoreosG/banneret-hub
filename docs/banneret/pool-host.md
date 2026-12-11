@@ -69,6 +69,11 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    The service has the member's UID, home and relay identity. Its poolHostId is the
    host ID from the policy. Check the unit with `systemctl status banneret-seat-24001.service`.
    Once it starts, the next host report publishes the seat as ready to join.
+   To let seats take a persona's duty runs, set `"seat_duty_loop": true` in the host file before
+   running the seat command. It is off by default, because a duty run starts agent work on the
+   member's provider usage without asking. For a seat that already runs, run its seat command
+   again and then `systemctl restart banneret-seat-24001.service`.
+   When the relay asks for it, the report also names the machine each seat joined as.
    Give the member their SSH login, host address and assigned port. The member signs
    into Claude, Codex and Banneret Hub from their own account.
 
@@ -127,7 +132,8 @@ and `runner.idle_limit` when the host sets those values. Without that flag, set
 both values in the host file. The agent checks the
 signed request against that local image map. It uses the member's systemd user
 manager to run the container and publishes the Hub on a loopback port. Each
-booking has its own writable container layer.
+booking has its own writable container layer. A booking whose signed request sets
+`dutyRuns: true` starts its Hub with the persona duty loop on, with inside control only.
 
 Set `runner.sign_ins` to the [example provider directory map](template-pack/pool-runner-sign-ins.json)
 for Claude, Codex and Cursor. Each value is a path relative to the booking person's home directory.

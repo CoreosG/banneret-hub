@@ -54,6 +54,8 @@ const Chat = Schema.Struct({
   duty: Schema.optionalKey(Schema.Boolean),
   /** The duty session a loop run belongs to; no later one admits its turns. */
   dutySession: Schema.optionalKey(Schema.String),
+  /** What a loop run does; the relay checks it against the machines the persona allows. */
+  dutyPhase: Schema.optionalKey(Schema.Literals(["judge", "work", "watch"])),
 });
 type Chat = typeof Chat.Type;
 const ChatsFile = Schema.fromJsonString(
@@ -110,6 +112,7 @@ const TURN_REFUSALS: Partial<Record<PersonaHubResult["kind"], string>> = {
   notHolding: "This machine no longer holds the persona's duty.",
   outdated: "This persona has no approved version this machine can run.",
   modelNotAllowed: "This model is not allowed for this persona. Pick one it allows.",
+  machineNotAllowed: "This persona's duty work runs on another kind of machine.",
   off: "Company personas are off in this workspace.",
 };
 const turnRefusal = (result: PersonaHubResult) =>
@@ -148,7 +151,13 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   const model = yield* modelOf(turn.modelSelection);
   if (!model) return { refusal: turnRefusal({ kind: "modelNotAllowed" }) };
   const context = chat.duty
-    ? yield* desk.duty.open(turn.threadId, chat.personaId, model, chat.dutySession ?? "")
+    ? yield* desk.duty.open(
+        turn.threadId,
+        chat.personaId,
+        model,
+        chat.dutySession ?? "",
+        chat.dutyPhase,
+      )
     : yield* desk.personal.open(turn.threadId, chat.personaId, model);
   yield* writeFiles(chat.folder, context, model.provider);
   return {
@@ -169,7 +178,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
   relayOrigin: string,
   personaId: string,
   model: PersonaHubModel,
-  run?: { readonly title: string; readonly session: string },
+  run?: { readonly title: string; readonly session: string; readonly phase: DutyTask["phase"] },
 ) {
   const desk = yield* (yield* BanneretRelayFeed).personaDesk(relayOrigin);
   if (!desk) return { kind: "off" } as const;
@@ -190,7 +199,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const threadId = ThreadId.make(PERSONA_CHAT_PREFIX + (yield* random.uuidV4()));
   const context = run
-    ? yield* desk.duty.open(threadId, personaId, model, run.session)
+    ? yield* desk.duty.open(threadId, personaId, model, run.session, run.phase)
     : yield* desk.personal.open(threadId, personaId, model);
   const { projectId } = yield* (yield* ManagedProjectFolders).ensureScratchProject;
   yield* (yield* ThreadLaunchService)
@@ -218,7 +227,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
     personaName: context.personaName,
     folder,
     shared: [],
-    ...(run && { duty: true, dutySession: run.session }),
+    ...(run && { duty: true, dutySession: run.session, dutyPhase: run.phase }),
   }));
   return { kind: "chatStarted", threadId, projectId } as const;
 });
@@ -242,6 +251,7 @@ const threadRunner = (relayOrigin: string) => ({
     const thread = yield* openThread(relayOrigin, task.personaId, task.model, {
       title: task.request?.text.split("\n")[0]!.slice(0, 60) ?? "Scheduled check",
       session: task.session,
+      phase: task.phase,
     });
     if (thread.kind !== "chatStarted") return yield* new DutyRunError({ reason: thread.kind });
     const random = yield* SecureRandom.SecureRandom;

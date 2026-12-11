@@ -38,12 +38,22 @@ export const PersonaCapability = Schema.Struct({
   dutyTimeoutSeconds: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The relay takes `tool_used` with `callId` and `calledAt`, also after its session ended. */
   lateToolCalls: Schema.optionalKey(Schema.Boolean),
+  /** The relay takes `PersonaBundle.dutyRunsOn` and `session_state.phase`, and holds duty work to it. */
+  dutyRunsOn: Schema.optionalKey(Schema.Boolean),
+  /** The relay takes `start_run`, `runProof` and a booking's `dutyRuns`. */
+  dutyRuns: Schema.optionalKey(Schema.Boolean),
 });
+const dutyPhase = Schema.Literals(["judge", "work", "watch"]).annotate({
+  identifier: "PersonaDutyPhase",
+});
+export type PersonaDutyPhase = typeof dutyPhase.Type;
 export const PersonaBundle = Schema.Struct({
   instructions: text,
   skills: Schema.Array(Schema.Struct({ name: text, text })),
   tools: Schema.Array(tool),
   settings: Schema.Record(Schema.String, Schema.Json),
+  /** The machines that may do this persona's duty work and checks. Absent allows any. */
+  dutyRunsOn: Schema.optionalKey(Schema.Literals(["shared", "sandbox"])),
 }).annotate({ identifier: "PersonaBundle" });
 const condition = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
@@ -129,6 +139,13 @@ const scope = Schema.Union([
 const agentProof = Schema.Struct({ sessionId: hash, secret: hash }).annotate({
   identifier: "PersonaAgentProof",
 });
+/**
+ * One run under a duty session, from `start_run`. The holder's Hub passes it as `runProof` in the
+ * body of the linked start request, so the machine doing the run can name the session with its own key.
+ */
+export const PersonaRunProof = Schema.Struct({ runId: id, secret: hash }).annotate({
+  identifier: "PersonaRunProof",
+});
 const grantInput = Schema.Struct({
   permission: text,
   agentId: id,
@@ -158,6 +175,8 @@ const audit = Schema.Struct({
   calledAt: Schema.optionalKey(timestamp),
   requestId: Schema.optionalKey(id),
   target: Schema.optionalKey(target),
+  /** The duty session a run's tool call was made under, when it came with a `runProof`. */
+  dutySessionId: Schema.optionalKey(id),
 }).annotate({ identifier: "PersonaAudit" });
 const noteInput = { note: Schema.optionalKey(note) };
 const requestId = { requestId: id };
@@ -174,7 +193,11 @@ export const PersonaCommand = Schema.Union([
   command("read_bundle", { bundleHash: hash }),
   command("bundles", {}),
   command("start", { mode, bundleHash: hash, model }),
-  acting("session_state", {}),
+  acting("session_state", {
+    phase: Schema.optionalKey(dutyPhase),
+    runProof: Schema.optionalKey(PersonaRunProof),
+  }),
+  acting("start_run", { phase: dutyPhase }),
   acting("assume", {}),
   acting("heartbeat", {
     ...noteInput,
@@ -200,6 +223,7 @@ export const PersonaCommand = Schema.Union([
     tool: text,
     callId: Schema.optionalKey(id),
     calledAt: Schema.optionalKey(timestamp),
+    runProof: Schema.optionalKey(PersonaRunProof),
   }),
   acting("propose_memory", { text }),
   command("memory_proposals", {}),
@@ -235,6 +259,7 @@ export const PersonaResult = Schema.Union([
   command("memory_proposals", { items: Schema.Array(memory) }),
   command("grant", { grant }),
   command("agent_session", { agentProof }),
+  command("run", { runId: id, secret: hash }),
   command("approvals", { requests: Schema.Array(request), grants: Schema.Array(grant) }),
 ]);
 export type PersonaResult = typeof PersonaResult.Type;

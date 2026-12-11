@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from facts import collect, quota_rows
-from relay import join, revoke_seat_machine, signed_request
+from relay import add_seat_machines, join, revoke_seat_machine, signed_request
 from provision import DATA, HOMES, checked_seat_policy, filesystem, provision, remove_seat
 from sandbox import Bookings
 
@@ -26,6 +26,30 @@ KIT = Path(__file__).resolve().parent
 REPO = KIT.parents[2]
 POOL_UUID = "41b57f96-38cf-4fec-bc2c-956d4bc15410"
 POOL = json.loads((REPO / "docs/banneret/relay-v1/examples/pool-config.json").read_text())
+
+
+class SeatMachines(unittest.TestCase):
+    def test_only_a_ready_seats_readable_join_names_its_machine(self):
+        origin = "https://relay.example"
+        key = hashlib.sha256(origin.encode()).hexdigest()[:16]
+        with tempfile.TemporaryDirectory() as directory:
+            homes = Path(directory)
+            seats, rows = [], []
+            for name, saved, state in (("joined", '{"machineId": "m_1"}', "ready_to_join"),
+                                       ("leaving", '{"machineId": "m_2"}', "suspended"),
+                                       ("broken", "{", "ready_to_join"),
+                                       ("deep", "[" * 60000, "ready_to_join"),
+                                       ("odd", '{"machineId": "not an id"}', "ready_to_join"),
+                                       ("new", None, "ready_to_join")):
+                relays = homes / name / ".banneret/userdata/banneret/relays"
+                relays.mkdir(parents=True)
+                if saved is not None:
+                    (relays / (key + ".json")).write_text(saved)
+                seats.append(dict(person="p_" + name, name=name, uid=os.getuid()))
+                rows.append(dict(personId="p_" + name, state=state))
+            add_seat_machines(rows, seats, origin, homes)
+            self.assertEqual({row["personId"]: row.get("machineId") for row in rows if "machineId" in row},
+                             {"p_joined": "m_1"})
 
 
 class PoolKit(unittest.TestCase):
@@ -178,6 +202,12 @@ class PoolKit(unittest.TestCase):
         for setting in ("User=alice", "Slice=user-1234.slice", "BANNERET_POOL_HOST_ID=dev",
                         "--host 127.0.0.1 --port 24101"):
             self.assertIn(setting, unit)
+        self.assertNotIn("BANNERET_PERSONA_DUTY_LOOP", unit)
+        provision(self.root, self.state, "p_alice", "alice", 1234, 24101, self.config, fake, duty_loop=True)
+        unit = (self.root/"etc/systemd/system/banneret-seat-1234.service").read_text()
+        self.assertIn("\nEnvironment=BANNERET_PERSONA_DUTY_LOOP=1\nExecStart=", unit)
+        with self.assertRaisesRegex(ValueError, "seat_duty_loop"):
+            provision(self.root, self.state, "p_alice", "alice", 1234, 24101, self.config, fake, duty_loop="yes")
         self.assertIn(("systemctl", "enable", "--now", "banneret-seat-1234.service"), calls)
         with self.assertRaises(ValueError):
             provision(self.root, self.state, "p_bob", "bob", 1235, 24101, self.config, fake)

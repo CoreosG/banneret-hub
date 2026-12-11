@@ -85,6 +85,12 @@ describe("readPersonaCapability", () => {
         me,
       }),
     ).toMatchObject({ lateToolCalls: true });
+    expect(
+      readPersonaCapability({
+        personas: { version: 1, dutyTimeoutSeconds: 60, dutyRunsOn: true },
+        me,
+      }),
+    ).toMatchObject({ dutyRunsOn: true });
     for (const personas of [
       undefined,
       { version: 2, dutyTimeoutSeconds: 60 },
@@ -110,6 +116,9 @@ describe("readPersonaCapability", () => {
   it("explains known refusals and fails closed on the rest", () => {
     expect(refusal({ status: 409, code: "persona_duty_held" })).toEqual({ kind: "held" });
     expect(refusal({ status: 403, code: "forbidden" })).toEqual({ kind: "forbidden" });
+    expect(refusal({ status: 403, code: "persona_machine_not_allowed" })).toEqual({
+      kind: "machineNotAllowed",
+    });
     expect(refusal({ status: 409, code: "something_new" })).toEqual({ kind: "unavailable" });
     expect(refusal({ status: 0, code: "network" })).toEqual({ kind: "unavailable" });
   });
@@ -854,6 +863,41 @@ describe("persona settings", () => {
       // An edit that started from the version before is not allowed to replace this one.
       expect(yield* save("Check the links.", first.hash)).toEqual({ kind: "changed" });
       expect((yield* read).bundle?.instructions).toBe("Check the dates.");
+    }),
+  );
+
+  it.effect("keeps where duty work runs when the bundle is edited", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, kim } = people;
+      const command = (body: object) =>
+        Effect.promise(() => kim.call("POST", "personas/" + release, body));
+      const { bundleHash } = (yield* command({
+        op: "put_bundle",
+        bundle: {
+          instructions: "Review release notes.",
+          skills: [],
+          tools: [],
+          settings: {},
+          dutyRunsOn: "shared",
+        },
+      })) as { bundleHash: string };
+      const saved = settingsOf(
+        yield* Effect.promise(() =>
+          ada.run({
+            kind: "saveBundle",
+            personaId: release,
+            baseHash: bundleHash,
+            instructions: "Check the dates.",
+            skills: [],
+            tools: [],
+            settings: "",
+          }),
+        ),
+      );
+      expect(yield* command({ op: "read_bundle", bundleHash: saved.bundle!.hash })).toMatchObject({
+        bundle: { instructions: "Check the dates.", dutyRunsOn: "shared" },
+      });
     }),
   );
 

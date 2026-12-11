@@ -390,6 +390,8 @@ export const PersonaHubResult = Schema.Union([
       "notHolding",
       "outdated",
       "modelNotAllowed",
+      /** The persona's duty work runs on another kind of machine than this one. */
+      "machineNotAllowed",
       "closed",
       "conditionFailed",
       /** No provider on this machine runs the chosen model. */

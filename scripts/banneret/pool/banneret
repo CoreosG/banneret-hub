@@ -24,7 +24,8 @@ import personal_pool
 import outside_endpoint
 from outside_proof import ATTENDED_OPERATION, RUN_ID, host_key, live_proof
 from sandbox import Bookings, Podman
-from relay import join, pool_post, post, refresh_machine_policy, revoke_seat_machine, save, utc
+from relay import (add_seat_machines, join, pool_post, post, refresh_machine_policy, revoke_seat_machine, save,
+                   utc)
 
 
 def personal_host(file):
@@ -147,7 +148,8 @@ def main():
                                revoke=lambda home, uid: revoke_seat_machine(config["origin"], home, uid))
         if args.command == "seat":
             return provision(root, directory, args.person, args.login, args.uid, args.port,
-                             checked_seat_policy(json.loads(policy.read_text()), config["limits"]))
+                             checked_seat_policy(json.loads(policy.read_text()), config["limits"]),
+                             duty_loop=config.get("seat_duty_loop", False))
         tools_mode = "off" if personal else runner.get("outside_tools", "off")
         if tools_mode not in ("off", "attended", "on"):
             raise ValueError("runner.outside_tools must be off, attended, or on")
@@ -209,6 +211,9 @@ def main():
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
             facts = collect(root, config, warnings, listed, quotas, history, utc(),
                             oom_kill="oom_kill" in previous.get("flags", ()))
+            # An older relay refuses the field, so it is sent only to one that asks for it.
+            if "seat_machine_id" in flags:
+                add_seat_machines(facts["workspaces"], listed, config["origin"], root / HOMES[1:])
             if personal:
                 runtime = personal_pool.describe(runner)
                 if bookings:
@@ -248,6 +253,8 @@ def main():
                     for seat in facts["workspaces"]:
                         if seat["resources"]["warnings"].pop("oomKill", None) is not None:
                             sent_flags.add("oom_kill")
+                        if seat.pop("machineId", None) is not None:
+                            sent_flags.add("seat_machine_id")
                     if not sent_flags:
                         raise
                     error.close()

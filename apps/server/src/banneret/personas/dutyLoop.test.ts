@@ -397,6 +397,83 @@ describe("the duty loop", () => {
     }),
   );
 
+  it.effect("leaves work for the machines the persona names, and goes on judging", () =>
+    Effect.gen(function* () {
+      const { people, tasks, runner, end, request, approve, act } = yield* onDuty;
+      const { ada, kim } = people;
+      const { bundleHash } = (yield* Effect.promise(() =>
+        kim.call("POST", "personas/" + PERSONA_ID, {
+          op: "put_bundle",
+          bundle: {
+            instructions: "Review on the shared machine.",
+            skills: [],
+            tools: [],
+            settings: { dutyWatchMinutes: 60 },
+            dutyRunsOn: "shared",
+          },
+        }),
+      )) as { bundleHash: string };
+      yield* Effect.promise(() =>
+        kim.call("POST", "personas/" + PERSONA_ID, { op: "approve_bundle", bundleHash }),
+      );
+      yield* act({ kind: "reload", personaId: PERSONA_ID });
+      // Starts a run only once the relay admits it, as the Hub's threads do. Ada's laptop is no seat.
+      const asked: string[] = [];
+      const loop = makeDutyLoop(ada.desk.duty, {
+        ...runner,
+        start: (task: DutyTask) => {
+          asked.push(task.phase);
+          return ada.desk.duty
+            .open(
+              `persona-chat-${task.phase}-${task.request?.id}`,
+              task.personaId,
+              task.model,
+              task.session,
+              task.phase,
+            )
+            .pipe(Effect.andThen(runner.start(task)));
+        },
+      });
+      const accept = Effect.gen(function* () {
+        end('{"decision": "accept", "reason": "In scope."}');
+        yield* Effect.andThen(loop.tick, loop.tick);
+      });
+
+      yield* Effect.promise(() => request("First."));
+      yield* loop.tick;
+      yield* accept;
+      yield* loop.tick;
+      expect(tasks.map(({ phase }) => phase)).toEqual(["judge"]);
+      // The check that was due and the accepted request were both asked about, and refused.
+      expect(asked).toEqual(["watch", "judge", "work"]);
+      // The accepted request waits, and does not hold up the next one's judgement.
+      yield* Effect.promise(() => request("Second."));
+      yield* loop.tick;
+      expect(tasks.map(({ phase, request }) => [phase, request?.text])).toEqual([
+        ["judge", "First."],
+        ["judge", "Second."],
+      ]);
+      yield* accept;
+
+      // A version that names no machine lets the same loop do the work.
+      yield* Effect.promise(() => approve("Review anywhere."));
+      yield* act({ kind: "reload", personaId: PERSONA_ID });
+      yield* loop.tick;
+      expect(tasks.at(-1)).toMatchObject({ phase: "work", request: { text: "First." } });
+    }),
+  );
+
+  it.effect("sends no phase to a relay that does not take one", () =>
+    Effect.gen(function* () {
+      // The fake relay refuses the field when it does not offer the rule.
+      const { people } = yield* onDutyWith({ dutyRunsOn: false });
+      const { session } = people.ada.desk.duty.held()[0]!;
+      expect(
+        yield* people.ada.desk.duty.open("persona-chat-run", PERSONA_ID, model, session, "work"),
+      ).toMatchObject({ personaName: "Release guide" });
+    }),
+  );
+
   it.effect("keeps a held report through a restart, and posts it once", () =>
     Effect.gen(function* () {
       const { saved, clock, options } = yield* restartable;
