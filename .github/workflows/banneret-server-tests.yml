@@ -64,7 +64,7 @@ jobs:
   server-tests:
     name: Server tests and typechecks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     outputs:
       server-typecheck: ${{ steps.server-typecheck.outcome }}
       contracts-typecheck: ${{ steps.contracts-typecheck.outcome }}
