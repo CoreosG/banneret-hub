@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
@@ -94,12 +95,14 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+// A given `worktreesDir` is a real folder, which needs this host's path rules: `Path.layer` is
+// POSIX only and reads `C:\\...` as relative.
+const layerWorktreeLocation = (worktreesDir?: string) =>
   Layer.mergeAll(
-    Path.layer,
+    worktreesDir === undefined ? Path.layer : NodePath.layer,
     NodeCrypto.layer,
     Layer.mock(ServerConfig.ServerConfig)({
-      worktreesDir,
+      worktreesDir: worktreesDir ?? managedWorktreesDir,
       stateDir: "/tmp/provider-turn-start-state",
     } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
@@ -138,6 +141,7 @@ function startWithMissingWorktree(
     runs: [
       {
         id: runId,
+        threadId,
         status: "starting",
         rootNodeId,
         activeAttemptId: attemptId,
