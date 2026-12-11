@@ -49,6 +49,7 @@ describe("what each provider is held to", () => {
     ["codex", true, { actions: false, rules: true, mcp: true, memory: true }],
     ["cursor", false, { actions: true, rules: false, mcp: true, memory: false }],
     ["opencode", false, { actions: true, rules: false, mcp: false, memory: false }],
+    ["opencode", true, { actions: true, rules: false, mcp: true, memory: true }],
     ["antigravity", false, { actions: false, rules: false, mcp: true, memory: false }],
     ["kiro", false, { actions: false, rules: false, mcp: false, memory: false }],
     ["toString", true, { actions: false, rules: false, mcp: false, memory: false }],
@@ -74,6 +75,12 @@ describe("what each provider is held to", () => {
     expect(hasOwnSettings("claudeAgent", { setupMode: "managed" })).toBe(false);
   });
 
+  it("gives OpenCode its own settings unless the person runs the server", () => {
+    expect(hasOwnSettings("opencode", undefined)).toBe(true);
+    expect(hasOwnSettings("opencode", { serverUrl: " " })).toBe(true);
+    expect(hasOwnSettings("opencode", { serverUrl: "http://127.0.0.1:4096" })).toBe(false);
+  });
+
   it("starts a persona's Codex with its settings after the instance's own", () => {
     const args = tokenizeCliArgs(personaCodexLaunchArgs('-c "model_provider=\\"mine\\""'));
     expect(args.slice(0, 2)).toEqual(["-c", 'model_provider="mine"']);
@@ -93,7 +100,7 @@ describe("what each provider is held to", () => {
 
   it("supervises persona turns and leaves other threads alone", () => {
     const thread = (id: string, rootThreadId = id) => ({ id, lineage: { rootThreadId } });
-    const supervised = { runtimeMode: "approval-required" };
+    const supervised = { runtimeMode: "approval-required", ownSettings: true };
     expect(personaRuntimePolicy(thread(persona))).toEqual(supervised);
     expect(personaRuntimePolicy(thread("a-thread"))).toEqual({});
     expect(personaRuntimePolicy(thread("a-fork", "a-thread"))).toEqual({});

@@ -27,10 +27,15 @@ export function notePersonaLineage(thread: LineageThread) {
 export const isPersonaSession = (threadId: string) =>
   isPersonaChatThread(threadId) || descendants.has(threadId);
 
-/** Every persona turn is supervised, whatever mode the chat shows. */
+/**
+ * Every persona turn is supervised, whatever mode the chat shows, and asks for a session without
+ * the person's own provider settings.
+ */
 export function personaRuntimePolicy(thread: LineageThread) {
   notePersonaLineage(thread);
-  return isPersonaSession(thread.id) ? ({ runtimeMode: "approval-required" } as const) : {};
+  return isPersonaSession(thread.id)
+    ? ({ runtimeMode: "approval-required", ownSettings: true } as const)
+    : {};
 }
 
 interface Limit {
@@ -93,12 +98,11 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
     ),
     memory: open("The Hub cannot turn off anything Cursor or Grok Build remembers."),
   },
+  // As on an OpenCode server the person runs, whose settings the Hub cannot change.
   opencode: {
     actions: held("OpenCode asks before it runs a command, changes a file or leaves this folder."),
-    rules: open("The person's OpenCode config and plugins still apply."),
-    mcp: open(
-      "MCP servers in the person's OpenCode config are switched off, except on an OpenCode server they run themselves.",
-    ),
+    rules: open("The config and plugins of the OpenCode server this chat runs on still apply."),
+    mcp: open("MCP servers set up on that OpenCode server may be connected."),
     memory: open("OpenCode still reads the person's own instruction files."),
   },
   antigravity: {
@@ -116,6 +120,15 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
  * `hasOwnSettings` says which instances can.
  */
 const WITH_OWN_SETTINGS: Readonly<Record<string, Partial<ProviderLimits>>> = {
+  opencode: {
+    rules: open(
+      "None of the person's OpenCode config or plugins is loaded, but something they chose to always allow earlier may still be allowed.",
+    ),
+    mcp: held("No MCP server from the person's settings or OpenCode config is connected."),
+    memory: held(
+      "No instruction file outside this folder is read. An older OpenCode (1.x) can still see skills in the person's .agents and .claude folders.",
+    ),
+  },
   codex: {
     rules: held(
       "Codex runs from an empty settings folder of the Hub's, so none of the person's saved command rules, hooks or plugins apply. A company's managed Codex settings still do.",
@@ -129,9 +142,13 @@ const WITH_OWN_SETTINGS: Readonly<Record<string, Partial<ProviderLimits>>> = {
 /**
  * Whether an instance's agent still signs in from an empty settings folder. Codex does when the Hub
  * holds the sign-in and hands it over at start; a `codex login` is kept in the person's own folder.
+ * OpenCode keeps its sign-in apart from its settings, so only a server the person runs cannot.
  */
-export const hasOwnSettings = (driver: string, config: unknown) =>
-  driver === "codex" && record(config).setupMode === "managed";
+export const hasOwnSettings = (driver: string, config: unknown) => {
+  const { setupMode, serverUrl } = record(config);
+  if (driver === "codex") return setupMode === "managed";
+  return driver === "opencode" && !(typeof serverUrl === "string" && serverUrl.trim().length > 0);
+};
 
 export const providerLimits = (driver: string, ownSettings = false): ProviderLimits => ({
   ...((Object.hasOwn(PROVIDERS, driver) ? PROVIDERS[driver] : undefined) ?? OTHER),

@@ -74,6 +74,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /**
+   * The session must not load the person's own provider settings. An adapter that can keep them
+   * out does so, with a folder of the host's in their place; the person's sign-in still applies.
+   */
+  ownSettings: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
