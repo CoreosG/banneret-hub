@@ -1120,9 +1120,10 @@ or its held reports
   persona may grant to a requester's agent, with the conditions that must all hold, chosen from checks pass, the
   review is clear, the branch is up to date and the requester has a role. Saving makes a new version that waits for
   approval; until then the approved version decides, and the screen says so. Approving a version makes the person on
-  duty reload the persona and refuses the grants already given (`persona_bundle_outdated`). Editing the rest of the
-  bundle keeps the delegations, and restoring an earlier version brings back its own. Taking permissions away saves
-  a version even when its content matches an earlier one, as a restored copy of it.
+  duty reload the persona and refuses the grants already given (`persona_bundle_outdated`), for good: approving an
+  earlier version again does not bring its grants back. Editing the rest of the bundle keeps the delegations, and
+  restoring an earlier version brings back its own. Taking permissions away saves a version even when its content
+  matches an earlier one, as a restored copy of it.
 - **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
   [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.

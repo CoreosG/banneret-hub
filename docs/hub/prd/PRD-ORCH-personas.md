@@ -62,6 +62,8 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: delegated permissions are part of the bundle, not the persona's settings, so
   widening what a persona may grant needs an approval and has history and restore. Delegations saved before this are
   dropped until an approved bundle carries them.
+- Agent decision, pending review: a grant belongs to the approval it was proposed under, not to a version number,
+  so approving an earlier version again does not bring its grants back.
 - Agent decision, pending review: restoring a version writes its content as a new version with
   `restoredFromVersion` and `restoredOverVersion` in its settings, because the relay stores no new version for
   content it already has.

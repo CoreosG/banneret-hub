@@ -1280,9 +1280,11 @@ scope is one environment or one pull request and its current head. The proposal 
 checks the union even when the proposal's conditions list is empty. It checks at proposal, at approval and on
 each use, and the persona operator must still hold the permission.
 
-A grant belongs to the bundle version it was proposed under. While another version is approved, deciding to
-accept it and using it return `409 persona_bundle_outdated`. Approving a change to the delegations therefore
-makes the duty holder load the new version, and refuses the grants already issued.
+A grant belongs to the approval in force when it was proposed, not to a bundle version. Every `approve_bundle` is
+a new approval, also one that approves an earlier version again or the version already approved. After a later
+approval, deciding to accept the grant and using it return `409 persona_bundle_outdated`, for good: approving the
+earlier version again does not bring the grant back. Approving a change to the delegations therefore makes the
+duty holder load the new version, and refuses the grants already issued.
 
 The owning device starts a session for a registered agent with a signed `start_agent_session` call. The reply
 returns a public `sessionId` and a private, unguessable `secret` once, with `Cache-Control: no-store`. The

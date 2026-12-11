@@ -13764,6 +13764,27 @@ describe("company persona contract", () => {
     },
   );
 
+  it.skipIf(external)("keeps a grant to the approval it was proposed under", async () => {
+    await withPersona(async (f) => {
+      const issued = await f.proposeGrant();
+      await f.ok(f.operator, issued.decide);
+      const waiting = await f.proposeGrant();
+      await f.upload("Review the revised release notes.");
+      const { bundleHash } = f.proof;
+      await f.ok(f.operator, { op: "approve_bundle", bundleHash });
+      // The first version is approved again, and neither of its grants comes back.
+      expectError(await f.invoke(f.requester, issued.use), 409, "persona_bundle_outdated");
+      expectError(await f.invoke(f.operator, waiting.decide), 409, "persona_bundle_outdated");
+      // A grant proposed under the new approval works.
+      const fresh = await f.proposeGrant();
+      await f.ok(f.operator, fresh.decide);
+      expect((await f.ok(f.requester, fresh.use)).op).toBe("recorded");
+      // Approving the version already approved is a new approval too.
+      await f.ok(f.operator, { op: "approve_bundle", bundleHash });
+      expectError(await f.invoke(f.requester, fresh.use), 409, "persona_bundle_outdated");
+    });
+  });
+
   it.skipIf(external)("delegates only what the approved bundle carries", async () => {
     await withPersona(async (f) => {
       const { delegatePermissions: _, ...without } = bundle;
