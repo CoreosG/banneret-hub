@@ -111,9 +111,9 @@ export const recoverMoves = Effect.fn("BanneretMemory.recoverMoves")(function* (
   }
 });
 
-/** Which store holds a confirmed or pending note, for deleting it. */
+/** Which store holds a confirmed or pending note, for the main orchestrator to delete it. */
 export const holderOf = Effect.fn("BanneretMemory.holderOf")(function* (raw: Raw, key: string) {
-  if (yield* raw.open((s) => s.has(key))) return "workspace" as const;
+  if (yield* raw.open((s) => s.reviewable(key, true) !== undefined)) return "workspace" as const;
   if (yield* raw.openPersonal((s) => s.has(key), undefined, false)) return "personal" as const;
   return undefined;
 });
