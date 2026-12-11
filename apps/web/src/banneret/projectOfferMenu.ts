@@ -12,38 +12,27 @@ import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { readFeature } from "./featuresStore";
 import { useOrchestrators } from "./orchestratorStore";
 import { mainOrchestratorPlaces } from "./projectOffers.logic";
-import { answerProjectOffer, askProjectOrchestrators } from "./projectOffers";
+import { answerProjectOffer, askProjectOrchestrators, offersAreOff } from "./projectOffers";
 import { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
 import { scopeOf } from "./threadMenu";
 
-const ASK_TIMEOUT_MS = 800;
 const OFFER_AGAIN = "banneret-offer-orchestrator-again";
 
-type OffersOn = Extract<ProjectOrchestratorActInput, { kind: "offersOn" }>;
-
-/** Where this project's offers are off. Only a workspace with a main orchestrator is asked. */
-async function turnedOff(group: SidebarProjectSnapshot) {
+/**
+ * Where this project's offers are off, from what was last read, and a fresh read for the next time the
+ * menu opens. Only a workspace with a main orchestrator is asked.
+ */
+function turnedOff(group: SidebarProjectSnapshot) {
   const places = mainOrchestratorPlaces(useOrchestrators.getState().byRelay, group.memberProjects);
-  const found = await Promise.all(
-    places.map(async ({ environmentId, relayOrigin, projectId }) => {
-      const scope = scopeOf(environmentId, relayOrigin);
-      if (!scope || !readFeature(environmentId, scope.workspaceId, "orchestrators")) return null;
-      const workspaceId = scope.workspaceId ?? "personal";
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // The menu does not wait for a machine that is slow to answer.
-      const list = await Promise.race([
-        askProjectOrchestrators(environmentId, { kind: "list", workspaceId }),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(resolve, ASK_TIMEOUT_MS, null);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (!list?.neverFor.includes(projectId)) return null;
-      const input: OffersOn = { kind: "offersOn", workspaceId, projectId };
-      return { environmentId, input };
-    }),
-  );
-  return found.filter((place) => place !== null);
+  return places.flatMap(({ environmentId, relayOrigin, projectId }) => {
+    const scope = scopeOf(environmentId, relayOrigin);
+    if (!scope || !readFeature(environmentId, scope.workspaceId, "orchestrators")) return [];
+    const workspaceId = scope.workspaceId ?? "personal";
+    void askProjectOrchestrators(environmentId, { kind: "list", workspaceId });
+    if (!offersAreOff(environmentId, workspaceId, projectId)) return [];
+    const input: ProjectOrchestratorActInput = { kind: "offersOn", workspaceId, projectId };
+    return [{ environmentId, input }];
+  });
 }
 
 /** The project's menu: T3's items, ours, then "Offer a project orchestrator again" where it applies. */
@@ -57,7 +46,7 @@ export function projectMenu<T extends string>(
     position: { x: number; y: number },
     source: ContextMenuSource,
   ): Promise<T | null> => {
-    const off = await turnedOff(group);
+    const off = turnedOff(group);
     const clicked = await projectSetupMenu<T | typeof OFFER_AGAIN>(api, group, navigate)(
       off.length === 0
         ? items

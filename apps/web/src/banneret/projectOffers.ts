@@ -4,6 +4,7 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import {
   BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD,
   type EnvironmentId,
+  type ProjectId,
   type ProjectOrchestratorList,
   type ProjectOrchestratorRequest,
 } from "@t3tools/contracts";
@@ -19,6 +20,19 @@ const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD,
 });
 
+const SEP = "\u0000";
+
+export const projectOffersKey = (environmentId: EnvironmentId, workspaceId: string) =>
+  `${environmentId}${SEP}${workspaceId}`;
+
+/** The projects with offers off, as the last reply had them: the sidebar's menu cannot wait for one. */
+const neverFor = new Map<string, ReadonlyArray<ProjectId>>();
+export const offersAreOff = (
+  environmentId: EnvironmentId,
+  workspaceId: string,
+  project: ProjectId,
+) => neverFor.get(projectOffersKey(environmentId, workspaceId))?.includes(project) ?? false;
+
 /** The machine's list after the request, or null when it refused or could not be reached. */
 export async function askProjectOrchestrators(
   environmentId: EnvironmentId,
@@ -31,13 +45,10 @@ export async function askProjectOrchestrators(
     // A read that fails is silent; a refused answer is said on the card.
     { reportFailure: false, reportDefect: false },
   );
-  return reply._tag === "Success" ? reply.value : null;
+  if (reply._tag !== "Success") return null;
+  neverFor.set(projectOffersKey(environmentId, input.workspaceId), reply.value.neverFor);
+  return reply.value;
 }
-
-const SEP = "\u0000";
-
-export const projectOffersKey = (environmentId: EnvironmentId, workspaceId: string) =>
-  `${environmentId}${SEP}${workspaceId}`;
 
 export const projectOffersAtom = Atom.family((key: string) => {
   const [environmentId, workspaceId] = key.split(SEP) as [EnvironmentId, string];
