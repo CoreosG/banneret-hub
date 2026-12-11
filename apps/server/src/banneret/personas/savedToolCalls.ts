@@ -24,7 +24,14 @@ const session = {
 const Saved = Schema.fromJsonString(
   Schema.Struct({
     sessions: Schema.Record(Schema.String, Schema.Struct(session)),
-    unsent: Schema.Array(Schema.Struct({ ...session, callId: Schema.String, tool: Schema.String })),
+    unsent: Schema.Array(
+      Schema.Struct({
+        ...session,
+        callId: Schema.String,
+        calledAt: Schema.String,
+        tool: Schema.String,
+      }),
+    ),
   }),
 );
 const decode = Schema.decodeUnknownEffect(Saved);

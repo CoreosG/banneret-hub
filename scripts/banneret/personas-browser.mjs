@@ -103,6 +103,7 @@ export async function startPersonaCompany(options = {}) {
     chat: true,
     personas: {
       dutyTimeoutSeconds: options.dutyTimeoutSeconds ?? 3600,
+      ...(options.lateToolCalls === false && { lateToolCalls: false }),
       ...(options.clock && { clock: options.clock }),
     },
   });

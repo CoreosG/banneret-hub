@@ -1,6 +1,7 @@
 // Banneret Hub: a persona's tool calls on their way to the relay's audit log. Each is saved before it
-// is sent and kept until the relay records it, so an outage or a restart loses none. States:
-// docs/hub/map/orchestrators.md, "Personal persona sessions". Imports nothing server-only.
+// is sent and kept until the relay records or refuses it. A relay that takes late calls also takes
+// them after their session ended. States: docs/hub/map/orchestrators.md, "Personal persona
+// sessions". Imports nothing server-only.
 import type { PersonaCommand } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -15,8 +16,9 @@ export interface ChatSession {
 }
 /** A tool call the relay has not recorded yet, with the session it was made under. */
 export interface UnsentToolCall extends ChatSession {
-  /** The same on every send, so the relay records the call once. */
+  /** The same on every send, so a relay that takes late calls records the call once. */
   readonly callId: string;
+  readonly calledAt: string;
   readonly tool: string;
 }
 export interface SavedToolCalls {
@@ -64,29 +66,31 @@ export function makeToolCallQueue(relay: Pick<PersonaRelay, "post" | "toolCalls"
       }),
     );
 
-  const send = sending.withPermits(1)(
-    Effect.gen(function* () {
-      const { unsent } = yield* change((calls) => calls);
-      for (const { callId, personaId, proof, tool } of unsent) {
-        const error = yield* relay
-          .post(personaId, { op: "tool_used", proof, tool, callId })
-          .pipe(Effect.as(null), Effect.catch(Effect.succeed));
-        if (error) {
-          if (unreachable(error)) return;
-          // Anything not known to be final is kept, without holding up the calls behind it.
-          if (!REFUSED.has(error.code)) continue;
-          yield* Effect.logWarning("The relay refused to record a persona tool call", {
-            tool,
-            code: error.code,
-          });
+  /** `late` is whether the relay takes late calls: only then does it know the id and the time. */
+  const send = (late: boolean) =>
+    sending.withPermits(1)(
+      Effect.gen(function* () {
+        const { unsent } = yield* change((calls) => calls);
+        for (const { callId, calledAt, personaId, proof, tool } of unsent) {
+          const error = yield* relay
+            .post(personaId, { op: "tool_used", proof, tool, ...(late && { callId, calledAt }) })
+            .pipe(Effect.as(null), Effect.catch(Effect.succeed));
+          if (error) {
+            if (unreachable(error)) return;
+            // Anything not known to be final is kept, without holding up the calls behind it.
+            if (!REFUSED.has(error.code)) continue;
+            yield* Effect.logWarning("The relay refused to record a persona tool call", {
+              tool,
+              code: error.code,
+            });
+          }
+          yield* change((calls) => ({
+            ...calls,
+            unsent: calls.unsent.filter((call) => call.callId !== callId),
+          }));
         }
-        yield* change((calls) => ({
-          ...calls,
-          unsent: calls.unsent.filter((call) => call.callId !== callId),
-        }));
-      }
-    }),
-  );
+      }),
+    );
 
   return {
     /** Remembers the session a chat was just admitted on. */
@@ -107,7 +111,7 @@ export function makeToolCallQueue(relay: Pick<PersonaRelay, "post" | "toolCalls"
     /** Saves one call, under the chat's live session or the one it had before a restart. */
     add: Effect.fn("BanneretPersonas.saveToolCall")(function* (
       chatId: string,
-      call: { readonly callId: string; readonly tool: string },
+      call: Pick<UnsentToolCall, "callId" | "calledAt" | "tool">,
       live: ChatSession | undefined,
     ) {
       let dropped: string | undefined;

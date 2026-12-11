@@ -142,7 +142,14 @@ it.layer(auditLayer)("persona audit", (it) => {
       };
       const calls = {
         sessions: { "persona-chat-1": session },
-        unsent: [{ ...session, callId: "call-1", tool: "web_search" }],
+        unsent: [
+          {
+            ...session,
+            callId: "call-1",
+            calledAt: "2026-01-01T00:00:00.000Z",
+            tool: "web_search",
+          },
+        ],
       };
       const origin = "https://relay.example.com";
       expect(yield* (yield* savedToolCalls(origin)).read).toBeNull();

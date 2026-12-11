@@ -1221,6 +1221,10 @@ starts with `persona-chat-`, a namespace only the server creates
   | saved       | the relay refuses it, such as after a permission is lost | dropped, with a line in the Hub's log |
   | saved       | 1,000 newer calls are waiting                            | dropped, oldest first                 |
 
+  The table is for a relay that says it takes tool calls late. To any other relay the Hub sends no call id or
+  time: a call still waits and is sent again, but the relay takes it only while its session can act, and one whose
+  answer was lost may be recorded twice.
+
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
 
@@ -1378,9 +1382,9 @@ Besides "Moving a thread", what ships:
   R2, R26.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
-- A persona tool call sent late is dated when the relay receives it. One is still missing from the audit log if
-  the Hub stops before saving it, if the relay refuses it, or if more than 1,000 are waiting
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
+- A persona tool call is still missing from the audit log if the Hub stops before saving it, if the relay refuses
+  it, or if more than 1,000 are waiting. With a relay that does not take late calls, one is also missing when its
+  session ends first → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions

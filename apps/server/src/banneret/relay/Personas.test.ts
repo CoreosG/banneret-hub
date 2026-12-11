@@ -34,6 +34,7 @@ const company = (
     /** What ada's machine reports about its provider usage. */
     usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
     toolCalls?: PersonaRelay["toolCalls"];
+    lateToolCalls?: boolean;
     network?: { down: boolean; losesReplies: boolean };
   } = {},
 ) => {
@@ -74,6 +75,12 @@ describe("readPersonaCapability", () => {
     expect(readPersonaCapability({ personas: { version: 1, dutyTimeoutSeconds: 60 }, me })).toEqual(
       { feature: { dutyTimeoutSeconds: 60, permissions: ["assume"] }, meId: "p1" },
     );
+    expect(
+      readPersonaCapability({
+        personas: { version: 1, dutyTimeoutSeconds: 60, lateToolCalls: true },
+        me,
+      }),
+    ).toMatchObject({ lateToolCalls: true });
     for (const personas of [
       undefined,
       { version: 2, dutyTimeoutSeconds: 60 },
@@ -316,9 +323,16 @@ describe("persona desk against the fake relay", () => {
         expect(store.unsent()).toEqual(["command_execution"]);
 
         network.losesReplies = false;
+        const calledAt = (yield* store.read)?.unsent[0]?.calledAt;
         yield* ada.desk.sendToolCalls;
         expect(store.unsent()).toEqual([]);
         expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
+        // The relay keeps the time the call ran, not only the time it arrived.
+        expect(
+          yield* Effect.promise(() => kim.call("POST", "personas/" + release, { op: "audit" })),
+        ).toMatchObject({
+          items: expect.arrayContaining([expect.objectContaining({ calledAt })]),
+        });
       }),
     ),
   );
@@ -354,7 +368,15 @@ describe("persona desk against the fake relay", () => {
         const unknown = { sessionId: "ses_unknown", bundleHash: "0".repeat(64), model };
         yield* store.write({
           sessions: {},
-          unsent: [{ callId: "gone", tool: "web_search", personaId: release, proof: unknown }],
+          unsent: [
+            {
+              callId: "gone",
+              calledAt: "2026-01-01T00:00:00.000Z",
+              tool: "web_search",
+              personaId: release,
+              proof: unknown,
+            },
+          ],
         });
         const { people, clock, approve } = yield* company({ network, toolCalls: store });
         const { ada, kim } = people;
@@ -370,6 +392,43 @@ describe("persona desk against the fake relay", () => {
         network.down = false;
         yield* ada.desk.sendToolCalls;
         expect(yield* recordedTools(kim)).toEqual(["file_change"]);
+        expect(store.unsent()).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("sends an older relay no call id or time, and only while the session can act", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const network = { down: false, losesReplies: false };
+        const store = toolCallStore();
+        const { people, clock } = yield* company({
+          network,
+          toolCalls: store,
+          lateToolCalls: false,
+        });
+        const { ada, kim } = people;
+        const chat = "persona-chat-1";
+        yield* ada.desk.personal.open(chat, release, model);
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(chat, "command_execution", "item-1");
+        yield* ada.desk.sendToolCalls;
+        expect(store.unsent()).toEqual(["command_execution"]);
+        // This relay refuses a request with a call id or time, so its recording shows neither went.
+        network.down = false;
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
+
+        // A duty that ended while its call waited: the relay takes it no more.
+        const run = "persona-chat-duty";
+        yield* Effect.promise(() => ada.run({ kind: "assume", personaId: release, model }));
+        yield* ada.desk.duty.open(run, release, model, ada.desk.duty.held()[0]!.session);
+        network.down = true;
+        yield* ada.desk.personal.toolUsed(run, "file_change", "item-2");
+        clock.now += 120_000;
+        network.down = false;
+        yield* ada.desk.sendToolCalls;
+        expect(yield* recordedTools(kim)).toEqual(["command_execution"]);
         expect(store.unsent()).toEqual([]);
       }),
     ),

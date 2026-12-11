@@ -32,6 +32,8 @@ type ErrorCode =
 
 export interface FakePersonaOptions {
   readonly dutyTimeoutSeconds?: number;
+  /** False stands for a relay from before late tool calls: no flag, and the fields are refused. */
+  readonly lateToolCalls?: boolean;
   readonly clock?: () => number;
   readonly change?: (
     scope: PullRequestScope,
@@ -92,6 +94,7 @@ const canonical = (value: unknown): string => {
 };
 
 export function createPersonas(options: FakePersonaOptions, access: Access) {
+  const lateToolCalls = options.lateToolCalls ?? true;
   const personas = new Map<string, Persona>();
   const agentSessions = new Map<string, AgentSession>();
   const observeHead = (repository: string, number: number, head: string) => {
@@ -333,13 +336,19 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     }
     if (!p) return access.fail("not_found", "Unknown persona.");
     duty(p);
-    const record = (requester = actor, requestId?: string, target?: Audit["target"]): Audit => {
+    const record = (
+      requester = actor,
+      requestId?: string,
+      target?: Audit["target"],
+      calledAt?: string,
+    ): Audit => {
       const item = {
         id: id(),
         action: op,
         operator: actor,
         requester,
         at: iso(now()),
+        ...(calledAt && { calledAt }),
         ...(requestId && { requestId }),
         ...(target && { target }),
       };
@@ -561,7 +570,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     const proof = input.proof;
     // A record of what the session's agent already did: it admits no tool list, and may arrive after
     // the session ended.
-    if (input.op === "tool_used") {
+    if (input.op === "tool_used" && lateToolCalls) {
       const own = p.started.get(proof.sessionId);
       if (!own || own.machineId !== machineId || own.view.operator.id !== actor.id)
         return access.fail("forbidden", "This device started no such persona session.");
@@ -570,7 +579,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       const key = input.callId && proof.sessionId + " " + input.callId;
       const recorded = key ? p.toolCalls.get(key) : undefined;
       if (recorded) return { op: "recorded", audit: recorded };
-      const audit = record(actor, undefined, { kind: "tool", name: input.tool });
+      const audit = record(actor, undefined, { kind: "tool", name: input.tool }, input.calledAt);
       if (key) p.toolCalls.set(key, audit);
       return { op: "recorded", audit };
     }
@@ -711,6 +720,15 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           }
           return { op: "recorded", audit: record(request?.requester, request?.id, target) };
         }
+        // Reached only without late tool calls: the session has to be able to act.
+        case "tool_used": {
+          if (input.callId || input.calledAt) access.fail("malformed", "Unknown field.");
+          access.scan(input.tool);
+          return {
+            op: "recorded",
+            audit: record(actor, undefined, { kind: "tool", name: input.tool }),
+          };
+        }
         case "report": {
           const request = actionRequest(input.requestId);
           access.scan(input.text);
@@ -768,7 +786,11 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
   }
 
   return {
-    capability: { version: 1 as const, dutyTimeoutSeconds },
+    capability: {
+      version: 1 as const,
+      dutyTimeoutSeconds,
+      ...(lateToolCalls && { lateToolCalls }),
+    },
     catalog: () => ({ items: [...personas].map(([id, p]) => entry(id, p)) }),
     run,
     observeHead,

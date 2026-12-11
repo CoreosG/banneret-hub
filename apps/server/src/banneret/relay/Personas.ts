@@ -150,9 +150,11 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
  * The `personas` capability, or null. Only version 1 with a positive whole timeout turns it on;
  * the permissions are the caller's known `persona.*` grants.
  */
-export function readPersonaCapability(
-  body: unknown,
-): { readonly feature: PersonaFeature; readonly meId: string | undefined } | null {
+export function readPersonaCapability(body: unknown): {
+  readonly feature: PersonaFeature;
+  readonly meId: string | undefined;
+  readonly lateToolCalls?: true;
+} | null {
   const fields = record(body);
   const personas = record(fields?.personas);
   const timeout = personas?.dutyTimeoutSeconds;
@@ -169,6 +171,7 @@ export function readPersonaCapability(
     granted.includes(`persona.${name}`),
   ) satisfies PersonaPermission[];
   return {
+    ...(personas.lateToolCalls === true && { lateToolCalls: true as const }),
     feature: { dutyTimeoutSeconds: timeout, permissions },
     meId: typeof me?.id === "string" ? me.id : undefined,
   };
@@ -215,6 +218,7 @@ const typed = (error: PersonaCallError): PersonaHubResult => {
 export function makePersonaDesk(relay: PersonaRelay) {
   let feature: PersonaFeature | null = null;
   let meId: string | undefined;
+  let lateToolCalls = false;
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
@@ -616,13 +620,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
         activity: log.items
           .slice(-50)
           .toReversed()
-          .map(({ id, action, target, operator, requester, at }) => ({
+          .map(({ id, action, target, operator, requester, at, calledAt }) => ({
             id,
             action,
             ...(target?.kind === "tool" && { tool: target.name }),
             operator: person(operator),
             requester: person(requester),
-            at,
+            at: calledAt ?? at,
           })),
       },
     } satisfies PersonaHubResult;
@@ -1109,10 +1113,18 @@ export function makePersonaDesk(relay: PersonaRelay) {
      * Saves one tool call for the persona's audit log, by name only, until the relay has it. `use`
      * is the Hub's own id for the call; only its hash is sent.
      */
-    toolUsed: (chatId: string, tool: string, use: string) =>
-      Effect.flatMap(sha256(use), (callId) =>
-        toolCalls.add(chatId, { callId, tool }, chats.get(chatId)),
-      ),
+    toolUsed: Effect.fn("BanneretPersonas.toolUsed")(function* (
+      chatId: string,
+      tool: string,
+      use: string,
+    ) {
+      const calledAt = DateTime.formatIso(yield* DateTime.now);
+      yield* toolCalls.add(
+        chatId,
+        { callId: yield* sha256(use), calledAt, tool },
+        chats.get(chatId),
+      );
+    }),
   };
 
   return {
@@ -1131,6 +1143,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
       const changed = feature?.dutyTimeoutSeconds !== read?.feature.dutyTimeoutSeconds;
       feature = read?.feature ?? null;
       meId = read?.meId;
+      lateToolCalls = read?.lateToolCalls === true;
       if (changed) wakeLoop();
       // The relay just answered, so whatever waited for it can go now.
       if (feature) toolCalls.wake();
@@ -1145,7 +1158,9 @@ export function makePersonaDesk(relay: PersonaRelay) {
             .pipe(Effect.catch((refused) => Effect.succeed(refused.result))),
     heartbeat: heartbeat.pipe(Effect.andThen(forgetEnded)),
     /** Sends the tool calls the relay has not recorded; none while personas are off. */
-    sendToolCalls: Effect.suspend(() => (feature === null ? Effect.void : toolCalls.send)),
+    sendToolCalls: Effect.suspend(() =>
+      feature === null ? Effect.void : toolCalls.send(lateToolCalls),
+    ),
     /** Resolves when a tool call was saved, or the relay answered again. */
     toolCallsWaiting: toolCalls.woken,
     personal,
