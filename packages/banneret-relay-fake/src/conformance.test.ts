@@ -13122,7 +13122,7 @@ describe.skipIf(external)("chat policy and configurable limits", () => {
         chat: {
           reviewPolicy,
           configurableLimits,
-          agentAsks: { enabled: true, answerMode: "read_only" },
+          agentAsks: { enabled: true },
         },
       },
       async () => {
@@ -13139,7 +13139,7 @@ describe.skipIf(external)("chat policy and configurable limits", () => {
         };
         const caps = await capabilities(newcomer);
         expect(caps.sections.find(({ kind }) => kind === "chat")?.flags).toEqual(
-          expect.arrayContaining(["chat_policy", "configurable_limits", "agent_ask_answer_mode"]),
+          expect.arrayContaining(["chat_policy", "configurable_limits"]),
         );
         expect(caps.me.role).toMatchObject({ id: "member", name: "Member" });
         expect(caps.me.permissions).not.toContain("dm.outsiders");

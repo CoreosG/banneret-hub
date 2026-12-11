@@ -17,7 +17,6 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
@@ -82,9 +81,6 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
-  // For a company's permission limit, which asks git whether a folder has a remote. It reads the
-  // thread's project through the ProjectService that `layerProduction` puts around the whole runtime.
-  Layer.provide(ProcessRunner.layer),
 );
 
 const layerEventStoreProvided = EventStore.layerFromOrchestrationEventStore.pipe(

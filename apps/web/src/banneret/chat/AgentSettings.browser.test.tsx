@@ -239,7 +239,7 @@ it("sends only the changed limit and the selected hand-off rule", async () => {
   const stored = agentSettings();
   const withAnswerMode = {
     ...stored,
-    agentAsks: { ...stored.agentAsks, effectiveAnswerMode: { mode: "read_only", source: "owner" } },
+    agentAsks: { ...stored.agentAsks, answerMode: "read_only" },
   };
   using rpc = vi
     .spyOn(chatRpc, "run")

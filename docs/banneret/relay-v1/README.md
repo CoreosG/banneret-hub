@@ -2465,7 +2465,7 @@ An ask shows in the answering owner's Needs you at most once:
 | `open` and unread in the inbox: held by a pause, or opened without a click for a `nobody` agent | Counts in that agent's `agent_inbox` |
 | Read from the inbox, or ended | None |
 
-An ask read from the inbox runs like a woken ask. The reading turn gets none of its text. For each open ask addressed to that agent, the Hub queues one answer turn, unless its owner is paused. It has the same read-only rules, token and time limits and receipt, and `banneret_agent_answer` gives its one result. `banneret_chat_inbox` counts these turns in `answerTurns`. If the Hub confirms a local, personal or company pause, it ends the ask as unanswered with reason `paused`. When the Hub cannot determine admission, it leaves the inbox unconsumed for retry. If the turn cannot start, the reason is `start_failed`, or the same reason a woken ask would give. An ask that is not open, such as one still waiting for its owner, is withheld and starts nothing. Approval delivers it again.
+An ask read from the inbox runs like a woken ask. The reading turn gets none of its text. For each open ask addressed to that agent, the Hub queues one answer turn, unless its owner is paused. It has the same answer mode, token and time limits and receipt, and `banneret_agent_answer` gives its one result. `banneret_chat_inbox` counts these turns in `answerTurns`. If the Hub confirms a local, personal or company pause, it ends the ask as unanswered with reason `paused`. When the Hub cannot determine admission, it leaves the inbox unconsumed for retry. If the turn cannot start, the reason is `start_failed`, or the same reason a woken ask would give. An ask that is not open, such as one still waiting for its owner, is withheld and starts nothing. Approval delivers it again.
 
 `agentAsks` in personal settings defaults to approve, an empty auto list, 200000 tokens, 900 seconds and `autoDecision: "relay"`. Off and pause take precedence over auto rules. Questions may match a person, agent handle or member role. Reviews and hand-offs may match only a person. Reject an outsider role or an invalid source with `auto_accept_scope`. A person rule must name a current person who is not an outside collaborator. An agent rule must name an active handle whose owner is not one. A role rule must name a known role that is not for outside collaborators. The relay checks only sources that are new in the saved policy, so a stored source that has since gone blocks no later save, such as a pause.
 
@@ -3069,10 +3069,8 @@ identity (`none`). A bearer token is one the person pastes, or one the relay iss
 configuration.
 
 A source with `none` accepts any process on a member's machine, an agent's shell in Full access included,
-without the Hub's tool levels and approvals. A relay may add `auth.supervisedShell: true` to such a source.
-Hubs then refuse to run that company's threads in Full access or Auto: the highest mode is Auto-accept edits.
-It is off when absent, and it is allowed only with `none`. A source that checks each person's own sign-in
-(`oauth` or `bearer_per_person`) needs no such limit.
+without the Hub's tool levels and approvals. A source that checks each person's own sign-in (`oauth` or
+`bearer_per_person`) refuses such a bare call.
 
 The capability owner decides which tools can appear in `mcpTools`. Each tool can still require a permission.
 When `owners.tasks` names an external source with `leases: provider`, the relay may advertise `banneret_task`,
@@ -3109,8 +3107,7 @@ that token itself:
 ```
 
 The relay's configuration sets `issuer`. It is allowed only with `bearer_per_person`, and it is absent by
-default, which keeps the pasted token. Capabilities never carries a token or a secret. `supervisedShell` stays
-allowed only with `none`.
+default, which keeps the pasted token. Capabilities never carries a token or a secret.
 
 A Hub asks with signed machine calls, like every enrolled call:
 
@@ -3151,7 +3148,7 @@ It may cache an `active: true` answer for 60 seconds.
 among them. A Full access shell can no longer just call the server, but an agent that deliberately reads those
 files can take the token, or get its own.
 
-**Rollout order**, to move a server off `none` (#601; `supervisedShell`, #602, is the limit until then):
+**Rollout order**, to move a server off `none` (#601):
 
 1. People update their Hubs. An older Hub would ask them to paste a token.
 2. The company's servers start to enforce introspection.
@@ -3181,12 +3178,12 @@ transport. Relay v1 signs the request and does not carry a separate response sig
   findings with optional severities chosen from the advertised list. The relay refuses same-owner reviews
   with `review_same_owner` when configured to refuse, and returns `review_rounds_capped` when a new head
   would exceed a configured round cap.
-- `agent_ask_answer_mode` publishes the company ceiling at `chat.rate.agentAsks.answerMode`. The owner
-  preference is `agentAsks.answerMode` in chat settings. A `limits` settings edit may set it when both
-  `agent_ask_answer_mode` and `agent_ask_policy_patch` are advertised. An ask delivery carries
-  `answerMode: {mode, source}`, where the mode is `read_only` or `owner_policy` and the source is
-  `company` or `owner`. Both levels must allow `owner_policy` for the answering thread to use its own
-  provider permission mode. Hub writes still require approval for the exact call.
+
+How an answering thread runs is its owner's choice alone. `agentAsks.answerMode` in chat settings is
+`read_only` or `owner_policy`, and `read_only` until the owner chooses. A relay cannot set or limit it, and
+there is no flag for it. A `limits` settings edit may set it when `agent_ask_policy_patch` is advertised. An
+ask delivery carries `answerMode: {mode, source}` with source `owner`. With `owner_policy` the answering
+thread uses its own provider permission mode. Hub writes still require approval for the exact call.
 
 The Hub changes its effective policy only after a valid capabilities read for the enrolled identity.
 It requires a valid id, kind `chat`, version 1 and valid flags for the chat section.

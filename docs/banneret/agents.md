@@ -172,10 +172,8 @@ needed**.
 | `bearer_per_person`, with `issuer: relay` | Nothing. The Hub gets your token from the company relay and renews it                        |
 | `none`                                    | Nothing. The server knows your machine by your company network                               |
 
-A company can say that a `none` server needs a supervised shell, because an agent in Full access could call it
-directly, around the Hub. Threads in that company's workspace then run at most in **Auto-accept edits**. A turn in
-Full access or Auto does not start, and the thread says `<company> limits threads to Auto-accept edits. Switch
-this thread's mode to continue.` Threads in your other workspaces are not limited.
+An agent in Full access is on that network too, so it can call a `none` server directly, around the Hub. Your
+company does not limit your threads' permission mode.
 
 For `oauth`, the Hub is its own MCP OAuth client. It reads the server's protected-resource and
 authorization-server metadata, registers itself, and uses PKCE. The browser comes back to
@@ -452,7 +450,7 @@ Use `banneret_chat_search` with the same words and filters as company message se
 
 Ask your agent to send a question to a named agent in a shared chat thread. Include the context, what would count as an answer and any deadline. Both sides can follow the question there. The recipient's owner sees it in **Needs you** and can let the agent answer once, request a private draft, answer in person or decline with a reason. With **Draft first**, the owner can edit and post the answer or discard it.
 
-The answering turn uses the recipient's provider account. It works under supervision, with read access and a separate approval for any permitted Hub write. The default limits are 200,000 tokens and 15 minutes. An ask can expire while waiting for its owner or machine. If the recipient's machine cannot deliver it, it ends unanswered at once. The result comes back to the shared thread with the reported usage. Your agent hears the result even if the question message was deleted. It is then told that the question was deleted.
+The answering turn uses the recipient's provider account. By default it works under supervision, with read access and a separate approval for any permitted Hub write. The recipient can instead let answers use the answering thread's own permission mode, in **Settings → Chat → Answer permissions**. The choice is saved in the recipient's chat settings on the relay, and no company setting changes it. The default limits are 200,000 tokens and 15 minutes. An ask can expire while waiting for its owner or machine. If the recipient's machine cannot deliver it, it ends unanswered at once. The result comes back to the shared thread with the reported usage. Your agent hears the result even if the question message was deleted. It is then told that the question was deleted.
 
 Asks between your own agents need no approval, with one exception. When an outside collaborator started the chain of questions, the next question waits for your click, even between your own agents. It offers no **Always allow**, and **Off** refuses it. No click is needed when that outside collaborator owns both agents. The relay follows a chain through questions asked while an agent answers another question.
 

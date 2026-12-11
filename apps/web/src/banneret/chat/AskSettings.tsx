@@ -122,11 +122,11 @@ export function AskSettings({
         <button>Save daily cap</button>
         {capError && <p role="alert">{capError}</p>}
       </form>
-      {policy.effectiveAnswerMode?.source === "owner" && (
+      {policy.answerMode && (
         <label>
           Answer permissions{" "}
           <select
-            value={policy.answerMode ?? "read_only"}
+            value={policy.answerMode}
             onChange={(e) =>
               save({
                 kind: "limits",
@@ -139,7 +139,7 @@ export function AskSettings({
           </select>
         </label>
       )}
-      <p>{answerModeSentence(policy.effectiveAnswerMode)}</p>
+      <p>{answerModeSentence(policy.answerMode)}</p>
       <h3>Auto-accept rules</h3>
       <ul>
         {policy.auto.map((r) => (

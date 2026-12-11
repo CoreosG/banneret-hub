@@ -31,12 +31,7 @@ export interface RelaySource {
   prefix?: string;
   provides: readonly RelayCapability[];
   auth:
-    | {
-        kind: "none";
-        /** This server trusts the machine's network, so its company's threads run below Full access. */
-        supervisedShell?: boolean;
-      }
-    | { kind: "oauth" }
+    | { kind: "none" | "oauth" }
     | {
         kind: "bearer_per_person";
         help?: string;

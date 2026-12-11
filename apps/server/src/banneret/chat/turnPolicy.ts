@@ -82,8 +82,9 @@ type AnswerGrant = {
   ownerMode: boolean;
 };
 
-// Only a trusted answer dispatch can register a grant. A retry in the same process rechecks
-// the ceiling. After expiry, unenrolment or a restart the turn uses read-only supervision.
+// Only a trusted answer dispatch can register a grant, when the owner chose to let answers use the
+// thread's own permissions. A retry in the same process rechecks that choice. After expiry,
+// unenrolment or a restart the turn uses read-only supervision.
 const grants = new Map<string, AnswerGrant>();
 const grantKey = (thread: string, message: string) => JSON.stringify([thread, message]);
 

@@ -842,7 +842,7 @@ it("shows the owner's route on a question a rule let through as a draft", async 
           preferencesEditable: true,
           agentAsks: {
             default: "approve",
-            effectiveAnswerMode: { mode: "read_only", source: "owner" },
+            answerMode: "read_only",
             auto: [],
             maxTokens: 1000,
             maxSeconds: 60,

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { CHAT_ANSWER_MODE_FLAG, CHAT_LIMITS_FLAG } from "@t3tools/contracts";
-import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
+import { CHAT_LIMITS_FLAG } from "@t3tools/contracts";
+import { checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 
 const tooBig = "é".repeat(8193);
 
@@ -47,7 +47,7 @@ const section = {
   id: "chat",
   kind: "chat",
   version: 1,
-  flags: [CHAT_LIMITS_FLAG, CHAT_ANSWER_MODE_FLAG],
+  flags: [CHAT_LIMITS_FLAG],
 };
 const limits = {
   maxTextBytes: 100,
@@ -60,7 +60,7 @@ const limits = {
     openAsks: 1,
     hopCap: 1,
     pairPerMinute: 1,
-    agentAsks: { sameQuestion: 1, declineCooloffSeconds: 1, answerMode: "read_only" },
+    agentAsks: { sameQuestion: 1, declineCooloffSeconds: 1 },
   },
 };
 
@@ -70,8 +70,8 @@ it.each([
   { version: undefined },
   { version: 2 },
   { kind: "team" },
-  { flags: ["configurable_limit", CHAT_ANSWER_MODE_FLAG] },
-  { flags: [CHAT_LIMITS_FLAG, CHAT_ANSWER_MODE_FLAG, CHAT_LIMITS_FLAG] },
+  { flags: ["configurable_limit"] },
+  { flags: [CHAT_LIMITS_FLAG, CHAT_LIMITS_FLAG] },
 ])("rejects a malformed chat section %j without changing the saved policy", (patch) => {
   const policies = makeChatPolicy();
   const me = { id: "person", machineId: "machine" };
@@ -79,11 +79,7 @@ it.each([
   const invalid = {
     ...signed,
     sections: [{ ...section, ...patch }],
-    chat: {
-      ...limits,
-      maxTextBytes: 500,
-      rate: { ...limits.rate, agentAsks: { ...limits.rate.agentAsks, answerMode: "owner_policy" } },
-    },
+    chat: { ...limits, maxTextBytes: 500 },
   };
   const refresh = (body: unknown) => policies.advertise(me.machineId, me.id, body, 0);
   const current = () => policies.current(me.machineId, me.id);
@@ -95,7 +91,4 @@ it.each([
   expect(current()).toBe(saved);
   expect(acceptedWithoutPolicy).toBe(false);
   expect(initial).toBeUndefined();
-  expect(
-    chatSettingsAnswerMode(current(), { agentAsks: { answerMode: "owner_policy" } }).agentAsks,
-  ).toMatchObject({ effectiveAnswerMode: { mode: "read_only", source: "company" } });
 });
