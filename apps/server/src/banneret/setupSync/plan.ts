@@ -199,7 +199,9 @@ async function scanAdapter(
           ? "/etc/cursor/hooks.json"
           : platform === "darwin"
             ? "/Library/Application Support/Cursor/hooks.json"
-            : null,
+            : platform === "win32"
+              ? "C:\\ProgramData\\Cursor\\hooks.json"
+              : null,
       ],
     ] as const) {
       if (!path) continue;
