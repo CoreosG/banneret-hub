@@ -667,7 +667,7 @@ it.effect("refuses a launch into an Enterprise project whose enrolment was revok
       }),
       Effect.flip,
     );
-    expect(failure.message).toBe("The project is no longer available.");
+    expect(failure.message).toContain("Could not confirm with Company's relay");
   }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
@@ -728,7 +728,7 @@ it.live("refuses every CLI thread operation when the repo ownership lookup times
         expect(yield* reach(cli)).toEqual(none);
         expect(yield* reach(cli, personalThread)).toEqual(all);
         const failure = yield* Effect.flip(prepareMcpThreadLaunch(undefined, cli, project.id));
-        expect(failure.message).toBe("The project is no longer available.");
+        expect(failure.message).toContain("Could not read the Git remote");
       }).pipe(
         Effect.provideService(LocalThreadCliCall, {
           target: companyThread,

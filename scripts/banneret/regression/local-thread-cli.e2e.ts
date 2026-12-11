@@ -106,7 +106,7 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
         [1],
       ),
     );
-    expect(refusedLaunch.stderr).toContain("The project is no longer available");
+    expect(refusedLaunch.stderr).toContain("Could not confirm with Local CLI Company's relay");
   } finally {
     await relay.close();
   }

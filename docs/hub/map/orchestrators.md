@@ -308,7 +308,15 @@ my main orchestrator** on the destination.
   project role, and a retry can finish it. MAIN is a separate choice. After arrival a verified
   person on this machine can use **Make main**, and any existing main stays in place until the
   person makes that choice. A No project thread lands in this machine's No project, with its workspace
-  recorded. The company must be joined here and its relay must list the sending machine.
+  recorded. The company must be joined here and its relay must list the sending machine. The import tool
+  applies these checks to every move that arrives over a link.
+  [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/handoffGuard.ts]
+- **A No project thread's files.** The sender packs the whole history of the thread's repository, since No
+  project there holds no clone to build on. The thread's new No project folder becomes that repository, on the
+  same branch with the same uncommitted work, with no remote set. A history over the 50 MiB a handoff carries
+  is refused. [apps/server/src/banneret/handoffDestination.ts] [apps/server/src/peer/handoff/HandoffGit.ts]
+- _Agent decision, pending review:_ the moved repository arrives without a remote, so a machine never gets a
+  push address from the other side of a link.
 - **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it.
   A project role follows once the relay confirms the destination holder. The source keeps its offline
   MAIN until a verified person clears or replaces it there.

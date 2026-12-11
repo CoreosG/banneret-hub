@@ -650,6 +650,16 @@ it.effect(
           workspaceId: COMPANY,
         }).pipe(Effect.flip);
         expect(String((unlisted as { message?: string }).message)).toContain("not in it");
+        // A link that never named its machine says how to repair it.
+        const unnamed = yield* destination.link("");
+        const unknown = yield* importing(destination, {
+          link: unnamed,
+          projectId: SCRATCH_DESTINATION,
+          workspaceId: COMPANY,
+        }).pipe(Effect.flip);
+        expect(String((unknown as { message?: string }).message)).toContain(
+          "Link the two machines again",
+        );
       }),
     ),
 );

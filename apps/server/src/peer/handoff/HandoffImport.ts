@@ -39,6 +39,8 @@ export class HandoffImport extends Context.Service<
       readonly fenced: boolean;
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
+      /** `repoRoot` is an empty folder, which becomes the repository and the checkout. */
+      readonly newRepository?: boolean;
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
@@ -115,11 +117,11 @@ const make = Effect.gen(function* () {
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
       const preferred = path.join(parent, path.basename(input.repoRoot), name);
       // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
+      const worktreePath = input.newRepository
+        ? input.repoRoot
+        : (yield* fileSystem.exists(preferred).pipe(Effect.orElseSucceed(() => true)))
+          ? `${preferred}-${input.handoffId.slice(0, 8)}`
+          : preferred;
       const applied = yield* git
         .apply({
           repoRoot: input.repoRoot,
@@ -132,6 +134,7 @@ const make = Effect.gen(function* () {
           submodules,
           fenced: input.fenced,
           extras: input.subagentBranches,
+          newRepository: input.newRepository,
         })
         .pipe(
           Effect.mapError(
