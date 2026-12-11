@@ -1,9 +1,10 @@
-// Banneret Hub: the offers a main orchestrator raised, as cards at the end of its own chat. Only a
-// click here answers one.
+// Banneret Hub: the offers a main orchestrator raised, and its suggestions to demote a quiet project
+// orchestrator, as cards at the end of its own chat. Only a click here answers one.
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type {
   ProjectOrchestratorActInput,
+  ProjectId,
   ProjectOrchestratorOffer,
   ScopedThreadRef,
   ThreadId,
@@ -13,11 +14,12 @@ import { useRef, useState } from "react";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { useOrchestratorRole } from "./orchestratorSurface/role";
 import {
+  ProjectDemoteCard,
   ProjectOfferAnswer,
   ProjectOfferCard,
   ProjectOfferChatPicker,
 } from "./ProjectOrchestratorOffer";
-import { offerAnswer } from "./projectOffers.logic";
+import { demoteSuggestions, offerAnswer } from "./projectOffers.logic";
 import {
   answerProjectOffer,
   projectOffersAtom,
@@ -44,13 +46,61 @@ function Offers({
     useAtomValue(projectOffersAtom(projectOffersKey(thread.environmentId, workspaceId))),
   );
   const mine = list?.offers.filter((offer) => offer.thread === thread.threadId) ?? [];
-  if (mine.length === 0) return null;
+  const quiet = demoteSuggestions(list?.orchestrators ?? [], formatRelativeTimeLabel);
+  if (mine.length === 0 && quiet.length === 0) return null;
   return (
     <div className="mx-auto flex w-full max-w-208 flex-col gap-2 px-3 py-2 sm:px-5">
       {mine.map((offer) => (
         <Offer key={offer.id} thread={thread} workspaceId={workspaceId} offer={offer} />
       ))}
+      {quiet.map((suggestion) => (
+        <DemoteSuggestion
+          key={suggestion.project}
+          environmentId={thread.environmentId}
+          workspaceId={workspaceId}
+          {...suggestion}
+        />
+      ))}
     </div>
+  );
+}
+
+function DemoteSuggestion({
+  environmentId,
+  workspaceId,
+  project,
+  projectName,
+  reasons,
+}: {
+  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly workspaceId: string;
+  readonly project: ProjectId;
+  readonly projectName: string;
+  readonly reasons: ReadonlyArray<string>;
+}) {
+  const [failed, setFailed] = useState(false);
+  const sending = useRef(false);
+  const answer = async (choice: "demote" | "keep") => {
+    if (sending.current) return;
+    sending.current = true;
+    setFailed(false);
+    const done = await answerProjectOffer(environmentId, {
+      kind: "suggestion",
+      workspaceId,
+      projectId: project,
+      answer: choice,
+    });
+    sending.current = false;
+    setFailed(!done);
+  };
+  return (
+    <ProjectDemoteCard
+      project={projectName}
+      reasons={reasons}
+      failed={failed}
+      onDemote={() => void answer("demote")}
+      onKeep={() => void answer("keep")}
+    />
   );
 }
 

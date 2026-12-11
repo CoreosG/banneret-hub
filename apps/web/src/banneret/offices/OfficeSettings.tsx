@@ -156,7 +156,7 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
             checked={choice.shareUsage}
             onChange={(e) => choose({ ...choice, shareUsage: e.target.checked })}
           />{" "}
-          Share stopped-agent reasons
+          Share usage percentages and stopped-agent reasons
         </label>
       )}
       <div aria-live="polite" className="rounded-md bg-muted p-3">
@@ -172,7 +172,9 @@ function SharingForm({ enterprise }: { enterprise: EnterpriseFeed }) {
           Claims: {enterprise.enrolment.me?.login}/
           {named ? label.replace(/[^A-Za-z0-9._-]+/g, "-") : "private"}
         </p>
-        {usage && choice.shareUsage && choice.share !== "hidden" && <p>Stopped-agent reasons</p>}
+        {usage && choice.shareUsage && choice.share !== "hidden" && (
+          <p>Usage percentages and stopped-agent reasons</p>
+        )}
       </div>
       <Button
         className="justify-self-start"

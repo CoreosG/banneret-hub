@@ -26,6 +26,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryEnabled, soloSkillsEnabled } from "./settings.ts";
 import { gitCopyKeys, repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
+import { remoteIsPrivate } from "../sources/repoPrivacy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
 import { withNotes, type NoteScope } from "./store.ts";
 import { relayCopyCommands } from "./relayCopyService.ts";
@@ -218,6 +219,9 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       : Effect.succeed(scanMemory);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const secrets = yield* Effect.serviceOption(ServerSecretStore);
+    const askSources = Effect.runPromiseWith(
+      yield* Effect.context<Effect.Services<ReturnType<typeof remoteIsPrivate>>>(),
+    );
     const repo = repoCommands({
       file,
       keys: gitCopyKeys(secrets, file, run),
@@ -229,6 +233,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       workspace: hash,
       projectFolder: storeName(workspace.projectKey ?? thread.projectId, null),
       enterprise: owner?.kind === "enterprise",
+      privacyCheck: origin ? (url: string) => askSources(remoteIsPrivate(origin, url)) : undefined,
       enabled: () => run(available),
       allowed: async () => {
         if (!(await run(available))) return false;
@@ -266,6 +271,9 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher", scope?: NoteScope) {
         if (!(yield* available)) return yield* featureOff();
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+        // A locked store is looked at again on the next open.
+        if (capability === "memory")
+          yield* Effect.ignore(Effect.try({ try: () => repo.resume(), catch: unavailable }));
         const now = yield* Clock.currentTimeMillis;
         const scan = yield* secretScan;
         return yield* Effect.try({

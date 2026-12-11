@@ -25,10 +25,15 @@ R10 is folded into the [enterprise guide](../../banneret/enterprise.md#adapters)
 and map pages below.
 The Hub reads the workflow document inline from the capabilities response, and the plugin checker takes it with
 `--workflow` (open points 3 and 13).
-R11's contract, Hub server and conformance cases are built and folded into
-[map/tasks-and-leases.md](../map/tasks-and-leases.md); no screen offers the action yet.
+R11 is built, with **Release for** the holder in the card menu and on the Task tab, and folded into
+[map/tasks-and-leases.md](../map/tasks-and-leases.md).
 The plugin checker has behaviour cases for R2's three capabilities, and the join page names their owners
 ([map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md)).
+The contract's `Login` takes dots and underscores, so R3's plain logins are no longer limited to GitHub's shape
+(open point 23); the reference relay still has to match.
+
+- Agent decision, pending review: the delegated release action reuses the Release button and dialog, naming the
+  holder, with no mockup of its own.
 
 ## Current behaviour
 
@@ -281,6 +286,9 @@ the plugin lists the tool, says this person may release this claim, and the rela
 22. Agent decision, pending review: beyond the shapes of open point 7, the checker requires a tool error for an
     unknown `changeId`, `not_eligible` or a tool error for a reviewer who may not approve, and `member: false` for
     an unknown person.
+23. Agent decision, pending review: a contract `Login` is 1 to 100 ASCII letters, digits, `.`, `_` and `-`,
+    starting with a letter or digit, the shape the claim line parser already reads. Rejected: any text without
+    spaces, as open point 7 allows for a display login, which would let `/` or `@` into claim lines and mentions.
 
 ## Folds into
 

@@ -87,7 +87,7 @@ export function isShownUnderParent(
 export function movedThreadCopyKeys(
   threads: Iterable<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
-      readonly handoff?: EnvironmentThreadShell["handoff"];
+      readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
     }
   >,
 ): ReadonlySet<string> {

@@ -7,6 +7,8 @@ import {
   UNASSIGNED_SCRATCH_OWNER,
   withWorkspaceClaims,
 } from "@t3tools/contracts";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Project } from "../types";
@@ -761,5 +763,61 @@ describe("staleOnEnvironment", () => {
     const current = workspace({ updatedAt: "2026-11-26T11:00:00.000Z" });
     const other = workspace({ id: "w2" });
     expect(staleOnEnvironment([current, other], [workspace({}), other])).toEqual([current]);
+  });
+});
+
+describe("sidebar search over No project threads", () => {
+  const client = workspace();
+  const scratch = (environment: string) => project("scratch", { environment, scratch: true });
+  const projects = [scratch("desk"), scratch("laptop")];
+  const row = (environment: string, id: string) => ({
+    environmentId: EnvironmentId.make(environment),
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("scratch"),
+    archivedAt: null,
+    lineage: {
+      rootThreadId: ThreadId.make(id),
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+  });
+  // Handed off from the desk, where it belongs to the Client workspace, to the laptop.
+  const copy = {
+    ...row("desk", "copy"),
+    source: { scratchWorkspaceId: client.id },
+    handoff: {
+      handoffId: "h-1",
+      state: "departed" as const,
+      environmentId: EnvironmentId.make("laptop"),
+      label: "Laptop",
+      threadId: ThreadId.make("continuation"),
+    },
+  };
+  // The sidebar's order: the workspace's threads, then the list's rules, then what search looks through.
+  const searched = (continuationWorkspace: string, activeId: string | null) =>
+    filterSearchableThreads(
+      filterVisibleThreadListThreads(
+        filterThreadsForWorkspace(
+          [
+            copy,
+            {
+              ...row("laptop", "continuation"),
+              source: { scratchWorkspaceId: continuationWorkspace },
+            },
+          ],
+          projects,
+          [client],
+          activeId,
+        ),
+      ),
+    ).map((thread) => thread.id);
+
+  it("finds the continuation where the workspace lists it, once", () => {
+    expect(searched(client.id, client.id)).toEqual(["continuation"]);
+  });
+
+  it("finds the copy left behind in a workspace that does not list the continuation", () => {
+    expect(searched("personal", client.id)).toEqual(["copy"]);
+    expect(searched("personal", null)).toEqual(["continuation"]);
   });
 });

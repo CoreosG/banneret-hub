@@ -156,10 +156,14 @@ export function OutsideChatHeader({ thread }: { thread: ScopedThreadRef }) {
           </Button>
         )}
       </div>
+      {/* One line: the thread header has no room for a third. */}
       <p className="truncate">
-        {connected
-          ? "Built-in shell and edit are off · sandbox tools in use"
-          : "The sandbox keeps running until its idle limit. Your chat and saved work are kept."}
+        <span>Your machine runs the agent. Keep it connected.</span>{" "}
+        <span>
+          {connected
+            ? "Built-in shell and edit are off · sandbox tools in use"
+            : "The sandbox keeps running until its idle limit. Your chat and saved work are kept."}
+        </span>
       </p>
     </div>
   );

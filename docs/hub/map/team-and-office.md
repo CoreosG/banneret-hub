@@ -208,17 +208,19 @@ version, with the full value on hover. Instead of the table:
 A `person` tab of the right panel, docked beside the whole page at 980 px and wider and a sheet over it below
 [apps/web/src/rightPanelLayout.ts:1] [apps/web/src/banneret/offices/TeamDock.tsx:46-127]. One person at a time:
 choosing another replaces the tab. It shows the person's character and name, the presence and status they set (when
-those features are on), **Message** (the one primary button, when direct messages are on), their **Agents** (state,
-task, room, and how long a waiting agent has waited), their **Claimed tasks** (each opens the Task tab) and, when
+those features are on), **Message** (the one primary button, when direct messages are on), **Wake** beside it (when
+the viewer may wake them), their **Agents** (state, task, room, and how long a waiting agent has waited), their
+**Claimed tasks** (each opens the Task tab), their **Usage** (when the viewer may see it and they share it) and, when
 they share, their **Machines**. A section with nothing in it (no agents, no claimed tasks) is one quiet line with no
 heading and no count; a room whose file cannot be read is one quiet line with **Retry**. A **Close panel** button
 sits in the header, since the tab's own × shows only on hover. Agent facts only: nothing on it says when a person was last active
 [apps/web/src/banneret/offices/PersonPanel.tsx:151-267]. A canvas next to the docked panel refits to the space left.
 
-### Wake and usage for one person (server only)
+### Wake and usage for one person
 
-The app server answers `server.banneretTeamPerson {relayOrigin, action}`. No screen calls it yet
-[apps/server/src/banneret/relay/TeamPerson.ts].
+The app server answers `server.banneretTeamPerson {relayOrigin, action}`. The person panel reads it once when it
+opens a person, and only when the team section has `wake` or `usage`
+[apps/server/src/banneret/relay/TeamPerson.ts; apps/web/src/banneret/offices/PersonControls.tsx].
 
 | Action                 | Answer                                                            |
 | ---------------------- | ----------------------------------------------------------------- |
@@ -232,7 +234,12 @@ The app server answers `server.banneretTeamPerson {relayOrigin, action}`. No scr
   ([chat.md](chat.md)).
 - **Usage** is offered when the team section has `usage`, Usage display and Team office are on, and the viewer is
   that person or holds `usage.seeShared`. It is a percentage per provider window, never tokens or cost.
-- With neither flag the Hub makes no call, and the panel is as before.
+- **Wake** reads **Wake sent** once the relay has the message; a refusal shows the relay's reason under the buttons.
+- **Usage** draws one meter per provider window with its percentage. It shows no reset time: when a window resets
+  says when it started, and so when the person was working.
+- With neither flag the Hub makes no call, and the panel shows neither. A read that fails shows neither.
+- The sharing checkbox for both usage and stopped-agent reasons reads "Share usage percentages and stopped-agent
+  reasons" [apps/web/src/banneret/offices/OfficeSettings.tsx].
 
 ## Interactions
 
@@ -256,7 +263,7 @@ Team session rows carry the provider driver kind from the machine's activity fac
 | Team flags presence, status, sharing, meeting links | mechanism            | none (the Hub shows only those advertised) | `teamFeatures` in `hub.json`            | [relay internal/hub/config/config.go:190-192] [relay internal/hub/enrolment/server.go:319-321]   |
 | Preset                                              | default              | `company`                                  | `team.preset` in `hub.json`             | [relay internal/hub/enrolment/machines.go:257-261] [relay internal/hub/config/config.go:386-387] |
 | Default sharing                                     | default              | agents only (company), hidden (community)  | Hub, from preset                        | [apps/web/src/banneret/offices/OfficeSettings.tsx:113-118]                                       |
-| Share stopped-agent reason                          | privacy, default off | off                                        | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
+| Share usage and stopped-agent reasons               | privacy, default off | off                                        | per machine                             | [apps/web/src/banneret/offices/OfficeSettings.tsx:116]                                           |
 | Not heard from after                                | safety               | 90 s                                       | relay                                   | [relay internal/hub/store/relay_team.go:18]                                                      |
 | Keep stopped agents                                 | fixed in code        | 3,600 s                                    | relay capabilities `stoppedKeptSeconds` | [docs/banneret/relay-v1/README.md:771, 816]                                                      |
 | Status line                                         | safety               | 80 bytes                                   | relay                                   | [docs/banneret/relay-v1/README.md:805]                                                           |
@@ -266,9 +273,8 @@ Team session rows carry the provider driver kind from the machine's activity fac
 
 ## Known gaps
 
-- The person panel draws no **Wake** button and no usage: the server half is built, no mockup of the controls is in
-  the repository, and the real relay serves neither flag yet. → PRD R9, R13.
-- The sharing checkbox that also controls usage reads only "Share stopped-agent reasons". → PRD Agent decision 16.
+- The real relay serves neither the `wake` nor the `usage` flag yet, so against it the panel shows neither. → PRD R9,
+  R13.
 - Sizes of the people and their position at the desk: a person seated behind the desk shows the size step mostly in
   head and shoulders. → no PRD.
 - The preset name decides default sharing, the presence reminder and machine visibility. → no PRD.

@@ -262,11 +262,11 @@ Return what matches the query with where each result comes from. Agents treat th
 
 A source can also provide `changes` (change requests, checks and approvals), `identity` (people and the directory) or `repoAccess` (who may read which repository). The capability in a tool name is lower case, so the `repoAccess` tools start with `repoaccess_`. The relay's source check looks for these names, with the manifest's prefix in front:
 
-| Capability   | Required tools                                                                                                               | Optional tools                          |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `changes`    | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none                                    |
-| `identity`   | `identity_list_members`, `identity_is_member`, `identity_second_factor`                                                      | none                                    |
-| `repoAccess` | `repoaccess_list`, `repoaccess_can_read`                                                                                     | `repoaccess_grant`, `repoaccess_revoke` |
+| Capability   | Required tools                                                                                                               | Optional tools                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `changes`    | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none                                                             |
+| `identity`   | `identity_list_members`, `identity_is_member`, `identity_second_factor`                                                      | none                                                             |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read`                                                                                     | `repoaccess_is_private`, `repoaccess_grant`, `repoaccess_revoke` |
 
 A person is `{id, login}`: `id` is your stable id for the person (1 to 64 of `A-Z a-z 0-9 _ -`), and `login` is
 their display name, without spaces. A repository is its path on your host, two or more `/`-separated segments,
@@ -286,6 +286,7 @@ so `group/subgroup/project` is valid. A list that can be long takes an optional 
 | `identity_second_factor` | `{personId}`                              | `{enabled}`: true, false, or null when you cannot say                          |
 | `repoaccess_list`        | `{cursor?}`                               | `{repositories: [{path, url}], nextCursor?}`                                   |
 | `repoaccess_can_read`    | `{personId, repository}`                  | `{canRead: boolean}`                                                           |
+| `repoaccess_is_private`  | `{url}`                                   | `{private}`: true, false, or null when you cannot say                          |
 | `repoaccess_grant`       | `{personId, repository, idempotencyKey?}` | `{status: "granted"}`                                                          |
 | `repoaccess_revoke`      | `{personId, repository, idempotencyKey?}` | `{status: "revoked"}`                                                          |
 
@@ -293,6 +294,11 @@ so `group/subgroup/project` is valid. A list that can be long takes an optional 
 `failing` or `pending` for checks. `author` and `mergeable` are null when you cannot say. Offer
 `repoaccess_grant` and `repoaccess_revoke` only if your host can grant outside access; leave them out otherwise.
 A refused grant or revoke is a tool error. An `idempotencyKey` works as it does for tasks.
+
+The Hub calls one of these itself. Before it copies a person's memory to a Git remote that is not on GitHub, it
+asks the `repoAccess` owner's `repoaccess_is_private` with the HTTPS or SSH address, without a user name in an
+HTTPS one. Answer `true` only for a repository outsiders cannot read, `false` for one they can, and `null` for
+one that is not yours. On `null`, an error or no such tool, the person is asked to confirm.
 
 The Hub has no tools of its own for these capabilities. When your source owns one, a person's agents reach your
 tools through the `co-<source>` server, which the agent's join page names, and the Hub hides them when the

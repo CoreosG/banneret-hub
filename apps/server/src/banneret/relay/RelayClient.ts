@@ -198,6 +198,7 @@ const errorFields = (body: unknown) => {
   return {
     code: typeof fields.code === "string" ? fields.code : undefined,
     message: typeof fields.message === "string" ? fields.message.slice(0, 500) : undefined,
+    retryable: typeof fields.retryable === "boolean" ? fields.retryable : undefined,
     details: fields.details,
   };
 };
@@ -372,8 +373,8 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
   const fields = errorFields(body);
   const status = response.status;
   if (status === 400 && fields.code === SECRET_DETECTED) return yield* secretRefusal();
-  // Unknown codes are handled by their HTTP status alone.
-  const retryable = status === 429 || status >= 500;
+  // The relay says whether to try again. A reply without that is judged by its HTTP status.
+  const retryable = fields.retryable ?? (status === 429 || status >= 500);
   const retryAfter = retryAfterMs(
     response.headers.get("retry-after"),
     yield* Clock.currentTimeMillis,

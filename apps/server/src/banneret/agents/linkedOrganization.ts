@@ -535,7 +535,15 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
             ),
             Effect.andThen(
               relayOrigin && slot
-                ? syncProjectDesignationQuietly(relayOrigin, slot, holder, next, replace)
+                ? syncProjectDesignationQuietly(relayOrigin, slot, holder, next, replace).pipe(
+                    Effect.flatMap((refusal) =>
+                      refusal === undefined
+                        ? Effect.void
+                        : saveProjectDesignationLocked(workspaceId, projectId, holder ?? null).pipe(
+                            Effect.andThen(Effect.fail(refuse(refusal))),
+                          ),
+                    ),
+                  )
                 : Effect.void,
             ),
           ),

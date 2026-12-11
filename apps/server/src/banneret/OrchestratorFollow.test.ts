@@ -79,6 +79,8 @@ interface Machine {
   readonly heard: () => Promise<void>;
   /** Makes this machine's writes to the designation routes fail, as an unreachable relay does. */
   readonly refuseWrites: { on: boolean };
+  /** `on` makes the relay answer every PUT as it does when the person's list is full. */
+  readonly full: { on: boolean; puts: number };
 }
 
 const facts = (environmentId: string, label: string) => ({
@@ -108,8 +110,17 @@ async function enrolMachine(
   const polled = await client.send(key, "POST", "/relay/v1/enroll/poll", { body: { pairingId } });
   const { machineId, token } = polled.body as { machineId: string; token: string };
   const refuseWrites = { on: false };
+  const full = { on: false, puts: 0 };
   const send = (method: string, target: string, body?: unknown) =>
     Effect.promise(async () => {
+      if (method === "PUT" && target.includes("/orchestrators")) {
+        full.puts += 1;
+        if (full.on)
+          return {
+            status: 409,
+            body: { error: { code: "capacity", message: "Too many orchestrator designations." } },
+          };
+      }
       if (unsupported && target.includes("/orchestrators"))
         return { status: 404, body: { error: { code: "not_found", message: "none" } } };
       if (refuseWrites.on && method !== "GET" && target.includes("/orchestrators"))
@@ -128,7 +139,7 @@ async function enrolMachine(
                 status: reply.status,
                 code: (reply.body as { error?: { code?: string } })?.error?.code ?? "unknown",
                 message: "refused",
-                retryable: false,
+                retryable: reply.status >= 500,
               }),
             )
           : Effect.succeed({
@@ -143,6 +154,7 @@ async function enrolMachine(
     environmentId,
     machineId,
     refuseWrites,
+    full,
     signed: {
       signedGet: (target) => send("GET", target),
       signedChat: (method, path, body) => send(method, "/relay/v1/" + path, body),
@@ -176,6 +188,7 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
   const departed = new Set<ThreadId>();
   const working = new Set<ThreadId>();
   const settled: ThreadId[] = [];
+  const deleted: ThreadId[] = [];
   const shell = (id: ThreadId): OrchestrationV2ThreadShell => ({
     ...liveThreadShell(id),
     projectId: [...scratchThreads].includes(id) ? scratch : repo,
@@ -245,14 +258,19 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
       dispatch: (command) =>
         Effect.sync(() => {
           if (command.type === "thread.settle") settled.push(command.threadId);
+          if (command.type === "thread.delete") deleted.push(command.threadId);
           return {} as never;
         }),
     }),
     // Not used by what these cases do; `selection` names them.
     Layer.mock(ProviderRegistry)({}),
     Layer.mock(ScheduledTaskService)({}),
-    Layer.mock(ServerSettingsService)({}),
-    Layer.mock(ThreadLaunchService)({}),
+    Layer.mock(ServerSettingsService)({
+      getSettings: Effect.succeed({ defaultRuntimeMode: "full-access" } as never),
+    }),
+    Layer.mock(ThreadLaunchService)({
+      launch: () => Effect.succeed({ threadId: ThreadId.make("thread-created") } as never),
+    }),
   ).pipe(
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "orch-follow-" })),
@@ -309,6 +327,7 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
     departed,
     working,
     settled,
+    deleted,
     cards,
     scratchThreads,
     project: project(machine.environmentId),
@@ -1183,6 +1202,103 @@ it.effect("a handoff without a project override uses the project in its pending 
           ),
         ),
       );
+    }),
+  ),
+);
+
+const FULL = "The relay refused this: you have too many orchestrator records.";
+
+it.effect("a role the relay refuses is not kept, and the person is told why", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const machine = yield* asHome(origin, home);
+      home.full.on = true;
+      const asked = yield* machine.run(readDesignations);
+
+      for (const input of [
+        { action: "set", threadId: old, relayOrigin: origin },
+        { action: "set", threadId: old, projectId: repo, relayOrigin: origin },
+      ] as const) {
+        expect(yield* machine.run(Effect.flip(selection(input)))).toMatchObject({ detail: FULL });
+      }
+      const after = yield* machine.run(readDesignations);
+      expect(after.company?.main ?? null).toBeNull();
+      expect(after.company?.projects ?? {}).toEqual({});
+      expect(after.company?.choice).toBe(asked.company?.choice);
+      expect(yield* relayHeld(home)).toEqual([]);
+
+      // Nothing is left for a later sync to send.
+      const sent = home.full.puts;
+      yield* machine.run(
+        Effect.gen(function* () {
+          for (const scope of yield* loadScopes()) yield* syncCompanyQuietly(scope, null);
+        }),
+      );
+      expect(home.full.puts).toBe(sent);
+    }),
+  ),
+);
+
+it.effect("a new main thread is removed when the relay refuses the role", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const machine = yield* asHome(origin, home);
+      home.full.on = true;
+      const refusal = yield* machine.run(
+        Effect.flip(
+          selection({
+            action: "create",
+            relayOrigin: origin,
+            model: { instanceId: "codex", model: "m" } as never,
+          }),
+        ),
+      );
+      expect(refusal).toMatchObject({ detail: FULL });
+      expect(machine.deleted).toEqual(["thread-created"]);
+      expect((yield* machine.run(readDesignations)).company?.main ?? null).toBeNull();
+    }),
+  ),
+);
+
+it.effect("a refused background publish is not sent again until the role changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const machine = yield* hub(origin, home, false);
+      const sync = machine.run(
+        Effect.gen(function* () {
+          for (const scope of yield* loadScopes())
+            yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+        }),
+      );
+      // Set while the relay cannot be reached: the role stays here, still to be published.
+      home.refuseWrites.on = true;
+      yield* machine.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      home.refuseWrites.on = false;
+      home.full.on = true;
+      const before = home.full.puts;
+
+      yield* sync;
+      yield* sync;
+      yield* sync;
+      expect(home.full.puts).toBe(before + 1);
+      expect((yield* machine.run(readDesignations)).company?.main).toBe(old);
+
+      // Another thread takes the role: that is a new record, sent once.
+      yield* machine.run(saveDesignations(COMPANY, { main: arrived, projects: {} }));
+      yield* sync;
+      yield* sync;
+      expect(home.full.puts).toBe(before + 2);
+
+      // The person setting the role again always asks the relay, and gets its answer.
+      const again = selection({ action: "set", threadId: arrived, relayOrigin: origin });
+      expect(yield* machine.run(Effect.flip(again))).toMatchObject({ detail: FULL });
+      expect(home.full.puts).toBe(before + 3);
+      home.full.on = false;
+      yield* machine.run(again);
+      expect(yield* relayHeld(home)).toMatchObject([{ slot: "main", threadId: arrived }]);
     }),
   ),
 );

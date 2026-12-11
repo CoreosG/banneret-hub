@@ -38,7 +38,9 @@ import {
   releaseFormProblem,
   releaseReasonOptions,
   type ListedReasons,
+  releaseForOther,
   releaseInput,
+  type ReleaseForOther,
   type ReleaseForm,
 } from "./lease.logic";
 import { MachineResources, usePoolResources } from "./ui/MachineResources";
@@ -229,6 +231,8 @@ export function startLease(
     readonly openDestination?: boolean;
     readonly project?: BoardLeaseContext | undefined;
     readonly triggerId?: string | undefined;
+    /** With "release": the claim is someone else's. */
+    readonly forOther?: ReleaseForOther | undefined;
   },
   operation: LeaseOperation,
 ): void {
@@ -242,6 +246,7 @@ export function startLease(
       machines: route.machines,
       chosen: route.chosen,
       held: route.held,
+      forOther: props.forOther,
     });
     return;
   }
@@ -765,6 +770,7 @@ export function LeaseButtons(props: {
   // While a check runs the buttons still show the last answer, so they wait for the new one.
   const disabled = running !== null || status.busy || entry.phase.kind === "checking";
   const run = (operation: LeaseOperation) => startLease(props, operation);
+  const forOther = releaseForOther(status);
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2" data-testid="lease-buttons">
       {(!sandboxRequired || !status.actions.take) && (
@@ -798,6 +804,16 @@ export function LeaseButtons(props: {
           {running === "release" ? "Releasing…" : "Release…"}
         </Button>
       ) : null}
+      {forOther && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => startLease({ ...props, forOther }, "release")}
+        >
+          {running === "release" ? "Releasing…" : `Release for ${forOther.holder}…`}
+        </Button>
+      )}
       {status.actions.finish ? (
         <Button size="sm" disabled={disabled} onClick={() => run("finish")}>
           {running === "finish" ? "Finishing…" : "Finish"}
@@ -1035,7 +1051,7 @@ function ReleaseDialog() {
       target.taskId,
       machine,
       "release",
-      releaseInput({ ...form, reason: form.reason }),
+      releaseInput({ ...form, reason: form.reason }, target.forOther),
       undefined,
       target.project?.selection,
     );
@@ -1051,10 +1067,17 @@ function ReleaseDialog() {
     >
       <DialogPopup className="max-w-lg" data-testid="release-dialog">
         <DialogHeader>
-          <DialogTitle>Release task</DialogTitle>
+          <DialogTitle>
+            {target.forOther ? `Release for ${target.forOther.holder}` : "Release task"}
+          </DialogTitle>
           <DialogDescription className="break-words">{target.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {target.forOther && (
+            <p className="mb-3 text-sm text-muted-foreground">
+              {target.forOther.holder} holds this task. Releasing it ends their claim.
+            </p>
+          )}
           {target.project?.releaseStatus && (
             <p className="mb-3 text-sm text-muted-foreground">
               Set the tracker status to {target.project.releaseStatus}.

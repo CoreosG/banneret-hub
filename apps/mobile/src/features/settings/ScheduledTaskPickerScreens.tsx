@@ -246,6 +246,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
+          thread.handoff?.state !== "departed" &&
           threadTitleMatchesQuery(thread.title, needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
