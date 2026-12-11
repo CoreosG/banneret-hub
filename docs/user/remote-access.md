@@ -111,6 +111,8 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
+If the machine is asleep or off, you can wake it from this dialog once you have told this machine how: on the machine the thread is on, run `t3 environment wake <environment-id> --command "<cmd>"` with whatever starts it, such as a Wake-on-LAN tool or your cloud provider's start command. **Wake** then appears under it.
+
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.

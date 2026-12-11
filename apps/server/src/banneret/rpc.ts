@@ -65,6 +65,7 @@ import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import { projectOrchestratorRpcHandlers } from "./ProjectOrchestratorLive.ts";
+import { machineWakeRpcHandlers } from "./MachineWake.ts";
 import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
@@ -126,6 +127,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...ThreadMove.rpcHandlers({ ...session, verifiedPerson: person }),
     ...(yield* openItemRpcHandlers(person)),
     ...(yield* projectOrchestratorRpcHandlers(person)),
+    ...(yield* machineWakeRpcHandlers(person)),
     ...(yield* needsResolveRpcHandlers(person)),
     ...memoryChipRpcHandlers(person),
     "memory.personalNotes": personalNotesHandler(person),

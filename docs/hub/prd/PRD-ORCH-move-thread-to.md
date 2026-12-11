@@ -23,8 +23,14 @@ a new project there (see "Following a move" and "Moving a thread").
 - A company's relay also records which machine and thread hold each of the person's roles, so another machine
   shows it [apps/server/src/banneret/OrchestratorRelay.ts].
 
+A link can have a wake command, offered under a machine that does not answer in **Continue on another machine**
+[map/machines-and-environments.md](../map/machines-and-environments.md), "Linked environments".
+
 ## Requirements
 
+- Agent decision, pending review: the fork has its own wake command until upstream's is released
+  (pingdotgg/t3code#47307), kept in a file in the state dir, set only by `t3 environment wake` and run only from
+  **Continue on another machine** by a person.
 - **R3 (ORCH-03, not built yet).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
     designation over their links (a Personal role is refused a move today).
