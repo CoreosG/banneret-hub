@@ -59,8 +59,8 @@ provider integration registry and hook translation are still proposed.
   the destination's content hash and modification time immediately before rename or unlink. If either
   differs from the preview, leave the file untouched, show **Changed since preview**, and continue the
   remaining files. A changed destination needs a fresh preview. The check and the final filesystem
-  operation have the small race window of a normal editor save. Setup sync supports Linux and macOS.
-  Windows displays that setup sync is unavailable.
+  operation have the small race window of a normal editor save. Setup sync supports Linux, macOS and
+  Windows.
 
   Before apply or undo replaces a file, save the operation, destination, before-and-after version
   hashes and sanitized recovery data to disk so they survive a crash. Keep undo data locally for 30 days.

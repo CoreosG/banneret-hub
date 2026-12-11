@@ -20,6 +20,19 @@ const worker = {
   command: Context.get(Context.empty(), HostProcess.ExecutablePath),
   entrypoint: NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url)),
 };
+const windows = platformUnderTest === "win32";
+// Windows creates file symlinks only in Developer Mode or elevated. Junctions need neither.
+const fileSymlinks = await (async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-symlink-"));
+  try {
+    await NodeFSP.symlink(folder, NodePath.join(folder, "link"), "file");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+})();
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await NodeFSP.rm(root, { recursive: true, force: true });
@@ -83,39 +96,30 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest, cursorInst
 }
 
 describe("agent setup sync", () => {
-  it.skipIf(platformUnderTest !== "linux" && platformUnderTest !== "darwin")(
-    "round-trips a Cursor server edit and restores the original bytes on undo",
-    async () => {
-      const f = await fixture(platformUnderTest, true);
-      const engine = f.make();
-      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
-      const cursor = NodePath.join(f.project, ".cursor", "mcp.json");
-      const original =
-        '\uFEFF{\r\n  "mcpServers": {"docs": {"url": "https://example.invalid/old"}}\r\n}\r\n';
-      await f.write(cursor, original);
-      const first = await run({ kind: "preview" });
-      expect(first.preview?.changes.map(({ provider }) => provider)).toEqual([
-        "claudeCode",
-        "codex",
-      ]);
-      await run({ kind: "apply", token: first.preview!.token });
+  it("round-trips a Cursor server edit and restores the original bytes on undo", async () => {
+    const f = await fixture(platformUnderTest, true);
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const cursor = NodePath.join(f.project, ".cursor", "mcp.json");
+    const original =
+      '\uFEFF{\r\n  "mcpServers": {"docs": {"url": "https://example.invalid/old"}}\r\n}\r\n';
+    await f.write(cursor, original);
+    const first = await run({ kind: "preview" });
+    expect(first.preview?.changes.map(({ provider }) => provider)).toEqual(["claudeCode", "codex"]);
+    await run({ kind: "apply", token: first.preview!.token });
 
-      const codex = NodePath.join(f.project, ".codex", "config.toml");
-      await f.write(codex, (await f.read(codex))!.replace("/old", "/new"));
-      const edit = await run({ kind: "syncNow" });
-      expect(edit.preview?.changes.map(({ provider }) => provider)).toEqual([
-        "claudeCode",
-        "cursor",
-      ]);
-      await run({ kind: "apply", token: edit.preview!.token });
-      expect(await f.read(cursor)).toContain("https://example.invalid/new");
+    const codex = NodePath.join(f.project, ".codex", "config.toml");
+    await f.write(codex, (await f.read(codex))!.replace("/old", "/new"));
+    const edit = await run({ kind: "syncNow" });
+    expect(edit.preview?.changes.map(({ provider }) => provider)).toEqual(["claudeCode", "cursor"]);
+    await run({ kind: "apply", token: edit.preview!.token });
+    expect(await f.read(cursor)).toContain("https://example.invalid/new");
 
-      const undo = await run({ kind: "undo" });
-      await run({ kind: "apply", token: undo.preview!.token });
-      expect(await NodeFSP.readFile(cursor)).toEqual(Buffer.from(original));
-      expect(await f.read(codex)).toContain("https://example.invalid/new");
-    },
-  );
+    const undo = await run({ kind: "undo" });
+    await run({ kind: "apply", token: undo.preview!.token });
+    expect(await NodeFSP.readFile(cursor)).toEqual(Buffer.from(original));
+    expect(await f.read(codex)).toContain("https://example.invalid/new");
+  });
 
   it("translates native server, skill companion and prompt files without enabling global sync", async () => {
     const f = await fixture();
@@ -247,51 +251,48 @@ describe("agent setup sync", () => {
     expect((await run({ kind: "status" })).status).toBe("syncing");
   });
 
-  it.skipIf(platformUnderTest !== "linux" && platformUnderTest !== "darwin")(
-    "never writes on a reference-only machine, in any scope",
-    async () => {
-      const f = await fixture();
-      const engine = f.make();
-      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
-      const first = await run({ kind: "preview" });
-      await run({ kind: "apply", token: first.preview!.token });
-      await f.write(f.skill(".claude"), "An edit");
-      await engine.tick("p", f.project);
-      f.advance(DEFAULT_BATCH_MS);
-      await engine.tick("p", f.project);
-      const automatic = await run({ kind: "status" });
-      expect(automatic.preview?.kind).toBe("automatic");
+  it("never writes on a reference-only machine, in any scope", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(f.skill(".claude"), "An edit");
+    await engine.tick("p", f.project);
+    f.advance(DEFAULT_BATCH_MS);
+    await engine.tick("p", f.project);
+    const automatic = await run({ kind: "status" });
+    expect(automatic.preview?.kind).toBe("automatic");
 
-      const marked = await engine.run("global", null, {
-        kind: "referenceOnly",
-        referenceOnly: true,
-      });
-      expect(marked.referenceOnly).toBe(true);
-      f.advance(PREVIEW_MS);
-      await engine.tick("p", f.project);
-      for (const action of [
-        { kind: "preview" },
-        { kind: "syncNow" },
-        { kind: "apply", token: automatic.preview!.token },
-        { kind: "undo" },
-      ] as const) {
-        await expect(run(action)).rejects.toThrow("referenceOnly");
-        // A restarted service reads the same mark.
-        await expect(f.make().run("p", f.project, action)).rejects.toThrow("referenceOnly");
-      }
-      expect(await run({ kind: "status" })).toMatchObject({
-        referenceOnly: true,
-        preview: null,
-        canUndo: false,
-      });
-      expect(await f.read(f.skill(".agents"))).toBeNull();
+    const marked = await engine.run("global", null, {
+      kind: "referenceOnly",
+      referenceOnly: true,
+    });
+    expect(marked.referenceOnly).toBe(true);
+    f.advance(PREVIEW_MS);
+    await engine.tick("p", f.project);
+    for (const action of [
+      { kind: "preview" },
+      { kind: "syncNow" },
+      { kind: "apply", token: automatic.preview!.token },
+      { kind: "undo" },
+    ] as const) {
+      await expect(run(action)).rejects.toThrow("referenceOnly");
+      // A restarted service reads the same mark.
+      await expect(f.make().run("p", f.project, action)).rejects.toThrow("referenceOnly");
+    }
+    expect(await run({ kind: "status" })).toMatchObject({
+      referenceOnly: true,
+      preview: null,
+      canUndo: false,
+    });
+    expect(await f.read(f.skill(".agents"))).toBeNull();
 
-      await run({ kind: "referenceOnly", referenceOnly: false });
-      await engine.tick("p", f.project);
-      expect((await run({ kind: "status" })).status).toBe("pending");
-      expect(await f.read(f.skill(".agents"))).toBeNull();
-    },
-  );
+    await run({ kind: "referenceOnly", referenceOnly: false });
+    await engine.tick("p", f.project);
+    expect((await run({ kind: "status" })).status).toBe("pending");
+    expect(await f.read(f.skill(".agents"))).toBeNull();
+  });
 
   it("stops the rest of a batch when the machine is marked reference only", async () => {
     const f = await fixture();
@@ -469,18 +470,20 @@ describe("agent setup sync", () => {
       const target = f.skill(".agents");
       await f.write(source, "First version");
       await apply("preview");
-      await NodeFSP.chmod(target, 0o640);
+      // Windows keeps only a read-only attribute, so every writable file reports 0666.
+      const mode = windows ? 0o666 : 0o640;
+      await NodeFSP.chmod(target, mode);
       await f.write(source, "New version");
       expect((await apply("syncNow")).skips).toHaveLength(0);
       expect(await f.read(target)).toBe("New version");
-      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(mode);
       await NodeFSP.unlink(source);
       expect((await apply("syncNow")).skips).toHaveLength(0);
       expect(await f.read(target)).toBeNull();
       const undo = await run({ kind: "undo" });
       await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
       expect(await f.read(target)).toBe("New version");
-      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(0o640);
+      expect((await NodeFSP.stat(target)).mode & 0o777).toBe(mode);
     },
   );
 
@@ -527,7 +530,7 @@ describe("agent setup sync", () => {
     await f.write(NodePath.join(outside, "skills/review/SKILL.md"), "Outside");
     await f.write(f.skill(".claude"), "Portable");
     const preview = await engine.run("p", f.project, { kind: "preview" });
-    await NodeFSP.symlink(outside, NodePath.join(f.project, ".agents"), "dir");
+    await NodeFSP.symlink(outside, NodePath.join(f.project, ".agents"), "junction");
     const result = await engine.run("p", f.project, {
       kind: "apply",
       token: preview.preview!.token,
@@ -1277,7 +1280,7 @@ describe("setup sync write safety", () => {
     expect(await NodeFSP.readFile(target, "utf8")).toBe("Review.");
   });
 
-  it.each(["hard link", "symlink"] as const)(
+  it.each(fileSymlinks ? (["hard link", "symlink"] as const) : (["hard link"] as const))(
     "refuses a journal %s before recovering provider files",
     async (kind) => {
       const f = await fixture();
@@ -1307,11 +1310,11 @@ describe("setup sync write safety", () => {
     const first = await engine.run("p", f.project, { kind: "preview" });
     f.guard(async () => {
       await NodeFSP.rename(dir, dir + "-moved");
-      await NodeFSP.symlink(outside, dir);
+      await NodeFSP.symlink(outside, dir, "junction");
     });
     await expect(
       engine.run("p", f.project, { kind: "apply", token: first.preview!.token }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/changed|protected/);
     expect(await NodeFSP.readdir(outside)).toEqual([]);
   });
 
@@ -1339,7 +1342,8 @@ describe("setup sync write safety", () => {
     const second = f.skill(".agents", "second");
     const moved = NodePath.join(f.home, "held");
     await NodeFSP.rename(second, moved);
-    await NodeFSP.symlink(moved, second);
+    // Either kind of link makes the destination protected.
+    await (fileSymlinks ? NodeFSP.symlink(moved, second) : NodeFSP.link(moved, second));
     const undo = await run({ kind: "undo" });
     expect(undo.hooks.map(({ id }) => id)).toEqual(["skill:first"]);
     const done = await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:first" });
@@ -1432,5 +1436,85 @@ describe("setup sync write safety", () => {
       ).rejects.toThrow(/ownership|changed/);
       expect(await f.read(path)).toBe("User-owned.");
     }
+  });
+});
+
+describe.runIf(windows)("setup sync on Windows", () => {
+  /**
+   * Holds `path` open the way a scanner does: readable by others, not replaceable. The returned
+   * function lets go 600 ms after the call.
+   */
+  async function lock(path: string) {
+    const holder = NodeChildProcess.spawn(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        `$f = [IO.File]::Open('${path}', 'Open', 'Read', 'Read'); 'locked'; $null = [Console]::In.ReadLine(); Start-Sleep -Milliseconds 600; $f.Close()`,
+      ],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    const exited = new Promise((resolve) => holder.once("close", resolve));
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    return async () => {
+      holder.stdin.end("\n");
+      await exited;
+    };
+  }
+
+  it("waits for another process to release the destination before replacing it", async () => {
+    const f = await fixture();
+    const path = f.skill(".claude");
+    await f.write(path, "Before.");
+    const files = nativeFiles(f.project, "win32", worker);
+    const current = (await files.read(path))!;
+    const release = await lock(path);
+    let released: Promise<void> | undefined;
+    try {
+      await files.replace(
+        { path, before: current.text, after: "After.", expected: current.stamp },
+        async () => {
+          // The worker commits as soon as this returns, so its first attempts meet the lock.
+          released = release();
+        },
+      );
+    } finally {
+      await (released ?? release());
+    }
+    expect(await f.read(path)).toBe("After.");
+    expect(await NodeFSP.readdir(NodePath.dirname(path))).toEqual(["SKILL.md"]);
+  });
+
+  it("leaves a read-only destination untouched", async () => {
+    const f = await fixture();
+    const path = f.skill(".claude");
+    await f.write(path, "Kept.");
+    await NodeFSP.chmod(path, 0o444);
+    try {
+      const files = nativeFiles(f.project, "win32", worker);
+      const current = (await files.read(path))!;
+      await expect(
+        files.replace(
+          { path, before: current.text, after: "Replaced.", expected: current.stamp },
+          async () => {},
+        ),
+      ).rejects.toThrow("protected");
+      expect(await f.read(path)).toBe("Kept.");
+      expect(await NodeFSP.readdir(NodePath.dirname(path))).toEqual(["SKILL.md"]);
+    } finally {
+      await NodeFSP.chmod(path, 0o666);
+    }
+  });
+
+  it("accepts an instruction import written with forward slashes", async () => {
+    const f = await fixture();
+    const canonical = NodePath.join(f.home, "AGENTS.md");
+    await f.write(canonical, "Run the checks.");
+    await f.write(
+      NodePath.join(f.home, ".claude/CLAUDE.md"),
+      `@${canonical.replaceAll("\\", "/")}`,
+    );
+    const view = await f.make().run("global", null, { kind: "status", includeInstructions: true });
+    expect(view.instructions).toEqual([]);
   });
 });
