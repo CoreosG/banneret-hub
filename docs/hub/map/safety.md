@@ -697,8 +697,6 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The signed machine policy has no relay side yet, sets no managed-policy limit and has no `policy outdated`
   label in the UI: [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
-- OpenCode and Antigravity do not yet support answer turns. →
-  [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 - A supervised shell limits only the company's own threads. A Full access thread of another workspace on the
   same machine is on the same network, so only a per-person sign-in on the server closes that. The composer does
   not yet grey out the modes the company refuses. →

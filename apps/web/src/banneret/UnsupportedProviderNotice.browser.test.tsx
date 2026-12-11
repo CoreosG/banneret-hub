@@ -51,8 +51,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
           driver: ProviderDriverKind.make("cursor"),
           enabled: true,
         },
-        [ProviderInstanceId.make("antigravity")]: {
-          driver: ProviderDriverKind.make("antigravity"),
+        [ProviderInstanceId.make("pi")]: {
+          driver: ProviderDriverKind.make("pi"),
           enabled: true,
         },
       },
@@ -139,7 +139,7 @@ function setup(resources: DisposableStack) {
         CODEX_PROVIDER,
         provider("kiro-work", "kiro", "kiro-model", "Kiro model"),
         provider("cursor-work", "cursor", "cursor-model", "Cursor model"),
-        provider("antigravity", "antigravity", "antigravity-model", "Antigravity model"),
+        provider("pi", "pi", "pi-model", "Pi model"),
       ],
     }),
   );
@@ -227,11 +227,11 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
   await expect.element(page.getByRole("button", { name: "Kiro model", exact: true })).toBeVisible();
   await expect.element(copy()).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Kiro model", exact: true }).click();
-  await page.getByRole("button", { name: "Antigravity", exact: true }).click();
-  await page.getByRole("option", { name: /Antigravity model/ }).click();
-  await expect.element(title("Antigravity")).toBeVisible();
-  await expect.element(copy("Antigravity")).toBeVisible();
-  await expect.element(dismiss("Antigravity")).toBeVisible();
+  await page.getByRole("button", { name: "Pi", exact: true }).click();
+  await page.getByRole("option", { name: /Pi model/ }).click();
+  await expect.element(title("Pi")).toBeVisible();
+  await expect.element(copy("Pi")).toBeVisible();
+  await expect.element(dismiss("Pi")).toBeVisible();
 });
 
 it("dismisses the notice for the thread when storage writes fail", async () => {
@@ -273,12 +273,10 @@ it("shows the notice for the handoff destination on a started thread", async () 
   await expect.element(title("Kiro")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Kiro model", exact: true }).click();
-  await page.getByRole("button", { name: "Antigravity", exact: true }).click();
-  await page.getByRole("option", { name: /Antigravity model/ }).click();
-  await expect
-    .element(page.getByRole("button", { name: "Antigravity model", exact: true }))
-    .toBeVisible();
-  await expect.element(title("Antigravity")).toBeVisible();
+  await page.getByRole("button", { name: "Pi", exact: true }).click();
+  await page.getByRole("option", { name: /Pi model/ }).click();
+  await expect.element(page.getByRole("button", { name: "Pi model", exact: true })).toBeVisible();
+  await expect.element(title("Pi")).toBeVisible();
 });
 
 it("skips the unsupported provider notice for Cursor", async () => {

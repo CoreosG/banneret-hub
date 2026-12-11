@@ -606,7 +606,13 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
     Schema.Struct({
       mcpServers: Schema.Record(
         Schema.String,
-        Schema.Struct({ disabled: Schema.optional(Schema.Boolean) }),
+        Schema.Struct({
+          disabled: Schema.optional(Schema.Boolean),
+          serverUrl: Schema.optional(Schema.Unknown),
+          url: Schema.optional(Schema.Unknown),
+          command: Schema.optional(Schema.Unknown),
+          args: Schema.optional(Schema.Unknown),
+        }),
       ),
     }),
   ),
@@ -648,29 +654,36 @@ const isAntigravityPluginLoaded = Effect.fn("isAntigravityPluginLoaded")(functio
   return false;
 });
 
-const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFile: string) {
+/** The enabled servers in one `mcp_config.json`. */
+export const decodeAntigravityMcpServers = (text: string) =>
+  decodeAntigravityMcpConfig(text).pipe(
+    Effect.map((config) =>
+      Object.entries(config.mcpServers).filter(([, server]) => server.disabled !== true),
+    ),
+  );
+
+type AntigravityMcpServers = Effect.Success<ReturnType<typeof decodeAntigravityMcpServers>>;
+
+const readEnabledMcpServers = Effect.fn("readEnabledMcpServers")(function* (configFile: string) {
   const fs = yield* FileSystem.FileSystem;
-  const config = yield* fs
-    .readFileString(configFile)
-    .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
-  if (Option.isNone(config)) return [];
-  return Object.entries(config.value.mcpServers)
-    .filter(([, server]) => server.disabled !== true)
-    .map(([name]) => name);
+  return yield* fs.readFileString(configFile).pipe(
+    Effect.flatMap(decodeAntigravityMcpServers),
+    Effect.orElseSucceed((): AntigravityMcpServers => []),
+  );
 });
 
-export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
+export const readAntigravityProfileMcpServers = Effect.fn("readAntigravityProfileMcpServers")(
   function* (profileDirectory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const configDirectory = path.join(profileDirectory, "config");
-    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+    const servers = yield* readEnabledMcpServers(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
     const plugins = yield* fs
       .readDirectory(pluginsDirectory)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    if (plugins.length === 0) return names;
+    if (plugins.length === 0) return servers;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))
       .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
@@ -683,10 +696,21 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
         continue;
       }
       // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
-      const pluginNames = yield* readEnabledMcpNames(path.join(pluginDirectory, "mcp_config.json"));
-      names.push(...pluginNames.map((name) => `${plugin}_${name}`));
+      const own = yield* readEnabledMcpServers(path.join(pluginDirectory, "mcp_config.json"));
+      servers.push(
+        ...own.map(([name, server]): AntigravityMcpServers[number] => [
+          `${plugin}_${name}`,
+          server,
+        ]),
+      );
     }
-    return names;
+    return servers;
+  },
+);
+
+export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
+  function* (profileDirectory: string) {
+    return (yield* readAntigravityProfileMcpServers(profileDirectory)).map(([name]) => name);
   },
 );
 
