@@ -15,6 +15,7 @@ import { BANNERET_RELAY_RPC_SCOPES } from "./banneretRelay.ts";
 
 import { setupSyncMethod } from "./banneretSetupSync.ts";
 import { servedSkillsMethod } from "./banneretServedSkills.ts";
+import { instructionsMethod } from "./banneretInstructions.ts";
 import { ORCHESTRATOR_WATCH_RPC_SCOPES } from "./banneretOrchestratorWatch.ts";
 import { PROJECT_ORCHESTRATOR_RPC_SCOPES } from "./banneretProjectOrchestrator.ts";
 import { PERSON_DEVICE_RPC_SCOPES } from "./banneretPersonDevices.ts";
@@ -29,6 +30,7 @@ export const banneretRpcScopes = {
   [setupSyncMethod]: AuthSettingsWriteScope,
   // The handler also refuses any change from a session that is not a person's.
   [servedSkillsMethod]: AuthSettingsWriteScope,
+  [instructionsMethod]: AuthSettingsWriteScope,
   [WORKSPACE_FILES_WS_METHODS.move]: AuthFilesystemWriteScope,
   [WORKSPACE_FILES_WS_METHODS.delete]: AuthFilesystemWriteScope,
   [WORKSPACE_FILES_WS_METHODS.makeDirectory]: AuthFilesystemWriteScope,

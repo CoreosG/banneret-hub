@@ -14,8 +14,9 @@ Agents may propose personal or private project skills; the person approves them 
 The fork ships nine **default skills** (layer `default`) as examples a company can replace.
 
 **Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). The Hub reads them to
-list what a chat follows, to look for contradictions and to match memory notes. It writes none of them. The one
-Hub line a company adds to a repository's instructions is the **join line**.
+list what a chat follows, to look for contradictions and to match memory notes. It writes only the personal ones,
+and only on a computer whose person turned [one instructions file](#one-instructions-file) on. The one Hub line a
+company adds to a repository's instructions is the **join line**.
 
 ## Parts
 
@@ -28,6 +29,7 @@ Hub line a company adds to a repository's instructions is the **join line**.
 | Skill proposals (stored as notes of kind `skill`)   | app server            | [apps/server/src/banneret/memory/store.ts:232-244, 427-450]                                               |
 | Solo machine switch "Banneret skills"               | app server + Settings | [apps/server/src/banneret/memory/settings.ts:9, 34-53], [apps/web/src/banneret/MemorySettings.tsx:90-110] |
 | Company skill catalog `GET /relay/v1/skills`        | relay contract        | [docs/banneret/relay-v1/README.md:32]                                                                     |
+| One instructions file (preview, apply, undo)        | app server + Settings | [apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx]            |
 | Served skills installed on a machine (opt-in)       | app server            | [apps/server/src/banneret/skills/served.ts], [apps/server/src/banneret/skills/ServedSkills.ts]            |
 | Join line and join page                             | app server            | [apps/server/src/banneret/agents/join.ts:6-13, 105-133]                                                   |
 | Provider profiles (which files each provider reads) | plugin kit            | [docs/banneret/provider-profiles.md:21-35]                                                                |
@@ -259,6 +261,35 @@ call but `status` needs the person [apps/server/src/banneret/skills/ServedSkills
 
 A local edit is found at the next check or status read, not as it is typed.
 
+### One instructions file
+
+**Settings → Memory → Instructions**, one group per connected computer. Off until the person previews and applies
+it there. It keeps their personal instructions in `~/AGENTS.md` and makes each installed provider follow that
+file, as its profile allows: a provider that imports files gets a three-line pointer, one that cannot gets a copy
+in a marked block of its own file, and one without a personal file gets nothing. The
+[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. Nothing a repository
+tracks is written.
+
+The preview sorts the text that would move into **For every agent**, **Only for** that agent (moved to its own
+rules file) and **Said twice**, above each file's changes. A line is an agent's own when it, or a heading above
+it, names the agent, its home folder or a feature its profile lists in `ownTerms`; so is an `@` import.
+
+| Screen state          | When                                                                     | The person can                                |
+| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------- |
+| Off                   | Never applied                                                            | Preview changes                               |
+| Preview               | After **Preview changes**; nothing is written yet                        | Apply, cancel                                 |
+| Applied               | Every file is as the Hub wrote it. Backups are listed for 30 days        | View a backup, undo                           |
+| Needs you, edited     | A pointer or copy block was edited                                       | Move to `AGENTS.md`, keep for the agent, drop |
+| Needs you, other      | A file was deleted, is behind, is hidden by an override or can't be read | Preview and apply again, where that helps     |
+| Undone                | After **Undo**. Files edited since apply are left and named              | Preview changes                               |
+| Reference only        | The computer is marked [reference only](#agent-setup-sync)               | Switch the mark off                           |
+| Couldn't write a file | A write failed during apply; files already written are put back          | Preview again                                 |
+
+Every request is the person's own, including reading the state, because the answers hold their files' text. A
+file that is linked, tracked by a repository, managed, or looks like it holds a secret is left alone and named.
+Files are read when the settings open, with no timer
+[apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx].
+
 ## Interactions
 
 - `GET /relay/v1/capabilities` then `GET /relay/v1/skills`, both signed, for the company layer
@@ -295,9 +326,9 @@ A local edit is found at the next check or status read, not as it is typed.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- `AGENTS.md` as the one instructions source, with a per-machine opt-in shim, is not built; its states are
-  specified. See
-  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec).
+- [One instructions file](#one-instructions-file) has no **Keep in step automatically**, and nothing checks its
+  files when a turn ends. In a project, a provider that does not read `AGENTS.md` still gets no help. See
+  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
 - **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
   Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
@@ -337,8 +368,9 @@ The person may otherwise select a provider and confirm a second preview. Other i
 A machine can be marked **reference only**, which covers every scope on it. Setup sync then refuses preview,
 apply, undo and every other action that leads to a write, drops pending previews and stops polling. A batch
 already being applied stops at its next file. Status, turning a scope off and changing the wait still work.
-The mark is the file `<stateDir>/banneret/reference-only` (RPC action `referenceOnly`); Settings shows
-**Reference-only machine** and has no control to set it yet. Unmarking starts a fresh wait for unsynced edits.
+The mark is the file `<stateDir>/banneret/reference-only` (RPC action `referenceOnly`), switched under
+**Settings → Memory → Instructions → Reference only**; setup sync shows **Reference-only machine**. Unmarking
+starts a fresh wait for unsynced edits.
 
 The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
 under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
@@ -394,9 +426,8 @@ any proposed hook requires its own approval.
 **Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
 setup sync is off. The comparison reads instruction files on settings open or explicit refresh. Both
 switches off leaves no setup polling active. Personal differences appear as proposals for review and project differences as
-read-only notices. Neither flow writes an instruction file or copies the text to a provider. The
-[canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
-merge and shim workflow.
+read-only notices. Neither flow writes an instruction file or copies the text to a provider; the personal merge
+is [one instructions file](#one-instructions-file).
 
 A local adapter can supplement a built-in target's translation. The operator registers its
 [plugin manifest](../../banneret/plugins.md#setup-translation) in

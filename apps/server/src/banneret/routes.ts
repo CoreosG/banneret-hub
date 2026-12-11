@@ -37,6 +37,7 @@ import { ThreadHandoff as ThreadHandoffService } from "../peer/handoff/ThreadHan
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 import * as ServedSkills from "./skills/ServedSkills.ts";
+import * as Instructions from "./instructions/Instructions.ts";
 import * as CompanyFolderBackfill from "./companyFolderBackfill.ts";
 import * as CompanyThresholdsWatch from "./resources/CompanyThresholdsWatch.ts";
 
@@ -92,6 +93,7 @@ const services = Layer.mergeAll(
   Layer.provideMerge(BanneretRelayFeed.layer),
   // Below the feed, which tells it when the company's skills change.
   Layer.provideMerge(ServedSkills.layer),
+  Layer.provideMerge(Instructions.layer),
   Layer.provideMerge(LeaseService.layer),
   // Below both: the feed writes each relay's workflow document, take and release read it.
   Layer.provideMerge(WorkflowDocument.layer),

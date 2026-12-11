@@ -1,6 +1,6 @@
 // Banneret Hub: keeping a person's instructions in AGENTS.md, with their other agents' files pointing
 // to it. They preview every change, the originals are backed up, and a file edited later is never
-// overwritten. Off until switched on, on each computer. Not wired yet.
+// overwritten. Off until switched on, on each computer. InstructionsGroup.tsx wires these.
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Switch } from "../components/ui/switch";
+import { followers, named } from "./instructions.logic";
 import { DiffLines } from "./ui/DiffLines";
 
 /** "edited": applied, and one of the pointer files was changed since. */
@@ -33,12 +34,23 @@ export type InstructionsStatus = "off" | "applied" | "edited" | "undone";
 
 export function InstructionsSection({
   status,
+  agents,
   referenceOnly,
+  canUndo = true,
+  disabled = false,
+  machine,
   onPreview,
   onUndo,
   onReferenceOnlyChange,
 }: {
   readonly status: InstructionsStatus;
+  /** The agents whose files follow AGENTS.md. */
+  readonly agents: ReadonlyArray<string>;
+  /** False once the saved originals are too old to restore. */
+  readonly canUndo?: boolean;
+  readonly disabled?: boolean;
+  /** The computer's name, when more than one is connected. */
+  readonly machine?: string;
   /** Nothing may be written on this computer. */
   readonly referenceOnly: boolean;
   readonly onPreview: () => void;
@@ -47,7 +59,7 @@ export function InstructionsSection({
 }) {
   const applied = status === "applied" || status === "edited";
   return (
-    <SettingsSection title="Instructions">
+    <SettingsSection title={machine ? `Instructions · ${machine}` : "Instructions"}>
       <SettingsRow
         title={
           <span className="flex items-center gap-2">
@@ -69,7 +81,7 @@ export function InstructionsSection({
         }
         description={
           applied
-            ? "AGENTS.md is the one place to edit. Claude's file points to it."
+            ? `AGENTS.md is the one place to edit. ${followers(agents)}`
             : status === "undone"
               ? "Your original files are back."
               : "Keep your instructions in AGENTS.md and point your other agents to it. Nothing is written until you apply."
@@ -82,12 +94,12 @@ export function InstructionsSection({
           ) : undefined
         }
         control={
-          applied ? (
-            <Button size="sm" variant="outline" onClick={onUndo}>
+          applied && canUndo ? (
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onUndo}>
               Undo…
             </Button>
           ) : (
-            <Button size="sm" disabled={referenceOnly} onClick={onPreview}>
+            <Button size="sm" disabled={disabled || referenceOnly} onClick={onPreview}>
               Preview changes
             </Button>
           )
@@ -100,7 +112,7 @@ export function InstructionsSection({
           <Switch
             aria-label="Reference only"
             checked={referenceOnly}
-            disabled={applied}
+            disabled={disabled || applied}
             onCheckedChange={onReferenceOnlyChange}
           />
         }
@@ -113,18 +125,22 @@ export function InstructionBackups({
   backups,
   onView,
 }: {
-  readonly backups: ReadonlyArray<{ readonly file: string; readonly saved: string }>;
-  readonly onView: (file: string) => void;
+  readonly backups: ReadonlyArray<{
+    readonly id: string;
+    readonly file: string;
+    readonly saved: string;
+  }>;
+  readonly onView: (id: string) => void;
 }) {
   return (
     <SettingsSection title="Backups" description="Your originals, kept for 30 days.">
       {backups.map((backup) => (
         <SettingsRow
-          key={backup.file}
+          key={backup.id}
           title={backup.file}
           description={backup.saved}
           control={
-            <Button size="xs" variant="ghost" onClick={() => onView(backup.file)}>
+            <Button size="xs" variant="ghost" onClick={() => onView(backup.id)}>
               View
             </Button>
           }
@@ -137,13 +153,21 @@ export function InstructionBackups({
 /** A pointer file the person wrote in after applying. Their line stays until they choose. */
 export function InstructionsEditedCard({
   file,
+  agent,
   added,
+  copy = false,
+  disabled = false,
   onMove,
   onKeep,
   onDiscard,
 }: {
   readonly file: string;
+  readonly agent: string;
+  /** The lines the person added; empty when they only took some out. */
   readonly added: string;
+  /** The file holds a copy of AGENTS.md instead of pointing to it. */
+  readonly copy?: boolean;
+  readonly disabled?: boolean;
   readonly onMove: () => void;
   readonly onKeep: () => void;
   readonly onDiscard: () => void;
@@ -158,17 +182,30 @@ export function InstructionsEditedCard({
         {file} was edited
       </h3>
       <p className="text-muted-foreground text-sm">
-        It should only point to AGENTS.md. Your new line is safe until you choose.
+        {copy ? "Its copy of AGENTS.md was changed." : "It should only point to AGENTS.md."}{" "}
+        {added
+          ? "Your new line is safe until you choose."
+          : "Nothing is rewritten until you choose."}
       </p>
-      <DiffLines title={file} lines={["  @AGENTS.md", `+ ${added}`]} />
+      <DiffLines
+        title={file}
+        lines={[
+          ...(copy ? [] : ["  @AGENTS.md"]),
+          ...(added ? added.split("\n").map((line) => `+ ${line}`) : []),
+        ]}
+      />
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={onMove}>
-          Move to AGENTS.md
-        </Button>
-        <Button size="sm" variant="outline" onClick={onKeep}>
-          Keep for Claude only
-        </Button>
-        <Button size="sm" variant="destructive-outline" onClick={onDiscard}>
+        {added ? (
+          <>
+            <Button size="sm" disabled={disabled} onClick={onMove}>
+              Move to AGENTS.md
+            </Button>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onKeep}>
+              Keep for {agent} only
+            </Button>
+          </>
+        ) : null}
+        <Button size="sm" variant="destructive-outline" disabled={disabled} onClick={onDiscard}>
           Discard
         </Button>
       </div>
@@ -200,19 +237,27 @@ export function InstructionsFailedAlert({
 }
 
 export interface InstructionsPreview {
+  /** How many files change, and that originals are saved. */
+  readonly summary: string;
+  /** The heading over the groups; left out when no file's text is merged. */
+  readonly sorted?: string;
   /** The merge in plain groups, shown above the file changes. */
   readonly groups: ReadonlyArray<{ readonly title: string; readonly lines: ReadonlyArray<string> }>;
   readonly files: ReadonlyArray<{ readonly title: string; readonly diff: ReadonlyArray<string> }>;
+  /** Files that are left alone, and why. */
+  readonly notes?: ReadonlyArray<string>;
 }
 
 export function InstructionsPreviewDialog({
   open,
   preview,
+  applying = false,
   onCancel,
   onApply,
 }: {
   readonly open: boolean;
   readonly preview: InstructionsPreview;
+  readonly applying?: boolean;
   readonly onCancel: () => void;
   readonly onApply: () => void;
 }) {
@@ -221,30 +266,35 @@ export function InstructionsPreviewDialog({
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Preview changes</DialogTitle>
-          <DialogDescription>
-            2 files change. Originals are saved first. Files in your projects are not touched.
-          </DialogDescription>
+          <DialogDescription>{preview.summary}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-3">
-            <h4 className="font-medium text-sm">Your Claude file, sorted</h4>
-            <div className="divide-y rounded-lg border">
-              {preview.groups.map((group) => (
-                <div key={group.title} className="flex flex-col gap-1 px-3 py-2.5">
-                  <h5 className="flex items-center gap-2 font-medium text-sm">
-                    {group.title}
-                    <Badge variant="secondary">{group.lines.length}</Badge>
-                  </h5>
-                  {group.lines.map((line) => (
-                    <p key={line} className="text-muted-foreground text-xs">
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              ))}
-            </div>
+            {preview.sorted ? <h4 className="font-medium text-sm">{preview.sorted}</h4> : null}
+            {preview.groups.length ? (
+              <div className="divide-y rounded-lg border">
+                {preview.groups.map((group) => (
+                  <div key={group.title} className="flex flex-col gap-1 px-3 py-2.5">
+                    <h5 className="flex items-center gap-2 font-medium text-sm">
+                      {group.title}
+                      <Badge variant="secondary">{group.lines.length}</Badge>
+                    </h5>
+                    {group.lines.map((line) => (
+                      <p key={line} className="text-muted-foreground text-xs">
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {preview.files.map((file) => (
               <DiffLines key={file.title} title={file.title} lines={file.diff} />
+            ))}
+            {preview.notes?.map((note) => (
+              <p key={note} className="text-muted-foreground text-xs">
+                {note}
+              </p>
             ))}
           </div>
         </DialogPanel>
@@ -252,7 +302,9 @@ export function InstructionsPreviewDialog({
           <Button variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button onClick={onApply}>Apply</Button>
+          <Button disabled={applying} onClick={onApply}>
+            Apply
+          </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
@@ -261,10 +313,13 @@ export function InstructionsPreviewDialog({
 
 export function UndoInstructionsDialog({
   open,
+  files,
   onOpenChange,
   onConfirm,
 }: {
   readonly open: boolean;
+  /** The files that go back. */
+  readonly files: ReadonlyArray<string>;
   readonly onOpenChange: (open: boolean) => void;
   readonly onConfirm: () => void;
 }) {
@@ -274,7 +329,9 @@ export function UndoInstructionsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Undo instructions changes?</AlertDialogTitle>
           <AlertDialogDescription>
-            AGENTS.md and CLAUDE.md go back to exactly how they were before you applied.
+            {files.length === 0
+              ? "The files that were added are removed."
+              : `${named(files)} ${files.length === 1 ? "goes back to exactly how it was" : "go back to exactly how they were"} before you applied.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

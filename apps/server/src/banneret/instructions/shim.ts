@@ -1,0 +1,576 @@
+// @effect-diagnostics nodeBuiltinImport:off - the saved record and the backups beside the guarded writes.
+// Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md with each provider's file
+// following it, only after its person previewed and applied that
+// (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec). A file edited since the Hub
+// wrote it is never overwritten. Provider files go through setup sync's guarded reads and writes, so
+// links and git-tracked files stay untouched.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import {
+  type InstructionsChange,
+  type InstructionsDrift,
+  InstructionsError,
+  type InstructionsPreviewView,
+  type InstructionsView,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { retryLockedRename } from "../retryLockedRename.ts";
+import { safeText } from "../setupSync/adapters.ts";
+import type { SetupFiles } from "../setupSync/files.ts";
+import { fingerprint, referenceMarkerPath, RETENTION_MS } from "../setupSync/model.ts";
+import { append, knownLines, plain, sort, units, type Unit } from "./sort.ts";
+import type { Target, Unsupported } from "./targets.ts";
+
+const SHIM_MARK = "<!-- banneret:shim -->";
+const SHIM_LINE = "Edit ~/AGENTS.md, not this file.";
+export const SHIM = `${SHIM_MARK}\n${SHIM_LINE}\n@~/AGENTS.md\n`;
+
+const block = /<!-- banneret:copy sha256=([0-9a-f]{64}) -->[\s\S]*?<!-- banneret:copy end -->/;
+const copyBlock = (source: string) =>
+  `<!-- banneret:copy sha256=${fingerprint(source.trim())} -->\n${source.trim()}\n<!-- banneret:copy end -->`;
+const withBlock = (own: string, next: string) =>
+  block.test(own)
+    ? own.replace(block, () => next)
+    : `${own.trim() ? `${own.trimEnd()}\n\n` : ""}${next}\n`;
+
+const Entry = Schema.Struct({
+  kind: Schema.Literals(["source", "pointer", "rules", "copy"]),
+  agent: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  /** Exactly what the Hub last wrote there. */
+  wrote: Schema.String,
+  /** A pointer's rules file: where lines kept for that provider go. */
+  rules: Schema.optionalKey(Schema.String),
+  /** Files that, with text in them, are read instead of this one. */
+  overrides: Schema.Array(Schema.String),
+  /** The saved original, under the backups folder; null when there was no file. */
+  backup: Schema.NullOr(Schema.String),
+  savedAt: Schema.Number,
+  /** The person changed it between two applies, so Undo leaves it. */
+  mine: Schema.optionalKey(Schema.Boolean),
+});
+type Entry = typeof Entry.Type;
+
+const Saved = Schema.Struct({
+  state: Schema.Literals(["applied", "undone"]),
+  appliedAt: Schema.Number,
+  files: Schema.Record(Schema.String, Entry),
+  /** What the last undo left as it was. */
+  left: Schema.Array(Schema.String),
+});
+type Saved = typeof Saved.Type;
+const decodeSaved = Schema.decodeUnknownSync(Schema.fromJsonString(Saved));
+
+type Read = Awaited<ReturnType<SetupFiles["read"]>>;
+
+interface Planned extends InstructionsChange {
+  readonly expected: NonNullable<Read>["stamp"] | null;
+  readonly rules?: string;
+  readonly overrides: ReadonlyArray<string>;
+}
+
+interface Plan {
+  readonly id: string;
+  readonly changes: ReadonlyArray<Planned>;
+  /** The hash of every file the preview was made from. */
+  readonly watched: ReadonlyMap<string, string | null>;
+}
+
+/** The lines of a followed file that the Hub did not put there. */
+function added(entry: Entry, text: string) {
+  const inBlock = entry.kind === "copy" && block.test(text);
+  const [was, is] = inBlock
+    ? [block.exec(entry.wrote)![0], block.exec(text)![0]]
+    : [entry.wrote, text];
+  const had = new Set(was.split(/\r?\n/).map((line) => line.trim()));
+  return is
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !had.has(line.trim()) && !line.startsWith("<!-- banneret:"))
+    .join("\n");
+}
+
+const edited = (entry: Entry, text: string) =>
+  entry.kind === "copy"
+    ? block.exec(text)?.[0] !== block.exec(entry.wrote)?.[0]
+    : text !== entry.wrote;
+
+/** Lines moved into the rules folder still find the files they import. */
+const fromRulesFolder = (unit: Unit): Unit => ({
+  ...unit,
+  text: unit.text.replace(/^@(?![~/\\]|[A-Za-z]:)/, "@../"),
+});
+
+export function makeInstructions(options: {
+  readonly stateDir: string;
+  readonly home: string;
+  readonly files: SetupFiles;
+  readonly supported: boolean;
+  /** The providers on this machine that the Hub knows how to point at the shared file. */
+  readonly targets: () => Promise<ReadonlyArray<Target | Unsupported>>;
+}) {
+  const { stateDir, home, files } = options;
+  const sourcePath = NodePath.join(home, "AGENTS.md");
+  const savedPath = NodePath.join(stateDir, "banneret", "instructions.json");
+  const backups = NodePath.join(stateDir, "banneret", "instructions-backups");
+  /** A preview waiting for its apply; a restart forgets it. */
+  let pending: Plan | undefined;
+
+  const load = async (): Promise<Saved | null> => {
+    try {
+      return decodeSaved(await NodeFSP.readFile(savedPath, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
+
+  const save = async (saved: Saved | null) => {
+    if (!saved) return NodeFSP.rm(savedPath, { force: true });
+    await NodeFSP.mkdir(NodePath.dirname(savedPath), { recursive: true });
+    await NodeFSP.writeFile(`${savedPath}.new`, JSON.stringify(saved), { mode: 0o600 });
+    await Effect.runPromise(
+      retryLockedRename(
+        Effect.tryPromise({
+          try: () => NodeFSP.rename(`${savedPath}.new`, savedPath),
+          catch: (cause) => ({ cause }),
+        }),
+        // Rejects with the rename's own error.
+      ).pipe(Effect.catch(({ cause }) => Effect.die(cause))),
+    );
+  };
+
+  const keep = async (name: string, text: string) => {
+    const path = NodePath.join(backups, name);
+    await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true, mode: 0o700 });
+    const file = await NodeFSP.open(path, "wx", 0o600);
+    try {
+      await file.writeFile(text);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+  };
+
+  const original = (entry: Entry) =>
+    entry.backup === null
+      ? Promise.resolve(null)
+      : NodeFSP.readFile(NodePath.join(backups, entry.backup), "utf8");
+
+  /** Backup folders are named after when they were made. */
+  const prune = async (now: number) => {
+    for (const name of await NodeFSP.readdir(backups).catch(() => [])) {
+      if (now - Number(name.split("-")[0]) > RETENTION_MS)
+        await NodeFSP.rm(NodePath.join(backups, name), { recursive: true, force: true });
+    }
+  };
+
+  const look = async (path: string, allowTracked = false): Promise<Read | "protected"> => {
+    try {
+      return await files.read(path, { allowTracked });
+    } catch {
+      return "protected";
+    }
+  };
+
+  const replace = (path: string, from: Read, after: string | null) =>
+    files.replace(
+      { path, before: from?.text ?? null, after, expected: from?.stamp ?? null },
+      async () => {},
+    );
+
+  const referenceOnly = () =>
+    NodeFSP.access(referenceMarkerPath(stateDir)).then(
+      () => true,
+      () => false,
+    );
+
+  const refuseReferenceOnly = async () => {
+    if (await referenceOnly()) throw new InstructionsError({ reason: "refused" });
+  };
+
+  async function driftOf(saved: Saved): Promise<InstructionsDrift[]> {
+    const found: InstructionsDrift[] = [];
+    const source = await look(sourcePath, true);
+    const sourceText = source === "protected" ? undefined : (source?.text ?? "");
+    if (sourceText !== undefined && !sourceText.trim())
+      found.push({
+        path: sourcePath,
+        label: "AGENTS.md",
+        agent: null,
+        state: "source_missing",
+        added: "",
+      });
+    for (const [path, entry] of Object.entries(saved.files)) {
+      if (entry.kind !== "pointer" && entry.kind !== "copy") continue;
+      const report = (state: InstructionsDrift["state"], lines = "") =>
+        found.push({
+          path,
+          label: entry.label,
+          agent: entry.agent,
+          state,
+          added: lines,
+          ...(entry.kind === "copy" && { copy: true }),
+        });
+      const file = await look(path);
+      if (file === "protected") report("protected");
+      else if (!file) report("missing");
+      else if (edited(entry, file.text))
+        report("edited", safeText(file.text) ? added(entry, file.text) : "");
+      else {
+        let hidden = false;
+        for (const override of entry.overrides) {
+          const other = await look(override, true);
+          if (other !== "protected" && other?.text.trim()) hidden = true;
+        }
+        if (hidden) report("hidden");
+        else if (
+          entry.kind === "copy" &&
+          sourceText?.trim() &&
+          block.exec(file.text)?.[1] !== fingerprint(sourceText.trim())
+        )
+          report("behind");
+      }
+    }
+    return found;
+  }
+
+  async function status(now: number): Promise<InstructionsView> {
+    await prune(now);
+    const saved = await load();
+    const applied = saved?.state === "applied";
+    const entries = Object.entries(saved?.files ?? {});
+    const agents = applied
+      ? entries.flatMap(([, entry]) =>
+          entry.kind === "pointer" || entry.kind === "copy" ? [entry.agent!] : [],
+        )
+      : (await options.targets()).flatMap((target) => ("reason" in target ? [] : [target.agent]));
+    const savedBackups = [];
+    for (const [path, entry] of entries) {
+      if (entry.backup === null || now - entry.savedAt > RETENTION_MS) continue;
+      savedBackups.push({
+        path,
+        label: entry.label,
+        savedAt: DateTime.formatIso(DateTime.makeUnsafe(entry.savedAt)),
+      });
+    }
+    return {
+      supported: options.supported,
+      state: saved?.state ?? "off",
+      referenceOnly: await referenceOnly(),
+      agents: [...new Set(agents)],
+      drift: applied ? await driftOf(saved) : [],
+      backups: savedBackups,
+      canUndo: applied && now - saved.appliedAt <= RETENTION_MS,
+      left: saved?.state === "undone" ? saved.left : [],
+    };
+  }
+
+  /** Every change a preview shows. Writes nothing. */
+  async function plan() {
+    const saved = await load();
+    const applied = saved?.state === "applied" ? saved.files : {};
+    const source = await look(sourcePath, true);
+    if (source === "protected")
+      throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
+    const watched = new Map([[sourcePath, source?.stamp.hash ?? null]]);
+    let known = knownLines(source?.text ?? "");
+    const shared: Unit[] = [];
+    const said: Unit[] = [];
+    const twice: Unit[] = [];
+    const only: Array<{ agent: string; lines: string[] }> = [];
+    const merged: string[] = [];
+    const skipped: Array<InstructionsPreviewView["skipped"][number]> = [];
+    const pointers: Planned[] = [];
+    const rules: Planned[] = [];
+    const copies: Array<{ target: Target; file: Read; label: string }> = [];
+
+    for (const target of await options.targets()) {
+      if ("reason" in target) {
+        skipped.push({ label: target.agent, reason: target.reason });
+        continue;
+      }
+      if (NodePath.relative(target.file, sourcePath) === "") continue;
+      const label =
+        target.mode === "pointer" ? NodePath.basename(target.file) : `${target.agent}'s AGENTS.md`;
+      const file = await look(target.file);
+      if (file === "protected" || (file && !safeText(file.text))) {
+        skipped.push({ label, reason: file === "protected" ? "protected" : "unsafe" });
+        continue;
+      }
+      watched.set(target.file, file?.stamp.hash ?? null);
+      const entry = applied[target.file];
+      // An edited file has its own card; a preview never offers to overwrite it.
+      if (entry && file && edited(entry, file.text)) continue;
+      if (target.mode === "copy") {
+        copies.push({ target, file, label });
+        continue;
+      }
+      const pointer: Planned = {
+        path: target.file,
+        kind: "pointer",
+        agent: target.agent,
+        label,
+        before: file?.text ?? null,
+        expected: file?.stamp ?? null,
+        after: SHIM,
+        rules: target.rules!,
+        overrides: [],
+      };
+      if (!file || file.text === SHIM) {
+        pointers.push(pointer);
+        continue;
+      }
+      const own = file.text
+        .split(/\r?\n/)
+        .filter((line) => line !== SHIM_MARK && line !== SHIM_LINE)
+        .join("\n");
+      const knownWithThis = new Set(known);
+      const sorted = sort(own, target.words, knownWithThis);
+      if (sorted.only.length) {
+        const rulesLabel = `${target.agent}'s own rules`;
+        const current = await look(target.rules!);
+        // With nowhere to move its own lines, the file stays as it is.
+        if (current === "protected" || (current && !safeText(current.text))) {
+          skipped.push({ label, reason: current === "protected" ? "protected" : "unsafe" });
+          continue;
+        }
+        watched.set(target.rules!, current?.stamp.hash ?? null);
+        const there = knownLines(current?.text ?? "");
+        const moved = sorted.only
+          .map(fromRulesFolder)
+          .filter((unit) => !there.has([...knownLines(unit.text)][0]!));
+        const after = append(current?.text ?? "", moved);
+        if (after !== (current?.text ?? ""))
+          rules.push({
+            path: target.rules!,
+            kind: "rules",
+            agent: target.agent,
+            label: rulesLabel,
+            before: current?.text ?? null,
+            expected: current?.stamp ?? null,
+            after,
+            overrides: [],
+          });
+        only.push({ agent: target.agent, lines: sorted.only.map(plain) });
+      }
+      known = knownWithThis;
+      shared.push(...sorted.shared);
+      said.push(...sorted.shared, ...sorted.twice);
+      twice.push(...sorted.twice);
+      if (units(own).length) merged.push(target.agent);
+      pointers.push(pointer);
+    }
+
+    const text = append(source?.text ?? "", shared);
+    if (!text.trim()) throw new InstructionsError({ reason: "empty" });
+    if (!safeText(text)) throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
+    const changes: Planned[] = [
+      {
+        path: sourcePath,
+        kind: "source",
+        agent: null,
+        label: "AGENTS.md",
+        before: source?.text ?? null,
+        expected: source?.stamp ?? null,
+        after: text,
+        overrides: [],
+      },
+      ...pointers,
+      ...rules,
+      ...copies.map(({ target, file, label }): Planned => ({
+        path: target.file,
+        kind: "copy",
+        agent: target.agent,
+        label,
+        before: file?.text ?? null,
+        expected: file?.stamp ?? null,
+        after: withBlock(file?.text ?? "", copyBlock(text)),
+        overrides: target.overrides,
+      })),
+    ];
+    const id = NodeCrypto.randomUUID();
+    pending = { id, changes, watched };
+    const preview: InstructionsPreviewView = {
+      id,
+      files: changes
+        .filter((change) => change.before !== change.after)
+        .map(({ path, kind, label, agent, before, after }) => ({
+          path,
+          kind,
+          label,
+          agent,
+          before,
+          after,
+        })),
+      merged,
+      shared: [...new Set(said.map(plain))],
+      only,
+      twice: [...new Set(twice.map(plain))],
+      skipped,
+    };
+    return preview;
+  }
+
+  return {
+    status,
+
+    async preview(now: number): Promise<InstructionsView> {
+      await refuseReferenceOnly();
+      const preview = await plan();
+      return { ...(await status(now)), preview };
+    },
+
+    async apply(previewId: string, now: number): Promise<InstructionsView> {
+      await refuseReferenceOnly();
+      const planned = pending;
+      if (!planned || planned.id !== previewId) throw new InstructionsError({ reason: "stale" });
+      for (const [path, hash] of planned.watched) {
+        const file = await look(path, true);
+        if (file === "protected" || (file?.stamp.hash ?? null) !== hash) {
+          pending = undefined;
+          throw new InstructionsError({ reason: "stale" });
+        }
+      }
+      const saved = await load();
+      const prior = saved?.state === "applied" ? saved : undefined;
+      const folder = `${now}-${previewId}`;
+      const entries: Record<string, Entry> = { ...prior?.files };
+      for (const [index, change] of planned.changes.entries()) {
+        // Every original is on disk before the first provider file changes.
+        if (change.before !== null) await keep(`${folder}/${index}`, change.before);
+        const had = prior?.files[change.path];
+        const mine = had?.mine || (had && change.before !== null && change.before !== had.wrote);
+        entries[change.path] = {
+          kind: change.kind,
+          agent: change.agent,
+          label: change.label,
+          wrote: change.after,
+          ...(change.rules && { rules: change.rules }),
+          overrides: change.overrides,
+          backup: had ? had.backup : change.before === null ? null : `${folder}/${index}`,
+          savedAt: had?.savedAt ?? now,
+          ...(mine && { mine: true }),
+        };
+      }
+      await keep(
+        `${folder}/list.json`,
+        JSON.stringify(
+          planned.changes.map((change) => ({
+            path: change.path,
+            existed: change.before !== null,
+            before: change.expected?.hash ?? null,
+            written: fingerprint(change.after),
+          })),
+        ),
+      );
+      // Saved first, so a stop in the middle still leaves Undo and the backups.
+      await save({
+        state: "applied",
+        appliedAt: prior?.appliedAt ?? now,
+        files: entries,
+        left: [],
+      });
+      const written: Planned[] = [];
+      for (const change of planned.changes) {
+        if (change.before === change.after) continue;
+        try {
+          await replace(
+            change.path,
+            change.before === null ? null : { text: change.before, stamp: change.expected! },
+            change.after,
+          );
+          written.push(change);
+        } catch (error) {
+          for (const done of written.reverse()) {
+            const file = await look(done.path, true);
+            if (file !== "protected" && file?.text === done.after)
+              await replace(done.path, file, done.before).catch(() => {});
+          }
+          await save(saved);
+          // The folder keeps this attempt's names from colliding with the next one.
+          await NodeFSP.rm(NodePath.join(backups, folder), { recursive: true, force: true });
+          throw new InstructionsError({
+            reason: (error as Error).message === "changed" ? "stale" : "failed",
+            file: change.label,
+          });
+        }
+      }
+      pending = undefined;
+      return status(now);
+    },
+
+    async undo(now: number): Promise<InstructionsView> {
+      const saved = await load();
+      if (saved?.state !== "applied" || now - saved.appliedAt > RETENTION_MS)
+        throw new InstructionsError({ reason: "stale" });
+      const left: string[] = [];
+      for (const [path, entry] of Object.entries(saved.files)) {
+        const before = await original(entry);
+        // The Hub never changed it.
+        if (before === entry.wrote) continue;
+        const file = await look(path, true);
+        if (file !== "protected" && (file?.text ?? null) === before) continue;
+        if (file === "protected" || entry.mine || file?.text !== entry.wrote) {
+          left.push(entry.label);
+          continue;
+        }
+        await replace(path, file, before).catch(() => left.push(entry.label));
+      }
+      pending = undefined;
+      await save({ ...saved, state: "undone", left });
+      return status(now);
+    },
+
+    /** What to do with the lines someone added to a file that follows the shared one. */
+    async resolve(
+      path: string,
+      choice: "move" | "keep" | "discard",
+      now: number,
+    ): Promise<InstructionsView> {
+      await refuseReferenceOnly();
+      const saved = await load();
+      const entry = saved?.state === "applied" ? saved.files[path] : undefined;
+      const file = await look(path);
+      if (!entry || file === "protected" || !file || !edited(entry, file.text))
+        throw new InstructionsError({ reason: "stale" });
+      const lines = added(entry, file.text);
+      let restored =
+        entry.kind === "copy" && block.test(file.text)
+          ? file.text.replace(block, () => block.exec(entry.wrote)![0])
+          : entry.wrote;
+      const addTo = async (target: string, label: string, unit: Unit) => {
+        const current = await look(target);
+        if (current === "protected") throw new InstructionsError({ reason: "failed", file: label });
+        await replace(target, current, append(current?.text ?? "", [unit])).catch(() => {
+          throw new InstructionsError({ reason: "failed", file: label });
+        });
+      };
+      if (lines && choice === "move")
+        await addTo(sourcePath, "AGENTS.md", { headings: [], text: lines });
+      if (lines && choice === "keep") {
+        if (entry.rules)
+          await addTo(
+            entry.rules,
+            `${entry.agent}'s own rules`,
+            fromRulesFolder({ headings: [], text: lines }),
+          );
+        // A copy keeps the provider's own lines outside the block.
+        else restored = `${restored.trimEnd()}\n\n${lines}\n`;
+      }
+      await replace(path, file, restored).catch(() => {
+        throw new InstructionsError({ reason: "failed", file: entry.label });
+      });
+      return status(now);
+    },
+
+    async original(path: string, now: number): Promise<InstructionsView> {
+      const entry = (await load())?.files[path];
+      if (!entry || entry.backup === null || now - entry.savedAt > RETENTION_MS)
+        throw new InstructionsError({ reason: "stale" });
+      return { ...(await status(now)), original: (await original(entry))! };
+    },
+  };
+}
