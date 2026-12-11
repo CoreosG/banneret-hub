@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import {
   resolveT3McpSummaryAction,
   resolveT3McpToolDefinition,
@@ -405,6 +406,21 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
     entry,
     false,
   ));
+}
+
+/**
+ * When a turn item's work ended, for timing its turn. Null while it has not, and for monitors,
+ * commands that wake the agent later and subagents, which can all end long after the turn.
+ */
+export function turnItemWorkEndedAt(item: OrchestrationV2TurnItem): string | null {
+  if (
+    !item.completedAt ||
+    item.type === "subagent" ||
+    (item.type === "command_execution" && (item.monitor || item.completionWake))
+  ) {
+    return null;
+  }
+  return DateTime.formatIso(item.completedAt);
 }
 
 export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {

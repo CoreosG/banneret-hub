@@ -2030,6 +2030,73 @@ describe("v2 run and attempt history", () => {
   );
 });
 
+it("times a finished turn to when its work ended, not when its last call began", () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const command = (id: string, runId: string, from: number, to: number, monitor = false) => ({
+    id,
+    kind: "work" as const,
+    createdAt: at(from),
+    entry: {
+      id,
+      createdAt: at(from),
+      runId: RunId.make(runId),
+      label: "Ran command",
+      tone: "tool" as const,
+      projectedItem: {
+        item: { type: "command_execution", completedAt: DateTime.makeUnsafe(at(to)), monitor },
+      } as never,
+    },
+  });
+  const message = (id: string, role: "user" | "assistant", runId: string, second: number) => ({
+    id,
+    kind: "message" as const,
+    createdAt: at(second),
+    message: {
+      id: MessageId.make(id),
+      role,
+      text: id,
+      runId: RunId.make(runId),
+      createdAt: at(second),
+      updatedAt: at(second),
+      streaming: false,
+    },
+  });
+  const steer = message("steer", "user", "long", 50);
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      message("prompt-1", "user", "long", 0),
+      // Started first and ended last. A monitor runs on after its turn.
+      command("slow", "long", 2, 40),
+      command("quick", "long", 5, 6),
+      command("monitor", "long", 7, 900, true),
+      { ...steer, message: { ...steer.message, inputIntent: "steer" as const } },
+      command("after-steer-slow", "long", 52, 80),
+      command("after-steer-quick", "long", 53, 54),
+      // This command was still going when the agent replied, so it ran in the background.
+      message("prompt-2", "user", "replied", 100),
+      command("background", "replied", 102, 900),
+      message("reply", "assistant", "replied", 110),
+      message("prompt-3", "user", "latest", 1000),
+      message("latest-reply", "assistant", "latest", 1001),
+    ],
+    latestRun: {
+      runId: RunId.make("latest"),
+      status: "completed",
+      startedAt: at(1000),
+      completedAt: at(1001),
+    },
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+
+  expect(rows.flatMap((row) => (row.kind === "turn-fold" ? [row.label] : []))).toEqual([
+    "Worked for 1m 20s",
+    "Continued for 30s",
+    "Worked for 10s",
+  ]);
+});
+
 it.each([
   [undefined, ["first"]],
   [["first"], ["second"]],

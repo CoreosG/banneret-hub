@@ -314,6 +314,67 @@ it("folds a stopped run once a newer run has finished after it", () => {
   });
 });
 
+it("times a finished run to when its work ended, not when its last call began", () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 5, 20, 0, 0, second)).toISOString();
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const prompt = (run: string, second: number) =>
+    inRun(run, {
+      ...userMessage(at(second)),
+      id: TurnItemId.make(`prompt-${second}`),
+      messageId: MessageId.make(`prompt-${second}`),
+    });
+  const ran = (run: string, from: number, to: number, monitor = false) =>
+    inRun(run, {
+      ...command(at(from)),
+      id: TurnItemId.make(`command-${from}`),
+      completedAt: DateTime.makeUnsafe(at(to)),
+      monitor,
+    });
+  const reply = (run: string, second: number) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      id: TurnItemId.make(`reply-${second}`),
+      messageId: MessageId.make(`reply-${second}`),
+    });
+  const items = [
+    prompt("long", 0),
+    // Started first and ended last. A monitor runs on after its run.
+    ran("long", 2, 40),
+    ran("long", 5, 6),
+    ran("long", 7, 900, true),
+    { ...prompt("long", 50), inputIntent: "steer" as const },
+    ran("long", 52, 80),
+    ran("long", 53, 54),
+    // This command was still going when the agent replied, so it ran in the background.
+    prompt("replied", 100),
+    ran("replied", 102, 900),
+    reply("replied", 110),
+    prompt("latest", 1000),
+    reply("latest", 1001),
+  ];
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed(
+      items.map((item, position) => projected({ ...item, ordinal: position }, position)),
+    ),
+    {
+      runId: RunId.make("latest"),
+      status: "completed",
+      startedAt: at(1000),
+      completedAt: at(1001),
+    },
+    new Set(),
+  );
+
+  expect(rows.flatMap((entry) => (entry.type === "run-fold" ? [entry.label] : []))).toEqual([
+    "Worked for 1m 20s",
+    "Continued for 30s",
+    "Worked for 10s",
+  ]);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {

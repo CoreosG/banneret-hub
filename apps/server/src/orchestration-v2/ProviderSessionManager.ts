@@ -288,6 +288,15 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * Whether the session is live and the provider has not ended this turn. A Stop it only
+   * accepted leaves the turn open after the run already reads interrupted.
+   */
+  readonly isTurnOpen: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly runOrdinal: number;
+  }) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3896,6 +3905,15 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        isTurnOpen: ({ providerSessionId, providerThreadId, runOrdinal }) =>
+          Ref.get(sessions).pipe(
+            Effect.map(
+              (current) =>
+                current
+                  .get(sessionKey(providerSessionId))
+                  ?.busyTurns.has(busyTurnKey(providerThreadId, runOrdinal)) ?? false,
+            ),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {
