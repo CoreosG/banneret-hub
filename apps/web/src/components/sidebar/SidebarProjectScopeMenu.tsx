@@ -16,10 +16,13 @@ import {
   useState,
 } from "react";
 
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { useProjectRowMenu } from "../../banneret/moveToWorkspaceMenu";
+import { OwnershipUnclearMark } from "../../banneret/OwnershipUnclearMark";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -104,6 +107,7 @@ export function SidebarProjectScopeMenu({
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const combobox = useVirtualizedCombobox();
+  const showProjectMenu = useProjectRowMenu();
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
 
@@ -169,6 +173,27 @@ export function SidebarProjectScopeMenu({
     combobox.clearHighlight();
     dispatchMenu({ type: "project-settings-opened" });
     onOpenProjectSettings(projectGroup);
+  };
+
+  // Right-click and the menu key; the row's gear still opens settings directly.
+  const handleProjectContextMenu = (
+    event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
+    projectGroup: SidebarProjectSnapshot,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    suppressNextScopeChangeRef.current = true;
+    combobox.clearHighlight();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const at =
+      "clientX" in event
+        ? { position: { x: event.clientX, y: event.clientY }, source: contextMenuSourceOf(event) }
+        : { position: { x: bounds.left, y: bounds.bottom }, source: "keyboard" as const };
+    dispatchMenu({ type: "project-settings-opened" });
+    showProjectMenu(projectGroup, at, {
+      label: gt`Project settings`,
+      open: () => onOpenProjectSettings(projectGroup),
+    });
   };
 
   const commitKeySelection = (key: string) => {
@@ -321,7 +346,7 @@ export function SidebarProjectScopeMenu({
             if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
               return;
             }
-            if (project) handleProjectSettings(event, project);
+            if (project) handleProjectContextMenu(event, project);
           }}
           onChange={(event) => {
             dispatchMenu({
@@ -375,7 +400,7 @@ export function SidebarProjectScopeMenu({
                 // The icon badge marks selection; Base UI's single value would shade one row.
                 data-selected={undefined}
                 onContextMenu={(event) => {
-                  if (project) handleProjectSettings(event, project);
+                  if (project) handleProjectContextMenu(event, project);
                 }}
               >
                 <ProjectScopeRowIcon isSelected={isSelected}>
@@ -391,6 +416,7 @@ export function SidebarProjectScopeMenu({
                   )}
                 </ProjectScopeRowIcon>
                 <span className="min-w-0 truncate text-sm">{label}</span>
+                {project ? <OwnershipUnclearMark group={project} /> : null}
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}
