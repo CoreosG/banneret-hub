@@ -120,7 +120,7 @@ describe("records with something that looks like a secret", () => {
       });
       assert.deepInclude(item, {
         type: "handoff",
-        summary: `The log showed [redacted].\n\n${MASKED_NOTE}`,
+        summary: "The log showed [redacted].",
       });
     }),
   );
