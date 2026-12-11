@@ -256,6 +256,23 @@ empty and the thread inside the workspace, nothing is asked.
 
 Settle and Delete are T3's own thread actions. Settle, Archive and Delete end the role through the cleaner above.
 
+### Project orchestrator offers
+
+The main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
+project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
+requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
+offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
+the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
+project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
+the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
+day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
+orchestrator again**. The server's list also gives each project orchestrator's status,
+running agents and last report (the newest open item it raised, tagged with its project) and suggests demoting
+one after 14 days with no agents and no report. The main orchestrator's chat shows each suggestion as a card with
+the reasons, **Demote** and **Keep**. Demote leaves the thread an ordinary thread; Keep asks again after another
+14 quiet days ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39)
+[apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
+
 ### Moving a thread
 
 The thread menu's **Move to…**, the `thread.move` shortcut (mod+alt+m) and the command palette's **Move thread to…**
@@ -1298,19 +1315,6 @@ Besides "Moving a thread", what ships:
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
   R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
-- Project orchestrator offer: the main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
-  project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
-  requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
-  offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
-  the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
-  project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
-  the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
-  day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-  orchestrator again**. The server's list also gives each project orchestrator's status,
-  running agents and last report (the newest open item it raised, tagged with its project) and suggests Demote or
-  Keep after 14 days with no agents and no report; no screen shows that suggestion yet
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39
-  [apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
 
 ## Decisions
 

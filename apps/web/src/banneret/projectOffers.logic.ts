@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   OrchestratorDesignations,
   ProjectId,
+  ProjectOrchestratorList,
   ProjectOrchestratorOffer,
 } from "@t3tools/contracts";
 
@@ -28,3 +29,22 @@ export function mainOrchestratorPlaces(
 /** What an answered card shrinks to. */
 export const offerAnswer = (status: Exclude<ProjectOrchestratorOffer["status"], "open">) =>
   status === "designated" ? "created" : status === "not_now" ? "notNow" : "never";
+
+/**
+ * The demote suggestions to show: one for each project orchestrator the machine found quiet, with why.
+ * `ago` words the time of its last report.
+ */
+export const demoteSuggestions = (
+  orchestrators: ProjectOrchestratorList["orchestrators"],
+  ago: (at: string) => string,
+) =>
+  orchestrators
+    .filter((row) => row.suggestDemote)
+    .map((row) => ({
+      project: row.project,
+      projectName: row.projectName,
+      reasons: [
+        "No agents running",
+        row.lastReportAt === null ? "No report yet" : `Last report ${ago(row.lastReportAt)}`,
+      ],
+    }));

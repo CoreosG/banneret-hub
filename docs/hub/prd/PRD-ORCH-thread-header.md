@@ -11,7 +11,7 @@ built is described in [orchestrators](../map/orchestrators.md), including R2's a
 (2026-12-10).
 
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
-suggestion has no screen yet.
+suggestion is built as a card in the main orchestrator's chat, with no approved mockup yet.
 
 Needs you strip (R19): built (2026-12-11), without an approved mockup. Its screens are in the mockup render for
 the design pass.
@@ -237,6 +237,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   leaves as soon as the answer no longer holds (offers turned back on, or the orchestrator demoted).
 - Agent decision, pending review: the card sits at the end of the main orchestrator's chat and is read again every
   20 seconds.
+- Agent decision, pending review: R39's suggestion is a card of the same kind in the same place, one for each quiet
+  project orchestrator. **Demote** acts at once, because the thread can be marked again.
 - Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
   orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
   time the menu is opened.
