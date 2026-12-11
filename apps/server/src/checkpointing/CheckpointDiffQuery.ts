@@ -17,7 +17,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { repositoryTextAllowed } from "../banneret/files/assetFileAccess.ts";
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
@@ -26,7 +25,6 @@ import {
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
-  CheckpointDiffLockedError,
   CheckpointDiffResultInvalidError,
   CheckpointRefUnavailableError,
   CheckpointThreadNotFoundError,
@@ -285,12 +283,6 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      // A tracked repository can sit outside the thread's folder, so every scope is asked about.
-      for (const cwd of new Set(projection.checkpointScopes.map((scope) => scope.cwd))) {
-        if (!(yield* repositoryTextAllowed(cwd))) {
-          return yield* new CheckpointDiffLockedError({ operation, threadId: input.threadId });
-        }
-      }
       // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
       const turnRunIds = new Set(
         projection.runs

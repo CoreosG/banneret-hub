@@ -22,7 +22,6 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -98,7 +97,7 @@ interface TimelineEntry {
   readonly id: TurnItemId;
   readonly runId: RunId;
   readonly text: string;
-  readonly type: "assistant_message" | "error" | "command_execution";
+  readonly type: "assistant_message" | "error";
 }
 
 interface BoxThread {
@@ -553,14 +552,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
               updatedAt: DateTime.makeUnsafe(0),
               ...(type === "error"
                 ? { type, failure: { message: text } }
-                : type === "command_execution"
-                  ? { type, input: "cat notes.txt", output: text }
-                  : {
-                      type: "assistant_message" as const,
-                      messageId: MessageId.make(`message:${id}`),
-                      text,
-                      streaming: false,
-                    }),
+                : {
+                    type: "assistant_message" as const,
+                    messageId: MessageId.make(`message:${id}`),
+                    text,
+                    streaming: false,
+                  }),
             } as never,
           })),
           totalItems: replies.length + 1,
@@ -1774,55 +1771,6 @@ it.effect.each(["Working before the provider failed."])(
         expect(Option.isSome(offered)).toBe(true);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-// Nothing provides the lock's services here, so a company machine reads as locked.
-it.effect("a failed task on a locked company machine ends with its last reply", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1")),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-      );
-      const { reads, fetch } = captureThreadReads(yield* FetchHttpClient.Fetch);
-      yield* Effect.gen(function* () {
-        const thread = yield* makeBoxThread;
-        const b = yield* serveBox(thread);
-        const offers = yield* SubscriptionRef.make<
-          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-        >([]);
-        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-        const a = yield* makeLaptop(database, offers);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedParent(a);
-        const delegated = yield* delegateToBox(a);
-        const reply = "Working before the provider failed.";
-        yield* Ref.set(thread.timeline, [
-          {
-            id: TurnItemId.make("command"),
-            runId: boxRunId,
-            text: "",
-            type: "command_execution",
-          },
-          { id: TurnItemId.make("reply"), runId: boxRunId, text: reply, type: "assistant_message" },
-          {
-            id: TurnItemId.make("error"),
-            runId: boxRunId,
-            text: "Provider failed.",
-            type: "error",
-          },
-        ]);
-        yield* Ref.set(thread.pageSize, 100);
-        yield* Ref.set(thread.status, "failed");
-        yield* Deferred.succeed(thread.finished, undefined);
-        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
-          status: "failed",
-          result: reply,
-        });
-        expect(reads.map((read) => read.view)).toContain("activity");
-      }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect.each(["tail-error", "middle-error", "reply-fallback", "cancel-refill"] as const)(

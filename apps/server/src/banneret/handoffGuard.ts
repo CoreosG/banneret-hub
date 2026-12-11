@@ -66,6 +66,7 @@ import {
 import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
 import { readRelayDesignations } from "./relay/Designations.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
+import { EXPORT_LOCKED_TEXT, exportAllowed } from "./files/transferAccess.ts";
 
 const MACHINE_PAGES = 10;
 
@@ -160,6 +161,8 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   },
   person: boolean,
 ) {
+  // A handoff sends the thread's files to another machine, so a company machine's lock refuses it.
+  if (!(yield* exportAllowed)) return yield* refused(EXPORT_LOCKED_TEXT);
   if (
     !person &&
     (yield* resolveWorkspacePolicy("deviceConfirmation", { threadId: input.threadId }))

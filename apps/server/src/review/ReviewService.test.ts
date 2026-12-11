@@ -121,10 +121,7 @@ describe("ReviewService", () => {
       }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, detectCalls })));
 
       assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
-      assert.strictEqual(
-        "operation" in error ? error.operation : "",
-        "ReviewService.getDiffPreview",
-      );
+      assert.strictEqual(error.operation, "ReviewService.getDiffPreview");
       assert.match(
         "detail" in error ? error.detail : "",
         /must stay within the configured workspace root/,

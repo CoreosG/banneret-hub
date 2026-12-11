@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import { Features } from "../banneret/Features.ts";
-import { DirectoryProjects } from "../banneret/files/DirectoryProjects.ts";
 import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
@@ -17,11 +16,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
-import {
-  CheckpointDiffLockedError,
-  CheckpointRefUnavailableError,
-  CheckpointTurnRangeUnavailableError,
-} from "./Errors.ts";
+import { CheckpointRefUnavailableError, CheckpointTurnRangeUnavailableError } from "./Errors.ts";
 
 const threadId = ThreadId.make("thread:checkpoint-diff-v2");
 const firstRunId = RunId.make("run:checkpoint-diff-v2:1");
@@ -452,35 +447,26 @@ it.effect("answers a turn in a folder that is not a repository with an empty pat
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("sends no thread diff while the company that provides the machine locks transfer", () => {
-  let hostUnlocked = false;
+it.effect("sends thread diffs while the company that provides the machine locks transfer", () => {
   const diffCheckpoints = vi.fn(() => Effect.succeed("diff"));
   const layer = layerFor({ projection: Effect.succeed(makeProjection()), diffCheckpoints });
-  const range = { threadId, fromTurnCount: 0, toTurnCount: 2 };
 
   return Effect.gen(function* () {
-    yield* Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1"));
-    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1")),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
-
-    for (const read of [
-      query.getTurnDiff(range),
-      query.getFullThreadDiff({ threadId, toTurnCount: 2 }),
-    ]) {
-      assert.instanceOf(yield* Effect.flip(read), CheckpointDiffLockedError);
-    }
-    assert.equal(diffCheckpoints.mock.calls.length, 0);
-
-    hostUnlocked = true;
-    assert.equal((yield* query.getTurnDiff(range)).diff, "diff");
+    assert.equal(
+      (yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 })).diff,
+      "diff",
+    );
+    assert.equal((yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 })).diff, "diff");
   }).pipe(
     Effect.scoped,
     Effect.provideService(Features, {
       ...Features.defaultValue(),
-      hostAllows: () => Effect.sync(() => hostUnlocked),
-    }),
-    Effect.provideService(DirectoryProjects, {
-      owners: () => Effect.succeed({ ownersFor: () => new Set<never>(), roots: [] }),
+      hostAllows: () => Effect.succeed(false),
     }),
     Effect.provide(layer),
   );

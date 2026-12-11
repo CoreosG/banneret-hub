@@ -26,6 +26,7 @@ import { projectPathKey } from "../banneret/relay/Facts.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Workspaces from "../banneret/Workspaces.ts";
 import { issueAssetUrl } from "../assets/AssetAccess.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as NativeAppIconResolver from "../assets/NativeAppIconResolver.ts";
 import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
@@ -41,7 +42,6 @@ import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { Features } from "../banneret/Features.ts";
-import { repositoryTextAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -193,45 +193,6 @@ const layerReadRoute = HttpRouter.add(
   }),
 );
 
-// Searches file contents as `projects.searchContents` does.
-const layerSearchRoute = HttpRouter.add(
-  "POST",
-  "/test-search",
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const input = (yield* request.json) as unknown as { cwd: string };
-    const entries = yield* WorkspaceEntries.WorkspaceEntries;
-    return yield* entries
-      .searchContents({
-        cwd: input.cwd,
-        query: "work",
-        limit: 50,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: false,
-      })
-      .pipe(
-        Effect.map(({ matches }) =>
-          HttpServerResponse.jsonUnsafe({ lines: matches.map((match) => match.lineContent) }),
-        ),
-        Effect.catch((error) =>
-          Effect.succeed(HttpServerResponse.jsonUnsafe({ error: error._tag })),
-        ),
-      );
-  }),
-);
-
-// What review diffs, thread diffs and pull request diffs ask before they send a patch.
-const layerDiffRoute = HttpRouter.add(
-  "POST",
-  "/test-diff-allowed",
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const input = (yield* request.json) as unknown as { cwd: string };
-    return HttpServerResponse.jsonUnsafe({ allowed: yield* repositoryTextAllowed(input.cwd) });
-  }),
-);
-
 // Signs one of upstream's asset links, as `assets.createUrl` does once it knows the workspace.
 const layerAssetUrlRoute = HttpRouter.add(
   "POST",
@@ -240,6 +201,21 @@ const layerAssetUrlRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const input = (yield* request.json) as unknown as Parameters<typeof issueAssetUrl>[0];
     return HttpServerResponse.jsonUnsafe(yield* issueAssetUrl(input));
+  }),
+);
+
+// Stores a generic attachment, which upstream's asset route serves only as a download.
+const layerAttachmentRoute = HttpRouter.add(
+  "POST",
+  "/test-attachment",
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const attachmentId = createAttachmentId("asset-thread", "zip")!;
+    NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(config.attachmentsDir, `${attachmentId}.zip`), "zip");
+    return HttpServerResponse.jsonUnsafe(
+      yield* issueAssetUrl({ resource: { _tag: "attachment", attachmentId } }),
+    );
   }),
 );
 
@@ -259,9 +235,8 @@ const app = HttpRouter.toWebHandler(
     layerRpcRoute,
     layerFileRpcRoute,
     layerAssetUrlRoute,
+    layerAttachmentRoute,
     layerReadRoute,
-    layerSearchRoute,
-    layerDiffRoute,
     layerAssetRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
@@ -387,9 +362,9 @@ it("rejects signing and redeeming uploads to a disabled workspace while Personal
 });
 
 describe("a company's file transfer lock", () => {
-  const signIn = async (parent = cwd) => {
+  const signIn = async () => {
     companyKind = "enterprise";
-    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, "enterprise-")));
+    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "enterprise-")));
     NodeFS.writeFileSync(NodePath.join(companyRoot, "report.txt"), "company work");
     const registered = await app.handler(
       new Request(base + "/test-workspaces", { method: "POST" }),
@@ -416,70 +391,6 @@ describe("a company's file transfer lock", () => {
     return (await response.json()) as { contents?: string; error?: string };
   };
   const folder = () => NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "folder-")));
-  const post = async <T>(route: string, root: string) => {
-    const response = await app.handler(
-      new Request(base + route, { method: "POST", body: JSON.stringify({ cwd: root }) }),
-    );
-    return (await response.json()) as T;
-  };
-  const search = (root: string) =>
-    post<{ lines?: ReadonlyArray<string>; error?: string }>("/test-search", root);
-  const diffAllowed = async (root: string) =>
-    (await post<{ allowed: boolean }>("/test-diff-allowed", root)).allowed;
-  const locked = { error: "WorkspaceContentLockedError" };
-
-  it("keeps a locked file's text out of search results", async () => {
-    try {
-      const outer = folder();
-      const { cwd: company } = await signIn(outer);
-      const unrelated = folder();
-      NodeFS.writeFileSync(NodePath.join(unrelated, "mine.txt"), "my own work");
-      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
-      expect(await search(company)).toEqual({ lines: ["company work"] });
-      expect(await search(outer)).toEqual({ lines: ["company work"] });
-
-      companyTransfersOn = false;
-      expect(await search(company)).toEqual(locked);
-      // One locked project inside the searched folder refuses the whole search.
-      expect(await search(outer)).toEqual(locked);
-      expect(await search(unrelated)).toEqual({ lines: ["my own work"] });
-
-      // The lock of the company that provides the machine covers every folder.
-      hostUnlocked = false;
-      expect(await search(unrelated)).toEqual(locked);
-
-      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
-      expect(await search(company)).toEqual({ lines: ["company work"] });
-    } finally {
-      reset();
-    }
-  });
-
-  it("refuses a diff taken anywhere in a repository that holds a locked file", async () => {
-    try {
-      const repository = folder();
-      NodeFS.mkdirSync(NodePath.join(repository, ".git"));
-      const beside = NodePath.join(repository, "beside");
-      NodeFS.mkdirSync(beside);
-      const { cwd: company } = await signIn(repository);
-      const unrelated = folder();
-      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
-      expect(await diffAllowed(beside)).toBe(true);
-
-      companyTransfersOn = false;
-      expect(await diffAllowed(company)).toBe(false);
-      // The diff of a folder shows the whole repository, so a locked sibling refuses it too.
-      expect(await diffAllowed(beside)).toBe(false);
-      expect(await diffAllowed(unrelated)).toBe(true);
-      hostUnlocked = false;
-      expect(await diffAllowed(unrelated)).toBe(false);
-
-      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
-      expect(await diffAllowed(company)).toBe(true);
-    } finally {
-      reset();
-    }
-  });
 
   it("does not reach the person's own machine, even in a company project", async () => {
     try {
@@ -561,17 +472,19 @@ describe("a company's file transfer lock", () => {
     page: status,
     pageStylesheet: status,
   });
+  // The lock refuses what leaves the machine, never what is viewed on it.
+  const locked = { ...every(200), download: 403 };
 
-  it("covers upstream's asset links, downloads and previews alike", async () => {
+  it("refuses upstream's asset downloads and keeps its previews", async () => {
     try {
       const { cwd: root } = await signIn();
       const company = await assetLinks(root);
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
       expect(await statuses(company)).toEqual(every(200));
       companyTransfersOn = false;
-      expect(await statuses(company)).toEqual(every(403));
-      const locked = await app.handler(new Request(base + company.download));
-      expect(await locked.json()).toEqual({ reason: "company_locked" });
+      expect(await statuses(company)).toEqual(locked);
+      const refused = await app.handler(new Request(base + company.download));
+      expect(await refused.json()).toEqual({ reason: "company_locked" });
       // A file that is gone reads as missing, not as locked.
       NodeFS.rmSync(NodePath.join(root, "shot.png"));
       expect((await app.handler(new Request(base + company.download))).status).toBe(404);
@@ -583,18 +496,35 @@ describe("a company's file transfer lock", () => {
     }
   });
 
-  it("covers text previews read over RPC", async () => {
+  it("refuses attachment downloads only while the host company locks transfer", async () => {
+    try {
+      const signed = await app.handler(new Request(base + "/test-attachment", { method: "POST" }));
+      const url = base + ((await signed.json()) as { relativeUrl: string }).relativeUrl;
+      const fetchStatus = async () => {
+        const response = await app.handler(new Request(url));
+        await response.arrayBuffer();
+        return response.status;
+      };
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await fetchStatus()).toBe(200);
+      hostUnlocked = false;
+      const refused = await app.handler(new Request(url));
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ reason: "company_locked" });
+      // The person's own machine is as it was.
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await fetchStatus()).toBe(200);
+    } finally {
+      reset();
+    }
+  });
+
+  it("never refuses text previews read over RPC", async () => {
     try {
       const { cwd: root, relativePath } = await signIn();
-      companyTransfersOn = false;
-      expect(await read(root, relativePath)).toEqual({ contents: "company work" });
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
-      expect(await read(root, relativePath)).toEqual({ error: "WorkspaceFileLockedError" });
-      // A file that is gone fails as it always did, not as locked.
-      expect(await read(root, "missing.txt")).toEqual({
-        error: "WorkspaceFileSystemOperationError",
-      });
-      companyTransfersOn = true;
+      companyTransfersOn = false;
+      hostUnlocked = false;
       expect(await read(root, relativePath)).toEqual({ contents: "company work" });
     } finally {
       reset();
@@ -621,14 +551,41 @@ describe("a company's file transfer lock", () => {
       expect(await read(defaultRoot, "shot.png")).toEqual({ contents: "shot.png" });
       transfersOn = true;
 
-      // A copy of a company file is as locked as the original, wherever it was put.
+      // A copy of a company file cannot leave the machine either, wherever it was put. It can
+      // still be viewed, uploaded to, moved and deleted on the machine.
       hostUnlocked = false;
       for (const [index, root] of roots.entries()) {
-        expect(await statuses(links[index]!)).toEqual(every(403));
-        expect(await read(root, "shot.png")).toEqual({ error: "WorkspaceFileLockedError" });
-        expect((await sign(root)).failure).toBe("feature_unavailable");
+        expect(await statuses(links[index]!)).toEqual(locked);
+        expect(await read(root, "shot.png")).toEqual({ contents: "shot.png" });
+        expect((await sign(root)).failure).toBe("company_locked");
         const redeemed = await app.handler(new Request(base + signed[index]!.result!.relativeUrl));
         expect(redeemed.status).toBe(403);
+        const upload = await rpc("workspaceFiles.createUploadUrl", {
+          cwd: root,
+          relativePath: "incoming.txt",
+          sizeBytes: 2,
+          overwrite: false,
+        });
+        expect(upload.ok).toBe(true);
+        const stored = await app.handler(
+          new Request(base + upload.result!.relativeUrl, { method: "POST", body: "in" }),
+        );
+        expect(stored.status).toBe(204);
+        expect(
+          (await rpc("workspaceFiles.makeDirectory", { cwd: root, relativePath: "kept" })).ok,
+        ).toBe(true);
+        expect(
+          (
+            await rpc("workspaceFiles.move", {
+              cwd: root,
+              fromPath: "incoming.txt",
+              toPath: "kept/in.txt",
+            })
+          ).ok,
+        ).toBe(true);
+        expect((await rpc("workspaceFiles.delete", { cwd: root, relativePath: "kept" })).ok).toBe(
+          true,
+        );
       }
 
       // The person's own machine is as it was.
@@ -650,7 +607,7 @@ describe("a company's file transfer lock", () => {
         const company = await assetLinks((await signIn()).cwd);
         process.env.BANNERET_POOL_HOST_ID = id;
         companyTransfersOn = false;
-        expect(await statuses(company)).toEqual(every(403));
+        expect(await statuses(company)).toEqual(locked);
       } finally {
         reset();
       }
