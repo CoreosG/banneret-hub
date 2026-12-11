@@ -405,7 +405,10 @@ export function holdWrite(registration: Registration): Registration["handle"] {
 }
 
 /** Whether anything the call names, each id of a batch included, is in a workspace that asks. */
-const anyPlaceAsks = Effect.fnUntraced(function* (args: unknown, environmentId: EnvironmentId) {
+export const anyPlaceAsks = Effect.fnUntraced(function* (
+  args: unknown,
+  environmentId: EnvironmentId,
+) {
   const places = namedPlaces(args).filter((place) => place.folder === undefined);
   // Naming nothing could mean any workspace.
   const found = yield* Effect.findFirst(places.length === 0 ? [{}] : places, (place) =>

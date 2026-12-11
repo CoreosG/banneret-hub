@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import { HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../../config.ts";
 import { isUnconfirmedDevice, isVerifiedPersonSession } from "../personSession.ts";
-import { confirmationArrives, reachableByDevice, withheldFromDevice } from "../deviceGate.ts";
+import { deviceAccessChanges, reachableByDevice, withheldFromDevice } from "../deviceGate.ts";
 import { withDeviceHttpGate } from "../deviceGateHttp.ts";
 
 export class RecipeSetupOwner extends Context.Reference<Effect.Effect<boolean>>(
@@ -158,22 +158,26 @@ export const visibleByThreadId = <T>(rows: ReadonlyArray<T>, idOf: (row: T) => s
 export const visibleProjects = <T extends { readonly id: string }>(projects: ReadonlyArray<T>) =>
   reachableByDevice(projects, (project) => ({ projectId: project.id }));
 
-export const visibleSnapshot = Effect.fnUntraced(function* <
+export const visibleSnapshot = <
   T extends {
     readonly threads: ReadonlyArray<ThreadRow>;
     readonly archivedThreads?: ReadonlyArray<ThreadRow>;
     readonly projects?: ReadonlyArray<{ readonly id: string }>;
   },
->(snapshot: T, owner: boolean) {
-  return {
-    ...snapshot,
-    threads: yield* visibleThreads(snapshot.threads, owner),
-    ...(snapshot.archivedThreads && {
-      archivedThreads: yield* visibleThreads(snapshot.archivedThreads, owner),
-    }),
-    ...(snapshot.projects && { projects: yield* visibleProjects(snapshot.projects) }),
-  } as T;
-});
+>(
+  snapshot: T,
+  owner: boolean,
+) =>
+  Effect.gen(function* () {
+    return {
+      ...snapshot,
+      threads: yield* visibleThreads(snapshot.threads, owner),
+      ...(snapshot.archivedThreads && {
+        archivedThreads: yield* visibleThreads(snapshot.archivedThreads, owner),
+      }),
+      ...(snapshot.projects && { projects: yield* visibleProjects(snapshot.projects) }),
+    } as T;
+  });
 
 function filterSetupShell(
   owner: Effect.Effect<boolean>,
@@ -233,8 +237,9 @@ export function onlySetupOwnerShell<E, R>(
     Stream.mapEffect((item) => filterSetupShell(owner, item)),
     Stream.flatMap(Stream.fromIterable),
   );
-  // The app reloads its list when told to, which is how company work appears after the code.
-  const reload = Stream.fromEffect(confirmationArrives).pipe(
+  // The app reloads its list when told to: company work appears after the code, and leaves a
+  // cached list when a role starts asking.
+  const reload = Stream.fromEffect(deviceAccessChanges).pipe(
     Stream.as({ kind: "snapshot-required" } as const),
   );
   return Stream.merge(filtered, reload, { haltStrategy: "left" });

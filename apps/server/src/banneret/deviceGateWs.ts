@@ -1,9 +1,14 @@
 // Banneret Hub: the device rule over the whole WebSocket table. An unconfirmed device is closed by
 // default: a handler this file does not list serves it only what the call names, and only when none
 // of that is company work. A new handler needs nothing here to be safe.
+import type {
+  EnvironmentAuthorizationError,
+  PreviewEvent,
+  TerminalMetadataStreamEvent,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Rpc } from "effect/rpc";
+import * as Rpc from "effect/rpc/Rpc";
 
 import {
   confirmationArrives,
@@ -11,6 +16,7 @@ import {
   deviceRefusal,
   folderWithheld,
   namedPlaces,
+  reachableByDevice,
   UnconfirmedCaller,
   withheldFromDevice,
   type FolderOwner,
@@ -32,12 +38,29 @@ export const deviceAlwaysOpen: ReadonlySet<string> = new Set([
   "banneretRelay.status",
 ]);
 
-/** Lists that drop company rows themselves, through `reachableByDevice`. */
+const unless = <T>(item: T, threadId: string) =>
+  Effect.map(withheldFromDevice({ threadId }), (held) => (held ? [] : [item]));
+
+/** Feeds whose items each name a thread, which the gate narrows item by item. */
+const narrowedFeeds: Record<string, (item: never) => Effect.Effect<ReadonlyArray<unknown>>> = {
+  subscribeTerminalMetadata: (event: TerminalMetadataStreamEvent) => {
+    if (event.type === "upsert") return unless(event, event.terminal.threadId);
+    if (event.type !== "snapshot") return Effect.succeed([event]);
+    return Effect.map(
+      reachableByDevice(event.terminals, ({ threadId }) => ({ threadId })),
+      (terminals) => [{ ...event, terminals }],
+    );
+  },
+  subscribePreviewEvents: (event: PreviewEvent) => unless(event, event.threadId),
+};
+
+/** Lists that drop company rows: the thread lists through `reachableByDevice`, the feeds above. */
 export const deviceFilteredLists: ReadonlySet<string> = new Set([
   "orchestration.subscribeShell",
   "orchestration.getArchivedShellSnapshot",
   "orchestration.getOlderSettledThreads",
   "orchestration.searchThreads",
+  ...Object.keys(narrowedFeeds),
 ]);
 
 /** Served when they name nothing: they carry nothing a workspace owns. */
@@ -55,11 +78,15 @@ export const deviceOpenUnnamed: ReadonlySet<string> = new Set([
   "memory.personalNotes",
   "peerLinks.list",
   "peerLinks.names",
+  "preview.reportProfiles",
   "projects.createNew",
   "projects.ensureScratch",
   "provider.auth.subscribe",
   "provider.chatgpt.handoff.subscribe",
   "provider.install.subscribe",
+  "server.banneretMemoryBudget",
+  "server.banneretMemoryModels",
+  "server.discoverSourceControl",
   "server.getHostResources",
   "server.getNpmRelease",
   "server.getProviderRuntimeModeLimits",
@@ -72,6 +99,7 @@ export const deviceOpenUnnamed: ReadonlySet<string> = new Set([
   "skills.getSetting",
   "subscribeDeviceState",
   "subscribeHtmlPreviewTheme",
+  "tools.agentMcpServers",
 ]);
 
 // These assets name no thread. An attachment's id is only learned by reading its thread.
@@ -81,10 +109,15 @@ const isUnplacedAsset = (method: string, input: unknown) =>
   unplacedAssets.has((input as { resource?: { _tag?: string } } | null)?.resource?._tag ?? "");
 
 type Verdict = "served" | "company" | "unlisted";
-type Handler = (
-  input: unknown,
-  options?: unknown,
-) => Parameters<typeof Rpc.wrapMap>[0] & (Effect.Effect<unknown> | Stream.Stream<unknown>);
+// A handler's original RPC tag supplies its payload, error and service types.
+type HandlerValue =
+  | Effect.Effect<unknown, EnvironmentAuthorizationError>
+  | Stream.Stream<unknown, EnvironmentAuthorizationError>;
+type Handler = (input: unknown, options: unknown) => Rpc.WrapperOr<HandlerValue>;
+
+const isStream = (
+  value: HandlerValue,
+): value is Stream.Stream<unknown, EnvironmentAuthorizationError> => Stream.isStream(value);
 
 export function installDeviceGate(
   handlers: object,
@@ -92,7 +125,7 @@ export function installDeviceGate(
   folders: Effect.Effect<ReadonlyArray<FolderOwner>>,
   machine = "this machine",
 ) {
-  const refusal = Effect.suspend(() => Effect.fail(deviceRefusal(machine)));
+  const refusal = Effect.failSync(() => deviceRefusal(machine));
   const judge = Effect.fnUntraced(function* (method: string, input: unknown) {
     if (!(yield* deviceGateClosed)) return "served" satisfies Verdict as Verdict;
     if (deviceAlwaysOpen.has(method) || isUnplacedAsset(method, input)) return "served";
@@ -118,18 +151,19 @@ export function installDeviceGate(
         Effect.provideService(UnconfirmedCaller, unconfirmed),
       );
       return Rpc.wrapMap(handle(input, options), (response) => {
-        if (!Stream.isStream(response))
+        if (!isStream(response))
           return Effect.flatMap(verdict, (found) =>
             found === "served"
-              ? Effect.provideService(
-                  response as Effect.Effect<unknown>,
-                  UnconfirmedCaller,
-                  unconfirmed,
-                )
+              ? Effect.provideService(response, UnconfirmedCaller, unconfirmed)
               : refusal,
           );
+        const narrow = narrowedFeeds[method] as
+          | ((item: unknown) => Effect.Effect<ReadonlyArray<unknown>>)
+          | undefined;
         const served = Stream.provideService(
-          response as Stream.Stream<unknown>,
+          narrow
+            ? response.pipe(Stream.mapEffect(narrow), Stream.flatMap(Stream.fromIterable))
+            : response,
           UnconfirmedCaller,
           unconfirmed,
         );

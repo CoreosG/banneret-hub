@@ -26,6 +26,7 @@ import {
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { visibleProjects } from "../banneret/chat/recipeSetupPrivacy.ts";
+import { deviceGateClosed } from "../banneret/deviceGate.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -135,16 +136,22 @@ export const layer = HttpApiBuilder.group(
       readonly compactIds?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
-      return loadShellUnlessResumable({
-        events: applicationEvents,
-        resumeFrom: Number.isSafeInteger(resumeFrom) && resumeFrom >= 0 ? resumeFrom : undefined,
-        loadSnapshot: loadShellSnapshot({
-          omitIdleSubagents: query.omitIdleSubagents === "1",
-          omitOlderSettled: query.omitOlderSettled === "1",
-          compactShell: query.compactShell === "1",
-          compactIds: query.compactIds === "1",
+      // A filtered device is never told to keep the rows it holds.
+      return Effect.flatMap(deviceGateClosed, (filtered) =>
+        loadShellUnlessResumable({
+          events: applicationEvents,
+          resumeFrom:
+            !filtered && Number.isSafeInteger(resumeFrom) && resumeFrom >= 0
+              ? resumeFrom
+              : undefined,
+          loadSnapshot: loadShellSnapshot({
+            omitIdleSubagents: query.omitIdleSubagents === "1",
+            omitOlderSettled: query.omitOlderSettled === "1",
+            compactShell: query.compactShell === "1",
+            compactIds: query.compactIds === "1",
+          }),
         }),
-      });
+      );
     });
 
     const loadThreadSnapshot = Effect.fn("http.orchestration.loadThreadSnapshot")(function* (

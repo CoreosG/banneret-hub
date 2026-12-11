@@ -100,8 +100,8 @@ A company sets them per role in Settings → Accounts → Safeguards
 
 While a workspace asks for device confirmation, a paired phone, browser or linked machine that nobody has
 confirmed gets nothing that workspace owns. Default, Personal and Solo threads work as before. Settings →
-Banneret says **Confirm this device to open <workspace>**, and company threads appear in the list once it is
-confirmed [apps/server/src/banneret/deviceGate.ts].
+Banneret, and a company thread opened directly, say **Confirm this device to open <workspace>**. Company threads
+appear in the list once it is confirmed [apps/server/src/banneret/deviceGate.ts].
 
 | Read path                                         | What an unconfirmed device gets                                   |
 | ------------------------------------------------- | ----------------------------------------------------------------- |
@@ -111,6 +111,8 @@ confirmed [apps/server/src/banneret/deviceGate.ts].
 | The signed-in HTTP API                            | `device_unconfirmed` (403); the two thread lists filtered         |
 | A linked machine's thread tools and transcripts   | No company thread, even one it started or was granted             |
 
+- **Cached lists.** While filtered, the app is sent the whole thread list again rather than the changes since its
+  cache, and an open list reloads when a role starts asking.
 - **Closed by default.** A new WebSocket handler or HTTP route gives an unconfirmed device nothing until it is
   listed as carrying no company data.
 - **Folders.** A call naming a folder is served only inside a known project or worktree, and not when company
@@ -743,8 +745,7 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Known gaps
 
-- An unconfirmed device is told what to do only in Settings → Banneret; an empty company workspace does not
-  say why it is empty.
+- An unconfirmed device's company workspace looks empty and does not say why.
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The signed machine policy has no relay side yet. Its provider limit does not cover the text generation behind

@@ -1,8 +1,10 @@
 import { it } from "@effect/vitest";
-import { ProjectId, ThreadId, WsRpcGroup } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpServerResponse } from "effect/http";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import { describe, expect } from "vite-plus/test";
@@ -14,7 +16,7 @@ import {
   visibleProjects,
   withSetupOwner,
 } from "./chat/recipeSetupPrivacy.ts";
-import { folderWithheld, namedPlaces, UnconfirmedCaller } from "./deviceGate.ts";
+import { folderWithheld, namedPlaces, UnconfirmedCaller, withoutCachedRows } from "./deviceGate.ts";
 import { deviceFilteredRoutes, withDeviceHttpGate } from "./deviceGateHttp.ts";
 import {
   deviceAlwaysOpen,
@@ -22,7 +24,12 @@ import {
   deviceOpenUnnamed,
   installDeviceGate,
 } from "./deviceGateWs.ts";
-import { WorkspacePolicySource, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
+import { anyPlaceAsks } from "./plugins/approvals.ts";
+import {
+  notifyWorkspacePolicyChanged,
+  WorkspacePolicySource,
+  type WorkspacePolicyTarget,
+} from "./workspacePolicy.ts";
 
 /** One company workspace that asks for device confirmation; everything else is the person's own. */
 const company = (target: WorkspacePolicyTarget) =>
@@ -139,6 +146,15 @@ it.effect("a folder holding company work is withheld with it", () =>
   }).pipe(withCompany),
 );
 
+it.effect("a linked machine's batch hides no company thread", () =>
+  Effect.gen(function* () {
+    const asks = (args: unknown) => anyPlaceAsks(args, EnvironmentId.make("box"));
+    expect(yield* asks({ threadIds: ["personal-thread", "company-thread"] })).toBe(true);
+    expect(yield* asks({ items: [{ threadId: "company-thread" }] })).toBe(true);
+    expect(yield* asks({ threadId: "personal-thread" })).toBe(false);
+  }).pipe(withCompany),
+);
+
 it("finds what a call names at any depth", () => {
   expect(namedPlaces({ threadId: "new", projectId: "p" })).toEqual([
     { threadId: "new", projectId: "p" },
@@ -197,6 +213,65 @@ describe("every thread list, for a device nobody has confirmed", () => {
       expect(yield* visibleByThreadId([own.id, work.id], (id) => id)).toEqual([own.id]);
       expect(yield* visibleProjects(projects)).toEqual([projects[0]]);
     }).pipe(asUnconfirmed, withCompany),
+  );
+
+  it.effect("a filtered device asks for the whole list, not the changes since its cache", () =>
+    Effect.gen(function* () {
+      const resume = {
+        afterSequence: 5,
+        httpSnapshotFallback: true as const,
+        knownProjectIdentities: "digest",
+        compactIds: true,
+      };
+      expect(yield* withoutCachedRows(resume).pipe(asUnconfirmed, withCompany)).toEqual({
+        compactIds: true,
+      });
+      expect(yield* withoutCachedRows(resume).pipe(asConfirmed, withCompany)).toBe(resume);
+      expect(yield* withoutCachedRows(resume).pipe(asUnconfirmed, noCompany)).toBe(resume);
+    }),
+  );
+
+  it.effect("an open list reloads when a role starts asking", () =>
+    Effect.gen(function* () {
+      let asking = false;
+      const reloaded = yield* onlySetupOwnerShell(Stream.never, Effect.succeed(false)).pipe(
+        Stream.runHead,
+        asUnconfirmed,
+        Effect.provideService(WorkspacePolicySource, (target) =>
+          asking ? company(target) : undefined,
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 millis");
+      asking = true;
+      notifyWorkspacePolicyChanged();
+      expect(yield* Fiber.join(reloaded)).toEqual(Option.some({ kind: "snapshot-required" }));
+    }),
+  );
+
+  it.live("terminal and preview feeds keep only the person's own threads", () =>
+    Effect.gen(function* () {
+      const feed = (method: string, items: ReadonlyArray<object>) => {
+        const handlers: Record<string, (input: unknown, options: unknown) => unknown> = {
+          [method]: () => Stream.fromIterable(items),
+        };
+        installDeviceGate(handlers, Effect.succeed(true), Effect.succeed(folders));
+        return Stream.runCollect(handlers[method]!({}, {}) as Stream.Stream<unknown>);
+      };
+      const mine = { threadId: own.id };
+      const theirs = { threadId: work.id };
+      expect(
+        yield* feed("subscribeTerminalMetadata", [
+          { type: "snapshot", terminals: [mine, theirs] },
+          { type: "upsert", terminal: theirs },
+          { type: "upsert", terminal: mine },
+        ]),
+      ).toEqual([
+        { type: "snapshot", terminals: [mine] },
+        { type: "upsert", terminal: mine },
+      ]);
+      expect(yield* feed("subscribePreviewEvents", [theirs, mine])).toEqual([mine]);
+    }).pipe(withCompany),
   );
 
   it.effect("a confirmed device, or no company asking, gets every row", () =>

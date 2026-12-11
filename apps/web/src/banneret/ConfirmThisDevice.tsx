@@ -3,8 +3,26 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
+import { Empty } from "../components/ui/empty";
 import { useFirstDeviceStatus } from "./firstDeviceStatus";
 import { askDevices } from "./PairedDevices";
+import { useWorkspaces } from "./workspacesStore";
+
+/** Where a company thread would be, on a device that may not open it yet. */
+export function ConfirmThisDeviceForThread({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  // The refusal names no workspace: with one company it can only be that one.
+  const companies = useWorkspaces().filter((workspace) => workspace.kind === "enterprise");
+  const only = companies.length === 1 ? companies[0] : undefined;
+  return (
+    <Empty className="flex-1">
+      <ConfirmThisDevice environmentId={environmentId} workspace={only?.name ?? "your company"} />
+    </Empty>
+  );
+}
 
 export function ConfirmThisDevice({
   environmentId,

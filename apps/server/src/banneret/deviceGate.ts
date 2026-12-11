@@ -4,11 +4,13 @@ import { AuthOrchestrationReadScope, EnvironmentAuthorizationError } from "@t3to
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 
 import { deviceConfirmationRefusal } from "./deviceConfirmationRefusal.ts";
 import {
   anyWorkspacePolicy,
   resolveWorkspacePolicy,
+  workspacePolicyChanges,
   type WorkspacePolicyTarget,
 } from "./workspacePolicy.ts";
 
@@ -46,6 +48,39 @@ export const confirmationArrives = Effect.gen(function* () {
     Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until: (closed) => !closed }),
   );
 });
+
+/** Completes when what this caller may list changes: it is confirmed, or a role starts asking. */
+export const deviceAccessChanges = Effect.gen(function* () {
+  if (yield* deviceGateClosed) return yield* confirmationArrives;
+  yield* workspacePolicyChanges.pipe(
+    Stream.drop(1),
+    Stream.mapEffect(() => deviceGateClosed),
+    Stream.filter((closed) => closed),
+    Stream.runHead,
+  );
+});
+
+interface CachedRows {
+  readonly afterSequence?: number;
+  readonly httpSnapshotFallback?: true;
+  readonly knownProjectIdentities?: string;
+}
+
+/**
+ * A filtered caller gets the whole list again instead of the changes since its cache, which may
+ * still hold rows it may no longer have.
+ */
+export const withoutCachedRows = <T extends CachedRows>(input: T) =>
+  Effect.map(deviceGateClosed, (closed): T => {
+    if (!closed) return input;
+    const {
+      afterSequence: _,
+      httpSnapshotFallback: __,
+      knownProjectIdentities: ___,
+      ...rest
+    } = input;
+    return rest as T;
+  });
 
 /** The rows this caller may have; all of them unless the gate is closed. */
 export const reachableByDevice = Effect.fnUntraced(function* <T>(
