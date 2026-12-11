@@ -489,6 +489,8 @@ A mockup of a new screen is drawn by the app itself, so it looks like the app. `
 in-memory environment with sample data, and no server runs. A build never includes it
 [apps/web/src/banneret/mockupsEntry.ts:17]. The screens and their states are listed in [apps/web/mockups/manifest.ts:17], and
 `node mockups/capture.ts <folder>` screenshots them and writes a review page.
+CI renders every state in a unit test and fails if one throws or draws nothing
+[apps/web/src/banneret/mockups.test.tsx:115]; it does not check how a state looks or where a piece lands.
 
 The new pieces a mockup shows live in `apps/web/src/banneret/`, where the feature will use them. No product route
 renders them until their screen is approved.

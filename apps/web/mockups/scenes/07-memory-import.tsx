@@ -1,5 +1,4 @@
 import { FileTextIcon } from "lucide-react";
-import { useEffect } from "react";
 
 import { MemoryPage } from "~/banneret/memoryPage/MemoryPage";
 import {
@@ -14,10 +13,10 @@ import {
 import type { MemoryView } from "~/banneret/memoryView";
 import { SettingsPageContainer } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
-import { toastManager } from "~/components/ui/toast";
 import { Route as MemoryRoute } from "~/routes/_chat.settings.memory";
 import { joinCompany } from "../company";
 import { byText, Inject } from "../Inject";
+import { ShowToast } from "../ShowToast";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
 import { MACHINE, THREADS } from "../world";
@@ -88,14 +87,6 @@ const LINES = [
   { line: 11, text: "Prefer small pull requests.", picked: false },
 ];
 
-function ImportedToast() {
-  useEffect(() => {
-    const id = toastManager.add(importedNotesToast(2, noop));
-    return () => toastManager.close(id);
-  }, []);
-  return null;
-}
-
 /** The line under a note's text that says its layer and kind. */
 const noteDetails = (text: string) => () => byText("p", text)?.nextElementSibling;
 const newNoteButton = () => byText("button", "New note");
@@ -162,7 +153,7 @@ function Layer({ state }: { readonly state: string }) {
         onReload={noop}
         onChooseAnother={noop}
       />
-      {state === "imported" ? <ImportedToast /> : null}
+      {state === "imported" ? <ShowToast toast={importedNotesToast(2, noop)} /> : null}
     </>
   );
 }

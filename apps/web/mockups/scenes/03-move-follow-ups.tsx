@@ -14,10 +14,10 @@ import {
 import { openMovePicker, useMovePicker } from "~/banneret/threadMoveStore";
 import { QuietLine } from "~/banneret/ui/QuietLine";
 import { Badge } from "~/components/ui/badge";
-import { toastManager } from "~/components/ui/toast";
 import { openThreadHandoffDialog } from "~/state/threadHandoff";
 import { answerRpc } from "../../test/fakeEnvironment";
 import { byText, Inject } from "../Inject";
+import { ShowToast } from "../ShowToast";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
 import { installWorld, MACHINE, THREADS, threadPath } from "../world";
@@ -45,16 +45,6 @@ function OpenPicker() {
 
 function OpenHandoff() {
   useEffect(() => openThreadHandoffDialog(ref), []);
-  return null;
-}
-
-function MovedToast() {
-  useEffect(() => {
-    const id = toastManager.add(
-      movedToast({ machine: "Laptop", pausedTasks: 2, onReviewTasks: noop, onShowOldCopy: noop }),
-    );
-    return () => toastManager.close(id);
-  }, []);
   return null;
 }
 
@@ -100,7 +90,17 @@ function Layer({ state }: { readonly state: string }) {
         </Inject>
       </>
     );
-  if (state === "moved") return <MovedToast />;
+  if (state === "moved")
+    return (
+      <ShowToast
+        toast={movedToast({
+          machine: "Laptop",
+          pausedTasks: 2,
+          onReviewTasks: noop,
+          onShowOldCopy: noop,
+        })}
+      />
+    );
   if (state === "oldCopy")
     return (
       <>
