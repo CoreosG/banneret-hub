@@ -45,9 +45,7 @@ export const setIdleLearning = Effect.fn("BanneretMemory.learning.idle")(functio
   readonly idleMinutes: number;
 }) {
   yield* readCaptureSettings;
-  const stored = yield* Schema.decodeUnknownEffect(anyObject)(
-    yield* readText("memory-capture.json"),
-  );
+  const stored = yield* Schema.decodeEffect(anyObject)(yield* readText("memory-capture.json"));
   yield* writeFileStringAtomically({
     filePath: yield* file("memory-capture.json"),
     contents: yield* encode({
