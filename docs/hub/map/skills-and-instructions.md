@@ -148,17 +148,37 @@ default, or when the catalog cannot be read, the page states its rules as before
 A chat's agent is brought to the project's `AGENTS.md` without writing a file, as the provider's
 [profile](../../banneret/provider-profiles.md) allows.
 
-| The provider's profile                             | What the app server does                    |
-| -------------------------------------------------- | ------------------------------------------- |
-| Reads `AGENTS.md` itself (Codex, Cursor, OpenCode) | Nothing                                     |
-| Has a setting that makes it (Claude Code)          | Gives the setting to each session it starts |
-| There is no profile (any other provider)           | Adds a note that names the files            |
+| The provider's profile                             | What the app server does                  |
+| -------------------------------------------------- | ----------------------------------------- |
+| Reads `AGENTS.md` itself (Codex, Cursor, OpenCode) | Nothing                                   |
+| Has a setting that makes it (Claude Code)          | Gives each session the setting, or a hook |
+| There is no profile (any other provider)           | Adds a note that names the files          |
 
 - The setting is the profile's `hubSessionSettings`. It goes with the session, not into a settings file, so
   sessions the person starts elsewhere do not change. Claude Code 2.1.277 or newer then reads `AGENTS.md` after its
   `CLAUDE.md` files, in folders below too; an older one ignores the setting. A value the session already has wins,
   and nothing is added when the launch arguments name a settings file
   [apps/server/src/banneret/instructions/sessionSettings.ts].
+- Where the setting cannot reach (a Claude Code older than 2.1.277, or a settings file in the launch arguments), a
+  `UserPromptSubmit` hook added to that session only hands over, with the first message, the `AGENTS.md` files it
+  would miss. A newer version misses them only when a `CLAUDE.md` file is on the way to the chat's folder. A file
+  that a `CLAUDE.md` beside it imports, or that links out of the project, is left out. Over 10,000 characters the
+  hook names the files instead. A resumed session gets nothing again, nor does one whose settings files already set
+  `instructionFiles`, nor a chat run outside the workspace sandbox. Nothing is written to the machine
+  [apps/server/src/banneret/instructions/sessionHook.ts].
+
+#### Saving the setting for your own sessions
+
+**Settings → Agent setup sync → Read AGENTS.md in your own sessions** saves the same setting in
+`~/.claude/settings.json`, so that sessions started outside the app read `AGENTS.md` too. It is off until the person
+applies it [apps/server/src/banneret/setupSync/agentsSetting.ts].
+
+- **Preview change** shows the whole file before and after. Apply writes it with a backup, and Undo restores it. It
+  works with [sync](#agent-setup-sync) on or off, never applies by itself, and sync never copies it.
+- **Preview removal** takes out only the values saved from here and keeps the rest of the file.
+- Nothing changes when the file already says which instruction files to read, when it holds something that looks
+  like a secret, or on a machine marked reference only.
+- Personal settings only, never a project's file. A folder moved with `CLAUDE_CONFIG_DIR` is not followed.
 - The note lists each `AGENTS.md` with text from the repository's root down to the chat's folder (outside a
   repository, only the folder's own) and asks the agent to read them. It holds no file text. It is added to the
   person's message, once for each provider session and again when the list changes. A slash command and a chat run
@@ -370,9 +390,8 @@ untracked files only is applied and undone like the personal one. The rules are 
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- The app server does not write the [`AGENTS.md` setting](#reaching-a-provider-that-does-not-read-agentsmd) into a
-  provider's own settings, and sends no instructions through a hook. See
-  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
+- A Claude Code older than 2.1.277 reads no `AGENTS.md` in sessions started outside the app. Its
+  [session hook](#reaching-a-provider-that-does-not-read-agentsmd) is not repeated after it shortens its context.
 - **What this chat follows** is only in a chat's Memory panel, not in the switch notice or Settings → Memory, and
   nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].

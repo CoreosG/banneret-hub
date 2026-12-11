@@ -6,10 +6,11 @@ Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R1
 personal level (R1 to R4, R6, R7, R11) with its screen
 ([map](../map/skills-and-instructions.md#one-instructions-file)), **Keep in step automatically**, the drift check
 when a turn ends, a [merge of a project's own files](#project-files), in its root folder and the folders below,
-**What this chat follows** in the chat's Memory panel, and two of R5's
+**What this chat follows** in the chat's Memory panel, and R5's
 [ways of reaching a provider](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd):
-its own setting for Hub sessions, and a Hub note. Not built: R5's tick that writes the setting into the provider's
-settings, the text at session start through the hook adapter, and R9's list in the switch notice and in
+its own setting, for app sessions and
+[saved in its settings](../map/skills-and-instructions.md#saving-the-setting-for-your-own-sessions) when the person
+asks, a session hook where the setting cannot reach, and a Hub note. Not built: R9's list in the switch notice and in
 Settings → Memory.
 
 ## Current behaviour
@@ -17,8 +18,8 @@ Settings → Memory.
 - On a computer that opted in, the Hub writes the personal instruction files in the [shim spec](#shim-spec)
   [apps/server/src/banneret/instructions/shim.ts]. It changes no provider settings file. In a project it writes
   only files git does not track, and only when the person applies a preview of [that project](#project-files).
-- On every computer, a session the app server starts is brought to the project's `AGENTS.md` with a session setting or a
-  note, and no file changes
+- On every computer, a session the app server starts is brought to the project's `AGENTS.md` with a session setting,
+  a session hook or a note, and no file changes
   ([map](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd)).
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
@@ -363,6 +364,16 @@ MEM-04 says never.
   whether it reads `AGENTS.md`. It names the files and never carries their text.
 - Agent decision, pending review: the note is added to the person's message, because those providers ignore other
   added notes. It is not repeated when the provider shortens its context.
+
+- Agent decision, pending review: the setting is saved through setup sync, as a change of its own with a preview,
+  backup and undo. It works with sync off, and sync never copies it.
+- Agent decision, pending review: it is never applied by itself, removal has its own preview and takes out only what
+  was saved from there, and it is offered for personal settings only.
+- Agent decision, pending review: a settings file that already says which instruction files to read, or looks like
+  it holds a secret, is left alone.
+- Agent decision, pending review: R5's hook step runs with the session's first message, because a session-start
+  hook added by the app does not run. It is used only where the setting cannot reach, and past the hook's size
+  limit it names the files.
 
 ## Folds into
 
