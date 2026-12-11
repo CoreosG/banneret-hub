@@ -310,7 +310,8 @@ that sends to it is switched off the next time it runs. On top of that, in the w
   the one here; if it cannot be made there, the row says so and stays. Webhook tasks are not listed
   [apps/web/src/banneret/MovedTaskNeeds.tsx].
 - When a move the app watched finishes and left such tasks, a toast says how many, with **Review tasks** and **Show
-  old copy**. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
+  old copy**. It also says the main orchestrator role went along when the app is connected to the other machine and
+  that machine holds it. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
 - A shown old copy stays open instead of jumping, with a notice in place of the composer: **Hide again** and
   **Open on `<machine>`** [apps/web/src/banneret/oldCopy.tsx].
 - In **Move to…**, the main orchestrator's footer says the thread stays the main orchestrator.

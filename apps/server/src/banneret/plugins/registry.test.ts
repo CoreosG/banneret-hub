@@ -59,6 +59,8 @@ import * as Secrets from "../../auth/ServerSecretStore.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { approvalTimeoutMessage, raiseSensitiveCard } from "../sensitiveCards.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
@@ -723,6 +725,10 @@ it.live.each([true, false])(
           Stream.map((rows) => rows.find((row) => row.state === "pending")),
           Stream.runHead,
           unguarded,
+          // The list for a whole workspace reads these; one thread's does not.
+          Effect.provide(
+            Layer.merge(Layer.mock(ManagedProjectFolders)({}), Layer.mock(OrchestratorV2)({})),
+          ),
         );
         const mainCard = Option.getOrThrow(asked)!;
         expect(mainCard.name).toBe("orchestrator.handoff");

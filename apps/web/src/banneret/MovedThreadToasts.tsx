@@ -8,19 +8,30 @@ import { useEffect, useEffectEvent } from "react";
 import { toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
+import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentThreadShells } from "../state/threads";
 import { movedToast } from "./MoveFollowUps";
 import { newlyMoved, tasksLeftBehind, type MovedThread } from "./moveFollowUps.logic";
 import { showOldCopy } from "./oldCopy";
+import { callOrchestrator, PERSONAL_ORIGIN } from "./orchestratorStore";
 
 export function MovedThreadToasts() {
   const navigate = useNavigate();
+  const connected = useConnectedEnvironmentIds();
 
-  const say = useEffectEvent((thread: MovedThread, tasks: number) => {
+  const say = useEffectEvent(async (thread: MovedThread, tasks: number) => {
+    // The machine it went to is the one that knows whether it took the main orchestrator role.
+    const there = connected.includes(thread.to.environmentId)
+      ? await callOrchestrator(
+          { environmentId: thread.to.environmentId, relayOrigin: PERSONAL_ORIGIN },
+          { action: "get", relayOrigin: PERSONAL_ORIGIN },
+        )
+      : null;
     const id = toastManager.add(
       movedToast({
         machine: thread.to.label,
         pausedTasks: tasks,
+        roleMoved: there?.ok === true && there.value.main === thread.to.threadId,
         onReviewTasks: () => {
           toastManager.close(id);
           void navigate({ to: "/needs" });
@@ -54,7 +65,7 @@ export function MovedThreadToasts() {
               if (done || !AsyncResult.isSuccess(result)) return;
               done = true;
               const left = tasksLeftBehind(result.value.tasks, thread.threadId).length;
-              if (left > 0) say(thread, left);
+              if (left > 0) void say(thread, left);
               // Read once. Released afterwards: `immediate` runs this before `read` exists.
               queueMicrotask(() => {
                 if (waiting.delete(read)) read();

@@ -1591,6 +1591,7 @@ const moveStartedBy = (source: Hub, by: "the person" | "an agent") => {
       readRepositoryIdentity: () => Effect.succeed(null),
     }),
     Layer.mock(ThreadHandoff)({
+      options: () => Effect.succeed([]),
       start: () =>
         departing(source).pipe(
           Effect.orDie,

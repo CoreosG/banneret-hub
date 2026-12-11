@@ -39,7 +39,7 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
 - Agent decision, pending review: no server change pauses tasks. T3 already switches one off when it next runs
   against a moved thread, so Needs you lists every task still sending to a moved thread.
 - Agent decision, pending review: the toast after a move appears only when tasks were left behind, so a machine
-  with none behaves as before. It does not claim the orchestrator role moved.
+  with none behaves as before.
 - **R3 (ORCH-03, partly built).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
     designation over their links. (Built.)
