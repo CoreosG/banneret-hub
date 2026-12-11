@@ -9,7 +9,7 @@ The section "Memory scopes and memory models" is an approved direction, 2026-12-
 [Memory page](../map/memory.md#change-memory-page-edits-and-undo-state-tables), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
-Chat summaries and rule reminders run on the memory models list (S15, S18). Idle learning (S36) and settable
+Chat summaries, rule reminders and note capture (R4) run on the memory models list (S15, S18). Idle learning (S36) and settable
 fade times (S37) are built on the server, with no screen yet. The remaining memory behavior is specified below
 and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
@@ -36,7 +36,8 @@ The one card that moves notes about the person from a company workspace to Perso
   rules, respects provider scope, and reports how many eligible notes exceeded the index limit in the Memory panel.
 - A path-scoped rule is sent on the first matching tool or file event in a thread. A confirmed pointer note can return
   up to 16 KiB of a project file through `banneret_memory_read`.
-- Automatic capture uses the provider's small text-generation model where available. The person reviews each proposal.
+- Automatic capture runs on the memory models, the small model of the chat's provider when none is listed. The
+  person reviews each proposal.
   Proposals from the same capture appear together and can be confirmed atomically, with five seconds to undo.
 - **Use Banneret memory** gates agent delivery and automatic checks. Workflow reports count approval requests, and
   opening a legacy note store drops the approval-duration column.
@@ -395,6 +396,9 @@ Each recommendation is an agent decision.
 - Agent decision, pending review: idle learning leaves chats idle for more than a day past that time, and reads at most two chats a minute.
 - Agent decision, pending review: the allowance is low when the usage guard shows the memory model's account warned, stopped or switched in any workspace.
 - Agent decision, pending review: idle learning skips what the task-end or ten-message capture already read.
+- Agent decision, pending review: task-end and ten-message capture read only the turns of the provider that ran the one that set them off, as idle learning does.
+- Agent decision, pending review: the model choice in `memory-capture.json` is gone and a saved one is ignored; the file keeps the switches and counts.
+- Agent decision, pending review: capture does not wait for the usage guard; only idle learning does.
 - Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days.
 - Agent decision, pending review: staleness is worked out from the note's last use, so no memory model is asked to find stale notes.
 

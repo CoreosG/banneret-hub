@@ -139,7 +139,14 @@ const profile = (baseDir: string) => {
     Layer.mock(IssueService)({}),
     Layer.mock(ThreadIssueService)({}),
     Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([healthy]) }),
-    Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+    // Banneret-only needs a memory model that can capture: here the shipped one, on this provider.
+    Layer.mock(ProviderInstanceRegistry)({
+      getInstance: () =>
+        Effect.succeed({
+          snapshot: { getSnapshot: Effect.succeed(healthy) },
+          textGeneration: { runStructured: () => Effect.fail("No answer.") },
+        } as never),
+    }),
     Layer.succeed(BanneretRelayFeed, {
       ...BanneretRelayFeed.defaultValue(),
       mcpTools: noRelay,

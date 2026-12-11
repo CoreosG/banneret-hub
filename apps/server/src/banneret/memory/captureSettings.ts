@@ -1,4 +1,4 @@
-import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -15,12 +15,6 @@ const captureSettings = Schema.fromJsonString(
     idleMinutes: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 10080 })),
     ),
-    modelSelection: Schema.optional(
-      Schema.Struct({
-        instanceId: ProviderInstanceId,
-        model: Schema.NonEmptyString,
-      }),
-    ),
   }),
 );
 export const readCaptureSettings = Effect.gen(function* () {
@@ -35,11 +29,8 @@ export const readCaptureSettings = Effect.gen(function* () {
       userMessages: overrides.userMessages ?? defaultMemoryCapture.userMessages,
       idleLearning: overrides.idleLearning ?? defaultMemoryCapture.idleLearning,
       idleMinutes: overrides.idleMinutes ?? defaultMemoryCapture.idleMinutes,
-      modelSelection: overrides.modelSelection,
     })),
-    Effect.catchReason("PlatformError", "NotFound", () =>
-      Effect.succeed({ ...defaultMemoryCapture, modelSelection: undefined }),
-    ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(defaultMemoryCapture)),
   );
 });
 

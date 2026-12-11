@@ -1,29 +1,26 @@
 import {
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type EnvironmentId,
   type MemoryBox,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
-import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
-import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
 import { funnelRoute, newNoteKey, propose as funnelPropose } from "./funnel.ts";
 import type { Proposal } from "./store.ts";
-import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
+import { readCaptureSettings } from "./captureSettings.ts";
 import { chatMemory } from "./chatMemory.ts";
 import { chatMemoryDir } from "./chatSummary.ts";
 import { personalMessage } from "./corrections.ts";
 import { type MemoryScan, safeMemoryPayload } from "./files.ts";
+import { withMemoryModel } from "./memoryModels.ts";
 import { withoutLaneBrief } from "../chat/LaneText.ts";
 import { effectiveWorkAuthor } from "../workAuthority.ts";
 
@@ -60,6 +57,24 @@ export const dueAtMessage = (
   messageId: string,
   every: number,
 ) => authored.at(-1)?.id === messageId && authored.length % every === 0;
+
+/**
+ * The provider that ran `turn`, and the messages of its turns. A model reads no other turns, so "Same
+ * provider only" holds across a switch. Undefined when the turn's provider is not known.
+ */
+export const providerTurns = (
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turn: RunId | null | undefined,
+) => {
+  const source = runs.find(({ id }) => id === turn)?.providerInstanceId;
+  if (!source) return undefined;
+  const ran = new Set(runs.filter((run) => run.providerInstanceId === source).map(({ id }) => id));
+  return {
+    source,
+    messages: messages.filter((message) => !!message.runId && ran.has(message.runId)),
+  };
+};
 
 /**
  * What a model is asked to read: the latest messages the person typed and the agent's replies that pass the
@@ -165,11 +180,7 @@ export const raiseCaptured = Effect.fn("BanneretMemory.raiseCaptured")(function*
 
 export const setupCapture = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
-  const registry = yield* ProviderInstanceRegistry;
-  const gate = yield* ProviderInstallationGate;
-  const generators = yield* TextGenerators.TextGenerators;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-  const { stateDir } = yield* ServerConfig;
   const chats = chatMemory(yield* chatMemoryDir);
   const config = readCaptureSettings;
   /** Messages that already made a full count: one message is reported again when it is queued or steered. */
@@ -192,7 +203,11 @@ export const setupCapture = Effect.gen(function* () {
       const { boxes } = yield* agentMemoryBoxes(thread, environment);
       if (!readsNotes(boxes)) return;
       const access = yield* memoryAccess(thread, environment);
-      const { messages, thread: shell } = yield* threads.getThreadRecords(thread, ["messages"]);
+      const {
+        messages,
+        runs,
+        thread: shell,
+      } = yield* threads.getThreadRecords(thread, ["messages", "runs"]);
       const human = messages.filter(personalMessage);
       const last = human.at(-1);
       if (!last || (user && !dueAtMessage(human, user.id, settings.userMessages))) return;
@@ -205,19 +220,10 @@ export const setupCapture = Effect.gen(function* () {
         event.type === "run.updated" ? event.payload.id : (user ?? messages.at(-1))?.runId;
       if (captureRun && (yield* agentAuthored(thread, captureRun))) return;
 
-      const selected = settings.modelSelection;
-      const instanceId = selected?.instanceId ?? shell.providerInstanceId;
-      if (!instanceId) return;
-      const instance = yield* registry.getInstance(instanceId);
-      const provider = instance ? yield* instance.snapshot.getSnapshot : undefined;
-      const model =
-        selected?.model ?? (provider && DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver]);
-      const generator = selected ? yield* generators.runner(instanceId) : undefined;
-      const runner = generator ?? instance?.textGeneration.runStructured;
-      if (!model || !runner || (!generator && (!provider || !mayCaptureWithProvider(provider))))
-        return;
-
-      const request = yield* captureRequest(messages, yield* access.secretScan);
+      const turn = event.type === "run.updated" ? event.payload.id : (user ?? last).runId;
+      const read = providerTurns(messages, runs, turn);
+      if (!read) return;
+      const request = yield* captureRequest(read.messages, yield* access.secretScan);
       if (!request) return;
       if (user) {
         const key = `${thread}\u0000${user.id}`;
@@ -225,26 +231,25 @@ export const setupCapture = Effect.gen(function* () {
         counted.add(key);
         if (counted.size > 2048) counted.delete(counted.values().next().value!);
       }
-      const generate = runner({
-        operation: "generateThreadTitle",
-        cwd: stateDir,
-        modelSelection: { instanceId, model },
-        outputSchema: captureSchema,
-        prompt: request.prompt,
-      });
-      const result = yield* generator ? generate : gate.execute(instanceId, generate);
+      const found = yield* withMemoryModel(
+        thread,
+        (ask, entry) => ask(entry, { schema: captureSchema, prompt: request.prompt }),
+        { source: read.source },
+      );
+      if (!found) return;
       const raised = yield* raiseCaptured({
         thread,
         environment,
         storeId: access.storeId,
         title: shell.title,
-        turn: event.type === "run.updated" ? event.payload.id : (user ?? last).runId,
+        turn,
         sources: request.sources,
-        notes: result.notes,
+        notes: found.notes,
       });
       // Idle learning skips what this already read.
-      if (raised) chats.markLearned(thread, last.id);
+      const newest = read.messages.filter(personalMessage).at(-1);
+      if (raised && newest) chats.markLearned(thread, newest.id);
     },
     (effect) => Effect.ignoreCause(effect),
   );
-}).pipe(Effect.provide(TextGenerators.layer));
+});
