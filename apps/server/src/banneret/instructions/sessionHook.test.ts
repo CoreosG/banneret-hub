@@ -53,6 +53,11 @@ describe("the AGENTS.md files a session would miss", () => {
     expect(await missedInstructions(repo, false)).toContain("Be brief.");
   });
 
+  it("are found when its own file is higher up than any AGENTS.md", async () => {
+    const { repo } = await project({ "CLAUDE.md": "Use tabs.", "web/AGENTS.md": "Use React." });
+    expect(await missedInstructions(NodePath.join(repo, "web"), false)).toContain("Use React.");
+  });
+
   it("leave out a file its own file already imports", async () => {
     const { repo } = await project({ "AGENTS.md": "Be brief.", "CLAUDE.md": "@AGENTS.md\n" });
     expect(await missedInstructions(repo, true)).toBeUndefined();

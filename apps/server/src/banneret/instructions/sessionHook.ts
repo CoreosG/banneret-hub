@@ -11,7 +11,7 @@ import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 
 // By path, and only the data: the server executable cannot load zod.
 import claude from "../../../../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json" with { type: "json" };
-import { pointerNote, sharedFiles } from "./pointerNote.ts";
+import { pointerNote, projectFolders, sharedFiles } from "./pointerNote.ts";
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const { instructions, hooks } = claude;
@@ -72,15 +72,10 @@ const imports = /^@(?:\.{1,2}\/)*AGENTS\.md\s*$/m;
 export async function missedInstructions(cwd: string, old: boolean) {
   const shared = await sharedFiles(cwd);
   if (!shared.length) return undefined;
-  const folders: string[] = [NodePath.resolve(cwd)];
-  while (folders.at(-1) !== NodePath.dirname(shared[0]!.path)) {
-    const parent = NodePath.dirname(folders.at(-1)!);
-    if (parent === folders.at(-1)) break;
-    folders.push(parent);
-  }
+  const folders = await projectFolders(cwd);
   const own = await ownFiles(folders);
   if (!old && !own.length) return undefined;
-  const root = await NodeFSP.realpath(NodePath.dirname(shared[0]!.path));
+  const root = await NodeFSP.realpath(folders.at(-1)!);
   const missed: Array<{ path: string; text: string }> = [];
   let size = 0;
   for (const { path, bytes } of shared) {
