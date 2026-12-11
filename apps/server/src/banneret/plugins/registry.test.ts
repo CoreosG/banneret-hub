@@ -53,7 +53,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ProjectService } from "../../project/ProjectService.ts";
 import { memoryAccess } from "../memory/access.ts";
 import { put } from "../Workspaces.ts";
-import { checkContractVersion, pluginHandlers, readPlugins } from "./registry.ts";
+import { checkContractVersion, pluginHandlers, readPlugins, versionNotice } from "./registry.ts";
 import * as Secrets from "../../auth/ServerSecretStore.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
@@ -247,6 +247,12 @@ it("accepts a deprecated contract version until its removal date, then refuses i
   expect(checkContractVersion(1, "2027-06-30", versions).warning).toContain("2027-06-30");
   expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("2 to 2");
   expect(checkContractVersion(2, "2027-07-01", versions)).toEqual({});
+  expect(versionNotice(1, "2027-06-30", versions)).toMatchObject({
+    versionStatus: "retiring",
+    worksUntil: "2027-06-30",
+  });
+  expect(versionNotice(1, "2027-07-01", versions)).toMatchObject({ versionStatus: "refused" });
+  expect(versionNotice(2, "2027-07-01", versions)).toEqual({});
 });
 
 it.live("checks a Solo plugin's contract version when it is added and when it is read", () =>
@@ -286,9 +292,10 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
     };
 
     served = { ...health, contractVersion: 2 };
-    expect((yield* Effect.flip(add)).message).toContain(
-      "This plugin uses contract version 2. This Hub accepts versions 1 to 1.",
-    );
+    expect(yield* Effect.flip(add)).toMatchObject({
+      reason: "plugin_version",
+      detail: "This plugin uses contract version 2. This Hub accepts versions 1 to 1.",
+    });
     served = health;
     expect((yield* Effect.flip(add)).message).toContain("plugin.json needs contractVersion");
     served = { ...health, source: "co-pulse", contractVersion: 1 };
@@ -316,9 +323,9 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
       "unversioned",
     ]);
     const listed = yield* pluginHandlers["plugins.list"]({ workspaceId });
-    expect(listed.map((p) => [p.source, "warning" in p])).toEqual([
-      ["unversioned", false],
-      ["newer", true],
+    expect(listed.map((p) => [p.source, "versionStatus" in p ? p.versionStatus : null])).toEqual([
+      ["unversioned", null],
+      ["newer", "refused"],
     ]);
     // Removing one keeps the refused entry until it is removed itself.
     expect(
