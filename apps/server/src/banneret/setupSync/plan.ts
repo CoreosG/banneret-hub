@@ -31,12 +31,14 @@ import { preserveTextStyle, requireUniformLineEndings } from "./textStyle.ts";
 import {
   compare,
   fingerprint,
+  isSynced,
   providers,
   version,
   type Portable,
   type Provider,
   type ProviderVersions,
 } from "./model.ts";
+import type { AddedProvider } from "./localAdapters.ts";
 
 type Pair<T> = Record<Provider, T>;
 export type Versions = Record<string, ProviderVersions>;
@@ -61,6 +63,8 @@ type ScanResult = {
   secrets: Pick<SecretScanner, "has">;
   inventory: readonly string[];
   active: readonly Provider[];
+  /** Providers a local adapter adds. They receive translations and are never a source. */
+  added: ReadonlyMap<string, Pick<ScopeScan, "blocked" | "docs" | "stamps" | "paths">>;
 };
 
 function refusal(error: unknown): Refusal {
@@ -369,10 +373,49 @@ async function scanAdapter(
   return scanned;
 }
 
-export function declaredPath(path: string, home: string, project: string | null) {
+/** The skills and commands a registered adapter can translate for a provider that lacks them. */
+async function offerAdded(
+  reader: SetupReader,
+  entry: AddedProvider,
+  paths: ScopeScan["paths"],
+  sources: ReadonlyArray<ScopeScan>,
+) {
+  const skips = new Map<string, SetupSyncView["skips"][number]>();
+  const { provider } = entry;
+  for (const [id, item] of sources.flatMap((source) => [...source.items])) {
+    const [kind, name] = id.split(":");
+    const folder = kind === "skill" ? paths.skills : kind === "prompt" ? paths.prompts : null;
+    const source =
+      "reason" in item
+        ? item.source
+        : item.value.kind === "prompt"
+          ? item.value.text
+          : item.value.kind === "skill"
+            ? item.value.files["SKILL.md"]
+            : undefined;
+    if (!name || !folder || !source || !entry.items.some((each) => each === kind)) continue;
+    if (skips.has(id)) continue;
+    const path = NodePath.join(folder, kind === "skill" ? `${name}/SKILL.md` : `${name}.md`);
+    try {
+      if (await reader.read(path)) continue;
+      const detail = "Its local adapter can translate this item.";
+      skips.set(id, { id, provider, reason: "unsupported", source, detail });
+    } catch (error) {
+      skips.set(id, { id, provider, reason: refusal(error) });
+    }
+  }
+  return [...skips.values()];
+}
+
+export function declaredPath(
+  path: string,
+  home: string,
+  project: string | null,
+  added: readonly AddedProvider[] = [],
+) {
   if (!safeText(path) || !NodePath.isAbsolute(path) || NodePath.normalize(path) !== path)
     return false;
-  return adapters.some((adapter) => {
+  return [...adapters, ...added].some((adapter) => {
     const allowed = adapter.paths(home, project);
     if (path === allowed.servers || path === allowed.hooks) return true;
     if (allowed.prompts && NodePath.dirname(path) === allowed.prompts) {
@@ -400,6 +443,7 @@ export async function scanSetup(
   secrets: Pick<SecretScanner, "has"> = builtInSecrets,
   includeCursor = true,
   platform?: NodeJS.Platform,
+  adding: readonly AddedProvider[] = [],
 ): Promise<ScanResult> {
   const active: readonly Provider[] = includeCursor
     ? providers
@@ -421,7 +465,7 @@ export async function scanSetup(
   const inventory = [...new Set(active.flatMap((provider) => scan[provider].serverNames))];
   scan.claudeCode.collectClaudePermissions(inventory);
   const ids = new Set(active.flatMap((provider) => [...scan[provider].items.keys()]));
-  const skips = active.flatMap((provider) =>
+  const skips: Array<SetupSyncView["skips"][number]> = active.flatMap((provider) =>
     [...scan[provider].items].flatMap(([id, entry]) =>
       "reason" in entry
         ? (entry.source ? active.filter((other) => other !== provider) : [provider]).map(
@@ -437,6 +481,21 @@ export async function scanSetup(
         : [],
     ),
   );
+  const added = new Map<string, Pick<ScopeScan, "blocked" | "docs" | "stamps" | "paths">>();
+  for (const entry of adding) {
+    const { provider, refusal: detail } = entry;
+    if (detail) {
+      skips.push({ id: "adapter", provider, reason: "unsupported", detail });
+      continue;
+    }
+    const paths = entry.paths(home, project);
+    const blocked = new Set(["server", "hook", "permission"]);
+    if (!paths.skills || !entry.items.includes("skill")) blocked.add("skill");
+    if (!paths.prompts || !entry.items.includes("prompt")) blocked.add("prompt");
+    added.set(provider, { paths, blocked, docs: new Map(), stamps: new Map() });
+    const sources = active.map((source) => scan[source]);
+    skips.push(...(await offerAdded(reader, entry, paths, sources)));
+  }
   const versions: Versions = Object.fromEntries(
     [...ids].sort().map((id) => [
       id,
@@ -460,7 +519,7 @@ export async function scanSetup(
       ),
     ]),
   );
-  return { scan, versions, revision, skips, secrets, inventory, active };
+  return { scan, versions, revision, skips, secrets, inventory, active, added };
 }
 
 function display(entry: Entry | undefined) {
@@ -792,13 +851,22 @@ export function planSetup(
   return { writes: finalWrites, hooks, conflicts, skips };
 }
 
-export function planProposal(snapshot: ScanResult, id: string, provider: Provider, raw: string) {
-  if (!snapshot.active.includes(provider)) throw new Error("unsupported");
+function writeTarget(snapshot: ScanResult, to: string) {
+  const target = isSynced(to)
+    ? snapshot.active.includes(to) && snapshot.scan[to]
+    : snapshot.added.get(to);
+  if (!target) throw new Error("unsupported");
+  return target;
+}
+
+export function planProposal(snapshot: ScanResult, id: string, to: string, raw: string) {
+  const target = writeTarget(snapshot, to);
+  // An added provider has no server or hook path, so only skill and prompt writes reach it.
+  const provider = to as Provider;
   const [sourceKind, name, extra] = id.split(":");
   if (snapshot.secrets.has(raw) || snapshot.secrets.has(name)) throw new Error("secret");
   if (!name || !safeName(name) || extra !== undefined || !safeText(raw)) throw new Error("unsafe");
   const adapter = adapters.find((entry) => entry.provider === provider)!;
-  const target = snapshot.scan[provider];
   const payload: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
     throw new Error("unsupported");

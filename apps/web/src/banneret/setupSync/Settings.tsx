@@ -37,7 +37,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { CompanySkillsSettings } from "./CompanySkillsSettings";
-import { SetupSyncPanel, reasons } from "./Panel";
+import { SetupSyncPanel, providerName, reasons } from "./Panel";
 
 const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:agent-setup-sync",
@@ -195,7 +195,7 @@ function ScopePanel({
     composer.setPrompt(
       draftId,
       [
-        `Propose the closest working equivalent for this agent setup item in ${skip.provider === "cursor" ? "Cursor" : instance.displayName}.`,
+        `Propose the closest working equivalent for this agent setup item in ${skip.provider === "claudeCode" || skip.provider === "codex" ? instance.displayName : providerName(skip.provider)}.`,
         `Item: ${skip.id}.`,
         `Reason: ${reasons[skip.reason]}`,
         "Return one JSON object. Use {text} for a prompt or skill, {event, command} for a hook, or {url} / {command, args} for an MCP server. Do not include surrounding prose, credentials, or file paths.",

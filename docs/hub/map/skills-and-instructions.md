@@ -450,14 +450,20 @@ switches off leaves no setup polling active. Personal differences appear as prop
 read-only notices. Neither flow writes an instruction file or copies the text to a provider; the personal merge
 is [one instructions file](#one-instructions-file).
 
-A local adapter can supplement a built-in target's translation. The operator registers its
+A local adapter can supplement a built-in target's translation, or add a provider. The operator registers its
 [plugin manifest](../../banneret/plugins.md#setup-translation) in
 `<stateDir>/banneret/setup-adapters/<provider>.json`. **Try local adapter** sends the sanitized item to
 `POST /translate` on IPv4 loopback, only for an item kind the manifest declares. The adapter answers with a
 `proposal` JSON object or a `refusal` reason, which the item shows. A proposal goes through the same preview
 and apply path as an agent proposal. The adapter receives the scope kind without a path. Missing or
-incompatible registrations produce a reason without a write. Provider paths come from the built-in profiles
-and the file formats from the built-in adapters, so a manifest cannot add a provider.
+incompatible registrations produce a reason without a write. The three built-in providers keep the paths
+from their profiles.
+
+A manifest for any other provider declares a skills folder, a commands folder or both, per scope, inside that
+provider's own dot folder. The provider is only a target: each skill or command it has no file for appears in
+**Sync details** under the provider's id, and nothing is copied until the person reviews the adapter's
+proposal. Server and hook files are not written for it. The same path, secret, preview, backup and undo
+checks apply. An added adapter with an invalid or unsupported manifest is listed with the reason.
 
 Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
 [native files](../../../apps/server/src/banneret/setupSync/files.ts),

@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
 
-import type { LocalTranslation } from "./localAdapters.ts";
+import { addedProviders, type AddedProvider, type LocalTranslation } from "./localAdapters.ts";
 import { instructionNotices } from "./instructions.ts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
@@ -20,13 +20,14 @@ import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { setupJournal } from "./journal.ts";
 import { backupPattern } from "./journalRecords.ts";
 import { classifyWrite } from "./markdownFrontmatter.ts";
-import type { Portable } from "./model.ts";
+import type { Portable, Provider } from "./model.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
 import {
   DEFAULT_BATCH_MS,
   PREVIEW_MS,
   RETENTION_MS,
   fingerprint,
+  isSynced,
   referenceMarkerPath,
   sameStamp,
   writableOn,
@@ -147,6 +148,7 @@ function storedFile(
   home: string,
   root: string | null,
   secrets: SecretPolicy,
+  added: readonly AddedProvider[],
   publishing = false,
 ): write is BackupFile {
   if (!record(write) || !record(write.file) || !Array.isArray(write.items) || !write.items.length)
@@ -154,7 +156,7 @@ function storedFile(
   const { path, before, after, expected, restore } = write.file;
   if (
     typeof path !== "string" ||
-    !declaredPath(path, home, root) ||
+    !declaredPath(path, home, root, added) ||
     (before !== null && typeof before !== "string") ||
     (after !== null && typeof after !== "string") ||
     !matches(expected, before) ||
@@ -171,8 +173,9 @@ function storedFile(
       !safeText(item.id)
     )
       return false;
-    const adapter = adapters.find(({ provider }) => provider === item.provider);
+    const adapter = [...adapters, ...added].find(({ provider }) => provider === item.provider);
     if (!adapter) return false;
+    const provider = adapter.provider as Provider;
     const paths = adapter.paths(home, root);
     const [kind, name, extra] = item.id.split(":");
     if (!name || (kind !== "permission" && !safeName(name)) || extra !== undefined) return false;
@@ -182,7 +185,7 @@ function storedFile(
         : kind === "hook"
           ? paths.hooks
           : kind === "permission"
-            ? adapter.provider === "codex"
+            ? provider === "codex"
               ? paths.servers
               : paths.hooks
             : kind === "prompt" && paths.prompts
@@ -198,10 +201,10 @@ function storedFile(
       return (
         classifyWrite(path, before, after, secrets, item.approval, publishing && executable) ===
           item.approval &&
-        !documentHasSecret(kind as Portable["kind"], adapter.provider, before, secrets) &&
-        !documentHasSecret(kind as Portable["kind"], adapter.provider, after, secrets) &&
-        portableDocument(kind as Portable["kind"], adapter.provider, before) &&
-        portableDocument(kind as Portable["kind"], adapter.provider, after)
+        !documentHasSecret(kind as Portable["kind"], provider, before, secrets) &&
+        !documentHasSecret(kind as Portable["kind"], provider, after, secrets) &&
+        portableDocument(kind as Portable["kind"], provider, before) &&
+        portableDocument(kind as Portable["kind"], provider, after)
       );
     } catch {
       return false;
@@ -214,6 +217,7 @@ function storedBackup(
   home: string,
   root: string | null,
   secrets: SecretPolicy,
+  added: readonly AddedProvider[],
 ): value is Backup {
   return (
     record(value) &&
@@ -227,7 +231,7 @@ function storedBackup(
     record(value.staged) &&
     value.writes.every(
       (write) =>
-        storedFile(write, home, root, secrets) &&
+        storedFile(write, home, root, secrets, added) &&
         (!Object.hasOwn(value.staged as object, write.file.path)
           ? !value.settled
           : matches((value.staged as Record<string, unknown>)[write.file.path], write.file.after)),
@@ -255,6 +259,7 @@ export function makeSetupSync(
   cursorInstalled: () => Promise<boolean> = async () => false,
 ) {
   let secrets: SecretPolicy = builtInSecrets;
+  let added: readonly AddedProvider[] = [];
   const base = NodePath.join(stateDir, "banneret", "setup-sync");
   const scopes = new Map<string, Scope>();
   const journals = new Map<string, ReturnType<typeof setupJournal>>();
@@ -346,7 +351,7 @@ export function makeSetupSync(
     };
     for (const path of await store.list()) {
       const backup = await store.read(path);
-      if (!storedBackup(backup, home, root, secrets)) continue;
+      if (!storedBackup(backup, home, root, secrets, added)) continue;
       if (now() - backup.time >= RETENTION_MS) {
         await store.remove(path);
         continue;
@@ -358,7 +363,7 @@ export function makeSetupSync(
       const files = filesFor(root ?? home);
       const completed: BackupFile[] = [];
       for (const write of backup.writes) {
-        if (!declaredPath(write.file.path, home, root)) continue;
+        if (!declaredPath(write.file.path, home, root, added)) continue;
         const current = await files.read(write.file.path).catch(() => undefined);
         const staged = backup.staged?.[write.file.path];
         if (
@@ -407,7 +412,7 @@ export function makeSetupSync(
   function eligible(scope: Scope, backup: Backup, write: BackupFile) {
     return (
       !write.items.some(({ id }) => id.startsWith("permission:")) &&
-      storedFile(write, home, scope.saved.root, secrets) &&
+      storedFile(write, home, scope.saved.root, secrets, added) &&
       !scope.backups.some(
         (undo) =>
           undo.undoOf === backup.path &&
@@ -433,6 +438,7 @@ export function makeSetupSync(
       secrets,
       await cursorInstalled(),
       platform,
+      added,
     );
     scope.lastScan = result;
     return result;
@@ -553,7 +559,9 @@ export function makeSetupSync(
     const store = journal(key);
     const backup: Backup = {
       path,
-      writes: after.filter((write) => storedFile(write, home, scope.saved.root, secrets, true)),
+      writes: after.filter((write) =>
+        storedFile(write, home, scope.saved.root, secrets, added, true),
+      ),
       root: scope.saved.root,
       time: now(),
       ...(undoOf ? { undoOf } : {}),
@@ -573,14 +581,16 @@ export function makeSetupSync(
         if (
           reviewedSource &&
           group.some(({ change, from: source }) => {
+            const to = change.provider;
             if (
               !source ||
+              !isSynced(to) ||
               !current!.active.includes(source) ||
-              !current!.active.includes(change.provider)
+              !current!.active.includes(to)
             )
               return true;
             const native = current!.scan[source];
-            const target = current!.scan[change.provider];
+            const target = current!.scan[to];
             const entry = native.items.get(change.id);
             const [kind, name] = change.id.split(":");
             const destination = target.items.get(change.id) ?? target.items.get(kind!);
@@ -591,12 +601,11 @@ export function makeSetupSync(
                 serverRestriction(
                   current!,
                   source,
-                  change.provider,
+                  to,
                   name!,
                   current!.versions[change.id]?.[source] == null,
                 )) ||
-              (kind === "permission" &&
-                !permissionTranslatable(current!, source, change.provider, change.id)) ||
+              (kind === "permission" && !permissionTranslatable(current!, source, to, change.id)) ||
               native.blocked.has(kind!) ||
               target.blocked.has(kind!) ||
               (entry && "reason" in entry) ||
@@ -614,19 +623,22 @@ export function makeSetupSync(
           group.some(({ change }) => {
             const [kind, name] = change.id.split(":");
             if (kind !== "server") return false;
+            // Only a synced provider has a server file.
+            const to = change.provider as Provider;
             return (
               !current!.inventory.includes(name!) ||
-              !current!.active.includes(change.provider) ||
+              !current!.active.includes(to) ||
               current!.active.some(
                 (source) =>
-                  serverRestriction(current!, source, change.provider, name!, false) ||
-                  serverRestriction(current!, change.provider, source, name!, false),
+                  serverRestriction(current!, source, to, name!, false) ||
+                  serverRestriction(current!, to, source, name!, false),
               )
             );
           })
         )
           throw new Error("changed");
-        if (!declaredPath(write.file.path, home, scope.saved.root)) throw new Error("protected");
+        if (!declaredPath(write.file.path, home, scope.saved.root, added))
+          throw new Error("protected");
         await files.replace(write.file, async (stamp) => {
           backup.staged[write.file.path] = stamp;
           await store.save(path, backup);
@@ -655,8 +667,9 @@ export function makeSetupSync(
     const result = await scan(scope, files);
     scope.saved.observed = result.revision;
     agreeEquivalent(scope, result);
-    for (const { id } of successful) {
-      if (adaptation) scope.saved.agreed[id] = result.versions[id] ?? absent;
+    for (const { id, provider } of successful) {
+      // A translation for an added provider says nothing about whether the synced ones agree.
+      if (adaptation && isSynced(provider)) scope.saved.agreed[id] = result.versions[id] ?? absent;
     }
     if (suppress) scope.saved.agreed = result.versions;
     const appliedIds = new Set(successful.map(({ id }) => id));
@@ -775,6 +788,7 @@ export function makeSetupSync(
       if (supported && action.kind === "referenceOnly" && action.referenceOnly) marking = true;
       return serial(async () => {
         secrets = await getSecrets();
+        added = await addedProviders(stateDir, platform);
         const scope = await load(key, root);
         clearUnsafeView(scope);
         if (!supported) {
@@ -918,7 +932,8 @@ export function makeSetupSync(
                         secrets,
                         "confirm",
                         // Every writable path outside the MCP inventory can affect execution.
-                        file.path !== snapshot[item.provider].paths.servers,
+                        !isSynced(item.provider) ||
+                          file.path !== snapshot[item.provider].paths.servers,
                       ),
                     },
                   });
@@ -1022,6 +1037,7 @@ export function makeSetupSync(
       return serial(async () => {
         if (!supported || scopes.get(key)?.saved.enabled === false) return;
         secrets = await getSecrets();
+        added = await addedProviders(stateDir, platform);
         const scope = await load(key, root);
         if (!scope.saved.enabled) return;
         clearUnsafeView(scope);
