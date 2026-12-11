@@ -48,6 +48,8 @@ export interface RestingComposerControlsMeasurement {
   blockWidths: readonly number[];
   overflowWidth: number;
   iconOnlyBlockWidths?: readonly number[];
+  /** Banneret Hub: what the fork's own chips need for their labels, on top of their icons. */
+  fixedLabelsWidth?: number;
 }
 
 function restingComposerControlsWidth(
@@ -73,6 +75,13 @@ function restingComposerControlsWidth(
     (hiddenCount > 0 ? input.overflowWidth : 0) +
     gap * (visibleCount + (hiddenCount > 0 ? 1 : 0))
   );
+}
+
+/** Banneret Hub: the fork's chips keep their labels only while every other control keeps its own. */
+export function restingComposerControlsHaveRoomForLabels(
+  input: RestingComposerControlsMeasurement & { hostWidth: number },
+): boolean {
+  return restingComposerControlsWidth(input, 0) + (input.fixedLabelsWidth ?? 0) <= input.hostWidth;
 }
 
 const RESTING_CONTROLS_SLACK_PX = 1;

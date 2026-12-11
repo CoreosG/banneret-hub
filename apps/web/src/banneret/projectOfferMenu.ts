@@ -1,18 +1,12 @@
-// Banneret Hub: "Never for this project" is undone from the project's menu in the sidebar. The item is
-// there only for a project whose offers are off.
-import type {
-  ContextMenuItem,
-  ContextMenuSource,
-  LocalApi,
-  ProjectOrchestratorActInput,
-} from "@t3tools/contracts";
+// Banneret Hub: "Never for this project" is undone from the project's menu in the grouped sidebar (the
+// default sidebar has it in each thread's menu). The item is there only for a project whose offers are off.
+import type { ContextMenuItem, ContextMenuSource, LocalApi } from "@t3tools/contracts";
 
-import { toastManager } from "../components/ui/toast";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { readFeature } from "./featuresStore";
 import { useOrchestrators } from "./orchestratorStore";
 import { mainOrchestratorPlaces } from "./projectOffers.logic";
-import { answerProjectOffer, askProjectOrchestrators, offersAreOff } from "./projectOffers";
+import { askProjectOrchestrators, offerAgain, offersAreOff } from "./projectOffers";
 import { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
 import { scopeOf } from "./threadMenu";
 
@@ -29,9 +23,9 @@ function turnedOff(group: SidebarProjectSnapshot) {
     if (!scope || !readFeature(environmentId, scope.workspaceId, "orchestrators")) return [];
     const workspaceId = scope.workspaceId ?? "personal";
     void askProjectOrchestrators(environmentId, { kind: "list", workspaceId });
-    if (!offersAreOff(environmentId, workspaceId, projectId)) return [];
-    const input: ProjectOrchestratorActInput = { kind: "offersOn", workspaceId, projectId };
-    return [{ environmentId, input }];
+    return offersAreOff(environmentId, workspaceId, projectId)
+      ? [{ environmentId, workspaceId, projectId }]
+      : [];
   });
 }
 
@@ -55,15 +49,7 @@ export function projectMenu<T extends string>(
       source,
     );
     if (clicked !== OFFER_AGAIN) return clicked as T | null;
-    const done = await Promise.all(
-      off.map((place) => answerProjectOffer(place.environmentId, place.input)),
-    );
-    if (done.includes(false))
-      toastManager.add({
-        type: "error",
-        title: "Could not turn offers back on",
-        description: "Nothing changed. Try again.",
-      });
+    await offerAgain(off);
     return null;
   };
 }

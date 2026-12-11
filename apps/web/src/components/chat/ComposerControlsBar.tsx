@@ -313,7 +313,13 @@ export function ComposerControlsBar(props: {
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>
-        <BanneretChip thread={routeThreadRef} size={controlSize} />
+        {/* Banneret Hub: counted when the row decides what fits, and icons only when it is tight. */}
+        <div
+          data-composer-fixed-controls
+          className="flex w-max min-w-max shrink-0 items-center gap-0.5 empty:hidden data-[composer-block-icon-only=true]:[&_[data-composer-control-label]]:pointer-events-none data-[composer-block-icon-only=true]:[&_[data-composer-control-label]]:invisible data-[composer-block-icon-only=true]:[&_[data-composer-control-label]]:absolute data-[composer-block-icon-only=true]:[&_[data-composer-control-label]]:w-max data-[composer-block-icon-only=true]:[&_[data-composer-control-label]]:max-w-none"
+        >
+          <BanneretChip thread={routeThreadRef} size={controlSize} />
+        </div>
       </>
     </>
   );

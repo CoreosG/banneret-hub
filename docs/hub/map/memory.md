@@ -761,7 +761,8 @@ changes from them.
 
 - **The chip** sits beside the Banneret chip in the composer when this chat uses Hub memory. It shows
   tokens per turn and the share used against the index-only limit, for example "Memory: 7.8k tokens/turn
-  (4% of 10% limit)", or "Memory 4% / 10%" in a narrow composer. It shows zero when the measured cost is
+  (4% of 10% limit)", or "Memory 4% / 10%" in the smaller resting composer. When the composer's row has no room
+  for its label, it shows its icon only. It shows zero when the measured cost is
   zero, tokens alone when the provider supplies no window, and "Memory: index only" when the budget could
   not be measured. It turns amber over the warning limit and re-reads every 30 seconds while the window
   is visible and when its popover opens. The popover shows the two marked limits, what the state means,

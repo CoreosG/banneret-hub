@@ -266,8 +266,10 @@ offer, and a project declined with Not now until it grows heavier. The web app s
 the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
 project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
 the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
-day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-orchestrator again**. The server's list also gives each project orchestrator's status,
+day, while the answer still holds. After Never, the menu of each of that project's threads has **Offer a project
+orchestrator again**, and so does the project's menu in the grouped sidebar. The app keeps the list read for each
+workspace with a main orchestrator, so the item is there on the first click
+[apps/web/src/banneret/threadMenu.ts]. The server's list also gives each project orchestrator's status,
 running agents and last report (the newest open item it raised, tagged with its project) and suggests demoting
 one after 14 days with no agents and no report. The main orchestrator's chat shows each suggestion as a card with
 the reasons, **Demote** and **Keep**. Demote leaves the thread an ordinary thread; Keep asks again after another
