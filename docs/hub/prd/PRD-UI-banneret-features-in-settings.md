@@ -179,6 +179,10 @@ or diffs, for the machine's own agents as well as outside clients, and refuses t
 Agent decision, pending review: in thread history the lock covers diffs, commands, file searches and tool calls.
 Messages stay readable even when they quote a file, so agents can still follow each other's work.
 
+Agent decision, pending review: the app's own timeline is not refused. It keeps every row and leaves out diffs,
+command output, matching lines and tool results, with a line of text where output was. Command lines and one-line
+tool arguments stay, so a person can still see what the agent did.
+
 Agent decision, pending review: the lock does not stop a terminal or an agent on a company machine from reading
 a file with its own tools. Keeping those away from files is the sandbox's job.
 

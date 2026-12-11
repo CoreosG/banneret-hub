@@ -28,6 +28,7 @@ import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import { isPrivateThread } from "./chat/recipeSetupPrivacy.ts";
 import { makePeerReach } from "./crossWorkspacePeers.ts";
 import { UnconfirmedCaller, withheldFromDevice } from "./deviceGate.ts";
+import { timelineLock } from "./files/timelineTextAccess.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "./deviceConfirmationRefusal.ts";
 import { isUnconfirmedLink } from "./personSession.ts";
 import { verifiedPeerSender } from "./peerSenderIdentity.ts";
@@ -198,9 +199,10 @@ const historyRoute = HttpRouter.add(
     const cursor = admitted.params.get("cursor");
     if (!cursor) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const lock = yield* timelineLock;
     const body = yield* threads
       .getThreadHistoryPage(admitted.threadId, cursor)
-      .pipe(Effect.flatMap(encodeHistoryPage), Effect.option);
+      .pipe(Effect.flatMap(lock.page), Effect.flatMap(encodeHistoryPage), Effect.option);
     if (!(yield* admitted.canRead)) return missing;
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
@@ -219,9 +221,10 @@ const itemRoute = HttpRouter.add(
     const itemId = admitted.params.get("item");
     if (!itemId) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const lock = yield* timelineLock;
     const body = yield* threads
       .getTurnItem({ threadId: admitted.threadId, itemId: TurnItemId.make(itemId) })
-      .pipe(Effect.flatMap(encodeItem), Effect.option);
+      .pipe(Effect.flatMap(lock.itemResult), Effect.flatMap(encodeItem), Effect.option);
     if (!(yield* admitted.canRead)) return missing;
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(

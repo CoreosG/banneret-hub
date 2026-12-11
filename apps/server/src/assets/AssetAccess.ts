@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import { assetFileAllowed } from "../banneret/files/assetFileAccess.ts";
+import { threadTextAllowed } from "../banneret/files/timelineTextAccess.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
@@ -283,6 +284,8 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const item = yield* orchestrator.getTurnItem(input);
+  // Banneret Hub: an image a tool read is file contents too.
+  if (item !== null && !(yield* threadTextAllowed(item.threadId))) return null;
   const image =
     item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;
   return image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH

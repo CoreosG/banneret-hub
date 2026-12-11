@@ -27,6 +27,7 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { visibleProjects } from "../banneret/chat/recipeSetupPrivacy.ts";
 import { deviceGateClosed } from "../banneret/deviceGate.ts";
+import { timelineLock } from "../banneret/files/timelineTextAccess.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -161,11 +162,14 @@ export const layer = HttpApiBuilder.group(
         | "orchestration_thread_bounded_snapshot_failed"
         | "orchestration_thread_history_failed",
     ) {
+      const lock = yield* timelineLock;
       return yield* threadManagement.getThreadSnapshot(threadId).pipe(
-        Effect.map((snapshot) => ({
-          ...snapshot,
-          projection: projectThreadProjectionForWire(snapshot.projection),
-        })),
+        Effect.flatMap((snapshot) =>
+          lock.snapshot({
+            ...snapshot,
+            projection: projectThreadProjectionForWire(snapshot.projection),
+          }),
+        ),
         Effect.catch(
           Effect.fnUntraced(function* (error) {
             if (isThreadNotFound(error)) {
@@ -189,6 +193,7 @@ export const layer = HttpApiBuilder.group(
         deferWork: boolean | DeferredWorkMode = false,
         pruneOffWindowMessages = false,
       ) {
+        const lock = yield* timelineLock;
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -202,10 +207,12 @@ export const layer = HttpApiBuilder.group(
             ...(anchorThreadId === undefined ? {} : { anchorThreadId }),
           })
           .pipe(
-            Effect.map((snapshot) => ({
-              ...snapshot,
-              projection: projectThreadProjectionForWire(snapshot.projection),
-            })),
+            Effect.flatMap((snapshot) =>
+              lock.snapshot({
+                ...snapshot,
+                projection: projectThreadProjectionForWire(snapshot.projection),
+              }),
+            ),
             Effect.catch(
               Effect.fnUntraced(function* (error) {
                 if (isThreadNotFound(error)) {
@@ -262,8 +269,10 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const lock = yield* timelineLock;
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+            Effect.flatMap(lock.page),
             traceLocalHandlerWork,
             Effect.catch(
               Effect.fnUntraced(function* (error) {
@@ -354,6 +363,7 @@ export const layer = HttpApiBuilder.group(
           const conversationOnly = args.query.view === "conversation";
           const deferTurns =
             !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
+          const lock = yield* timelineLock;
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
@@ -373,6 +383,7 @@ export const layer = HttpApiBuilder.group(
                       : undefined,
             )
             .pipe(
+              Effect.flatMap(lock.page),
               Effect.map((page) => {
                 const compacted =
                   args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;

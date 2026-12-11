@@ -270,6 +270,7 @@ import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as BanneretRpc from "./banneret/rpc.ts";
 import { withoutCachedRows } from "./banneret/deviceGate.ts";
 import { unlockedPullRequestText } from "./banneret/files/pullRequestTextAccess.ts";
+import { timelineLock } from "./banneret/files/timelineTextAccess.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1432,10 +1433,14 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     const compactItemBodies = input.acceptCompactItemBodies === true;
     const pruneOffWindowMessages =
       input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
+    // Banneret Hub: a company's file transfer lock keeps diffs and command output off the stream.
+    const lock = yield* timelineLock;
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
-      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      // Locked first, so deltas and dedupe only ever see what the reader may.
+      const shown = lock.stream(stream);
+      const withDeltas = textDeltas ? withLiveTextDeltas(shown) : shown;
       const compacted = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
         : withDeltas;
@@ -2781,6 +2786,9 @@ export const layerWsRpc = (
                   cause,
                 }),
             ),
+            Effect.flatMap((result) =>
+              Effect.flatMap(timelineLock, (lock) => lock.itemResult(result)),
+            ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: (input) =>
           checkpointDiffQuery.getTurnDiff(input).pipe(
@@ -2998,6 +3006,9 @@ export const layerWsRpc = (
                       cause,
                     }),
                 ),
+                Effect.flatMap((projection) =>
+                  Effect.flatMap(timelineLock, (lock) => lock.projection(projection)),
+                ),
               ),
             ),
           );
@@ -3076,10 +3087,14 @@ export const layerWsRpc = (
                             Effect.ignore,
                           ),
                   ),
-                  Effect.map((result) => ({
-                    ...result,
-                    projection: projectThreadProjectionForWire(result.projection),
-                  })),
+                  Effect.flatMap((result) =>
+                    Effect.flatMap(timelineLock, (lock) =>
+                      lock.snapshot({
+                        ...result,
+                        projection: projectThreadProjectionForWire(result.projection),
+                      }),
+                    ),
+                  ),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
@@ -3170,7 +3185,10 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-              Effect.as(commandOutputHub.subscribe(input)),
+              Effect.andThen(timelineLock),
+              Effect.map((lock) =>
+                lock.commandOutput(input.threadId, commandOutputHub.subscribe(input)),
+              ),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>

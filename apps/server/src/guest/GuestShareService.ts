@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
+import { timelineLock } from "../banneret/files/timelineTextAccess.ts";
 import {
   attachmentFileExtension,
   createAttachmentId,
@@ -580,6 +581,8 @@ const make = Effect.gen(function* () {
 
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
+    // Banneret Hub: a company's file transfer lock covers guests too.
+    const lock = yield* timelineLock;
     const live = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
@@ -587,6 +590,7 @@ const make = Effect.gen(function* () {
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,
+        lock.stream,
         Stream.map((item): ReadonlyArray<GuestStreamEvent> => {
           if (item.kind !== "event") return [];
           if (endsShare(item.event)) return [ended];
@@ -614,11 +618,13 @@ const make = Effect.gen(function* () {
     );
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
-      projection: projectThreadProjectionForWire({
-        ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
-      }),
+      projection: yield* lock.projection(
+        projectThreadProjectionForWire({
+          ...snapshot.projection,
+          turnItems: snapshot.projection.turnItems.map(withoutFileText),
+          visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        }),
+      ),
     });
     const openingSnapshot = {
       kind: "snapshot" as const,
@@ -713,7 +719,8 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    const lock = yield* timelineLock;
+    return { item: yield* lock.item(projectTurnItemForDetail(withoutFileText(item))) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -728,7 +735,8 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
-    return { ...page, items: page.items.map(rowWithoutFileText) };
+    const lock = yield* timelineLock;
+    return yield* lock.page({ ...page, items: page.items.map(rowWithoutFileText) });
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (
@@ -754,7 +762,9 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
+    const lock = yield* timelineLock;
+    const output = commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id });
+    return lock.commandOutput(item.threadId, output).pipe(
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
       Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),

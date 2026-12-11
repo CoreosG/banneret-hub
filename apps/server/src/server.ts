@@ -961,8 +961,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute.pipe(withTransferServices),
     ServerHttp.layerAttachmentUploadRoute,
-    GuestHttp.layer,
-    LinkThreadHttp.layer,
+    // Guests and linked machines read thread timelines, which ask the company's file transfer lock.
+    GuestHttp.layer.pipe(withTransferServices),
+    LinkThreadHttp.layer.pipe(withTransferServices),
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

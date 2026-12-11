@@ -6,6 +6,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeSqlite from "node:sqlite";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "node:crypto";
@@ -19,10 +20,13 @@ import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_V2_WS_METHODS,
   PERSON_DEVICE_WS_METHOD,
   type PoolConfig,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   WORKSPACE_FILES_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -32,6 +36,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import { Socket } from "effect/socket";
@@ -528,6 +533,53 @@ it.live("does not start with a malformed pool host ID", () =>
 // The transfer check reads references: on the asset route, in `projects.readFile`, in content search,
 // on every diff, including the pull request diff's own HTTP route, and in MCP tools. Without their
 // wiring a company machine cannot tell who owns a file or who provides it, and refuses everything.
+/** Writes a finished command and a failed edit into a thread, as an agent's turn would. */
+function addToolItems(home: string, threadId: string) {
+  const database = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+  const at = "2026-12-10T00:00:00.000Z";
+  const insert = database.prepare(
+    `INSERT INTO orchestration_v2_projection_turn_items
+       (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+  );
+  const items = [
+    {
+      id: "preview-command",
+      type: "command_execution",
+      status: "completed",
+      input: "cat notes.txt",
+      output: "printed-by-the-command",
+      exitCode: 0,
+    },
+    {
+      id: "preview-edit",
+      type: "file_change",
+      status: "failed",
+      fileName: "notes.txt",
+      diffStr: "+edited-by-the-agent",
+    },
+  ];
+  for (const [ordinal, item] of items.entries()) {
+    const payload = {
+      ...item,
+      threadId,
+      ordinal,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    };
+    insert.run(item.id, threadId, ordinal, item.type, item.status, at, JSON.stringify(payload));
+  }
+  database.close();
+}
+
 it.live("sends files from a company machine once the company's relay lists it", () =>
   Effect.gen(function* () {
     const fake = yield* Effect.acquireRelease(
@@ -581,6 +633,51 @@ it.live("sends files from a company machine once the company's relay lists it", 
         projectId: ProjectId.make("preview"),
         title: "Preview",
         workspaceRoot: project,
+      });
+      const threadId = ThreadId.make("preview");
+      yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "thread.create",
+        commandId: CommandId.make("preview-thread"),
+        threadId,
+        projectId: ProjectId.make("preview"),
+        title: "Preview",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* Effect.sync(() => addToolItems(server.home, threadId));
+      const threadOverHttp = (path: string) =>
+        Effect.promise(async () => {
+          const response = await fetch(`${server.origin}/api/orchestration/threads/${path}`, {
+            headers: {
+              Authorization: `Bearer ${bearer}`,
+              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+            },
+          });
+          expect(response.status).toBe(200);
+          return response.text();
+        });
+      // Each way the app reads the timeline, as the text it receives.
+      const command = { threadId, itemId: TurnItemId.make("preview-command") };
+      const timeline = Effect.gen(function* () {
+        const item = yield* client[ORCHESTRATION_V2_WS_METHODS.getTurnItem](command);
+        const output = yield* client[ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput](
+          command,
+        ).pipe(Stream.runHead);
+        const subscribed = yield* client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+          threadId,
+        }).pipe(Stream.runHead);
+        return {
+          item: JSON.stringify(item),
+          output: JSON.stringify(output),
+          subscribed: JSON.stringify(subscribed),
+          snapshot: yield* threadOverHttp(threadId),
+          transcript: yield* threadOverHttp(`${threadId}/transcript`),
+        };
       });
       const preview = Effect.gen(function* () {
         const signed = yield* client[WS_METHODS.assetsCreateUrl]({
@@ -639,8 +736,22 @@ it.live("sends files from a company machine once the company's relay lists it", 
       expect(yield* Effect.flip(diff)).toMatchObject({ reason: "company_locked" });
       expect(yield* Effect.flip(diffContents)).toMatchObject({ reason: "company_locked" });
       expect(yield* httpDiffReason).toBe("company_locked");
+      const locked = yield* timeline;
+      for (const read of Object.values(locked)) {
+        expect(read).not.toContain("printed-by-the-command");
+        expect(read).not.toContain("edited-by-the-agent");
+      }
+      // The rows stay, and the output panel says why it is empty.
+      expect(locked.subscribed).toContain("cat notes.txt");
+      expect(locked.output).toContain("company has locked file transfer");
 
       yield* joinRelay(client, fake.url);
+      const unlocked = yield* timeline;
+      expect(unlocked.item).toContain("printed-by-the-command");
+      expect(unlocked.output).toContain("printed-by-the-command");
+      expect(unlocked.subscribed).toContain("edited-by-the-agent");
+      expect(unlocked.snapshot).toContain("edited-by-the-agent");
+      expect(unlocked.transcript).toContain("printed-by-the-command");
       expect(yield* preview).toBe(200);
       expect(yield* read).toMatchObject({ contents: "notes\nchanged line\n" });
       expect((yield* search).matches.map((match) => match.lineContent)).toEqual(["changed line"]);

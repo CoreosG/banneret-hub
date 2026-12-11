@@ -480,8 +480,8 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
   company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves, the
-  text `projects.readFile` returns, content search, diffs and the MCP tools below
-  [apps/server/src/banneret/files/transferAccess.ts] [apps/server/src/banneret/files/assetFileAccess.ts]. A
+  text `projects.readFile` returns, content search, diffs, the file text in a thread's timeline and the MCP tools
+  below [apps/server/src/banneret/files/transferAccess.ts] [apps/server/src/banneret/files/assetFileAccess.ts]. A
   person's own machine never applies it.
 
   The lock covers what the Hub itself sends: to a client, and from its MCP tools to an agent or an outside MCP
@@ -517,6 +517,22 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   | Pull request diff and file contents, from a client    | the checkout the pull request is read through      |
 
   Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
+
+  A thread's timeline is not refused: its rows arrive without the file text, so the conversation stays readable
+  [apps/server/src/banneret/files/timelineTextAccess.ts]. The lock is asked about the thread's repository, for
+  the app, a linked environment and a guest alike: live updates, history, one item's detail, the transcript
+  export and an image a tool returned.
+
+  | In the timeline                              | While locked                              |
+  | -------------------------------------------- | ----------------------------------------- |
+  | A file change                                | the file's name and line counts, no diff  |
+  | A command                                    | the command line; its output says why not |
+  | A file search                                | the matched files, no matching lines      |
+  | Another tool's call                          | no result, and no multi-line argument     |
+  | A command, monitor or background task notice | its summary, no output                    |
+
+  A command's live output sends one line that says it is locked. An open subscription follows the lock from its
+  next update; live output that is already running keeps going until it is opened again.
 
   MCP tools refuse whole in the same way. The error's message starts with `company_locked:`, because not every
   tool's failed reply carries the code [apps/server/src/banneret/files/mcpTextAccess.ts]:
