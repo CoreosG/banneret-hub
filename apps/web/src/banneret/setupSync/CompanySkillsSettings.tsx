@@ -2,23 +2,17 @@
 // machine has joined a company that has the skills feature on, or already installs a company's
 // skills. Anywhere else it renders nothing.
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
+import type {
+  EnvironmentId,
   ServedSkillsError,
-  type ServedSkillsInput,
-  type ServedSkillsView,
-  servedSkillsMethod,
+  ServedSkillsInput,
+  ServedSkillsView,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
 import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { connectionAtomRuntime } from "../../connection/runtime";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnrolmentView } from "../enrolmentStore";
 import { useFeature } from "../featuresStore";
 import { lineDiff } from "../lineDiff";
@@ -43,14 +37,9 @@ import {
   replacedPaths,
   shownVersion,
 } from "./companySkills.logic";
-
-const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "banneret:served-skills",
-  tag: servedSkillsMethod,
-});
+import { callServedSkills, servedSkillsCommand } from "./servedSkillsClient";
 
 type Reason = ServedSkillsError["reason"];
-const isServedSkillsError = Schema.is(ServedSkillsError);
 
 const PROBLEM: Record<Exclude<Reason, "rejected">, string> = {
   busy: "A turn is running on this computer. Try again when it ends.",
@@ -80,27 +69,12 @@ function Problem({ reason, onRetry }: { readonly reason: Reason; readonly onRetr
   );
 }
 
-async function call(environmentId: EnvironmentId, input: ServedSkillsInput) {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    command,
-    { environmentId, input },
-    { reportFailure: false, reportDefect: false },
-  );
-  if (result._tag === "Success") return { ok: true as const, view: result.value };
-  const error = Cause.squash(result.cause);
-  return {
-    ok: false as const,
-    reason: isServedSkillsError(error) ? error.reason : ("failed" as const),
-  };
-}
-
 export function CompanySkillsSettings({
   environmentId,
 }: {
   readonly environmentId: EnvironmentId;
 }) {
-  const permitted = useAtomValue(command.permissionAtom(environmentId));
+  const permitted = useAtomValue(servedSkillsCommand.permissionAtom(environmentId));
   const workspaces = useWorkspaces();
   const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const active = workspaces.find((workspace) => workspace.id === activeId);
@@ -121,7 +95,7 @@ export function CompanySkillsSettings({
   const installing = Boolean(view?.relayOrigin);
 
   /** Takes the machine's answer, or why there is none. */
-  function show(answer: Awaited<ReturnType<typeof call>>) {
+  function show(answer: Awaited<ReturnType<typeof callServedSkills>>) {
     if (answer.ok) setView(answer.view);
     setLoadFailure(answer.ok ? null : answer.reason);
   }
@@ -134,7 +108,7 @@ export function CompanySkillsSettings({
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
-      const answer = await call(environmentId, {
+      const answer = await callServedSkills(environmentId, {
         kind: "status",
         ...(offering && { relayOrigin: offering }),
       });
@@ -155,7 +129,7 @@ export function CompanySkillsSettings({
     if (busy) return null;
     setBusy(true);
     setProblem(null);
-    const answer = await call(environmentId, input);
+    const answer = await callServedSkills(environmentId, input);
     setBusy(false);
     return answer;
   }
@@ -194,7 +168,10 @@ export function CompanySkillsSettings({
   if (!permitted) return null;
   if (!view)
     return loadFailure && offering ? (
-      <Problem reason={loadFailure} onRetry={() => void call(environmentId, status).then(show)} />
+      <Problem
+        reason={loadFailure}
+        onRetry={() => void callServedSkills(environmentId, status).then(show)}
+      />
     ) : null;
   if (!view.supported) return null;
 

@@ -2,8 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4 and R5 with the machine's screen, and the data
-for R6.
+Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4, R5 and R6, with their screens.
 
 ## Current behaviour
 
@@ -17,9 +16,10 @@ for R6.
   `setup` on `GET /machines`.
 - Not built on the live relay (follow-up): relay storage for the skills with an admin edit, `bundleSha`,
   `bundle.changed` on a real change, and `setup` on the facts and machine routes.
+- Built: the Team page's [Setup view](../map/team-and-office.md#setup-view) of each machine's state (R6).
 - Not built: instructions in the set (they wait for
-  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); the team view of each
-  machine's setup state; stopping setup sync from replacing a locked company skill the Hub did not install.
+  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); stopping setup sync
+  from replacing a locked company skill the Hub did not install.
 
 ## Requirements
 

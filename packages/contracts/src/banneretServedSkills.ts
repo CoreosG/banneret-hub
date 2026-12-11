@@ -77,6 +77,8 @@ export const ServedSkillsInput = Schema.Union([
     kind: Schema.Literal("status"),
     relayOrigin: Schema.optionalKey(Schema.String),
   }),
+  /** The hash of the set that relay offers now, whether or not this machine installs it. */
+  Schema.Struct({ kind: Schema.Literal("offer"), relayOrigin: Schema.String }),
   /** Turns it off and puts back what was there before. */
   Schema.Struct({ kind: Schema.Literal("disable") }),
   /** Lists what turning it on would write. Writes nothing. */

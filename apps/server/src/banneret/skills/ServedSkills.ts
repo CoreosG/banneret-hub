@@ -182,22 +182,27 @@ export const layer = Layer.effect(
       return [...found];
     });
 
+    /** What that relay offers now: no hash when it offers no installable set. */
+    const offer = Effect.fn("ServedSkills.offer")(function* (relayOrigin: string) {
+      const origin = (yield* enrolment.relay(relayOrigin))?.origin;
+      if (!origin) return off;
+      const offeredSha = yield* fetchBundle(origin).pipe(
+        Effect.map((bundle) => bundle.bundleSha as string | null),
+        Effect.catchIf(
+          (error) => error.reason === "unavailable",
+          () => Effect.succeed(null),
+        ),
+      );
+      return { ...off, offeredSha };
+    });
+
     const act = Effect.fn("ServedSkills.run")(function* (input: ServedSkillsInput) {
       if (input.kind === "status") {
         const installing = yield* disk(engine.rescan);
         if (installing) return installing;
-        if (!input.relayOrigin || !supported) return off;
-        const origin = (yield* enrolment.relay(input.relayOrigin))?.origin;
-        if (!origin) return off;
-        const offeredSha = yield* fetchBundle(origin).pipe(
-          Effect.map((bundle) => bundle.bundleSha as string | null),
-          Effect.catchIf(
-            (error) => error.reason === "unavailable",
-            () => Effect.succeed(null),
-          ),
-        );
-        return { ...off, offeredSha };
+        return input.relayOrigin && supported ? yield* offer(input.relayOrigin) : off;
       }
+      if (input.kind === "offer") return yield* offer(input.relayOrigin);
       if (!supported) return yield* fail("unsupported");
       if (input.kind === "disable") {
         if (yield* busy) return yield* fail("busy");
@@ -243,7 +248,8 @@ export const layer = Layer.effect(
 /** Opting in, taking the latest and turning it off are the person's own; an agent only reads. */
 export const rpcHandlers = (person: Effect.Effect<boolean>) => ({
   [servedSkillsMethod]: Effect.fn("ServedSkills.rpc")(function* (input: ServedSkillsInput) {
-    if (input.kind !== "status" && !(yield* person)) return yield* fail("refused");
+    const reads = input.kind === "status" || input.kind === "offer";
+    if (!reads && !(yield* person)) return yield* fail("refused");
     return yield* (yield* ServedSkills).run(input);
   }),
 });
