@@ -196,6 +196,16 @@ whose version cannot make one this way, refuses the task
 A shared-machine seat is reached this way: an SSH port forward, then a link to the forwarded address with a code
 from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
+**Waking a linked machine.** A link can have a wake command, a shell command that starts the machine (a
+Wake-on-LAN tool, a cloud provider's start command). It is set only from a terminal on the machine that holds the
+link, with `t3 environment wake <environment-id> --command "<cmd>"` (`--clear` removes it), and kept in
+`banneret/machine-wake.json` in the state dir, readable by its owner alone. With a command set, **Continue on
+another machine** shows **Wake** under that machine while it does not answer. A person's click runs the command on
+the machine holding the link (2 minutes at most), then waits up to 3 minutes for the other machine to answer; if
+it does not, the dialog shows the command to run by hand. Only a person's session can ask: `server.banneretMachineWake`
+refuses agents and CLI sessions. With no command, nothing shows and no machine is asked
+[apps/server/src/banneret/MachineWake.ts] [apps/web/src/banneret/HandoffWake.tsx].
+
 ### Confirmed devices
 
 Pairing grants the device its assigned access immediately by default. Confirmation codes and prompts apply
@@ -392,6 +402,8 @@ Remove flow:
 
 ## Known gaps
 
+- A wake command is offered only in **Continue on another machine**: not on the offline orchestrator line, the
+  agent's move request card or the mobile app, and an agent's delegation never wakes a machine.
 - In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
 - No test reads the disk or runs the worktree actions on macOS or Windows. The macOS process check runs against

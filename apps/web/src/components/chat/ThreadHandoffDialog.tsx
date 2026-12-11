@@ -8,8 +8,9 @@ import {
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
+import { HandoffWake } from "~/banneret/HandoffWake";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -141,30 +142,34 @@ function ThreadHandoffDialog({
               onValueChange={(value) => setPicked(value as EnvironmentId)}
             >
               {options.map((option) => (
-                <label
-                  key={option.environmentId}
-                  className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
-                >
-                  <Radio
-                    className="mt-0.5"
-                    value={option.environmentId}
-                    disabled={option.reason !== null && !option.projectSelectionRequired}
-                  />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                      <EnvironmentMachineIcon
-                        kind={machines.get(option.environmentId) ?? "server"}
-                        className="size-3.5 shrink-0"
-                      />
-                      <span className="truncate">
-                        <Var>{option.label}</Var>
+                <Fragment key={option.environmentId}>
+                  <label className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground">
+                    <Radio
+                      className="mt-0.5"
+                      value={option.environmentId}
+                      disabled={option.reason !== null && !option.projectSelectionRequired}
+                    />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                        <EnvironmentMachineIcon
+                          kind={machines.get(option.environmentId) ?? "server"}
+                          className="size-3.5 shrink-0"
+                        />
+                        <span className="truncate">
+                          <Var>{option.label}</Var>
+                        </span>
                       </span>
+                      {option.reason === null ? null : (
+                        <span className="text-muted-foreground text-xs">{option.reason}</span>
+                      )}
                     </span>
-                    {option.reason === null ? null : (
-                      <span className="text-muted-foreground text-xs">{option.reason}</span>
-                    )}
-                  </span>
-                </label>
+                  </label>
+                  <HandoffWake
+                    from={threadRef.environmentId}
+                    machine={option.environmentId}
+                    onAwake={refreshTargets}
+                  />
+                </Fragment>
               ))}
             </RadioGroup>
           )}

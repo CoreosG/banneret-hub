@@ -1,6 +1,6 @@
 // Banneret Hub: what happens around a move to another machine. The orchestrator role goes along, a
 // sleeping machine can be woken from its row, the old copy is hidden, and scheduled tasks that sent to
-// the moved thread pause. Not wired yet: waking and recreating tasks have no server calls.
+// the moved thread pause. Waking is wired (HandoffWake.tsx); the rest is not yet.
 import { CalendarClockIcon, CopyIcon, CrownIcon, MonitorUpIcon, PowerIcon } from "lucide-react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";

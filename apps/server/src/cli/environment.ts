@@ -33,6 +33,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { environmentWakeCommand } from "../banneret/machineWakeCli.ts";
 import {
   authLocationFlags,
   baseDirFlag,
@@ -402,5 +403,6 @@ export const environmentCommand = Command.make("environment").pipe(
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,
+    environmentWakeCommand,
   ]),
 );

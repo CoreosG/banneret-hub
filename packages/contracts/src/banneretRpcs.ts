@@ -30,6 +30,7 @@ import { usageGuardRpcs } from "./banneretUsageGuard.ts";
 import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
 import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
+import { machineWakeRpcs } from "./banneretMachineWake.ts";
 import { projectOrchestratorRpcs } from "./banneretProjectOrchestrator.ts";
 import { firstDeviceChangesRpc, personDeviceRpc } from "./banneretPersonDevices.ts";
 import { orchestratorSetupRpc } from "./banneretOrchestratorSetup.ts";
@@ -73,5 +74,6 @@ export const banneretRpcs = [
   orchestratorSetupRpc,
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,
+  ...machineWakeRpcs,
   ...memoryChipRpcs,
 ] as const;
