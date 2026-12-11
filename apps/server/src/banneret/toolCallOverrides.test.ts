@@ -463,23 +463,35 @@ const workflowTools = () =>
   ) as never;
 const answer = (runId: string) => ({ action: "signal", runId, wait: "answer", value: "yes" });
 
-// `t3 workflow` judges a run by the threads it names, as `t3 thread` judges a thread.
-it.live.each([
-  ["no --workspace", Option.none<string>(), ["company-run", "own-run"]],
+// The --workspace selection, and the runs it reaches.
+const cliSelections: ReadonlyArray<
+  readonly [string, Option.Option<string>, ReadonlyArray<string>]
+> = [
+  ["no --workspace", Option.none(), ["company-run", "own-run"]],
   ["--workspace company", Option.some(company.id), ["company-run"]],
   ["--workspace personal", Option.some("personal"), ["own-run"]],
-])("reaches workflow runs from the person's CLI with %s", ([, workspace, reached]) =>
-  Effect.gen(function* () {
-    yield* setUp(true);
-    const { layer, ran } = makeServices();
-    const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, true);
-    yield* asLocalCli(workspace as Option.Option<string>);
-    for (const runId of ["company-run", "own-run"]) {
-      const result = yield* call("t3_workflow", answer(runId));
-      if (!reached.includes(runId)) expect(result).toContain("That run is in another workspace.");
-    }
-    expect(ran).toEqual(reached);
-  }).pipe(overHttp),
+];
+
+// `t3 workflow` judges a run by the threads it names, as `t3 thread` judges a thread.
+it.live.each(cliSelections)(
+  "reaches workflow runs from the person's CLI with %s",
+  ([, workspace, reached]) =>
+    Effect.gen(function* () {
+      yield* setUp(true);
+      const { layer, ran } = makeServices();
+      const call = yield* serve(
+        workflowTools(),
+        client,
+        (yield* Layer.build(layer)) as never,
+        true,
+      );
+      yield* asLocalCli(workspace);
+      for (const runId of ["company-run", "own-run"]) {
+        const result = yield* call("t3_workflow", answer(runId));
+        if (!reached.includes(runId)) expect(result).toContain("That run is in another workspace.");
+      }
+      expect(ran).toEqual(reached);
+    }).pipe(overHttp),
 );
 
 it.live("refuses the CLI a company run it cannot verify membership for", () =>
