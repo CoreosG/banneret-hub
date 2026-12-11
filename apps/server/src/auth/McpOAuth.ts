@@ -264,6 +264,7 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
@@ -587,7 +588,8 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
-      yield* bindPeerLinkEnvironment(issued.sessionId, pending, verifier);
+      const audience = yield* identity.getEnvironmentId;
+      yield* bindPeerLinkEnvironment(issued.sessionId, pending, { verifier, audience });
       return {
         access_token: issued.token,
         token_type: "Bearer",

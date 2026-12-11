@@ -205,8 +205,9 @@ unconfirmed pairings by name and shows each device’s OS, IP address and last a
 | Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                |
 | Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected. |
 
-A paired device proves its signing key to the host. An agent link signs a fresh challenge for the destination
-and binds it to the OAuth pairing. An already-confirmed incoming link can also prove its key with a challenge
+A paired device proves its signing key to the host. An agent link signs a fresh challenge that names the
+destination environment and binds it to the OAuth pairing, so a host that receives the proof cannot replay it to
+another. A link made by a Hub with an older proof counts as unproven until it is linked again. An already-confirmed incoming link can also prove its key with a challenge
 bound to its current credential. A public key or an environment label alone grants no authority. Without the
 device confirmation policy, no host asks for this proof: linked organization uses the key the pairing named,
 and confirmations are neither signed nor exchanged.

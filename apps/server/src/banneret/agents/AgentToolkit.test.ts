@@ -2555,12 +2555,13 @@ describe("agent toolkit listing", () => {
           'Linked device', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
           const origin = "http://destination.invalid";
           const source = descriptorOf("source", "Source device");
+          const audience = descriptorOf("destination", "Destination").environmentId;
           const proof = yield* pairingRedirect(
             "http://127.0.0.1/t3code-peer-link",
             { getDescriptor: Effect.succeed(source) },
             yield* ServerSecretStore.ServerSecretStore,
             Effect.fail,
-          )(origin);
+          )(origin, audience);
           const digest = yield* Digest.Digest;
           const codeChallenge = Base64Url.encode(
             yield* digest
@@ -2575,7 +2576,7 @@ describe("agent toolkit listing", () => {
               resource: `${origin}/mcp`,
               codeChallenge,
             },
-            proof.verifier,
+            { verifier: proof.verifier, audience },
           );
         }).pipe(Effect.provideContext(paired));
         const others = {
