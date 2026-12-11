@@ -146,13 +146,14 @@ jobs:
       - name: Brand rewrite tests
         run: vp test run --project root scripts/banneret/
 
-      # Also two tests outside src/banneret/ that fork changes can break: every web file must pass
-      # React Compiler, and the add-project flow carries a fork hook.
+      # Also three tests outside src/banneret/ that fork changes can break: every web file must pass
+      # React Compiler, the add-project flow carries a fork hook, and the app entry imports fork code.
       - name: Web fork-owned unit tests
         working-directory: apps/web
         run: >-
           vp test run --project unit src/banneret/
           src/reactCompilerCoverage.test.ts src/lib/addProjectToMachine.test.ts
+          src/bundledDev.test.ts
 
   report-main-typecheck:
     name: Report main typecheck failure
