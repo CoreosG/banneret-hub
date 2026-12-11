@@ -1,0 +1,87 @@
+import { EnvironmentId, ProjectId, ThreadId, type ScheduledTask } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { movedThread, newlyMoved, recreatedTask, tasksLeftBehind } from "./moveFollowUps.logic";
+
+const here = EnvironmentId.make("here");
+const laptop = EnvironmentId.make("laptop");
+const old = ThreadId.make("old");
+const moved = ThreadId.make("moved");
+const shell = (state: "departing" | "departed" | null) => ({
+  environmentId: here,
+  id: old,
+  title: "My orchestrator",
+  handoff:
+    state === null
+      ? null
+      : {
+          state,
+          handoffId: "handoff",
+          environmentId: laptop,
+          label: "Laptop",
+          ...(state === "departed" ? { threadId: moved } : {}),
+        },
+});
+const task = (id: string, threadId: ThreadId | null, type: "interval" | "webhook" = "interval") =>
+  ({
+    id,
+    title: id,
+    prompt: "Summarise",
+    enabled: false,
+    schedule: type === "interval" ? { type, everyMs: 60_000 } : { type, signature: null },
+    projectId: ProjectId.make("source-project"),
+    threadId,
+    workspaceStrategy: { type: "existing_worktree", worktreePath: "/only/there" },
+    modelSelection: { instanceId: "codex", model: "gpt" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+  }) as unknown as ScheduledTask;
+
+describe("movedThread", () => {
+  it("is only a thread whose move finished", () => {
+    expect(movedThread(shell("departed") as never)?.to).toEqual({
+      environmentId: laptop,
+      threadId: moved,
+      label: "Laptop",
+    });
+    expect(movedThread(shell("departing") as never)).toBeNull();
+    expect(movedThread(shell(null) as never)).toBeNull();
+  });
+});
+
+describe("newlyMoved", () => {
+  it("reports a move the app watched, once", () => {
+    const seen = new Map<string, string | null>();
+    expect(newlyMoved(seen, [shell("departing") as never])).toEqual([]);
+    expect(newlyMoved(seen, [shell("departed") as never]).map((one) => one.threadId)).toEqual([
+      old,
+    ]);
+    expect(newlyMoved(seen, [shell("departed") as never])).toEqual([]);
+  });
+
+  it("says nothing about a thread that had already moved when first seen", () => {
+    expect(newlyMoved(new Map(), [shell("departed") as never])).toEqual([]);
+  });
+});
+
+describe("tasks left behind", () => {
+  it("are those that send to the thread, without webhooks", () => {
+    const tasks = [task("a", old), task("b", moved), task("c", null), task("d", old, "webhook")];
+    expect(tasksLeftBehind(tasks, old).map((one) => one.id)).toEqual(["a"]);
+  });
+
+  it("are made again switched on, sending to the thread where it continues", () => {
+    const destination = { projectId: ProjectId.make("there"), threadId: moved };
+    expect(recreatedTask(task("a", old), destination)).toMatchObject({
+      title: "a",
+      enabled: true,
+      projectId: "there",
+      threadId: moved,
+      // The old machine's folder means nothing on the new one.
+      workspaceStrategy: { type: "root" },
+      schedule: { type: "interval", everyMs: 60_000 },
+    });
+    expect(recreatedTask(task("a", old), destination)).not.toHaveProperty("id");
+    expect(recreatedTask(task("d", old, "webhook"), destination)).toBeNull();
+  });
+});

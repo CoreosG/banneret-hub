@@ -96,6 +96,7 @@ function Layer({ state }: { readonly state: string }) {
         toast={movedToast({
           machine: "Laptop",
           pausedTasks: 2,
+          roleMoved: true,
           onReviewTasks: noop,
           onShowOldCopy: noop,
         })}

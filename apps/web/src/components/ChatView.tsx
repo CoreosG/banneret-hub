@@ -360,6 +360,7 @@ import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ChatComposer, type ChatComposerHandle, linkOriginLabel } from "../banneret/MemoryComposer";
 import { ProviderSubagentBar, ThreadCards, ThreadTimeline } from "../banneret/ThreadCards";
 import { ChatHeader, DraftHeroHeadline, embeddedThreadHeader } from "../banneret/chatSeams";
+import { useOldCopyNotice } from "../banneret/oldCopy";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
@@ -3036,6 +3037,7 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const oldCopyNotice = useOldCopyNotice(activeThreadShell);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -4256,7 +4258,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {!composerMounted ? null : (
+                            {!composerMounted ? null : oldCopyNotice ? (
+                              oldCopyNotice
+                            ) : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

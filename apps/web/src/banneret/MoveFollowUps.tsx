@@ -1,6 +1,7 @@
 // Banneret Hub: what happens around a move to another machine. The orchestrator role goes along, a
 // sleeping machine can be woken from its row, the old copy is hidden, and scheduled tasks that sent to
-// the moved thread pause. Waking is wired (HandoffWake.tsx); the rest is not yet.
+// the moved thread pause. The role alert is not shown anywhere: the main orchestrator role does not
+// follow a thread to another machine yet.
 import { CalendarClockIcon, CopyIcon, CrownIcon, MonitorUpIcon, PowerIcon } from "lucide-react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
@@ -65,18 +66,23 @@ export function WakeMachine({
 export function movedToast({
   machine,
   pausedTasks,
+  roleMoved = false,
   onReviewTasks,
   onShowOldCopy,
 }: {
   readonly machine: string;
   readonly pausedTasks: number;
+  readonly roleMoved?: boolean;
   readonly onReviewTasks: () => void;
   readonly onShowOldCopy: () => void;
 }) {
   return {
     type: "success" as const,
     title: `Moved to ${machine}`,
-    description: `Your main orchestrator role went with it. ${pausedTasks} scheduled tasks paused.`,
+    description: [
+      ...(roleMoved ? ["Your main orchestrator role went with it."] : []),
+      pausedTasks === 1 ? "1 scheduled task paused." : `${pausedTasks} scheduled tasks paused.`,
+    ].join(" "),
     timeout: 0,
     actionProps: { children: "Review tasks", onClick: onReviewTasks },
     data: {

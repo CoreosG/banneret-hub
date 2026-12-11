@@ -1,0 +1,136 @@
+// Banneret Hub: Needs you lists the scheduled tasks that still send to a thread which moved to another
+// machine. Each is made again where the thread went, or deleted, one at a time.
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ScheduledTask } from "@t3tools/contracts";
+import { useState } from "react";
+
+import { scheduleLabel } from "../components/settings/scheduledTasksSettings.logic";
+import { toastManager } from "../components/ui/toast";
+import { useClientSettings } from "../hooks/useSettings";
+import { readThreadShell, useThreadShells } from "../state/entities";
+import { useEnvironmentQuery } from "../state/query";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { PausedAfterMove } from "./MoveFollowUps";
+import {
+  movedThread,
+  recreatedTask,
+  tasksLeftBehind,
+  type MovedThread,
+} from "./moveFollowUps.logic";
+
+export function MovedTaskNeeds() {
+  const moved = useThreadShells().flatMap((shell) => movedThread(shell) ?? []);
+  const machines = [...new Set(moved.map((thread) => thread.environmentId))];
+  return machines.map((environmentId) => (
+    <MachineTasks
+      key={environmentId}
+      environmentId={environmentId}
+      moved={moved.filter((thread) => thread.environmentId === environmentId)}
+    />
+  ));
+}
+
+function MachineTasks({
+  environmentId,
+  moved,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly moved: ReadonlyArray<MovedThread>;
+}) {
+  const query = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  return moved.map((thread) => {
+    const tasks = tasksLeftBehind(query.data?.tasks ?? [], thread.threadId);
+    return tasks.length === 0 ? null : (
+      <ThreadTasks
+        key={thread.threadId}
+        thread={thread}
+        tasks={tasks}
+        timeZone={query.data?.timeZone}
+      />
+    );
+  });
+}
+
+function ThreadTasks({
+  thread,
+  tasks,
+  timeZone,
+}: {
+  readonly thread: MovedThread;
+  readonly tasks: ReadonlyArray<ScheduledTask>;
+  readonly timeZone: string | undefined;
+}) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const create = useAtomCommand(serverEnvironment.upsertScheduledTask, { reportFailure: false });
+  const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, { reportFailure: false });
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const mark = (set: typeof setFailed, id: string, on: boolean) =>
+    set((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  const deleteHere = async (task: ScheduledTask) => {
+    const result = await remove({ environmentId: thread.environmentId, input: { id: task.id } });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return true;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: `Could not delete “${task.title}”`,
+      ...(error instanceof Error ? { description: error.message } : {}),
+    });
+    return false;
+  };
+
+  const recreate = async (task: ScheduledTask) => {
+    // The thread's project there is known only while the app is connected to that machine.
+    const there = readThreadShell({
+      environmentId: thread.to.environmentId,
+      threadId: thread.to.threadId,
+    });
+    const input =
+      there?.projectId == null
+        ? null
+        : recreatedTask(task, { projectId: there.projectId, threadId: thread.to.threadId });
+    const created = input ? await create({ environmentId: thread.to.environmentId, input }) : null;
+    if (created?._tag !== "Success") {
+      mark(setFailed, task.id, true);
+      return;
+    }
+    // Made there: the one here goes, so it is not made twice.
+    await deleteHere(task);
+  };
+
+  const once = async (id: string, run: (task: ScheduledTask) => Promise<unknown>) => {
+    const task = tasks.find((candidate) => candidate.id === id);
+    if (!task || busy.has(id)) return;
+    mark(setBusy, id, true);
+    mark(setFailed, id, false);
+    await run(task);
+    mark(setBusy, id, false);
+  };
+
+  return (
+    <PausedAfterMove
+      thread={thread.title}
+      machine={thread.to.label}
+      tasks={tasks.map((task) => ({
+        id: task.id,
+        name: task.title,
+        schedule: scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt),
+        failed: failed.has(task.id),
+      }))}
+      onRecreate={(id) => void once(id, recreate)}
+      onDelete={(id) => void once(id, deleteHere)}
+    />
+  );
+}
