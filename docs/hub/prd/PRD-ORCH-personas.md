@@ -15,9 +15,12 @@ Approved PRD · 2026-12-01. Partly built.
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
+- The web persona screens have a layout for narrow windows. The mobile app has no persona screens.
 
 ## Agent decisions, pending review
 
+- Agent decision, pending review: the mobile app gets persona screens only after a mockup for them is approved.
+  The approved mockup is a web design, so only its narrow-window rules are applied, to the web screens.
 - Agent decision, pending review: a personal chat receives the bundle as `AGENTS.md`, `CLAUDE.md` and skill files in
   its own folder, plus one pointer line, so it works with every provider without changing a system prompt.
 - Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.

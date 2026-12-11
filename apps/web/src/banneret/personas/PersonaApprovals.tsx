@@ -13,6 +13,7 @@ import { BotIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
 import type { RelayTarget } from "../enrolmentStore";
 import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
@@ -167,8 +168,9 @@ function ApprovalRow(props: {
     <li className="flex flex-col">
       <SectionRow onSelect={() => setOpen(!open)} aria-expanded={open}>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate">{title}</span>
-          <span className="truncate text-muted-foreground text-xs">
+          {/* Opened, it shows in full: nothing else on the row repeats the request. */}
+          <span className={open ? "whitespace-pre-wrap break-words" : "truncate"}>{title}</span>
+          <span className={cn("text-muted-foreground text-xs", open ? "break-words" : "truncate")}>
             {row.personaName} · Requested by {row.item.requester.login}
             {row.kind === "grant" ? ` · Run by ${row.item.operator.login}` : null}
           </span>

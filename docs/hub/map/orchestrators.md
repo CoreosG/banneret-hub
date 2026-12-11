@@ -946,7 +946,9 @@ persona call [apps/server/src/banneret/relay/Personas.ts] [apps/web/src/banneret
   persona, what it covers (a repository, or a pull request and its head commit), the conditions and when a grant
   expires. **Approve** sends a fixed reason, because the relay requires one; **Decline** asks for the reason. The
   first decision wins, and a later one is told so. The relay's own Needs item for the same request is not shown
-  twice.
+  twice. An opened approval shows the whole request.
+- Below 440 px wide, the catalog puts each persona's duty status under its name, and a persona's page drops its
+  avatar and narrows the gap between its tabs.
 
 The Hub server holds the duty session for its machine, per persona:
 
@@ -1116,7 +1118,9 @@ Besides "Moving a thread", what ships:
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
   R13.
-- Mobile has no persona screens.
+- The mobile app has no persona screens: no catalog, persona page, approvals or settings, and a persona chat opens
+  there as an ordinary thread, without its private line or **Share to persona reports**. These screens need an
+  approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Proactive checks read the company relay feed. Default has no check source yet.
 - Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
   `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
