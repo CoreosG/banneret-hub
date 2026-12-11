@@ -1,7 +1,7 @@
-// Banneret Hub: what the composer's memory chip reads and the Memory settings change: the memory budget
-// of a chat, the ordered list of memory models, and the roundup of what waits for review
-// (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19, S27, S34). One call each, to stay under the server's
-// RPC type-depth limit. Reads are open to a signed-in client; every change is the person's.
+// Banneret Hub: what the composer's memory chip reads and Memory settings change: budget, memory models,
+// roundup and learning settings (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19, S27, S34, S36, S37).
+// Three calls and no more, to stay under the server's RPC type-depth limit. Reads are open to a signed-in
+// client; every change is the person's.
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
@@ -133,6 +133,26 @@ export type MemoryModelsRequest = typeof MemoryModelsRequest.Type;
 export const MemoryRoundupMode = Schema.Literals(["off", "daily", "onOpen"]);
 export type MemoryRoundupMode = typeof MemoryRoundupMode.Type;
 
+const fadeDays = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36500 }));
+export const MemoryNoteFade = Schema.Struct({
+  staleDays: fadeDays,
+  archiveDays: fadeDays,
+  skillStaleDays: fadeDays,
+  skillArchiveDays: fadeDays,
+});
+export type MemoryNoteFade = typeof MemoryNoteFade.Type;
+
+const idleMinutes = Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 10080 }));
+/** This computer's learning settings: whether idle chats are read, and when an unused note fades. */
+export const MemoryLearningSettings = Schema.Struct({
+  idleLearning: Schema.Boolean,
+  idleMinutes,
+  /** All learning from chats is switched off in the settings file, so idle learning does nothing. */
+  captureOff: Schema.Boolean,
+  fade: MemoryNoteFade,
+});
+export type MemoryLearningSettings = typeof MemoryLearningSettings.Type;
+
 export const MemoryRoundupView = Schema.Struct({
   /** Whether the server verified the session as the person who can change memory settings. */
   person: Schema.Boolean,
@@ -141,6 +161,8 @@ export const MemoryRoundupView = Schema.Struct({
   due: Schema.Boolean,
   /** What waits in To review. The count is quiet: it is read, never pushed. */
   count: NonNegativeInt,
+  /** Sent with a read that names no chat (Settings), and after a change to them. */
+  learning: Schema.optionalKey(MemoryLearningSettings),
   /** The items in To review, only while the roundup is due. */
   items: Schema.Array(
     Schema.Struct({
@@ -166,6 +188,13 @@ export const MemoryRoundupRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("set"), mode: MemoryRoundupMode }),
   /** The roundup was shown: a daily one does not come due again today. */
   Schema.Struct({ kind: Schema.Literal("shown") }),
+  Schema.Struct({
+    kind: Schema.Literal("setIdleLearning"),
+    idleLearning: Schema.Boolean,
+    idleMinutes,
+  }),
+  /** Each pair must be stale before it is archived. */
+  Schema.Struct({ kind: Schema.Literal("setNoteFade"), fade: MemoryNoteFade }),
 ]);
 export type MemoryRoundupRequest = typeof MemoryRoundupRequest.Type;
 

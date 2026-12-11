@@ -10,7 +10,7 @@ The section "Memory scopes and memory models" is an approved direction, 2026-12-
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
 Chat summaries, rule reminders and note capture (R4) run on the memory models list (S15, S18). Idle learning (S36) and settable
-fade times (S37) are built on the server, with no screen yet. The remaining memory behavior is specified below
+fade times (S37) are built, with their rows in Settings → Memory. The remaining memory behavior is specified below
 and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
 S39–S41 are built ([provider files](../map/memory.md#provider-files)), with matching off by default. Their screens
@@ -405,14 +405,17 @@ Each recommendation is an agent decision.
 - Agent decision, pending review: with "Same provider only" on, reminders leave another provider's home-folder rule files out; files in the project count as shared.
 - Agent decision, pending review: a model API entry counts as remote even when its address is on this machine, so it needs "Same provider only" off.
 - Agent decision, pending review: a reminder check on running work gets 20 seconds, one at a time per chat; the check before a turn keeps 1.5 seconds.
-- Agent decision, pending review: idle learning ships off and is turned on in `memory-capture.json`, with 30 minutes as the idle time.
+- Agent decision, pending review: idle learning ships off, with 30 minutes as the idle time. The person turns it
+  on in Settings → Memory, which writes `memory-capture.json`.
+- Agent decision, pending review: the Settings rows belong to the machine and show where Hub memory is on. The idle
+  time is asked for only while idle learning is on. Capture itself stays a file setting.
 - Agent decision, pending review: idle learning leaves chats idle for more than a day past that time, and reads at most two chats a minute.
 - Agent decision, pending review: the allowance is low when the usage guard shows the memory model's account warned, stopped or switched in any workspace.
 - Agent decision, pending review: idle learning skips what the task-end or ten-message capture already read.
 - Agent decision, pending review: task-end and ten-message capture read only the turns of the provider that ran the one that set them off, as idle learning does.
 - Agent decision, pending review: the model choice in `memory-capture.json` is gone and a saved one is ignored; the file keeps the switches and counts.
 - Agent decision, pending review: capture does not wait for the usage guard; only idle learning does.
-- Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days.
+- Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days when it is typed into the file, and Settings → Memory refuses it.
 - Agent decision, pending review: staleness is worked out from the note's last use, so no memory model is asked to find stale notes.
 
 ## Folds into
