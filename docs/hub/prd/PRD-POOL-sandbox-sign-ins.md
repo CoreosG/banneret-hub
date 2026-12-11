@@ -10,9 +10,10 @@ The two sections added below, [Sandboxes on personal machines](#sandboxes-on-per
 approver's; the wording is approved by merging the pull request that adds it. Every point marked "agent decision"
 is the writer's choice, listed so that it can be changed.
 
-Built (#474, #477, #478, #481, #488, #502, #506, #514), with one gap: a sandbox on a personal host gets no
-sign-ins (P3, acceptance criterion 4). The chat header shows O12's connection sentence, which a narrow window can
-cut short. Live outside chat stays off until the pool host passes an attended proof.
+Built (#474, #477, #478, #481, #488, #502, #506, #514). The chat header shows O12's connection sentence, which a
+narrow window can cut short. A sandbox on a personal host gets a read-only copy of each sign-in file (P3, agent
+decision pending review), which has not run on a real host. Live outside chat stays off until the pool host passes
+an attended proof.
 
 ## Current behaviour
 
@@ -57,8 +58,9 @@ The relay or Hub holding, copying or proxying credentials. Token refresh inside 
 - With `pool.personal` on, a person registers a Linux machine they own as a personal host. Its sandboxes run under
   their own OS account, and only they see or book it
   ([map](../map/pool-and-shared-machines.md#registering-a-personal-host)).
-- The personal runner uses rootless Podman, which refuses the sign-in mounts, so the booking form says they are
-  unavailable [scripts/banneret/pool/personal_pool.py:77-78].
+- The personal runner uses rootless Podman, which cannot mount the owner's sign-in folder into the sandbox's own
+  user namespace, so it mounts a read-only copy of each sign-in file
+  ([map](../map/pool-and-shared-machines.md#personal-linux-runner)).
 
 ### Requirements
 
@@ -90,6 +92,19 @@ The relay or Hub holding, copying or proxying credentials. Token refresh inside 
 - P9. (agent decision) A running booking on a personal host satisfies `pool.sandboxes.required` when `pool.personal` is `on`. The
   sandbox machine's claim rules are unchanged.
 - P10. Account, folder and image-store cleanup after a booking is the shared-machine cleanup, verified the same way.
+
+Agent decision, pending review (FABLE): stock rootless Podman refuses the idmapped bind that P3's folder mount
+needs, so a personal host copies each provider's sign-in file (Claude `.credentials.json`, Codex `auth.json`)
+into an owner-only folder under `/run/user/UID` and mounts that copy read-only. The owner's own host runner makes
+the copy on the owner's machine; the relay and Banneret Hub never hold or copy it, so the out of scope line above
+still holds. Mapping the owner's user ID into the sandbox, so the folder itself could be mounted, was rejected: an
+escaped sandbox would then be the owner.
+
+Agent decision, pending review: a personal sandbox gets no Cursor sign-in yet, because which file holds it is not
+established. The booking card lists it as missing.
+
+Agent decision, pending review (FABLE): the copy is taken when the sandbox starts and is not updated. A sign-in
+the host refreshes during a booking reaches the next one.
 
 ### Acceptance criteria
 

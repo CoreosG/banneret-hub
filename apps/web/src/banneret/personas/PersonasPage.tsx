@@ -485,11 +485,14 @@ function Overview(props: {
   );
 }
 
-/** The holder's choice for this duty: post its reports without waiting. Each duty starts with it off. */
+/**
+ * The holder's choice for this duty: post its reports without waiting. Each duty starts with it off.
+ * Shows only where the duty loop runs, because nothing else writes those reports.
+ */
 function AutoPost(props: { readonly target: RelayTarget; readonly personaId: string }) {
   const { environmentId, relayOrigin } = props.target;
   const { personaId } = props;
-  // Null until the server says which way it is.
+  // Null, and nothing shown, until the server says this machine runs the loop and which way it is.
   const [on, setOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -498,9 +501,8 @@ function AutoPost(props: { readonly target: RelayTarget; readonly personaId: str
     let current = true;
     void runPersonaAction({ environmentId, relayOrigin }, { kind: "heldReports" }).then(
       (result) => {
-        if (!current) return;
-        if (result.kind === "heldReports") setOn(result.autoPost.includes(personaId));
-        else setProblem(refusalMessage(result));
+        if (current && result.kind === "heldReports" && result.dutyLoop)
+          setOn(result.autoPost.includes(personaId));
       },
     );
     return () => {
@@ -519,6 +521,7 @@ function AutoPost(props: { readonly target: RelayTarget; readonly personaId: str
     if (result.kind === "decided") setOn(autoPost);
     else setProblem(refusalMessage(result));
   };
+  if (on === null) return null;
   return (
     <div className="flex flex-col gap-1 px-2.5 py-2">
       <label className="flex items-start justify-between gap-3">
@@ -530,8 +533,8 @@ function AutoPost(props: { readonly target: RelayTarget; readonly personaId: str
         </span>
         <Switch
           aria-label="Auto-post reports"
-          checked={on ?? false}
-          disabled={on === null || busy}
+          checked={on}
+          disabled={busy}
           onCheckedChange={(checked) => void change(checked)}
         />
       </label>

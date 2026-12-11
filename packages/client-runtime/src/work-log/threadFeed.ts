@@ -1565,13 +1565,10 @@ function deriveThreadFeedRunFolds(
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
-    const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
-      group.entries.some(
-        (entry) =>
-          entry.type === "activity-group" &&
-          entry.activities.some((activity) => matches(activity.projectedItem.item)),
-      );
-    const stopped = hasItem((item) => item.type === "run_interrupt_result");
+    const stopResult = group.entries
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .find((activity) => activity.projectedItem.item.type === "run_interrupt_result");
+    const stopped = stopResult !== undefined;
     if (
       runId === activeRunId ||
       (runlessWorkActive && runId === runlessKey) ||
@@ -1627,15 +1624,19 @@ function deriveThreadFeedRunFolds(
     const latestRunMatches = latestRun?.runId === runId;
     const lastEntryEnd =
       lastEntry.type === "message" ? lastEntry.message.updatedAt : lastEntry.createdAt;
+    const lastOutputEnd =
+      maxIsoTimestamp(
+        terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
+        lastEntryEnd,
+      ) ?? lastEntryEnd;
     const elapsedMs =
       latestRunMatches && latestRun.startedAt && latestRun.completedAt
         ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
-            maxIsoTimestamp(
-              terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
-              lastEntryEnd,
-            ) ?? lastEntryEnd,
+            // An activity group and a command that Stop cut short only record when they
+            // began, so the Stop's own item ends the run.
+            maxIsoTimestamp(lastOutputEnd, stopResult?.createdAt ?? null) ?? lastOutputEnd,
           );
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
     const interrupted =

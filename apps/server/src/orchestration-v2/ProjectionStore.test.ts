@@ -15546,3 +15546,68 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect(
+  "flags a subagent in the shell index only while its failed run is a day old or less",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const parentId = yield* addRolledBackRecoveryCandidate("stuck-parent");
+      const parent = yield* store.getThreadProjection(parentId);
+      const now = yield* DateTime.now;
+      const addChild = Effect.fnUntraced(function* (
+        name: string,
+        status: "failed" | "completed",
+        completedAt: DateTime.Utc,
+      ) {
+        const threadId = ThreadId.make(`thread:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:${name}:thread-created`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...parent.thread,
+            id: threadId,
+            lineage: {
+              parentThreadId: parentId,
+              relationshipToParent: "subagent",
+              rootThreadId: parentId,
+            },
+          },
+        });
+        const runId = RunId.make(`run:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:${name}:run-created`),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId: NodeId.make(`node:${name}`),
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...parent.runs[0]!,
+            id: runId,
+            threadId,
+            rootNodeId: NodeId.make(`node:${name}`),
+            userMessageId: MessageId.make(`message:${name}`),
+            status,
+            completedAt,
+          },
+        });
+        return threadId;
+      });
+      const recent = yield* addChild("stuck-recent", "failed", now);
+      const old = yield* addChild("stuck-old", "failed", DateTime.subtract(now, { hours: 25 }));
+      const done = yield* addChild("stuck-done", "completed", now);
+
+      const stuck = new Map(
+        (yield* store.listActiveShellIndex()).map((entry) => [entry.id, entry.mayBeStuck]),
+      );
+      assert.deepEqual(
+        [recent, old, done, parentId].map((id) => stuck.get(id)),
+        [true, false, false, false],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

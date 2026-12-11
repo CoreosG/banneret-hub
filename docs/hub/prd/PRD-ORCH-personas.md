@@ -18,10 +18,15 @@ Approved PRD · 2026-12-01. Partly built.
 - R8 is built as far as each provider allows: [what a persona is held to](../map/orchestrators.md#what-a-persona-is-held-to).
   Claude holds all of it; the others have named gaps, which the persona is told to state.
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
-  scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
-  They also edit a persona's name, model list (R4), instructions and skills; an edited bundle is a new version that
-  waits for approval.
+  scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
+  personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
+  skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
+  earlier version that a manager restores.
+- R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
+  conditions, and Needs you shows grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
+- R13 is built on the Hub side: tool calls of persona chats, duty runs and their subagent threads reach the audit
+  log. A call made while the relay is unreachable, or not yet sent when the Hub stops, is saved and sent later.
 - R22 is partly built: a person [proposes a memory note](../map/orchestrators.md#proposed-memory) from a personal
   chat, and a persona manager decides it in Needs you. The agent does not propose notes by itself.
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
@@ -49,6 +54,17 @@ Approved PRD · 2026-12-01. Partly built.
   none of its bundle's tools. Its turns are not admitted by the relay one by one.
 - Agent decision, pending review (FABLE): on Claude a persona loads none of the person's settings except what sign-in
   needs, and loses the tools that reach other sessions or schedule work.
+- Agent decision, pending review: a subagent thread's tool calls are recorded under its persona chat's relay
+  session, and starting a subagent is recorded as a call named `subagent`.
+- Agent decision, pending review: each audit call carries an id, a hash of the Hub's own id for the call, and the
+  relay records a repeated one once.
+- Agent decision, pending review: the relay takes a late audit call from the device and person that started its
+  session, even after the session ended, so an outage longer than a duty's hold loses nothing.
+- Agent decision, pending review: the Hub sends a call's id and time only to a relay whose `personas` capability
+  says `lateToolCalls`. To any other, a waiting call is sent only while its session can act.
+- Agent decision, pending review: the Hub keeps at most 1,000 unsent audit calls for each company and drops the
+  oldest beyond that.
+- Agent decision, pending review: search shows a persona chat to exactly the sessions whose thread list shows it.
 - Agent decision, pending review: a personal chat gets no Hub memory at all, and cannot be forked, moved, handed off
   or shared.
 - Agent decision, pending review: every persona action that changes something needs a verified person, including
@@ -59,7 +75,14 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: a request type is typed as free text, because the relay lists none.
 - Agent decision, pending review: allowed models are typed one `provider/model` per line, because a manager may
   list models their own machine does not have.
-- Agent decision, pending review: an edit to instructions or skills is saved unapproved, even by a manager who
+- Agent decision, pending review: a tool is typed by name and bundle settings are typed as one JSON object,
+  because the relay lists no tools and fixes no setting names.
+- Agent decision, pending review: delegated permissions are saved with the access settings and apply at once,
+  because the relay keeps them in the persona's settings and versions only the bundle.
+- Agent decision, pending review: restoring a version writes its content as a new version with
+  `restoredFromVersion` and `restoredOverVersion` in its settings, because the relay stores no new version for
+  content it already has.
+- Agent decision, pending review: an edit to the bundle is saved unapproved, even by a manager who
   could approve it, so approving stays a separate step.
 - Agent decision, pending review: a proposed memory note is decided by someone with `persona.manage`, as R23 and
   the relay require; the duty holder decides one only if they have that permission too.
@@ -74,7 +97,7 @@ Approved PRD · 2026-12-01. Partly built.
   duty at a time and is off at the next.
 - Agent decision, pending review: a verdict is sent without waiting, with a fixed reason unless auto-post is on.
 - Agent decision, pending review: no requirement or mockup places the auto-post switch, so it sits in the Duty card
-  of the persona's page, on the machine that holds the duty.
+  of the persona's page, on the machine that holds the duty and runs the duty loop.
 - Agent decision, pending review: held reports are saved on the holder's machine and come back when the same
   person takes the duty again after a restart; they are posted only when that person chooses **Post report**, and
   releasing or losing the duty deletes them.

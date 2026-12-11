@@ -41,9 +41,10 @@ export const standingRulesLabel =
 const day = 86400000;
 /** How long a candidate an orchestrator dropped stays visible before it is removed. */
 export const droppedKeepMs = 7 * day;
-// The main orchestrator reviews repeated corrections and captured proposals from every project.
+// The main orchestrator reviews repeated corrections and captured proposals from every project, and
+// the rules it imported from another project's files.
 const correctionProposal =
-  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals) or notes.key in (select key from funnel))";
+  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals) or notes.key in (select key from funnel) or notes.key in (select key from main_imports))";
 const allVisible = "(projectId is null or projectId = $project)";
 /**
  * Confirmed, undisputed notes of kind user or feedback: the person's standing rules. They are kept in
@@ -186,6 +187,9 @@ export function withNotes<T>(
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
+      create table if not exists main_imports(key text primary key);
+      create trigger if not exists notes_delete_main_import after delete on notes begin
+        delete from main_imports where key=old.key; end;
       ${proposalUndoTables}
       create trigger if not exists delete_note_scope after delete on notes begin
         delete from note_scope where key=old.key; delete from note_path_delivery where key=old.key;
@@ -332,6 +336,8 @@ function notes(
       this.propose(note);
       db.prepare("insert into imports values(?,?)").run(note.key, batch);
       this.files.link(note.key, link);
+      if (note.projectId && note.projectId !== project)
+        db.prepare("insert or ignore into main_imports values(?)").run(note.key);
       return true;
     },
     /** Takes the source's new wording into a linked note: only the person asks for this. */

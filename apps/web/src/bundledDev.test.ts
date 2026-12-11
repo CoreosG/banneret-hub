@@ -25,10 +25,12 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
 
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(root, "src/banneret"));
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
     for (const file of [
       "index.html",
       "src/bootstrap.ts",
+      "src/banneret/mockupsEntry.ts",
       "src/lib/bootError.ts",
       "src/lib/chunkReloadGuard.ts",
     ]) {
@@ -37,6 +39,12 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
+    );
+    // The design mockups load only on a mockup server; their import still has to resolve.
+    await NodeFSP.mkdir(NodePath.join(root, "mockups"));
+    await NodeFSP.writeFile(
+      NodePath.join(root, "mockups/boot.ts"),
+      'throw new Error("This page is not a mockup.");\nexport const booted = undefined;',
     );
     await NodeFSP.writeFile(
       NodePath.join(root, "src/main.tsx"),

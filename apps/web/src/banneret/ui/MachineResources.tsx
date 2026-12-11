@@ -320,10 +320,11 @@ function ResourceSummary({
               another host.
             </span>
           )}
-          {warn && !windows && environmentId && (
+          {warn && environmentId && (
             <button
-              className="w-fit underline"
+              className="w-fit text-left underline disabled:text-muted-foreground disabled:no-underline"
               type="button"
+              disabled={windows}
               onClick={() => {
                 setFolders("Reading folder sizes…");
                 void enrolmentRpc
@@ -338,7 +339,7 @@ function ResourceSummary({
                   );
               }}
             >
-              Show largest folders
+              {windows ? "Show largest folders: Not available on Windows" : "Show largest folders"}
             </button>
           )}
           {folders && <span role="status">{folders}</span>}

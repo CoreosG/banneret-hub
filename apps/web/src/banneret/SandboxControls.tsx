@@ -226,8 +226,6 @@ export function SandboxControls({
   canChooseMode,
   request,
   personalLabel,
-  signInsUnavailable = false,
-  checkingSignIns = false,
   hideBookingForm = false,
 }: {
   pool: PoolResources;
@@ -238,8 +236,6 @@ export function SandboxControls({
   canChooseMode: boolean;
   request?: SandboxRequest | undefined;
   personalLabel?: string | undefined;
-  signInsUnavailable?: boolean;
-  checkingSignIns?: boolean;
   hideBookingForm?: boolean;
 }) {
   const policy = pool.sandboxes;
@@ -253,8 +249,7 @@ export function SandboxControls({
   const needsTemporaryAccount = host?.needsTemporaryAccount === true;
   const seatReason = useId();
   const offered = (controlPolicy ?? (personalLabel ? (["inside"] as const) : undefined))?.filter(
-    (mode) =>
-      mode === "outside" || (!needsTemporaryAccount && !signInsUnavailable && !checkingSignIns),
+    (mode) => mode === "outside" || !needsTemporaryAccount,
   );
   const [pickedControl, setPickedControl] = useState<PoolControlMode>();
   const [defaultControl] = useSandboxControlDefault(
@@ -361,19 +356,6 @@ export function SandboxControls({
               Book sandbox
             </Button>
           </div>
-          {checkingSignIns && (
-            <p className="text-sm text-muted-foreground">
-              Connect to this machine to check sign-in support.
-            </p>
-          )}
-          {signInsUnavailable && (
-            <p className="text-sm text-muted-foreground">
-              This machine cannot safely mount sign-ins.{" "}
-              {offered?.includes("outside")
-                ? "Choose From this machine to use your sign-ins here."
-                : "From this machine is unavailable on this host."}
-            </p>
-          )}
           {needsTemporaryAccount && (
             <p id={seatReason} className="text-sm text-muted-foreground">
               You have no seat on this machine, so the agent runs from your machine.

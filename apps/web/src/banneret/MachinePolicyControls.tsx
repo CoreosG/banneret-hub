@@ -30,8 +30,12 @@ export function MachinePolicyMark({ machine, own }: Props) {
   return row ? <MachinePolicyBadge status={row.status} /> : null;
 }
 
-export function MachinePolicyNote({ machine, own }: Props) {
-  const row = machinePolicyRow(machine, own);
+export function MachinePolicyNote({
+  machine,
+  own,
+  relayOutdated,
+}: Props & { readonly relayOutdated: boolean }) {
+  const row = machinePolicyRow(machine, own, relayOutdated);
   if (!row) return null;
   if (row.status === "refused") return <MachinePolicyRefusedNote reason={row.refusal} />;
   // The note about another machine says what happens once it is back online.

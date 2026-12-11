@@ -68,7 +68,7 @@ import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { AutomaticRemovalGuard, cleanUp } from "./banneret/worktrees/guard.ts";
+import { AutomaticRemovalGuard, cleanUp, putBackDeletedFiles } from "./banneret/worktrees/guard.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 
@@ -2174,7 +2174,10 @@ const make = Effect.gen(function* () {
               force: submodules.force,
               execute: git.execute,
               run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
-            }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            }).pipe(
+              Effect.tapError((error) => putBackDeletedFiles(git, worktreePath, error)),
+              Effect.tapError(() => noteLeftover(adminDir, entry)),
+            );
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.

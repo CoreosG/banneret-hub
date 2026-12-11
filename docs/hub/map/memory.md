@@ -35,7 +35,7 @@ Skills are on [skills and instructions](skills-and-instructions.md).
 | Memory scope (the Memory row) and agent access                           | app server + web      | [packages/contracts/src/banneretThreadSettings.ts], [apps/server/src/banneret/plugins/threadSettings.ts], [apps/server/src/banneret/memory/agentAccess.ts], [apps/web/src/banneret/BanneretSettings.tsx]   |
 | Chat memory (per-chat summary)                                           | app server            | [apps/server/src/banneret/memory/chatMemory.ts], [apps/server/src/banneret/memory/chatSummary.ts]                                                                                                          |
 | Memory models list                                                       | app server            | [apps/server/src/banneret/memory/memoryModels.ts], [apps/server/src/banneret/memory/memoryModelAccess.ts]                                                                                                  |
-| Idle learning and fade times                                             | app server            | [apps/server/src/banneret/memory/idleLearning.ts], [apps/server/src/banneret/memory/noteFade.ts]                                                                                                           |
+| Idle learning and fade times                                             | app server, web       | [apps/server/src/banneret/memory/idleLearning.ts], [apps/server/src/banneret/memory/noteFade.ts], [apps/web/src/banneret/memoryChip/MemoryLearningSettings.tsx]                                            |
 | Agent tools `banneret_memory_*`                                          | app server MCP        | [apps/server/src/banneret/agents/tools.ts:437-545], [apps/server/src/banneret/agents/handlers.ts:406-437]                                                                                                  |
 | Note index and path delivery                                             | app server            | [apps/server/src/banneret/memory/indexDelivery.ts], [apps/server/src/banneret/memory/watcher.ts]                                                                                                           |
 | Model capture and proposal groups                                        | app server            | [apps/server/src/banneret/memory/capture.ts], [apps/server/src/banneret/memory/store.ts]                                                                                                                   |
@@ -160,10 +160,12 @@ Trust is computed from the stored times and counts each time a note is read
 | `trusted`   | Used by 3 or more threads, and 30 days since the last dispute or creation |
 | `confirmed` | Otherwise                                                                 |
 
-The two ages are shipped defaults. A machine sets its own in `<stateDir>/banneret/memory-fade.json`
-(`staleDays`, `archiveDays`, `skillStaleDays`, `skillArchiveDays`). It is read each time a store is opened, so a
-change takes effect at once. A pair that would archive a note before it is stale keeps the shipped days
-[apps/server/src/banneret/memory/noteFade.ts]. No model is asked: the age comes from the note's last use.
+The two ages are shipped defaults. A machine sets its own in Settings → Memory under **When unused notes fade**,
+or by hand in `<stateDir>/banneret/memory-fade.json` (`staleDays`, `archiveDays`, `skillStaleDays`,
+`skillArchiveDays`). It is read each time a store is opened, so a change takes effect at once. Settings refuses a
+pair that would archive a note before it is stale; such a pair typed into the file keeps the shipped days
+[apps/server/src/banneret/memory/noteFade.ts], [apps/server/src/banneret/memory/learningSettings.ts]. No model is
+asked: the age comes from the note's last use.
 
 A "use" counts once per chat. Only `banneret_memory_use` counts; reading and searching do not
 [apps/server/src/banneret/memory/store.ts:494-513], [docs/banneret/agents.md:500].
@@ -229,7 +231,7 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
 
 - At the top, **Skip notes an agent already has**, off by default.
 - **Import from a file…** beside **New note**: pick a file, preview its rules with none ticked, import the picked
-  lines. A file the secret list matches shows nothing of it; a file that changed since the preview imports
+  lines. With other projects in the workspace, a **Project** choice above the files lists another project's. A file the secret list matches shows nothing of it; a file that changed since the preview imports
   nothing until reloaded.
 - Under a note, while the switch is on, **Also in** and **Sent to** with **Send anyway**.
 - Under an imported note, the line it came from. If the file now says something else, both wordings with **Use new
@@ -270,6 +272,11 @@ first. The call returns, for each matched note, where it also is (file and line)
 **Import by link.** The person picks one of the files found for the project, previews its rules and confirms the
 lines to take. Each becomes a proposal that remembers its file and line. A project file's rules are proposed to
 Project; a home file's rules to Personal.
+
+The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project, archived
+projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
+file is proposed to that project and waits in the main orchestrator's review. A project orchestrator reads only
+its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
 
 | Link state | Meaning                                   | What the person can do                          |
 | ---------- | ----------------------------------------- | ----------------------------------------------- |
@@ -555,9 +562,13 @@ restrictions before confirmation. Secret matches in review fields stay redacted.
 
 ### Idle learning
 
-Off by default. `"idleLearning": true` in `banneret/memory-capture.json` turns it on for the machine;
-`idleMinutes` (shipped 30) is how long a chat must be quiet
-[apps/server/src/banneret/memory/idleLearning.ts]. Once a minute the Hub looks for chats that are not working,
+Off by default. The person turns it on for the machine in Settings → Memory with **Learn from idle chats**, and
+sets there how long a chat must be quiet (shipped 30 minutes, 5 to 10080). The switch writes `idleLearning` and
+`idleMinutes` in `banneret/memory-capture.json` and keeps the file's other settings; a file that does not parse is
+left alone. Both rows are read and written through `server.banneretMemoryRoundup`, and only a verified person
+changes them [apps/web/src/banneret/memoryChip/MemoryLearningSettings.tsx],
+[apps/server/src/banneret/memory/learningSettings.ts], [apps/server/src/banneret/memory/idleLearning.ts]. Once a
+minute the Hub looks for chats that are not working,
 waiting or archived and have been quiet that long, but for no more than a day beyond it, so turning it on
 reads no backlog. A [memory model](#memory-models) reads the turns of the provider that ran the last one, and
 what it finds goes through [the proposal funnel](#the-proposal-funnel) like a capture. At most two chats are
@@ -927,13 +938,15 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - The trusted threshold, the correction word list (English only), the overlap threshold and the 90-day evidence
   window are fixed in code and cannot be changed by a company or person.
-- Idle learning and the fade times have no screen: they are set in files. No company policy sets them.
+- No company policy sets idle learning or the fade times.
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
+- A rule imported for another project shows its source as text in review, without the link controls, and once
+  confirmed it is not listed on the main orchestrator's Memory page. Project orchestrators have no Memory page.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

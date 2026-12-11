@@ -1317,6 +1317,8 @@ function deriveTurnFolds(input: {
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
+  // A command that Stop cut short only records when it began, so the Stop's own item ends the turn.
+  const stoppedAtByRunId = new Map<RunId, string>();
   for (const entry of input.timelineEntries) {
     if (
       entry.kind === "event" &&
@@ -1325,6 +1327,9 @@ function deriveTurnFolds(input: {
         entry.projectedItem.item.type === "run_interrupt_result")
     ) {
       interruptedRunIds.add(entry.projectedItem.item.runId);
+      if (entry.projectedItem.item.type === "run_interrupt_result") {
+        stoppedAtByRunId.set(entry.projectedItem.item.runId, entry.createdAt);
+      }
     }
   }
   const { groupsByRunId, runlessKey } =
@@ -1410,12 +1415,14 @@ function deriveTurnFolds(input: {
     const lastTurnEntry =
       group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
     const lastEntryEnd = timelineEntryEnd(lastTurnEntry);
+    const lastOutputEnd =
+      maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd;
     const elapsedMs =
       input.latestRun?.runId === runId && input.latestRun.startedAt && input.latestRun.completedAt
         ? computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
-            maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
+            maxIsoTimestamp(lastOutputEnd, stoppedAtByRunId.get(runId) ?? null) ?? lastOutputEnd,
           );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;

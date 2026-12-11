@@ -1,17 +1,22 @@
 // Banneret Hub: company persona screens as pure functions. `personaAbilities` is the one place the
 // screens decide what a person may do; the relay stays authoritative and refuses anything else.
-import type {
-  PersonaFeature,
-  PersonaHubGrant,
-  PersonaHubItem,
-  PersonaHubModel,
-  PersonaHubNote,
-  PersonaHubRequest,
-  PersonaHubResult,
-  PersonaHubRule,
-  PersonaHubSettings,
-  ServerProvider,
+import {
+  PersonaHubBundleSettings,
+  type PersonaFeature,
+  type PersonaHubDelegation,
+  type PersonaHubGrant,
+  type PersonaHubItem,
+  type PersonaHubModel,
+  type PersonaHubNote,
+  type PersonaHubRequest,
+  type PersonaHubResult,
+  type PersonaHubRule,
+  type PersonaHubSettings,
+  type PersonaHubTool,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface PersonaAbilities {
   /** Chat with a persona privately, on one's own usage. */
@@ -181,6 +186,10 @@ const CONDITION_TEXT: Record<string, string> = {
   up_to_date: "the branch is up to date",
 };
 
+/** "a", "a and b" or "a, b and c". */
+const listed = (parts: ReadonlyArray<string>) =>
+  parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!}`;
+
 /** The grant's conditions as one sentence; unknown conditions are named as conditions. */
 export function grantConditions(grant: PersonaHubGrant): string | null {
   if (grant.conditions.length === 0) return null;
@@ -189,9 +198,63 @@ export function grantConditions(grant: PersonaHubGrant): string | null {
       ? `the requester has the ${condition.slice("requester_role:".length)} role`
       : (CONDITION_TEXT[condition] ?? "a company condition holds"),
   );
-  const text =
-    parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!}`;
-  return `Only while ${text}.`;
+  return `Only while ${listed(parts)}.`;
+}
+
+/** The conditions on a change, as the editor offers them. */
+export const CHANGE_CONDITIONS = [
+  ["checks_passed", "Checks pass"],
+  ["review_clear", "The review is clear"],
+  ["up_to_date", "The branch is up to date"],
+] as const;
+
+/** A delegated permission as one row of the editor holds it. */
+export interface DelegationDraft {
+  readonly permission: string;
+  readonly changes: ReadonlyArray<(typeof CHANGE_CONDITIONS)[number][0]>;
+  /** The requester must hold every one of these; the editor picks at most one. */
+  readonly roles: ReadonlyArray<string>;
+}
+
+export const delegationDraft = ({
+  permission,
+  conditions,
+}: PersonaHubDelegation): DelegationDraft => ({
+  permission,
+  changes: conditions.flatMap((c) => (c.kind === "requester_role" ? [] : [c.kind])),
+  roles: conditions.flatMap((c) => (c.kind === "requester_role" ? [c.role] : [])),
+});
+
+/** The delegations as typed, or null while one names no permission or two name the same. */
+export function delegationsFrom(
+  drafts: ReadonlyArray<DelegationDraft>,
+): ReadonlyArray<PersonaHubDelegation> | null {
+  const delegations = new Map<string, PersonaHubDelegation>();
+  for (const draft of drafts) {
+    const permission = draft.permission.trim();
+    if (!permission || delegations.has(permission)) return null;
+    delegations.set(permission, {
+      permission,
+      conditions: [
+        ...draft.changes.map((kind) => ({ kind })),
+        ...draft.roles.map((role) => ({ kind: "requester_role" as const, role })),
+      ],
+    });
+  }
+  return [...delegations.values()];
+}
+
+/** One delegated permission as a manager reads it. */
+export function delegationText(
+  { permission, conditions }: PersonaHubDelegation,
+  roleName: (id: string) => string,
+): string {
+  const parts = conditions.map((c) =>
+    c.kind === "requester_role"
+      ? `the requester has the ${roleName(c.role)} role`
+      : (CONDITION_TEXT[c.kind] ?? c.kind),
+  );
+  return `${permission} · ${parts.length > 0 ? `only while ${listed(parts)}` : "no conditions"}`;
 }
 
 /** "Expires in 30 minutes", "Expires in 2 hours" or "Expired". */
@@ -247,6 +310,43 @@ export function modelLines(text: string): ReadonlyArray<PersonaHubModel> | null 
   }
   return [...models.values()];
 }
+
+/** A tool of the bundle as one row of the editor holds it. */
+export interface ToolDraft {
+  readonly name: string;
+  readonly repositoryAccess: boolean;
+  readonly permission: string;
+}
+
+/** The tools as typed, or null while one has no name or two share one. */
+export function bundleTools(
+  drafts: ReadonlyArray<ToolDraft>,
+): ReadonlyArray<PersonaHubTool> | null {
+  const tools = new Map<string, PersonaHubTool>();
+  for (const draft of drafts) {
+    const name = draft.name.trim();
+    if (!name || tools.has(name)) return null;
+    const permission = draft.permission.trim();
+    tools.set(name, {
+      name,
+      repositoryAccess: draft.repositoryAccess,
+      ...(permission && { permission }),
+    });
+  }
+  return [...tools.values()];
+}
+
+/** One tool as a manager reviews it, with what the relay asks before admitting a call to it. */
+export const toolText = ({ name, repositoryAccess, permission }: PersonaHubTool) =>
+  [name, repositoryAccess && "works on a repository", permission && `needs ${permission}`]
+    .filter(Boolean)
+    .join(" · ");
+
+const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings);
+
+/** Whether the typed settings can be saved: nothing, or one JSON object. */
+export const isBundleSettings = (text: string) =>
+  Option.isSome(decodeBundleSettings(text.trim() || "{}"));
 
 /** "Version 7 approved · Version 8 ready for review". */
 export function bundleStatus(settings: PersonaHubSettings): string {

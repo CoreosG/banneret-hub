@@ -3,11 +3,12 @@ import { ServerConfig } from "../../config.ts";
 // Banneret Hub: what automatic cleanup never removes, whatever its settings say. Storage cleanup
 // asks while it picks what to remove, again under the workspace lease, and right before
 // `git clean` or deleting a scratch folder.
-import type { WorktreeKeepWhen } from "@t3tools/contracts";
+import { GitCommandError, type WorktreeKeepWhen } from "@t3tools/contracts";
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { processInside } from "./processes.ts";
@@ -73,6 +74,42 @@ const forcedRemovalReason = Effect.fn("BanneretWorktrees.keepForcedReason")(func
   }
   return null;
 });
+
+const isGitCommandError = Schema.is(GitCommandError);
+
+/**
+ * A delete that stops half way has already taken other files; on Windows one open file is enough.
+ * The worktree was clean a moment before, so every tracked file now missing goes back from the
+ * index. Otherwise cleanup would keep it for good, as a worktree with uncommitted changes.
+ */
+export const putBackDeletedFiles = Effect.fn("BanneretWorktrees.putBackDeletedFiles")(
+  function* (git: Git, worktree: string, removal: unknown) {
+    // Only after a delete that started. A refusal deletes nothing, and a file someone else
+    // deleted stays deleted.
+    if (!isGitCommandError(removal) || !removal.detail.startsWith("fatal: failed to delete"))
+      return;
+    // Bound to this checkout, so a missing `.git` cannot reach a repository around it.
+    const env = { GIT_DIR: `${worktree}/.git`, GIT_WORK_TREE: worktree };
+    const missing = yield* git.execute({
+      operation: "BanneretWorktrees.missingFiles",
+      cwd: worktree,
+      env,
+      args: ["ls-files", "--deleted", "-z"],
+      maxOutputBytes: 16 * 1024 * 1024,
+    });
+    if (missing.stdout === "") return;
+    yield* git.execute({
+      operation: "BanneretWorktrees.putBackFiles",
+      cwd: worktree,
+      env,
+      args: ["checkout-index", "-z", "--stdin"],
+      stdin: missing.stdout,
+    });
+  },
+  Effect.catch((error) =>
+    Effect.logWarning("banneret could not put back a half-deleted worktree's files", { error }),
+  ),
+);
 
 const housekeeping = new Map<string, (cwd: string) => Effect.Effect<boolean>>();
 

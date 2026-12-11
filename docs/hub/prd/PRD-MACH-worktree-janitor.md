@@ -12,8 +12,12 @@ Approved PRD · 2026-12-01. Partly built.
 - The macOS process check (`lsof`) is tested with injected output on every system, and against real processes where
   the tests run on a Mac [apps/server/src/banneret/worktrees/processes.test.ts].
 - Windows has a running-process check that is off unless the server's environment has
-  `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. It has not run
-  against a whole real process list in a test.
+  `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. With it on, a test
+  on Windows keeps a worktree a real program works in. It does not see open files.
+- A file a program holds open on Windows can stop automatic cleanup partway. Cleanup then puts the tracked files
+  back and removes the worktree on a later run; **Archive patch** and **Delete** remove nothing
+  [apps/server/src/banneret/worktrees/openFiles.windows.test.ts]. This test runs only through the manual
+  **Windows Tests** workflow.
 - A worktree with submodules is removed with `--force`, which skips Git's own check, so the Hub looks for unsaved
   work in the worktree and each submodule again right before [apps/server/src/banneret/worktrees/guard.ts].
 - Agent decision, pending review: the settings schema keeps "off" as each rule's own default, and the shipped
@@ -78,6 +82,8 @@ changes it: dirty or unpushed work is never removed automatically.
   which antivirus or anti-cheat software may object to.
 - Agent decision, pending review: on Windows "inside" means working directory, executable or command line; open
   files are not checked.
+- Agent decision, pending review: after a removal that stops partway, cleanup puts back the tracked files rather
+  than first moving the folder to see whether Windows allows it. Ignored files already deleted are not recovered.
 - A squash-merged pull request whose remote branch was deleted leaves branch commits that no remote-tracking ref
   holds, so R2 keeps that worktree and R3 asks about it. Whether R5 may treat a merged pull request's commits as
   pushed is open.

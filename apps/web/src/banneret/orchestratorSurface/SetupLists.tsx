@@ -18,6 +18,7 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
+import { useEnrolmentView } from "../enrolmentStore";
 import { useCanChangeUsageGuard } from "../usageGuard/store";
 import {
   ACCESS_GROUPS,
@@ -34,7 +35,7 @@ import {
 } from "./setupModel";
 import { setupCommand } from "./setupRpc";
 import { useSetupTab } from "./setupStore";
-import { SurfaceSection } from "./SurfaceSection";
+import { SurfaceNote, SurfaceSection } from "./SurfaceSection";
 
 const Sub = (props: { readonly children: ReactNode; readonly count?: number }) => (
   <p className="flex items-center gap-1 px-1 pt-1.5 pb-0.5 font-semibold text-muted-foreground text-xs">
@@ -130,6 +131,8 @@ function RuleRow({ rule }: { readonly rule: SetupRule }) {
 export function SetupLists(props: {
   readonly threadRef: ScopedThreadRef;
   readonly workspaceId: string;
+  /** The company's relay; empty in Default. */
+  readonly relayOrigin: string;
   readonly folded: ReadonlyArray<string>;
   readonly toggle: (section: string) => void;
   /** The clock, for "2 h ago"; the tab's own. */
@@ -140,9 +143,11 @@ export function SetupLists(props: {
   // Only a verified person's session reads these, as the server says in the usage feed; the server refuses
   // any other session regardless, so nothing is read, and nothing is drawn, for it.
   const person = useCanChangeUsageGuard(threadRef.environmentId);
-  const { tab, busy, error, remove } = useSetupTab(
+  const relay = useEnrolmentView(threadRef.environmentId, props.relayOrigin || null);
+  const { tab, busy, error, remove, relayOutdated } = useSetupTab(
     { environmentId: threadRef.environmentId, scope: workspaceId, threadId: threadRef.threadId },
     operate && person,
+    relay?.health === "unreachable",
   );
   const [source, setSource] = useState<SetupRule["source"] | null>(null);
   // The entry a person is asked to confirm removing, by its ref.
@@ -163,7 +168,18 @@ export function SetupLists(props: {
 
   return (
     <>
-      {tab.machines.length > 0 ? (
+      {relayOutdated ? (
+        <SurfaceSection
+          id="machines"
+          title="Machines"
+          summary="Relay unreachable"
+          warn
+          folded={folded("machines")}
+          onToggle={toggle("machines")}
+        >
+          <SurfaceNote icon>Company machines can't be listed: relay unreachable.</SurfaceNote>
+        </SurfaceSection>
+      ) : tab.machines.length > 0 ? (
         <SurfaceSection
           id="machines"
           title="Machines"

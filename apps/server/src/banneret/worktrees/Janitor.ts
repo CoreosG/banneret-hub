@@ -191,6 +191,11 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const home = yield* HostProcess.HomeDirectory;
+  // Windows refuses to move a folder with an open file or a running program in it, and Git's
+  // own message does not say so.
+  const moveHint = (yield* HostProcess.isWindows)
+    ? " A program may have a file open in it, or be running there. Close it and try again."
+    : "";
   const state = yield* makeJanitorState(config.stateDir);
   const actions = yield* Semaphore.make(1);
   const clock = yield* Clock.Clock;
@@ -614,7 +619,9 @@ export const make = Effect.gen(function* () {
       run(repository, ["worktree", "move", "--", original, aside]).pipe(
         Effect.tapError(() => moveBack),
         Effect.mapError((cause) =>
-          refuse(`Nothing was removed. The worktree could not be set aside: ${cause.message}`),
+          refuse(
+            `Nothing was removed. The worktree could not be set aside: ${cause.message}${moveHint}`,
+          ),
         ),
       ),
       () => removeSetAside,

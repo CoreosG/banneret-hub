@@ -73,7 +73,9 @@ sending it.
 The relay derives a machine's status; the app shows it [apps/web/src/banneret/enterprise.logic.ts, `machineStatus`].
 While the Hub reading the list cannot reach the relay, what it read before is not shown as current: every machine that
 was not removed reads Unknown. The list is read again when the relay answers, and rows stay Unknown until that read
-succeeds [apps/web/src/banneret/MachinesDialog.tsx].
+succeeds [apps/web/src/banneret/MachinesDialog.tsx]. Until then no other machine is called offline either: a row
+behind on the company's policy keeps its badge without the "when it's back online" note
+[apps/web/src/banneret/machinePolicy.logic.ts, `machinePolicyRow`].
 
 | Status (UI text)                        | Condition                                                                                                                               | Stored where             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
@@ -160,7 +162,7 @@ One reading and one judgement serve the sidebar warning and the Machines dialog
   person's own slice warns only against a pool's thresholds.
 - macOS and Windows have no cgroup limits; the dialog shows the host's memory, disk and CPU cores instead. On Windows,
   a field with no reading says "Not available on Windows". Memory, CPU and I/O pressure are among them, so only disk
-  space can warn there.
+  space can warn there. **Show largest folders** is disabled there and says the same.
 
 Shared-machine pressure and quotas are POOL's [pool-and-shared-machines.md](pool-and-shared-machines.md).
 
@@ -298,6 +300,14 @@ directory or executable is inside, or whose command line names the folder; it do
 thread, terminal and provider session checks apply. The check changes nothing on any system
 [apps/server/src/banneret/worktrees/processes.ts] [apps/server/src/banneret/worktrees/windowsProcesses.ts].
 
+**An open file on Windows.** Most Windows programs stop others deleting a file they have open, so automatic
+cleanup can stop partway through deleting a worktree. It then puts the missing tracked files back from Git, reports
+the removal as failed, and removes the worktree on a later run once the file is closed. Ignored files deleted before
+it stopped stay deleted. The same follows any delete that stops partway, on any system. **Archive patch** and
+**Delete** move the worktree first, which Windows refuses while a program has a file open or works in it, so they
+remove nothing and say to close the program [apps/server/src/banneret/worktrees/guard.ts]
+[apps/server/src/banneret/worktrees/openFiles.windows.test.ts].
+
 **Pull request merged or closed.** Thread settlement settles the thread through the provider-neutral pull request
 lookup, and the settled rule then removes its worktree, unless the list above keeps it. Settlement leaves alone a
 pinned thread, one with automatic settling turned off, and one whose settled state was set by hand. With no
@@ -413,10 +423,12 @@ Remove flow:
   agent's move request card, and an agent's delegation never wakes a machine.
 - In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
-- No test reads the disk or runs the worktree actions on macOS or Windows. The macOS process check runs against
-  real processes only where the tests run on a Mac. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
-- The Windows running-process check is off by default and never sees open files: automatic cleanup there can meet
-  a file a program holds open and stop partway through deleting a clean, pushed worktree.
+- No test reads worktree disk use on macOS or Windows, and no automatic CI job runs the worktree tests there:
+  Windows has only the manual **Windows Tests** workflow. The macOS process check runs against real processes only
+  where the tests run on a Mac. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
+- The Windows running-process check is off by default and never sees open files, so automatic cleanup there can
+  delete the ignored files of a worktree a program is still using before an open file stops it. A task folder's
+  checkouts are not put back after such a stop.
 - The settings schema's own default for each removal rule is off [packages/contracts/src/settings.ts:1376-1388], so
   a rule returned to that default is off, not the shipped value. The shipped values are written once, and changing
   the schema would turn cleanup back on for everyone who had turned it off.

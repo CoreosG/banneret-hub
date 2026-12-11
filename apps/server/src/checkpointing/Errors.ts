@@ -23,6 +23,18 @@ export class CheckpointDiffResultInvalidError extends Schema.TaggedError<Checkpo
   }
 }
 
+export class CheckpointDiffLockedError extends Schema.TaggedError<CheckpointDiffLockedError>()(
+  "CheckpointDiffLockedError",
+  {
+    operation: CheckpointDiffOperation,
+    threadId: ThreadId,
+  },
+) {
+  override get message(): string {
+    return "Your company has locked file transfer, so this diff cannot be shown.";
+  }
+}
+
 export class CheckpointThreadNotFoundError extends Schema.TaggedError<CheckpointThreadNotFoundError>()(
   "CheckpointThreadNotFoundError",
   {
@@ -83,6 +95,7 @@ export type CheckpointServiceError =
   | CheckpointStoreError
   | ProjectionRepositoryError
   | CheckpointDiffResultInvalidError
+  | CheckpointDiffLockedError
   | CheckpointThreadNotFoundError
   | CheckpointWorkspacePathMissingError
   | CheckpointTurnRangeUnavailableError
