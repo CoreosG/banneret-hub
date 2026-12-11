@@ -16,6 +16,8 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { UnconfirmedCaller } from "../deviceGate.ts";
+import { WorkspacePolicySource } from "../workspacePolicy.ts";
 import { withSetupOwner } from "./recipeSetupPrivacy.ts";
 import * as RecipeSetupSearch from "./recipeSetupSearch.ts";
 
@@ -155,6 +157,19 @@ it.layer(layerTest)("search and private chats", (it) => {
       expect(older.older).toEqual(expect.arrayContaining(own));
       expect(older.older).not.toContain(setup);
       expect((yield* found(false)).older).toEqual([plain]);
+
+      // On a device that still needs its code, company work is not found, even by its person.
+      const unconfirmed = yield* found(true).pipe(
+        Effect.provideService(UnconfirmedCaller, Effect.succeed(true)),
+        Effect.provideService(WorkspacePolicySource, (target) =>
+          target.anyWorkspace || target.threadId === plain
+            ? { deviceConfirmation: true }
+            : undefined,
+        ),
+      );
+      expect(unconfirmed).toMatchObject({ messages: [persona], titles: [persona] });
+      expect(unconfirmed.older).not.toContain(plain);
+      expect(unconfirmed.older).toContain(persona);
     }),
   );
 });

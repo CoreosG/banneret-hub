@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  EnvironmentAuthorizationError,
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
@@ -25,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -107,8 +109,14 @@ export function threadErrorText(error: string, resolve: M = mFallback): string {
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 
+/** The thread is company work and this device is not confirmed. The web app shows how to confirm. */
+export const DEVICE_UNCONFIRMED_ERROR = "Confirm this device to open this thread.";
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
 function formatThreadError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
+  if (isAuthorizationError(error) && error.code === "device_unconfirmed")
+    return DEVICE_UNCONFIRMED_ERROR;
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : THREAD_SYNC_ERROR;
