@@ -14,8 +14,11 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { prepareMcpThreadLaunch } from "./mcpProjectLaunch.ts";
+import { moveProjectToWorkspace } from "./projectWorkspace.ts";
+import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { projectPathKey } from "./relay/Facts.ts";
-import { put } from "./Workspaces.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { list, put } from "./Workspaces.ts";
 
 const environmentId = EnvironmentId.make("local");
 const scope = {
@@ -74,27 +77,28 @@ const linkedMachine = {
 };
 const createdThere = ProjectId.make("mcp:client:linked-session:created");
 
+const projectAt = (workspaceRoot: string | undefined, id = projectId) =>
+  Layer.mock(ProjectService)({
+    getShell: () =>
+      Effect.succeed(
+        workspaceRoot === undefined
+          ? Option.none()
+          : Option.some({
+              id,
+              title: "New app",
+              workspaceRoot,
+              repositoryIdentity: null,
+            } as never),
+      ),
+  });
+
 const launch = (
   workspaceRoot: string | undefined,
   from: Parameters<typeof prepareMcpThreadLaunch>[1] = scope,
   target = projectId,
 ) =>
   prepareMcpThreadLaunch(undefined, from, target).pipe(
-    Effect.provide(
-      Layer.mock(ProjectService)({
-        getShell: () =>
-          Effect.succeed(
-            workspaceRoot === undefined
-              ? Option.none()
-              : Option.some({
-                  id: target,
-                  title: "New app",
-                  workspaceRoot,
-                  repositoryIdentity: null,
-                } as never),
-          ),
-      }),
-    ),
+    Effect.provide(projectAt(workspaceRoot, target)),
   );
 
 const folder = Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -186,5 +190,105 @@ it.live("names the company whose relay did not confirm membership", () =>
     yield* company([projectPathKey(environmentId, root)]);
     const failure = yield* Effect.flip(launch(root));
     expect(failure.message).toContain("Could not confirm with Company's relay");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+// Moving a clone of the company's repository, whose other checkout is on another machine.
+const otherMachine = "path:other:/srv/company";
+const move = (root: string, workspace: string, shareWithCompany = false) =>
+  moveProjectToWorkspace({ environmentId, projectId, workspace, shareWithCompany }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        projectAt(root),
+        cloneOf("company"),
+        // The relay confirms no membership.
+        Layer.mock(BanneretEnrolment)({ relay: () => Effect.undefined }),
+      ),
+    ),
+  );
+const side = put({
+  workspaces: [
+    {
+      id: "side",
+      name: "Side",
+      kind: "solo",
+      projectKeys: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+  ],
+});
+const claimsOfAll = Effect.map(list(), ({ workspaces }) =>
+  Object.fromEntries(workspaces.map((workspace) => [workspace.id, workspace.projectKeys])),
+);
+
+it.live("moving an unclear clone to Default lets agents launch there, and moves nothing else", () =>
+  Effect.gen(function* () {
+    yield* company([otherMachine, claimedRepo]);
+    const root = yield* folder;
+    expect(yield* move(root, "default")).toEqual({
+      from: "unclear",
+      to: "Default",
+      changed: true,
+    });
+    expect(yield* launch(root).pipe(Effect.provide(cloneOf("company")))).toHaveProperty(
+      "launchThread",
+    );
+    expect(yield* claimsOfAll).toEqual({ company: [otherMachine, claimedRepo] });
+    expect((yield* move(root, "Default")).changed).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("takes a folder a company holds back to Default", () =>
+  Effect.gen(function* () {
+    const root = yield* folder;
+    const own = projectPathKey(environmentId, root);
+    yield* company([own, otherMachine, claimedRepo]);
+    expect(yield* move(root, "Personal")).toMatchObject({ from: "Company", to: "Default" });
+    expect(yield* claimsOfAll).toEqual({ company: [otherMachine, claimedRepo] });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("moves a folder into a Solo workspace by its own claim", () =>
+  Effect.gen(function* () {
+    yield* side;
+    const root = yield* folder;
+    expect(yield* move(root, "Side")).toMatchObject({ from: "Default", to: "Side" });
+    expect(yield* claimsOfAll).toEqual({ side: [projectPathKey(environmentId, root)] });
+    expect(yield* move(root, "Default")).toMatchObject({ from: "Side", to: "Default" });
+    expect(yield* claimsOfAll).toEqual({ side: [] });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("shares a project with a company only when asked to, and only as its member", () =>
+  Effect.gen(function* () {
+    yield* company([claimedRepo]);
+    const root = yield* folder;
+    expect((yield* Effect.flip(move(root, "Company"))).message).toContain("--share-with-company");
+    expect((yield* Effect.flip(move(root, "company", true))).message).toContain("still a member");
+    expect(yield* claimsOfAll).toEqual({ company: [claimedRepo] });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("will not move a company repository's folder into a Solo workspace", () =>
+  Effect.gen(function* () {
+    yield* company([otherMachine, claimedRepo]);
+    yield* side;
+    const failure = yield* Effect.flip(move(yield* folder, "Side"));
+    expect(failure.message).toContain("Company claims this project's repository");
+    expect(failure.message).toContain("It can move to Default.");
+    expect(yield* claimsOfAll).toEqual({ company: [otherMachine, claimedRepo], side: [] });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("leaves moves to the person where a company asks for device confirmation", () =>
+  Effect.gen(function* () {
+    yield* company([claimedRepo]);
+    const failure = yield* Effect.flip(
+      move(yield* folder, "Default").pipe(
+        Effect.provideService(WorkspacePolicySource, () => ({ deviceConfirmation: true })),
+      ),
+    );
+    expect(failure.message).toContain("device confirmation");
+    expect(yield* claimsOfAll).toEqual({ company: [claimedRepo] });
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

@@ -24,6 +24,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import { prepareMcpThreadLaunch } from "../../../banneret/mcpProjectLaunch.ts";
+import { moveProjectToWorkspace } from "../../../banneret/projectWorkspace.ts";
 import {
   handoffCheckout,
   handoffDestination,
@@ -800,13 +801,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // registered workspace is still refused.
     { linkedCallers: "allowed" },
   ),
-  t3_project_update: McpToolAccess.writesEnvironment((input) =>
+  t3_project_update: McpToolAccess.writesEnvironment(({ workspace, shareWithCompany, ...input }) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
+      // First, so a refused move changes nothing.
+      const workspaceMove =
+        workspace === undefined
+          ? undefined
+          : yield* moveProjectToWorkspace({
+              environmentId: (yield* McpInvocationContext.McpInvocationContext).environmentId,
+              projectId: input.projectId,
+              workspace,
+              shareWithCompany: shareWithCompany === true,
+            });
       const updated = yield* projects
         .update({ ...input, commandId: yield* newCommandId() })
         .pipe(Effect.mapError(projectFailure));
-      return (yield* withSavedProjectSettings)(updated);
+      return {
+        ...(yield* withSavedProjectSettings)(updated),
+        ...(workspaceMove && { workspaceMove }),
+      };
     }),
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>

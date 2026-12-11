@@ -31,6 +31,23 @@ project matches by two keys, its folder and its repository, and claim times neve
 
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 
+### Setting one project's workspace from a terminal or an agent
+
+`banneret project workspace <project> <workspace>` takes a project id or a path inside its folder, and a
+workspace name, id or `Default`. It asks the running server, which uses the same rules as `t3_project_update`
+with `workspace`, and prints where the project was and where it is.
+
+- **Agent decision, pending approval.** A move writes the claim on that project's folder only, never on its
+  repository, so no other checkout changes workspace. Moving to Default records the folder as given up.
+- When another workspace claims the repository, the folder can go to that workspace or, if it is the only one
+  claiming it, to Default. Any other target is refused. Manage workspaces moves a whole repository.
+- Moving into a company workspace is refused without `--share-with-company` (`shareWithCompany: true`), and
+  when the company's relay does not confirm that the person is a member.
+- Where a joined company asks for device confirmation, both the command and the tool refuse every move: the
+  person makes it in the app on a confirmed device.
+
+[apps/server/src/banneret/projectWorkspace.ts] [apps/server/src/banneret/projectWorkspaceCli.ts]
+
 ## What it is
 
 A **workspace** is a named scope over the projects a person already has. The sidebar, threads, drafts and the

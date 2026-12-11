@@ -108,7 +108,7 @@ const safeMcpActions = (choices: readonly string[]) => {
     safe.has(String(field(args, "action"))) ? "safe" : "sensitive";
 };
 const projectUpdate = (args: unknown): DispatchKind =>
-  ["workspaceRoot", "repository", "repositoryUrl", "scripts"].some(
+  ["workspaceRoot", "repository", "repositoryUrl", "scripts", "workspace"].some(
     (key) => field(args, key) !== undefined,
   )
     ? "sensitive"

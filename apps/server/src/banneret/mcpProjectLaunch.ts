@@ -46,7 +46,7 @@ const projectWorkspace = Effect.fnUntraced(function* (
   const owner = ownerOf(owners, identified, environmentId);
   if (owner === null)
     return yield* refused(
-      `The workspace that owns "${project.title}" is unclear: more than one claims it, or a company claims its repository but not this folder. Assign the project to one workspace in the app, then try again.`,
+      `The workspace that owns "${project.title}" is unclear: more than one claims it, or a company claims its repository but not this folder. Assign the project to one workspace, in the app or with \`banneret project workspace\`, then try again.`,
     );
   return owner ?? null;
 });
