@@ -151,6 +151,9 @@ export function IncomingLinks({
   );
 }
 
+/** How often the open section reads the machine's grants and requests again. */
+const GRANTS_REREAD_MS = 15_000;
+
 const requestTitle = (request: BanneretPersonRequest) =>
   `${request.action === "grant" ? "Give" : "Take away"} cross-workspace access: ${
     request.threadTitle ?? request.threadId
@@ -184,15 +187,21 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
   const [revoking, setRevoking] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants; a request made from a terminal meanwhile shows when the window is back in focus, or within a short while
   useEffect(() => {
     if (!canRead) return;
     let current = true;
-    void ask(environmentId).then((next) => {
-      if (current) setLoadedSnapshot({ environmentId, confirmationKey, value: next });
-    });
+    const read = () =>
+      void ask(environmentId).then((next) => {
+        if (current) setLoadedSnapshot({ environmentId, confirmationKey, value: next });
+      });
+    read();
+    const timer = setInterval(read, GRANTS_REREAD_MS);
+    window.addEventListener("focus", read);
     return () => {
       current = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", read);
     };
   }, [canRead, environmentId, confirmationKey]);
   // Hidden until the machine says grants are on, so a machine without them never flashes it.

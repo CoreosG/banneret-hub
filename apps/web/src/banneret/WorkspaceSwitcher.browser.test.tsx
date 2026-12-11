@@ -310,6 +310,99 @@ describe("WorkspaceSwitcher", () => {
     expect(useWorkspacesStore.getState().activeId).toBe("client");
   });
 
+  it.each(["Cancel", "Escape"])(
+    "closes the switch question on %s when a draft's own picker moves it out of the workspace",
+    async (answer) => {
+      using stack = new DisposableStack();
+      await prepareScreen(stack);
+      setup();
+      const drafts = useComposerDraftStore.getState();
+      stack.defer(() => {
+        useComposerDraftStore.setState(drafts, true);
+        localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+      });
+      // Client work is active and owns beta; alpha is Default's.
+      useWorkspacesStore.setState({
+        local: [clientWork([workspaceProjectKey(projects[1]!)])],
+        activeId: "client",
+      });
+      const router = createThreadRouter();
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      const draftId = DraftId.make("draft-beta");
+      drafts.setLogicalProjectDraftThreadId(
+        "beta",
+        scopeProjectRef(LOCAL, projects[1]!.id),
+        draftId,
+        { threadId: ThreadId.make("draft-thread") },
+      );
+      await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+      // The draft's machine or project picker puts it in a Default project, on the same route.
+      await act(() =>
+        useComposerDraftStore
+          .getState()
+          .setDraftThreadContext(draftId, { projectRef: scopeProjectRef(LOCAL, projects[0]!.id) }),
+      );
+      const confirmation = page.getByRole("alertdialog", { name: /Default/ });
+      await expect.element(confirmation).toBeVisible();
+      if (answer === "Cancel") {
+        await userEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+      } else {
+        await userEvent.keyboard("{Escape}");
+      }
+      // Nothing changed: the draft is back in beta, on screen, and the question does not come back.
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(
+          projects[1]!.id,
+        ),
+      );
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      expect(useWorkspacesStore.getState().activeId).toBe("client");
+      expect(router.state.location.pathname).toBe(`/draft/${draftId}`);
+    },
+  );
+
+  it("goes home on Cancel when an open thread moves out of the active workspace", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    useWorkspacesStore.setState({
+      local: [clientWork([workspaceProjectKey(projects[1]!)])],
+      activeId: "client",
+    });
+    vi.mocked(useThreadShell).mockReturnValue({
+      environmentId: LOCAL,
+      id: ThreadId.make("t1"),
+      projectId: ProjectId.make("beta"),
+    } as EnvironmentThreadShell);
+    const router = createThreadRouter();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: "local", threadId: "t1" },
+      }),
+    );
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+    // Another window moves the open thread into alpha, a Default project.
+    vi.mocked(useThreadShell).mockReturnValue({
+      environmentId: LOCAL,
+      id: ThreadId.make("t1"),
+      projectId: ProjectId.make("alpha"),
+    } as EnvironmentThreadShell);
+    await act(() =>
+      useWorkspacesStore.setState({ local: [clientWork([workspaceProjectKey(projects[1]!)])] }),
+    );
+    const confirmation = page.getByRole("alertdialog", { name: /Default/ });
+    await expect.element(confirmation).toBeVisible();
+    await userEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    expect(useWorkspacesStore.getState().activeId).toBe("client");
+  });
+
   it("opens only the active workspace's No project rows without switching", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

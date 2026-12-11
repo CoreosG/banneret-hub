@@ -12,6 +12,7 @@ import {
   differingRelayLabel,
   enrolmentLine,
   forgetNotice,
+  healthLine,
   isKnownSectionKind,
   isValidMachineLabel,
   joinAgainNotice,
@@ -336,6 +337,14 @@ describe("helpers", () => {
     expect(joinAgainNotice(joined({ health: "refused" }))).toBe(
       "The relay refused this machine. Join again to replace it. Relay account: ada-example.",
     );
+    // A relay that sent an empty login: never "Relay account: ." with nothing named.
+    const refused = joined({ health: "refused" });
+    const blank = { ...refused, me: { ...refused.me!, login: "" } };
+    expect(joinAgainNotice(blank)).toContain("Relay account: Not available.");
+    expect(healthLine(blank).text).toBe(
+      "The relay refused this machine. Relay account: Not available.",
+    );
+    expect(forgetNotice(blank)).toContain("Relay account: Not available.");
     expect(joinAgainNotice(joined({ health: "invalid_capabilities" }))).toContain(
       "Join again to get a replacement approval",
     );

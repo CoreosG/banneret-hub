@@ -129,7 +129,7 @@ export function joinAgainNotice(view: BanneretEnrolmentView): string {
     return "Could not verify the relay’s settings. Join again to get a replacement approval; this machine keeps the last settings it verified until then.";
   return view.health === "unknown_machine"
     ? unknownMachineText(view.displayName)
-    : `The relay refused this machine. Join again to replace it. Relay account: ${view.me?.login ?? "Not available"}.`;
+    : `The relay refused this machine. Join again to replace it. Relay account: ${relayAccount(view)}.`;
 }
 
 export function revokedMessage(view: BanneretEnrolmentView): string {
@@ -324,14 +324,14 @@ export function healthLine(view: BanneretEnrolmentView): EnrolmentLine {
     case "refused":
       return {
         tone: "error",
-        text: `The relay refused this machine. Relay account: ${view.me?.login ?? "Not available"}.`,
+        text: `The relay refused this machine. Relay account: ${relayAccount(view)}.`,
       };
     case "unknown_machine":
       return { tone: "error", text: unknownMachineText(view.displayName) };
     case "forbidden":
       return {
         tone: "error",
-        text: `The relay does not allow this machine. Relay account: ${view.me?.login ?? "Not available"}.`,
+        text: `The relay does not allow this machine. Relay account: ${relayAccount(view)}.`,
       };
     case "invalid_capabilities":
       return {
@@ -376,11 +376,11 @@ export function forgetNotice(view: BanneretEnrolmentView | null): string | null 
     "You can forget this machine here instead; a company admin must then remove it on the relay.";
   switch (view?.health) {
     case "refused":
-      return `The relay refused this machine, so it cannot confirm that it left. Relay account: ${view.me?.login ?? "Not available"}. ${then}`;
+      return `The relay refused this machine, so it cannot confirm that it left. Relay account: ${relayAccount(view)}. ${then}`;
     case "unknown_machine":
-      return `${view.displayName ?? "The company"} no longer knows this machine (the relay may have been reset), so it cannot confirm that it left. Relay account: ${view.me?.login ?? "Not available"}. ${then}`;
+      return `${view.displayName ?? "The company"} no longer knows this machine (the relay may have been reset), so it cannot confirm that it left. Relay account: ${relayAccount(view)}. ${then}`;
     case "forbidden":
-      return `The relay does not allow this machine to remove itself. Relay account: ${view.me?.login ?? "Not available"}. ${then}`;
+      return `The relay does not allow this machine to remove itself. Relay account: ${relayAccount(view)}. ${then}`;
     case "clock_wrong":
       return `This machine's clock is wrong, so the relay would reject its calls. Fix the clock and try again, or forget it. ${then}`;
     case "invalid_capabilities":
@@ -397,6 +397,11 @@ export function countdown(expiresAt: string | undefined, nowMs: number): string 
   if (expiresAt === undefined) return "";
   const seconds = Math.max(0, Math.floor((Date.parse(expiresAt) - nowMs) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The relay account a machine line names; an empty login reads as not available. */
+function relayAccount(view: BanneretEnrolmentView): string {
+  return cleanLogin(view.me?.login) || "Not available";
 }
 
 /** A login from the relay, trimmed; empty when the relay sent none. */

@@ -3,7 +3,13 @@
 import { FeaturesHost } from "./featuresStore";
 import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
-import type { BanneretWorkspace, EnvironmentId, ScratchOwners } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type {
+  BanneretWorkspace,
+  EnvironmentId,
+  ScopedProjectRef,
+  ScratchOwners,
+} from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 
@@ -14,6 +20,7 @@ import { TaskDialogHost } from "./TaskDialog";
 import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { requestConfirmDialog } from "../confirmDialog";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
 import { ScratchOwnersRepairDialog } from "./ScratchOwnersRepair";
@@ -115,8 +122,16 @@ function useWorkspaceSwitchConfirmation() {
   const { routed, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
   const routeKey = routed?.key ?? null;
   const admitted = useRef<string | null>(null);
+  // A route whose question was answered Cancel; it is not asked again until the route changes.
+  const declined = useRef<string | null>(null);
   // Where Cancel goes back to, and the workspace that was active there.
   const previous = useRef({ href: "/", activeId: null as string | null });
+  // The project a draft was in while it was in the active workspace: Cancel puts it back there when
+  // the draft's own picker moved it out, on the same route.
+  const draftHome = useRef<{ href: string; projectRef: ScopedProjectRef } | null>(null);
+  const routedProjectId = routed?.project?.id ?? null;
+  const routedEnvironmentId = routed?.environmentId ?? null;
+  const isDraft = routed?.draftKey !== undefined;
   const current = useRouterState({
     select: (state) =>
       state.status === "idle" &&
@@ -146,9 +161,20 @@ function useWorkspaceSwitchConfirmation() {
     if (inWorkspace) {
       previous.current = { href: current, activeId };
       admitted.current = routeKey;
+      declined.current = null;
+      draftHome.current =
+        isDraft && routedEnvironmentId !== null && routedProjectId !== null
+          ? { href: current, projectRef: scopeProjectRef(routedEnvironmentId, routedProjectId) }
+          : null;
       return;
     }
-    if (admitted.current === routeKey || name === undefined || nextId === undefined) return;
+    if (
+      admitted.current === routeKey ||
+      declined.current === routeKey ||
+      name === undefined ||
+      nextId === undefined
+    )
+      return;
     const pending = new AbortController();
     const confirmation = requestConfirmDialog(
       `This thread is in ${name}. Switch workspace?`,
@@ -166,12 +192,35 @@ function useWorkspaceSwitchConfirmation() {
         setActiveWorkspace(nextId);
         return;
       }
-      // A view from another workspace would only ask again.
+      declined.current = routeKey;
+      const params = router.state.matches.at(-1)?.params;
+      const home = draftHome.current;
+      if (home?.href === current && params && "draftId" in params) {
+        useComposerDraftStore
+          .getState()
+          .setDraftThreadContext(DraftId.make(String(params.draftId)), {
+            projectRef: home.projectRef,
+          });
+        return;
+      }
+      // A view from another workspace would only ask again, and so would this one.
       const back = previous.current;
-      void router.navigate({ href: back.activeId === activeId ? back.href : "/", replace: true });
+      const href = back.activeId === activeId && back.href !== current ? back.href : "/";
+      if (href !== current) void router.navigate({ href, replace: true });
     });
     return () => pending.abort();
-  }, [activeId, current, inWorkspace, name, nextId, routeKey, router]);
+  }, [
+    activeId,
+    current,
+    inWorkspace,
+    isDraft,
+    name,
+    nextId,
+    routeKey,
+    routedEnvironmentId,
+    routedProjectId,
+    router,
+  ]);
 }
 
 /**

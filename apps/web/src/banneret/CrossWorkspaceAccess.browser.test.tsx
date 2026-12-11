@@ -337,3 +337,30 @@ it("shows a CLI request from a connected remote machine and sends the answer the
     }),
   );
 });
+
+it("shows a request made from a terminal once the window is back", async () => {
+  machine();
+  await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
+  await expect.element(page.getByText("Plan the release")).toBeVisible();
+  await expect.element(page.getByTestId("person-request")).not.toBeInTheDocument();
+
+  // `banneret thread cross-workspace grant --link …` from a terminal, for a thread on the other machine.
+  machine([
+    {
+      ...waitingRequest,
+      id: "r3",
+      threadId: ThreadId.make("remote-thread-0123456789"),
+      threadTitle: null,
+      linkId: "link-1",
+      linkLabel: "T3 Code · Laptop",
+      environmentId: EnvironmentId.make("laptop"),
+      environmentLabel: "Laptop",
+    },
+  ]);
+  window.dispatchEvent(new Event("focus"));
+  const card = page.getByTestId("person-request");
+  await expect.element(card).toBeVisible();
+  await expect
+    .element(card.getByRole("heading"))
+    .toHaveTextContent("Give cross-workspace access: remote-thread-0123456789");
+});
