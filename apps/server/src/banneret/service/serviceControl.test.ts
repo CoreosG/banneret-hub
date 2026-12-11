@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Holds the real Windows launcher lock.
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -161,7 +162,7 @@ const changing = (commands: ReadonlyArray<string>) =>
       ),
   );
 
-it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer, NetService.layer))(
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestConsole.layer, NetService.layer))(
   "service stop and start",
   (it) => {
     it.effect("systemd: stops without disabling, reports stopped, and starts again", () =>
@@ -315,6 +316,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer, NetService.layer)
         const error = yield* control("start").pipe(Effect.provide(harness.layer), Effect.flip);
         assert.include(error.message, "service install");
         assert.deepEqual(harness.commands, []);
+      }),
+    );
+
+    it.effect("changes nothing when the stop is declined", () =>
+      Effect.gen(function* () {
+        const harness = yield* setup("linux");
+        yield* controlService("stop", format, Option.none(), Effect.succeed(false)).pipe(
+          Effect.provide(harness.layer),
+        );
+        assert.deepEqual(changing(harness.commands), []);
+        assert.include(yield* harness.output, "Left running.");
       }),
     );
 

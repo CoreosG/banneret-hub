@@ -11,6 +11,7 @@ import { FetchHttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { reportRunningJobs } from "../banneret/jobs/Jobs.ts";
+import { confirmServiceStop, yesFlag } from "../banneret/restartConfirm.ts";
 import { serviceControlCommands } from "../banneret/service/serviceControl.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
@@ -293,7 +294,10 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
   ),
 );
 
-const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
+const serviceRestartCommand = Command.make("restart", {
+  ...projectLocationFlags,
+  yes: yesFlag,
+}).pipe(
   Command.withDescription(
     "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
   ),
@@ -303,6 +307,19 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
       Effect.gen(function* () {
         const service = yield* BootService.BootService;
         const status = yield* service.status;
+        // Only a restart that will happen is worth asking about.
+        if (
+          status.installed &&
+          status.otherBaseDir === undefined &&
+          !(yield* confirmServiceStop({
+            config: yield* ServerConfig.ServerConfig,
+            assumeYes: flags.yes,
+            question: "Restart anyway?",
+          }))
+        ) {
+          yield* Console.log("Left running.");
+          return;
+        }
         const outcome = yield* service.restart;
         const onVersion =
           status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;

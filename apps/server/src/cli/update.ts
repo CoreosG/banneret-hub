@@ -53,6 +53,7 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
+import { restartWarning } from "../banneret/restartConfirm.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -375,7 +376,10 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const platformServices =
+        yield* Effect.context<Effect.Services<ReturnType<typeof restartWarning>>>();
       return yield* runUpdate({
+        restartWarning: restartWarning(config).pipe(Effect.provideContext(platformServices)),
         baseDir: config.baseDir,
         logsDir: config.logsDir,
         databasePath: config.dbPath,
@@ -452,6 +456,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
+  /** Banneret Hub: what restarting the service would stop, if anything. */
+  readonly restartWarning?: Effect.Effect<string | undefined>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -579,13 +585,15 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(
       "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
+    const warning = yield* input.restartWarning ?? Effect.undefined;
+    if (warning !== undefined) yield* Console.log(`  ${warning}`);
     if (input.assumeYes) {
       restartService = true;
     } else if (process.stdin.isTTY && process.stdout.isTTY) {
       restartService = yield* Prompt.run(
         Prompt.Confirm({
           message: "Restart the background service once the download is verified?",
-          initial: true,
+          initial: warning === undefined,
         }),
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
