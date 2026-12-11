@@ -207,7 +207,8 @@ describe("the duty loop", () => {
     Effect.gen(function* () {
       const { loop, tasks, stopped, end, accepted, release, reports, held, people } = yield* onDuty;
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* people.ada.desk.duty.ended;
       yield* loop.reconcile;
@@ -232,7 +233,8 @@ describe("the duty loop", () => {
       // Even with auto-post on, which the next duty does not inherit.
       yield* act({ kind: "setAutoPost", personaId: PERSONA_ID, autoPost: true });
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* act({ kind: "assume", personaId: PERSONA_ID, model });
       end("Written for the earlier duty.");
@@ -280,7 +282,7 @@ describe("the duty loop", () => {
       // The next request still gets its turn.
       yield* Effect.promise(() => request("Check the second note."));
       yield* loop.tick;
-      expect(tasks.map(({ request }) => request.text)).toEqual([
+      expect(tasks.map(({ request }) => request!.text)).toEqual([
         "Check the first note.",
         "Check the second note.",
       ]);
@@ -629,6 +631,69 @@ describe("a persona's duty settings", () => {
     expect(dutyPlan({ dutyWatchMinutes: "60" })).toEqual({});
     expect(dutyPlan({ dutyWatchMinutes: 0 })).toEqual({});
   });
+
+  /** Ada's loop with a linked shared machine that takes runs only once the test lets it. */
+  const withShared = Effect.fnUntraced(function* (settings: Record<string, unknown>) {
+    const started = yield* onDutyWith({}, { settings });
+    const there = fakeRunner();
+    const shared = { free: false };
+    const loop = makeDutyLoop(started.people.ada.desk.duty, started.runner, "own", {
+      ...there.runner,
+      start: (task: DutyTask) => (shared.free ? there.runner.start(task) : Effect.succeed(null)),
+    });
+    return { ...started, loop, there, shared };
+  });
+
+  it.effect("send a shared persona's work to a linked shared machine, and judge it here", () =>
+    Effect.gen(function* () {
+      const { loop, there, shared, tasks, stopped, end, request, held, release, people } =
+        yield* withShared({ dutyRunsOn: "shared" });
+      const settled = Effect.andThen(loop.tick, loop.tick);
+      yield* Effect.promise(() => request("Check the release notes."));
+      yield* loop.tick;
+      expect(tasks.map(({ phase }) => phase)).toEqual(["judge"]);
+      end('{"decision": "accept", "reason": "In scope."}');
+      yield* settled;
+      // No shared machine takes it yet, so it waits.
+      yield* loop.tick;
+      expect(there.tasks).toEqual([]);
+
+      shared.free = true;
+      yield* loop.tick;
+      expect(there.tasks.map(({ phase }) => phase)).toEqual(["work"]);
+      expect(tasks).toHaveLength(1);
+      there.end("Checked on the shared machine.");
+      yield* settled;
+      expect(yield* held).toMatchObject({ items: [{ text: "Checked on the shared machine." }] });
+
+      yield* Effect.promise(() => request("Check the next note."));
+      yield* loop.tick;
+      end('{"decision": "accept", "reason": "In scope."}');
+      yield* settled;
+      yield* loop.tick;
+      yield* release;
+      yield* people.ada.desk.duty.ended;
+      yield* loop.reconcile;
+      // The run is stopped where it is.
+      expect(there.stopped).toEqual(["run-2"]);
+      expect(stopped).toEqual([]);
+    }),
+  );
+
+  it.effect("keep a scheduled check due until a shared machine takes it", () =>
+    Effect.gen(function* () {
+      const { loop, there, shared, tasks } = yield* withShared({
+        dutyRunsOn: "shared",
+        dutyWatchMinutes: 60,
+      });
+      yield* loop.tick;
+      expect(there.tasks).toEqual([]);
+      shared.free = true;
+      yield* loop.tick;
+      expect(there.tasks.map(({ phase }) => phase)).toEqual(["watch"]);
+      expect(tasks).toEqual([]);
+    }),
+  );
 
   it("keep the work from every machine when they name a place the Hub does not know", () => {
     expect(dutyPlan({ dutyRunsOn: "own" })).toEqual({ runsOn: "nowhere" });

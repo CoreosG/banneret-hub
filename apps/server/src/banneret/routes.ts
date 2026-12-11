@@ -40,6 +40,8 @@ import * as ServedSkills from "./skills/ServedSkills.ts";
 import * as Instructions from "./instructions/Instructions.ts";
 import * as CompanyFolderBackfill from "./companyFolderBackfill.ts";
 import * as CompanyThresholdsWatch from "./resources/CompanyThresholdsWatch.ts";
+import * as PeerTranscriptHttp from "./peerTranscriptHttp.ts";
+import * as PersonaSeatRuns from "./personas/seatRuns.ts";
 
 export const httpRoutes = RecipeSetupHttp.layer.pipe(
   Layer.provideMerge(httpDispatchLayer),
@@ -107,7 +109,10 @@ export const ThreadHandoff = {
   ThreadHandoff: ThreadHandoffService,
   layer: services.pipe(Layer.provideMerge(HandoffGuard.threadHandoffLayer)),
 };
-export * as LinkThreadHttp from "./peerTranscriptHttp.ts";
+/** What an environment serves to the environments linked to it. */
+export const LinkThreadHttp = {
+  layer: Layer.mergeAll(PeerTranscriptHttp.layer, PersonaSeatRuns.layer),
+};
 // The route layer shares the link, its guarded client, and outbound pairing approval.
 export const PeerMcpClient = {
   layer: PeerDispatch.layer.pipe(Layer.provideMerge(pairingTransport)),

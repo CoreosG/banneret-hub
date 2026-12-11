@@ -1,7 +1,7 @@
 // Banneret Hub: while this machine holds a persona's duty, gives its queued requests one at a time to
-// a fresh agent run, to judge or to do, and hands the answer to the desk. A persona whose settings
-// ask for it also gets a scheduled check, and has its work done only on a shared machine or in a
-// sandbox. A run ends with its duty. States: docs/hub/map/orchestrators.md, "The duty loop".
+// a fresh agent run, to judge or to do, and hands the answer to the desk. Settings can add a
+// scheduled check, or keep the work to a sandbox or a shared machine, a linked one included. A run
+// ends with its duty. States: docs/hub/map/orchestrators.md, "The duty loop".
 import type { PersonaHubModel, PersonaHubNote, PersonaHubRequest } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -42,22 +42,28 @@ type DutyWork =
   | { readonly phase: DutyPhase; readonly request: PersonaHubRequest }
   | { readonly phase: "watch"; readonly id: string };
 
-/** The agent runs on this machine; the Hub's threads supply them. */
-interface DutyRunner<E, R> {
-  /** Starts a run for one task and returns its id. */
-  readonly start: (task: DutyTask) => Effect.Effect<string, E, R>;
+/** The agent runs on one machine: this one's threads, or a linked shared machine's. */
+export interface DutyRunner<E, R> {
+  /** Starts a run for one task and returns its id, or null when nothing can take it right now. */
+  readonly start: (task: DutyTask) => Effect.Effect<string | null, E, R>;
   /** `reply` is the last message of a run whose latest turn completed. */
   readonly read: (runId: string) => Effect.Effect<DutyRunState, E, R>;
   /** Ends a run whose duty is over, with the agent process behind it. */
   readonly stop: (runId: string) => Effect.Effect<void, E, R>;
 }
 
-type DutyRun = DutyWork & {
-  readonly session: string;
+/** A started run, and where it is. */
+interface Started<E, R> {
   readonly runId: string;
-  /** The turn the last look found it ended on. */
-  readonly endedOn?: string | undefined;
-};
+  readonly on: DutyRunner<E, R>;
+}
+
+type DutyRun<E, R> = DutyWork &
+  Started<E, R> & {
+    readonly session: string;
+    /** The turn the last look found it ended on. */
+    readonly endedOn?: string | undefined;
+  };
 
 interface DutyRunState {
   readonly ended: boolean;
@@ -130,6 +136,10 @@ const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict))
 const objectIn = (reply: string) => reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);
 const REPORT_LIMIT = 8000;
 
+/** What a run's thread is called, after the persona's name. */
+export const dutyTitle = (task: DutyTask) =>
+  task.request?.text.split("\n")[0]!.slice(0, 60) ?? "Scheduled check";
+
 /** A check's answer when there is nothing for anyone to read. */
 const NOTHING = /^\W*nothing to report\W*$/i;
 
@@ -174,11 +184,13 @@ export function makeDutyLoop<E, R>(
   desk: PersonaDesk["duty"],
   runner: DutyRunner<E, R>,
   machine: DutyMachine = "own",
+  /** Runs on a linked shared machine, for a persona that keeps its work to shared ones. */
+  shared?: DutyRunner<E, R>,
 ) {
   // The one run each held persona has going.
-  const running = new Map<string, DutyRun>();
+  const running = new Map<string, DutyRun<E, R>>();
   // Runs whose duty ended, kept until they have stopped.
-  const stopping = new Set<string>();
+  const stopping = new Set<Started<E, R>>();
   // Requests a run could not settle. The holder sees them in the queue; a restart tries again.
   const skipped = new Set<string>();
   // When each duty session's last scheduled check started or ended.
@@ -192,13 +204,13 @@ export function makeDutyLoop<E, R>(
     for (const [personaId, run] of running)
       if (!holds(run.session)) {
         running.delete(personaId);
-        stopping.add(run.runId);
+        stopping.add(run);
       }
     return Effect.forEach(
       [...stopping],
-      (runId) =>
-        runner.stop(runId).pipe(
-          Effect.andThen(Effect.sync(() => void stopping.delete(runId))),
+      (run) =>
+        run.on.stop(run.runId).pipe(
+          Effect.andThen(Effect.sync(() => void stopping.delete(run))),
           Effect.catchCause((cause) =>
             Effect.logWarning("The persona duty loop could not stop a run", cause),
           ),
@@ -217,7 +229,7 @@ export function makeDutyLoop<E, R>(
   /** Hands over what an ended run answered. A relay that cannot be reached is tried again. */
   const settle = Effect.fn("BanneretDutyLoop.settle")(function* (
     personaId: string,
-    run: DutyRun,
+    run: DutyRun<E, R>,
     reply = "",
   ) {
     const { session } = run;
@@ -226,18 +238,17 @@ export function makeDutyLoop<E, R>(
     // The next check is due one interval after this one ended, however long it took.
     if (run.phase === "watch") watched.set(session, yield* Clock.currentTimeMillis);
     const text = Option.liftPredicate(reply.trim().slice(0, REPORT_LIMIT), Boolean);
+    // "watch" is asked first: it is the only member without a request, so the rest narrows.
     const send =
-      run.phase === "judge"
-        ? Option.map(decodeVerdict(objectIn(reply)), ({ decision, reason }) =>
-            desk.judge(personaId, session, run.request, decision, reason),
+      run.phase === "watch"
+        ? Option.map(text, (report) =>
+            NOTHING.test(report) ? Effect.void : desk.observed(personaId, session, run.id, report),
           )
-        : run.phase === "work"
-          ? Option.map(text, (report) => desk.report(personaId, session, run.request, report))
-          : Option.map(text, (report) =>
-              NOTHING.test(report)
-                ? Effect.void
-                : desk.observed(personaId, session, run.id, report),
-            );
+        : run.phase === "judge"
+          ? Option.map(decodeVerdict(objectIn(reply)), ({ decision, reason }) =>
+              desk.judge(personaId, session, run.request, decision, reason),
+            )
+          : Option.map(text, (report) => desk.report(personaId, session, run.request, report));
     if (Option.isNone(send)) {
       skip(personaId, session, run);
       running.delete(personaId);
@@ -258,11 +269,12 @@ export function makeDutyLoop<E, R>(
   const begin = Effect.fn("BanneretDutyLoop.begin")(function* (
     { personaId, session, model, note }: Duty,
     work: DutyWork,
+    on: DutyRunner<E, R>,
   ) {
     const task = { personaId, session, model, prompt: dutyPrompt(work, note) };
     if (work.phase === "work") desk.mark(personaId, session, work.request, "working");
     // A run that cannot start is not tried again every time, which would leave a thread each time.
-    const runId = yield* runner
+    const runId = yield* on
       .start(
         work.phase === "watch"
           ? { ...task, phase: work.phase }
@@ -275,16 +287,21 @@ export function makeDutyLoop<E, R>(
           }),
         ),
       );
-    running.set(personaId, { ...work, session, runId });
+    if (runId === null) {
+      if (work.phase === "work") desk.mark(personaId, session, work.request, "waiting");
+      return false;
+    }
+    running.set(personaId, { ...work, session, runId, on });
     // The duty may have ended while the run was starting.
     yield* reconcile;
+    return true;
   });
 
   const step = Effect.fn("BanneretDutyLoop.step")(function* (duty: Duty) {
     const { personaId, session, runsOn, watchMinutes } = duty;
     const current = running.get(personaId);
     if (current) {
-      const run = yield* runner.read(current.runId);
+      const run = yield* current.on.read(current.runId);
       // The turn that continues a run can be queued a moment after the last one ends, so an end
       // counts once a second look finds the same one.
       const endedOn = run.ended ? (run.turn ?? "") : undefined;
@@ -294,14 +311,22 @@ export function makeDutyLoop<E, R>(
       else if (running.get(personaId) === current) running.set(personaId, { ...current, endedOn });
       return;
     }
-    // Judging a request does none of it, so it happens wherever the duty is held.
-    const here = runsOn === undefined || runsOn === machine;
-    if (here && watchMinutes !== undefined && !desk.observationWaiting(personaId)) {
+    // Where this persona's work may happen: here, on a linked shared machine, or nowhere.
+    let place =
+      runsOn === undefined || runsOn === machine
+        ? runner
+        : runsOn === "shared"
+          ? shared
+          : undefined;
+    if (place && watchMinutes !== undefined && !desk.observationWaiting(personaId)) {
       const now = yield* Clock.currentTimeMillis;
       const last = watched.get(session);
       if (last === undefined || now - last >= watchMinutes * 60_000) {
         watched.set(session, now);
-        return yield* begin(duty, { phase: "watch", id: `watch-${now}` });
+        if (yield* begin(duty, { phase: "watch", id: `watch-${now}` }, place)) return;
+        // No machine took it: it stays due.
+        watched.delete(session);
+        place = undefined;
       }
     }
     for (const request of yield* desk.queue(personaId)) {
@@ -310,11 +335,15 @@ export function makeDutyLoop<E, R>(
       if (!phase || skipped.has(key(request.id, phase))) continue;
       // Its report waits for the holder, or they discarded it.
       if (phase === "work" && desk.reported(personaId, request.id)) continue;
-      if (phase === "work" && !here) {
+      // Judging a request does none of it, so it happens wherever the duty is held.
+      const on = phase === "judge" ? runner : place;
+      if (!on) {
         desk.mark(personaId, session, request, "waiting");
         continue;
       }
-      return yield* begin(duty, { phase, request });
+      if (yield* begin(duty, { phase, request }, on)) return;
+      // No machine took it, so none is asked again for the rest of this look.
+      place = undefined;
     }
   });
 
