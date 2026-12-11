@@ -366,6 +366,9 @@ my main orchestrator** on the destination.
     machine cannot be picked and says why [apps/server/src/banneret/handoffChoices.ts]. Before the machines are
     linked, or when the other machine's list cannot be read, the app still offers the projects it knows there. So
     does the mobile app for a list without No project.
+  - A company's thread, No project included, may go only to a machine the company's relay lists. Any other machine
+    is shown greyed with the reason, and the move is refused before anything is sent: a move sends the thread's
+    files ahead of the import [apps/server/src/banneret/handoffGuard.ts].
 - **A new project.** Over a full-access link, a Default thread with no remote may also choose **New project on `<machine>`**, under a name
   that starts as its own project's. The other machine makes a folder for it in its folder for new projects, puts
   the repository there with its uncommitted changes, and the thread works in that folder. Nothing is made until the

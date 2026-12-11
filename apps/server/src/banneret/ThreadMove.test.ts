@@ -91,6 +91,7 @@ import {
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { registerSensitiveCards } from "./sensitiveCards.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   approvals: everyToolAsks,
@@ -2069,6 +2070,18 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   const REMOTE = EnvironmentId.make("remote");
   const SENDER = EnvironmentId.make("sender");
   const remoteProject = ProjectId.make("remote-app");
+  const machines = (...environments: ReadonlyArray<string>) =>
+    Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
+      ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
+      relay: () =>
+        Effect.succeed({
+          signedGet: () =>
+            Effect.succeed({
+              status: 200,
+              body: { items: environments.map((environmentId) => ({ environmentId })) },
+            }),
+        } as never),
+    });
   const optionFor = (workspaceRoot: string) =>
     ({
       environmentId: REMOTE,
@@ -2090,13 +2103,25 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     } as never;
     return { started, service };
   };
-  const start = (workspaceRoot: string, input: { projectId?: ProjectId | undefined } = {}) => {
+  const start = (
+    workspaceRoot: string,
+    input: { projectId?: ProjectId | undefined } = {},
+    thread = "in-company",
+    inCompany: ReadonlyArray<string> = [REMOTE],
+    author: "user" | "agent" = "user",
+  ) => {
     const inner = upstream(workspaceRoot);
     const run = Effect.flatMap(ThreadHandoff, (handoff) =>
-      handoff.start({ threadId: id("in-company"), environmentId: REMOTE, ...input }),
+      handoff.start({ threadId: id(thread), environmentId: REMOTE, ...input }),
     ).pipe(
-      Effect.provideService(VerifiedInputAuthor, "user"),
-      Effect.provide(handoffGuard.pipe(Layer.provide(Layer.succeed(ThreadHandoff, inner.service)))),
+      Effect.provideService(VerifiedInputAuthor, author),
+      Effect.provide(
+        handoffGuard.pipe(
+          Layer.provide(
+            Layer.mergeAll(Layer.succeed(ThreadHandoff, inner.service), machines(...inCompany)),
+          ),
+        ),
+      ),
     );
     return { run, started: inner.started };
   };
@@ -2196,6 +2221,102 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
+  it.effect("offers a company's No project thread only machines in that company", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        yield* recordScratchOwner(id("in-scratch"), companyWorkspaceId);
+        expect(yield* offeredFor("in-scratch", [], [REMOTE])).toMatchObject({
+          projectId: "banneret:no-project",
+          reason: null,
+        });
+        expect(yield* offeredFor("in-scratch", [], [SENDER])).toMatchObject({
+          projectId: null,
+          projectSelectionRequired: false,
+          reason: "Remote is not in Company, so this thread cannot move there.",
+        });
+        // A company project's thread is held to the same rule for the other machine's No project.
+        expect(yield* offeredFor("in-company", listed, [SENDER])).toMatchObject({
+          projectChoices: [],
+          reason: "Remote is not in Company, so this thread cannot move there.",
+        });
+      }),
+    );
+  });
+
+  it.effect(
+    "refuses to send a company's thread to a machine outside it, before anything is sent",
+    () => {
+      const w = world();
+      return w.run(
+        Effect.gen(function* () {
+          yield* joinedRemote;
+          yield* recordScratchOwner(id("in-scratch"), companyWorkspaceId);
+          const outside = start("/company/remote", {}, "in-scratch", [SENDER]);
+          expect((yield* Effect.flip(outside.run)).message).toBe(
+            "That machine is not in Company, so this thread cannot move there.",
+          );
+          expect(outside.started).toEqual([]);
+          const intoNoProject = start(
+            "/company/remote",
+            { projectId: ProjectId.make("banneret:no-project") },
+            "in-company",
+            [SENDER],
+          );
+          expect((yield* Effect.flip(intoNoProject.run)).message).toContain("is not in Company");
+          expect(intoNoProject.started).toEqual([]);
+          const inside = start("/company/remote", {}, "in-scratch", [REMOTE]);
+          yield* inside.run;
+          expect(inside.started).toEqual(["in-scratch"]);
+        }),
+      );
+    },
+  );
+
+  it.effect("asks again for the same move in a later turn after a Deny", () => {
+    const w = world();
+    return w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* joinedRemote;
+          const here = yield* (yield* ServerEnvironment).getEnvironmentId;
+          const keys: Array<string> = [];
+          // The person's answer is Deny: the card is closed and nothing moves.
+          yield* registerSensitiveCards(here, (card) =>
+            Effect.sync(() => {
+              keys.push(card.key);
+              return false;
+            }),
+          );
+          const asked = (turn: string) => {
+            w.patch("in-company", { activeRunId: RunId.make(turn) });
+            const attempt = start(
+              "/company/remote",
+              { projectId: remoteProject },
+              "in-company",
+              [REMOTE],
+              "agent",
+            );
+            return attempt.run.pipe(
+              Effect.provideService(WorkspacePolicySource, () => ({
+                approvals: listAsks("banneret_thread_move"),
+              })),
+              Effect.flip,
+            );
+          };
+          yield* asked("turn-1");
+          yield* asked("turn-1");
+          yield* asked("turn-2");
+          expect(keys).toHaveLength(3);
+          // The same call in the same turn is the same card; a later turn's call is a new one.
+          expect(keys[1]).toBe(keys[0]);
+          expect(keys[2]).not.toBe(keys[0]);
+        }),
+      ),
+    );
+  });
+
   const choice = (id: string, workspaceRoot?: string) => ({
     id: ProjectId.make(id),
     title: id,
@@ -2209,24 +2330,31 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     choice("banneret:no-project"),
     choice("banneret:new-project:Shop"),
   ];
-  const offeredFor = (thread: string, projectChoices = listed) =>
+  const offeredFor = (
+    thread: string,
+    projectChoices = listed,
+    inCompany: ReadonlyArray<string> = [REMOTE],
+  ) =>
     Effect.flatMap(ThreadHandoff, (handoff) => handoff.options(id(thread))).pipe(
       Effect.provide(
         handoffGuard.pipe(
           Layer.provide(
-            Layer.succeed(ThreadHandoff, {
-              options: () =>
-                Effect.succeed([
-                  {
-                    environmentId: REMOTE,
-                    label: "Remote",
-                    projectId: null,
-                    reason: "Choose the destination project for this thread.",
-                    projectSelectionRequired: true,
-                    projectChoices,
-                  },
-                ]),
-            } as never),
+            Layer.mergeAll(
+              machines(...inCompany),
+              Layer.succeed(ThreadHandoff, {
+                options: () =>
+                  Effect.succeed([
+                    {
+                      environmentId: REMOTE,
+                      label: "Remote",
+                      projectId: null,
+                      reason: "Choose the destination project for this thread.",
+                      projectSelectionRequired: true,
+                      projectChoices,
+                    },
+                  ]),
+              } as never),
+            ),
           ),
         ),
       ),
@@ -2309,18 +2437,6 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
-  const machines = (...environments: ReadonlyArray<string>) =>
-    Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
-      ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
-      relay: () =>
-        Effect.succeed({
-          signedGet: () =>
-            Effect.succeed({
-              status: 200,
-              body: { items: environments.map((environmentId) => ({ environmentId })) },
-            }),
-        } as never),
-    });
   const land = (
     projectRoot: string,
     from: EnvironmentId | null,
@@ -2623,4 +2739,4 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   });
 });
 import { BANNERET_THREAD_MOVE_WS_METHODS } from "@t3tools/contracts";
-import { everyToolAsks } from "./safeguards.testkit.ts";
+import { everyToolAsks, listAsks } from "./safeguards.testkit.ts";

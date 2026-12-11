@@ -70,34 +70,81 @@ import { EXPORT_LOCKED_TEXT, exportAllowed } from "./files/transferAccess.ts";
 
 const MACHINE_PAGES = 10;
 
-/** Whether the company's relay lists `environmentId` as one of its machines. Unreadable reads no. */
-const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
-  function* (relayOrigin: string, environmentId: string) {
+/** The machines a company's relay lists; null when the relay cannot be read from here. */
+const relayMachines = Effect.fn("Banneret.relayMachines")(
+  function* (relayOrigin: string) {
     const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
-    if (!relay) return false;
+    if (!relay) return null;
+    const listed = new Set<string>();
     let cursor: string | null = null;
     for (let page = 0; page < MACHINE_PAGES; page += 1) {
       const query = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
       const reply = yield* relay.signedGet(`/relay/v1/machines?limit=100${query}`);
-      if (reply.status !== 200) return false;
+      if (reply.status !== 200) return null;
       const body = reply.body as { items?: unknown; nextCursor?: unknown } | null;
       const items = Array.isArray(body?.items) ? (body.items as unknown[]) : [];
-      if (
-        items.some(
-          (item) =>
-            typeof item === "object" &&
-            item !== null &&
-            (item as { environmentId?: unknown }).environmentId === environmentId,
-        )
-      )
-        return true;
+      for (const item of items) {
+        const environmentId =
+          typeof item === "object" && item !== null
+            ? (item as { environmentId?: unknown }).environmentId
+            : undefined;
+        if (typeof environmentId === "string") listed.add(environmentId);
+      }
       cursor = typeof body?.nextCursor === "string" ? body.nextCursor : null;
-      if (cursor === null) return false;
+      if (cursor === null) break;
     }
-    return false;
+    return listed;
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => null),
 );
+
+/** Whether the company's relay lists `environmentId` as one of its machines. Unreadable reads no. */
+const relayHasMachine = (relayOrigin: string, environmentId: string) =>
+  relayMachines(relayOrigin).pipe(Effect.map((listed) => listed?.has(environmentId) === true));
+
+/**
+ * Why a company's thread cannot go to a machine: only a machine its relay lists may keep it, and the
+ * machine it lands on refuses any other. None for a thread no company owns.
+ */
+const outsideCompany = Effect.fn("Banneret.outsideCompany")(function* (
+  owner: Pick<BanneretWorkspace, "kind" | "name" | "relay"> | null | undefined,
+) {
+  if (owner?.kind !== "enterprise") return () => null;
+  const listed = owner.relay === undefined ? null : yield* relayMachines(owner.relay.origin);
+  return (environmentId: EnvironmentId, label = "That machine") =>
+    listed === null
+      ? `${owner.name}'s relay could not be reached to confirm ${label} is in it.`
+      : listed.has(environmentId)
+        ? null
+        : `${label} is not in ${owner.name}, so this thread cannot move there.`;
+});
+
+/** A destination closed for `reason`: the picker shows it greyed with the reason. */
+const closedFor = (option: ThreadHandoffOption, reason: string): ThreadHandoffOption => ({
+  ...option,
+  projectId: null,
+  reason,
+  projectSelectionRequired: false,
+  projectChoices: [],
+  projectChoicesComplete: true,
+});
+
+/** Closes each destination a company's thread could not go to; one the machine closes itself stays as it is. */
+const keptInCompany = Effect.fn("Banneret.keptInCompany")(function* (
+  owner: Parameters<typeof outsideCompany>[0],
+  options: ReadonlyArray<ThreadHandoffOption>,
+) {
+  const open = options.filter(
+    (option) => option.reason === null || option.projectSelectionRequired,
+  );
+  if (owner?.kind !== "enterprise" || open.length === 0) return options;
+  const why = yield* outsideCompany(owner);
+  return options.map((option) => {
+    if (!open.includes(option)) return option;
+    const reason = why(option.environmentId, option.label);
+    return reason === null ? option : closedFor(option, reason);
+  });
+});
 
 import { raiseSensitiveCard, sensitiveCardKey } from "./sensitiveCards.ts";
 import { payloadHash, SensitiveCallApproval } from "./sensitiveActions.ts";
@@ -185,6 +232,9 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   if (!source) return yield* refused("This thread's workspace cannot be read.");
   // No project keeps the thread's workspace (the receiver checks it again), except a Solo one's,
   // which only a project there can keep.
+  // Checked before anything is sent: the thread's files go to the other machine ahead of the import.
+  const outside = (yield* outsideCompany(source.owner))(input.environmentId);
+  if (outside !== null) return yield* refused(outside);
   if (input.projectId === SCRATCH_DESTINATION) {
     if (!source.scratch && !noProjectKeeps(source.owner))
       return yield* refused(
@@ -310,7 +360,10 @@ const keptDestinations = Effect.fn("Banneret.keptDestinations")(function* (
     thread.worktreePath ?? source.root,
   );
   const owners = ownersByKey(yield* readForMemory);
-  return offered.map((option) => offeredDestinations(option, owners, source.owner, identity));
+  return yield* keptInCompany(
+    source.owner,
+    offered.map((option) => offeredDestinations(option, owners, source.owner, identity)),
+  );
 });
 
 /** Where a thread works here and whose it is; undefined when there is no such thread. */
@@ -393,7 +446,7 @@ export const layer = Layer.effect(
             Effect.provideContext(context),
             Effect.orElseSucceed(() => offered),
           );
-        return offered.map(({ projectChoices, ...option }) =>
+        const scratchOptions = offered.map(({ projectChoices, ...option }) =>
           option.projectId === null && option.projectSelectionRequired === true
             ? {
                 ...option,
@@ -402,6 +455,9 @@ export const layer = Layer.effect(
                 projectSelectionRequired: false,
               }
             : { ...option, ...(projectChoices === undefined ? {} : { projectChoices }) },
+        );
+        return yield* keptInCompany(source.owner, scratchOptions).pipe(
+          Effect.provideContext(context),
         );
       }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
@@ -437,12 +493,21 @@ export const layer = Layer.effect(
           const here = yield* ServerEnvironment.use(
             (environment) => environment.getEnvironmentId,
           ).pipe(Effect.provideContext(context));
+          // One card per call and turn: a decision answers this turn's call, not every later one.
+          const turn = yield* ThreadManagementService.use((threads) =>
+            threads.getThreadShell(input.threadId),
+          ).pipe(
+            Effect.map((shell) => shell?.activeRunId ?? ""),
+            Effect.orElseSucceed(() => ""),
+            Effect.provideContext(context),
+          );
           yield* raiseSensitiveCard(here, {
             key: sensitiveCardKey(
               "handoff",
               input.threadId,
               input.environmentId,
               payloadHash(resolved),
+              turn,
             ),
             name: "orchestrator.handoff",
             tool: { tool: "banneret_thread_move" },
@@ -598,10 +663,13 @@ const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
     return yield* deny(
       `This thread belongs to ${company.name}, and this link does not record which machine it comes from. Link the two machines again, then move the thread.`,
     );
-  if (!(yield* relayHasMachine(company.relay.origin, source.environmentId)))
+  const listed = yield* relayMachines(company.relay.origin);
+  if (listed === null)
     return yield* deny(
-      `This thread belongs to ${company.name}; the sending machine is not in it, or ${company.name}'s relay could not be reached to confirm it.`,
+      `This thread belongs to ${company.name}, and ${company.name}'s relay does not answer this machine. It may have been removed from ${company.name}, or the relay cannot be reached.`,
     );
+  if (!listed.has(source.environmentId))
+    return yield* deny(`This thread belongs to ${company.name}; the sending machine is not in it.`);
 });
 
 /** The machine this receiver's own record names for a link session; the payload's claim is not used. */
