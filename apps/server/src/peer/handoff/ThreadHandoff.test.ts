@@ -27,6 +27,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -535,6 +536,8 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
         (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
       ),
   );
+
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
@@ -1204,7 +1207,10 @@ it.live.each(refusalCases)(
         expect(failed.message).toContain(
           reason === "branch diverged"
             ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
+            : // Windows reports a path under a file as absent, so there Git is what refuses it.
+              isWindows
+              ? "git worktree failed."
+              : "A checkout already sits where this one would go.",
         );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({ state: "failed" });

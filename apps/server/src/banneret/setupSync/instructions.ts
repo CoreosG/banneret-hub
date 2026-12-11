@@ -62,7 +62,9 @@ export async function instructionNotices(
     const source = await read(path, provider);
     if (canonical === undefined) continue;
     if (!source?.trim() || source.trim() === canonical?.trim()) continue;
-    if (source.trim() === `@${canonicalPath}`) continue;
+    // An import may spell a Windows path with either separator.
+    const imported = /^@(.+)$/.exec(source.trim())?.[1];
+    if (imported && NodePath.normalize(imported) === canonicalPath) continue;
     notices.push({
       provider,
       source: { path, text: source },

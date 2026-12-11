@@ -385,9 +385,9 @@ it("compares eligible Cursor rules read-only and refuses a linked setup director
   expect(plan.skips).toContainEqual({ id: "prompt", provider: "cursor", reason: "protected" });
 });
 
-it("reports Windows setup sync as unsupported without opening provider paths", async () => {
+it("reports a platform without a write path as unsupported and opens no provider paths", async () => {
   const f = await fixture();
-  const engine = makeSetupSync(f.state, f.home, "win32", () => {
+  const engine = makeSetupSync(f.state, f.home, "freebsd", () => {
     throw new Error("provider filesystem opened");
   });
   const view = await engine.run("fixture", f.project, {

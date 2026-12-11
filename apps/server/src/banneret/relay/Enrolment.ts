@@ -302,10 +302,8 @@ const PersistedJson = Schema.fromJsonString(Persisted);
 const decodePersisted = Schema.decodeUnknownEffect(PersistedJson);
 const encodePersisted = Schema.encodeEffect(PersistedJson);
 
-/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
-export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
-  stateDir: string,
-) {
+/** Each saved join as its file has it; undefined for a file that cannot be read. */
+const readStoredJoins = Effect.fn("Banneret.readStoredJoins")(function* (stateDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = path.join(stateDir, "banneret", "relays");
@@ -316,24 +314,44 @@ export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(f
         error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.die(error),
       ),
     );
-  const found: Array<BanneretSafeguards> = [];
-  for (const name of names) {
-    if (!/^[0-9a-f]{16}\.json$/.test(name)) continue;
-    const state = Option.getOrUndefined(
-      yield* fs
+  return yield* Effect.forEach(
+    names.filter((name) => /^[0-9a-f]{16}\.json$/.test(name)),
+    (name) =>
+      fs
         .readFileString(path.join(dir, name))
-        .pipe(Effect.flatMap(decodePersisted), Effect.option),
-    );
+        .pipe(Effect.flatMap(decodePersisted), Effect.option, Effect.map(Option.getOrUndefined)),
+  );
+});
+
+/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
+export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
+  stateDir: string,
+) {
+  return (yield* readStoredJoins(stateDir)).flatMap((state) => {
     const safeguards =
       state?.state === "configured"
         ? state.safeguards
         : state === undefined || state.state === "revoked"
           ? undefined
           : state.held?.safeguards;
-    if (safeguards !== undefined) found.push(safeguards);
-  }
-  return found;
+    return safeguards === undefined ? [] : [safeguards];
+  });
 });
+
+/**
+ * Whether this machine belongs to a company: a join that is approved, set up or being replaced.
+ * A join file that cannot be read counts.
+ */
+export const hasStoredCompanyJoin = (stateDir: string) =>
+  Effect.map(readStoredJoins(stateDir), (joins) =>
+    joins.some(
+      (join) =>
+        join === undefined ||
+        join.state === "approved" ||
+        join.state === "configured" ||
+        (join.state !== "revoked" && join.held !== undefined),
+    ),
+  );
 
 const StartReply = Schema.Struct({
   pairingId: Schema.String,
@@ -515,7 +533,7 @@ const heldOf = (state: Persisted, withhold = false) => {
 };
 
 /** `ent-` + the first 16 hex of sha256(origin): one Enterprise workspace per relay, on every environment. */
-const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
+export const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
 
 const sanitize = (
   value: string,
@@ -540,6 +558,30 @@ export const configuredPoolHostId = () => {
   const id = process.env.BANNERET_POOL_HOST_ID ?? "";
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
 };
+
+/**
+ * Whether a company provides this machine. Any value counts, even a malformed one, so a typo never
+ * turns a company's rules off.
+ */
+export const isCompanyMachine = () => (process.env.BANNERET_POOL_HOST_ID ?? "") !== "";
+
+export class PoolHostIdError extends Schema.TaggedError<PoolHostIdError>()(
+  "BanneretPoolHostIdError",
+  {},
+) {
+  override get message() {
+    return "BANNERET_POOL_HOST_ID is malformed: use 1 to 64 letters, digits, '-' or '_'. Fix it, or unset it on a person's own machine.";
+  }
+}
+
+/** Stops the server on a malformed ID: such a machine must not run as the person's own. */
+export const layerPoolHostIdCheck = Layer.effectDiscard(
+  Effect.suspend(() =>
+    isCompanyMachine() && configuredPoolHostId() === undefined
+      ? Effect.die(new PoolHostIdError())
+      : Effect.void,
+  ),
+);
 
 /** The hostname and Hub version this machine reports, as the relay's `pairings list` shows them. */
 const hostFacts = () => ({

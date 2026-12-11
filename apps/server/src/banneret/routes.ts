@@ -29,6 +29,7 @@ import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ReviewHosts from "./chat/ReviewHosts.ts";
 import * as Trackers from "./trackers.ts";
 import * as DirectoryProjects from "./files/DirectoryProjects.ts";
+import { layerPoolHostIdCheck } from "./relay/Enrolment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { ThreadHandoff as ThreadHandoffService } from "../peer/handoff/ThreadHandoff.ts";
@@ -60,6 +61,7 @@ const fileTransferRoutes = Layer.merge(
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
 const services = Layer.mergeAll(
+  layerPoolHostIdCheck,
   fileTransferRoutes,
   Orchestrator.lifecycle,
   Layer.effectDiscard(Effect.sync(enableRevocationGuard)),

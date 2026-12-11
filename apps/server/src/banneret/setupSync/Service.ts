@@ -35,7 +35,7 @@ const layer = Layer.effect(
     const platform = yield* HostProcess.Platform;
     const enrolment = yield* BanneretEnrolment;
     const registry = yield* ProviderInstanceRegistry;
-    const invocation = platform === "darwin" ? yield* resolveSelfInvocation() : undefined;
+    const invocation = platform === "linux" ? undefined : yield* resolveSelfInvocation();
     const runLocal = Effect.runPromiseWith(yield* Effect.context<never>());
     const translate = localAdapters(stateDir, platform, (provider) =>
       runLocal(

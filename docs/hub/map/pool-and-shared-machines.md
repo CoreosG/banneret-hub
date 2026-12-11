@@ -460,6 +460,21 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
 - **Machines.** A seat Hub with `BANNERET_POOL_HOST_ID` reports `poolHostId`, so the desktop matches the host's
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
+- **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides, so it applies
+  the company's `workspaceFileTransfer` lock to uploads, downloads and the files the asset route serves,
+  previews included [apps/server/src/banneret/files/transferAccess.ts]
+  [apps/server/src/banneret/files/assetFileAccess.ts]. A person's own machine never applies it.
+
+  | The file belongs to                            | Transfer follows                   | Asset route                     |
+  | ---------------------------------------------- | ---------------------------------- | ------------------------------- |
+  | A company project                              | that company                       | follows the transfer            |
+  | A Default, Personal or Solo project            | the person's switch                | always serves it                |
+  | Two workspaces, or an unclear owner            | refused                            | refused if a company may own it |
+  | No project                                     | the one company the machine joined | follows the transfer            |
+  | No project, with no company joined, or several | refused                            | refused                         |
+
+  A file has no project when it sits outside every project folder, tracked folder and attributed worktree.
+
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
 - **Company personas** may launch sandboxes on shared machines; see [orchestrators](orchestrators.md).

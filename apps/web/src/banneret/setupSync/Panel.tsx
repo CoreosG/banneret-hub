@@ -263,7 +263,7 @@ export function SetupSyncPanel({
   if (!view.supported)
     return (
       <p className="text-sm text-muted-foreground">
-        Agent setup sync is not supported on Windows yet.
+        Agent setup sync is not supported on this machine.
       </p>
     );
 

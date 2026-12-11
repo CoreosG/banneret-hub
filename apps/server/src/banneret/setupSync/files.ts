@@ -7,11 +7,12 @@ import * as NodeUtil from "node:util";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { safeText, type FileStamp, type SetupFile, type SetupReader } from "./adapters.ts";
 import { darwinOperation } from "./darwinFiles.ts";
-import { fingerprint, sameStamp } from "./model.ts";
+import { fingerprint, sameStamp, writableOn } from "./model.ts";
 
 const git = NodeUtil.promisify(NodeChildProcess.execFile);
 const maxFileBytes = 512 * 1024;
 const managed = /(?:banneret|relay)[- _](?:managed|generated)|canonical[- _]instructions/i;
+// Windows has neither O_NOFOLLOW nor O_NONBLOCK; `validate` and the identity checks reject links there.
 const flags =
   NodeFSP.constants.O_RDONLY | NodeFSP.constants.O_NOFOLLOW | NodeFSP.constants.O_NONBLOCK;
 
@@ -67,14 +68,11 @@ async function untracked(path: string) {
   }
   const opts = ["-c", "core.fsmonitor=false", "-C", directory];
   try {
-    const { stdout } = await git("git", [
-      ...opts,
-      "--literal-pathspecs",
-      "ls-files",
-      "-z",
-      "--",
-      NodePath.relative(directory, path),
-    ]);
+    const { stdout } = await git(
+      "git",
+      [...opts, "--literal-pathspecs", "ls-files", "-z", "--", NodePath.relative(directory, path)],
+      { windowsHide: true },
+    );
     if (stdout) throw new Error("protected");
   } catch (error) {
     if (!(error as { stderr?: string }).stderr?.includes("not a git repository"))
@@ -152,11 +150,11 @@ export function nativeFiles(
       }
     },
     async replace({ path, expected, after, restore }, journal) {
-      if (platform !== "linux" && platform !== "darwin") throw new Error("unguarded");
+      if (!writableOn(platform)) throw new Error("unguarded");
       if (after !== null && !safeText(after)) throw new Error("unsafe");
       await untracked(path);
       const parent = NodePath.dirname(path);
-      if (platform === "darwin") {
+      if (platform !== "linux") {
         if (!invocation) throw new Error("unguarded");
         if (expected === null && after !== null) await createDirectories(parent, invocation);
         const directory = await validate(parent);

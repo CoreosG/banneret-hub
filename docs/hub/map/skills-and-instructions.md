@@ -343,7 +343,7 @@ document whose recovery would require saving unrecognized settings is ineligible
 Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
 and rejects linked records and recovery destinations outside the provider’s declared paths.
 
-On Linux and macOS, the service stages writes in the destination directory and syncs the staged file.
+The service stages writes in the destination directory and syncs the staged file.
 It rechecks the exact destination, its Git and management protections, its content hash, and its
 modification time, owner and group before committing. Replacements preserve mode, owner and group.
 If preservation fails, the file is skipped. Deletions use the same checks.
@@ -353,7 +353,11 @@ save. Undo checks the version written by sync and never replaces an intervening 
 a skill file, a companion file, a command or prompt, or a hook file requires hook approval. A local
 hook can start using a file after sync writes it. Sync and proposals also require separate approval
 for hook definitions and Markdown with executable or permission frontmatter.
-Windows displays that setup sync is unavailable.
+
+On macOS and Windows, a short-lived worker process writes from inside the destination folder. Windows has
+no owner, group or Unix mode to preserve; a replaced file takes the access list of its folder, and a
+read-only file stays untouched and shows as protected. Junctions are linked paths. If another program holds
+a file open, the service retries for about two seconds, checking the file again before each attempt.
 
 The adapters translate exact MCP tool denials for matching servers between Claude Code's
 `permissions.deny` and Codex's `disabled_tools`. For Codex, the destination must already declare a list

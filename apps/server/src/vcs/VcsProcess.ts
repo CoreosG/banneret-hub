@@ -29,6 +29,7 @@ export interface VcsProcessInput {
   readonly operation: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly windowsScript?: ProcessRunner.ProcessRunInput["windowsScript"];
   readonly cwd: string;
   readonly spawnCwd?: string;
   readonly stdin?: string;
@@ -261,6 +262,7 @@ export const make = Effect.gen(function* () {
       .run({
         command: input.command,
         args: input.args,
+        ...(input.windowsScript !== undefined ? { windowsScript: input.windowsScript } : {}),
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),

@@ -2,6 +2,7 @@ import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { darwinOperation } from "./darwinFiles.ts";
 import { createDirectories, openDirectory, validate } from "./files.ts";
 import { journalRecord, type JournalRequest } from "./journalRecords.ts";
+import { writableOn } from "./model.ts";
 
 // @effect-diagnostics nodeBuiltinImport:off -- Journal paths are fixed paths beneath server state.
 import * as NodePath from "node:path";
@@ -25,12 +26,12 @@ export function setupJournal(
         const { directory, anchored } = await openDirectory(folder, request.kind === "save");
         try {
           pin(await directory.stat({ bigint: true }));
-          return journalRecord(anchored, request);
+          return await journalRecord(anchored, request);
         } finally {
           await directory.close();
         }
       }
-      if (platform !== "darwin" || !invocation) {
+      if (!writableOn(platform) || !invocation) {
         if (request.kind === "list" || request.kind === "read") return null;
         throw new Error("unguarded");
       }

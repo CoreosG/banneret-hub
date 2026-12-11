@@ -29,6 +29,7 @@ import {
   fingerprint,
   referenceMarkerPath,
   sameStamp,
+  writableOn,
 } from "./model.ts";
 import {
   declaredPath,
@@ -438,7 +439,7 @@ export function makeSetupSync(
     return result;
   }
 
-  const supported = platform === "linux" || platform === "darwin";
+  const supported = writableOn(platform);
   async function show(scope: Scope, includeInstructions: boolean): Promise<SetupSyncView> {
     const batch = scope.phase.kind === "preview" ? scope.phase.batch : null;
     const reference = await referenceOnly();

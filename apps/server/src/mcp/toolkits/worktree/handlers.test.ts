@@ -14,6 +14,7 @@ import {
   ThreadId,
   type WorktreeMcpHandoffResult,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,6 +44,8 @@ import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
 const threadId = ThreadId.make("thread:handoff");
+
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 
 interface Modes {
   readonly runtimeMode: RuntimeMode;
@@ -212,7 +215,9 @@ const handoffFrom = <A, E>(
           path.join(project, "t3.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `touch "${marker}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+              create: isWindows
+                ? `type nul > "${marker}" && git worktree add -q -b "%T3_WORKTREE_BRANCH%" "%T3_WORKTREE_PROJECT_PATH%"`
+                : `touch "${marker}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
             },
           }),
         )

@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type BanneretFeaturePolicy,
   type ElsewhereOwners,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
@@ -37,7 +38,12 @@ import { pluginRoute } from "../plugins/proxy.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
-import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
+import {
+  BanneretEnrolment,
+  enterpriseWorkspaceId,
+  relayHash,
+  type RelayEnrolment,
+} from "../relay/Enrolment.ts";
 import { layer as featureLayer } from "../Features.ts";
 import { put, workspacesFilePath } from "../Workspaces.ts";
 import { writeSavedOwnership, type SavedSource } from "./ownership.ts";
@@ -47,6 +53,12 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 export const ORIGIN = "https://relay.example.test";
 /** The run the thread is in; a test moves it to start the next turn. */
 let run = RunId.make("turn-1");
+/** What the enrolment says about the company's feature policy; `makeHub` clears it. */
+let policy: { featurePolicy?: BanneretFeaturePolicy; damagedJoin?: boolean } = {};
+export const companyPolicy = (next: typeof policy) =>
+  Effect.sync(() => {
+    policy = next;
+  });
 export const nextApproval = (approvals: Effect.Success<ReturnType<typeof approvalMachine>>) =>
   approvals.updates.pipe(
     Stream.mapEffect(() => approvals.list()),
@@ -114,12 +126,16 @@ const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
     }),
     Layer.succeed(BanneretEnrolment, {
       ...BanneretEnrolment.defaultValue(),
+      unreadableWorkspaces: Effect.sync(() =>
+        policy.damagedJoin ? [enterpriseWorkspaceId(ORIGIN)] : [],
+      ),
       // A joined company always has its relay; admission reads the sandbox rule from it.
       relay: () =>
         Effect.succeed({ ...sandboxPolicyFixture(), ...relay } as unknown as RelayEnrolment),
       status: () =>
-        Effect.succeed({
-          state: "configured",
+        Effect.sync(() => ({
+          ...(policy.featurePolicy !== undefined && { featurePolicy: policy.featurePolicy }),
+          state: "configured" as const,
           workspaceId: "ent-fixture",
           relayOrigin: ORIGIN,
           machineId: "m_1",
@@ -127,11 +143,11 @@ const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
           me: {
             id: "member-a",
             login: "member-a",
-            admission: "member",
+            admission: "member" as const,
             role: { id: "staff", name: "Staff" },
             permissions: [],
           },
-        }),
+        })),
     }),
     ServerConfig.layerTest(process.cwd(), { prefix: "sources-" }),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
@@ -212,6 +228,7 @@ interface HubInput {
 export const makeHub = (mcp: typeof McpServer.McpServer) =>
   Effect.fn("Test.hub")(function* (input: HubInput) {
     run = RunId.make("turn-1");
+    policy = {};
     yield* put({
       workspaces: [
         {

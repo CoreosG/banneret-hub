@@ -13,6 +13,10 @@ export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const referenceMarkerPath = (stateDir: string) =>
   NodePath.join(stateDir, "banneret", "reference-only");
 
+/** Platforms with a guarded write path. Linux writes in process, macOS and Windows in a worker. */
+export const writableOn = (platform: NodeJS.Platform) =>
+  platform === "linux" || platform === "darwin" || platform === "win32";
+
 export type Provider = SetupSyncProvider;
 export type Portable =
   | { kind: "skill"; files: Record<string, string> }

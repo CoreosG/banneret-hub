@@ -6,8 +6,9 @@ import { selfInvocationArgs, type SelfInvocation } from "@t3tools/shared/nodeRun
 import type { FileStamp, SetupFile } from "./adapters.ts";
 import type { JournalRequest } from "./journalRecords.ts";
 
-// Darwin has no /proc/self/fd directory traversal. A child performs relative operations
-// in the verified parent without changing the server's working directory.
+// macOS and Windows have no /proc/self/fd directory traversal. A child performs relative
+// operations in the verified parent without changing the server's working directory. Windows
+// also refuses to rename or delete that folder, or any folder above it, while the child runs.
 export async function darwinOperation(
   invocation: SelfInvocation,
   path: string,
@@ -22,6 +23,7 @@ export async function darwinOperation(
     cwd: parent,
     env: { ELECTRON_RUN_AS_NODE: "1" },
     stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
   });
   const exited = new Promise((resolve) => {
     child.once("error", resolve);

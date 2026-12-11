@@ -1,9 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Directory-relative operations pin the destination in the worker.
+// macOS and Windows write through this process. Its working directory is the destination folder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { FileStamp, SetupFile } from "./adapters.ts";
-import { journalRecord, type JournalRequest } from "./journalRecords.ts";
+import {
+  journalRecord,
+  retryLocked,
+  syncDirectory,
+  type JournalRequest,
+} from "./journalRecords.ts";
 import { fingerprint, sameStamp } from "./model.ts";
 
 const flags = NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK;
@@ -46,7 +54,17 @@ function readStamp(name: string) {
   }
 }
 
+/** Compares file identity, so another spelling of the same Windows path (case, 8.3) still matches. */
+function reachedWithoutLinks(path: string, directory: NodeFS.BigIntStats) {
+  for (let at = path; at !== NodePath.dirname(at); at = NodePath.dirname(at)) {
+    if (NodeFS.lstatSync(at).isSymbolicLink()) return false;
+  }
+  const visible = NodeFS.lstatSync(path, { bigint: true });
+  return visible.dev === directory.dev && visible.ino === directory.ino;
+}
+
 export async function runDarwinSetupWorker() {
+  const windows = HostProcess.Platform.defaultValue() === "win32";
   const input = NodeReadline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
   const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -62,11 +80,15 @@ export async function runDarwinSetupWorker() {
       change?: SetupFile;
       journal?: JournalRequest;
     };
-    if (!name || name === "." || name === ".." || name.includes("/")) throw new Error("protected");
+    // A colon would name an NTFS alternate data stream.
+    if (!name || name === "." || name === ".." || (windows ? /[\\/:]/ : /\//).test(name))
+      throw new Error("protected");
     const checkDirectory = () => {
       const dir = NodeFS.statSync(".", { bigint: true });
       if (
-        NodeFS.realpathSync.native(".") !== parent ||
+        !(windows
+          ? reachedWithoutLinks(parent, dir)
+          : NodeFS.realpathSync.native(".") === parent) ||
         String(dir.dev) !== device ||
         String(dir.ino) !== inode
       )
@@ -74,7 +96,7 @@ export async function runDarwinSetupWorker() {
     };
     checkDirectory();
     if (journal) {
-      send({ done: true, record: journalRecord(".", journal) });
+      send({ done: true, record: await journalRecord(".", journal) });
       return;
     }
     if (!change) {
@@ -85,6 +107,8 @@ export async function runDarwinSetupWorker() {
       }
     } else {
       const { expected, after, restore } = change;
+      // Windows refuses to replace a read-only file, and the person set that on purpose.
+      if (windows && expected && !(expected.mode & 0o200)) throw new Error("protected");
       let next = null;
       if (after !== null) {
         const proposed = ".hub-sync-" + NodeCrypto.randomUUID();
@@ -115,25 +139,19 @@ export async function runDarwinSetupWorker() {
       send({ staged: next });
       const confirmation = await lines.next();
       if (confirmation.done || confirmation.value !== "commit") throw new Error("changed");
-      checkDirectory();
-      const current = readStamp(name);
-      if (!sameStamp(current, expected)) throw new Error("changed");
-      // Like an editor save, the final check and atomic commit have a small race window.
-      if (after === null) NodeFS.unlinkSync(name);
-      else if (expected !== null) {
-        NodeFS.renameSync(temporary!, name);
-        temporary = undefined;
-      } else {
-        NodeFS.linkSync(temporary!, name);
-        NodeFS.unlinkSync(temporary!);
-        temporary = undefined;
-      }
-      const dir = NodeFS.openSync(".", flags | NodeFS.constants.O_DIRECTORY);
-      try {
-        NodeFS.fsyncSync(dir);
-      } finally {
-        NodeFS.closeSync(dir);
-      }
+      // Each retry of a locked file checks the destination again before it commits.
+      await retryLocked(() => {
+        checkDirectory();
+        if (!sameStamp(readStamp(name), expected)) throw new Error("changed");
+        // Like an editor save, the final check and atomic commit have a small race window.
+        if (after === null) NodeFS.unlinkSync(name);
+        else if (expected !== null) NodeFS.renameSync(temporary!, name);
+        else NodeFS.linkSync(temporary!, name);
+      });
+      if (after !== null && expected === null)
+        await retryLocked(() => NodeFS.unlinkSync(temporary!));
+      temporary = undefined;
+      syncDirectory(".");
     }
     send({ done: true });
   } catch (error) {

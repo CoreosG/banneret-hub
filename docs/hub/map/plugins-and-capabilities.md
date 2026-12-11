@@ -180,8 +180,10 @@ case), when it is a command with that address as an argument, or when it is name
 | OpenCode    | The Hub reads OpenCode's config and the T3 settings, disconnects the copy (1.x) or denies its tools for the session (OpenCode 2). If the config cannot be read, the chat does not start. OpenCode 1.x on a server URL the person set leaves the copy on and says so.                      |
 | Antigravity | The Hub leaves a copy in T3's settings out. One in `mcp_config.json` or a plugin stays on and is reported so; the Hub refuses its calls when `agy` asks. If the config cannot be read, the chat does not start.                                                                           |
 
-**When the lookup fails.** If the Hub cannot read who owns a thread, or the company's saved sources, the new
-agent session gets a company's limits and the error is logged once. No copy can be told apart, so all of the
+**When the lookup fails.** If the Hub cannot read who owns a thread, the company's saved sources, or the
+company's feature policy (it does not parse or verify, or the saved join is damaged), the new agent session gets
+a company's limits and the error is logged once. A readable policy that turns plugins or provider integrations
+off is not a failure. No copy can be told apart, so all of the
 person's MCP servers are off in Claude, Codex and OpenCode. Antigravity leaves out the ones in T3's settings and
 refuses calls to the ones in its own, and offers no "Allow for this thread". Cursor runs as in an Enterprise
 workspace. Codex does not start if it has a server it cannot switch off (a dot or `=` in its name). OpenCode 1.x

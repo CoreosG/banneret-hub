@@ -48,6 +48,10 @@ export interface FeatureService {
     origin?: string,
     localWorkspaceId?: string,
   ) => Effect.Effect<CompanyMemoryPolicy | null | undefined>;
+  /** The companies this machine has joined, including a join in repair that still holds a policy. */
+  readonly joinedCompanies: Effect.Effect<
+    ReadonlyArray<{ readonly relayOrigin: string; readonly workspaceId: string }>
+  >;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
   readonly changes: Stream.Stream<void>;
@@ -58,6 +62,7 @@ export class Features extends Context.Reference<FeatureService>("t3/banneret/Fea
     enabled: (feature) => Effect.succeed(banneretFeatureEnabled(feature, () => undefined)),
     toolPolicy: () => Effect.undefined,
     memoryPolicy: () => Effect.undefined,
+    joinedCompanies: Effect.succeed([]),
     set: () =>
       Effect.fail(new BanneretFeatureError({ message: "Feature settings are unavailable." })),
     watch: Stream.make({ choices: [] }),
@@ -204,6 +209,9 @@ export const layer = Layer.effect(
           : undefined;
     });
     return {
+      joinedCompanies: Effect.map(enrolment.list, (views) =>
+        views.filter((view) => view.state === "configured" || view.featurePolicy !== undefined),
+      ),
       toolPolicy: Effect.fn("BanneretFeatures.toolPolicy")(function* (origin, localWorkspaceId) {
         const view = yield* viewFor(origin, localWorkspaceId);
         return view?.featurePolicy === null ? null : view?.featurePolicy?.tools;

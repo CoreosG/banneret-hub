@@ -5,6 +5,7 @@
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
   CommandId,
+  MessageId,
   PERSONA_CHAT_PREFIX,
   isPersonaChatThread,
   ThreadId,
@@ -14,6 +15,7 @@ import {
   type PersonaHubModel,
   type PersonaHubResult,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -33,6 +35,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
+import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
@@ -45,6 +48,8 @@ const Chat = Schema.Struct({
   /** The chat's own folder. A turn anywhere else is refused, so no project file is overwritten. */
   folder: Schema.String,
   shared: Schema.Array(Schema.String),
+  /** A run of the duty loop: admitted on the duty session, and nothing to share from it. */
+  duty: Schema.optionalKey(Schema.Boolean),
 });
 type Chat = typeof Chat.Type;
 const ChatsFile = Schema.fromJsonString(
@@ -90,6 +95,7 @@ const view = (threadId: string, chat: Chat): PersonaHubChat => ({
   personaId: chat.personaId,
   personaName: chat.personaName,
   shared: chat.shared,
+  ...(chat.duty && { duty: true }),
 });
 
 const UNAVAILABLE = { kind: "unavailable" } as const;
@@ -97,6 +103,7 @@ const UNAVAILABLE = { kind: "unavailable" } as const;
 /** Why a turn did not start, in the chat. */
 const TURN_REFUSALS: Partial<Record<PersonaHubResult["kind"], string>> = {
   forbidden: "You can no longer use this persona.",
+  notHolding: "This machine no longer holds the persona's duty.",
   outdated: "This persona has no approved version this machine can run.",
   modelNotAllowed: "This model is not allowed for this persona. Pick one it allows.",
   off: "Company personas are off in this workspace.",
@@ -136,10 +143,13 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   if (!desk) return { refusal: turnRefusal({ kind: "off" }) };
   const model = yield* modelOf(turn.modelSelection);
   if (!model) return { refusal: turnRefusal({ kind: "modelNotAllowed" }) };
-  const context = yield* desk.personal.open(turn.threadId, chat.personaId, model);
+  const context = chat.duty
+    ? yield* desk.duty.open(turn.threadId, chat.personaId, model)
+    : yield* desk.personal.open(turn.threadId, chat.personaId, model);
   yield* writeFiles(chat.folder, context);
   return {
     admitted: {
+      ...(chat.duty && { duty: true }),
       personaName: context.personaName,
       bundleHash: context.bundleHash,
       tools: new Set(context.bundle.tools.map((tool) => tool.name)),
@@ -147,10 +157,15 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   };
 });
 
-const start = Effect.fn("PersonaChats.start")(function* (
+/**
+ * A new persona thread in its own folder, admitted by the relay first: a personal chat, or one run
+ * of the duty loop.
+ */
+const openThread = Effect.fn("PersonaChats.openThread")(function* (
   relayOrigin: string,
   personaId: string,
   model: PersonaHubModel,
+  run?: { readonly title: string },
 ) {
   const desk = yield* (yield* BanneretRelayFeed).personaDesk(relayOrigin);
   if (!desk) return { kind: "off" } as const;
@@ -170,7 +185,9 @@ const start = Effect.fn("PersonaChats.start")(function* (
   if (!workspace) return UNAVAILABLE;
   const random = yield* SecureRandom.SecureRandom;
   const threadId = ThreadId.make(PERSONA_CHAT_PREFIX + (yield* random.uuidV4()));
-  const context = yield* desk.personal.open(threadId, personaId, model);
+  const context = run
+    ? yield* desk.duty.open(threadId, personaId, model)
+    : yield* desk.personal.open(threadId, personaId, model);
   const { projectId } = yield* (yield* ManagedProjectFolders).ensureScratchProject;
   const settings = yield* (yield* ServerSettingsService).getSettings;
   yield* (yield* ThreadLaunchService)
@@ -178,10 +195,11 @@ const start = Effect.fn("PersonaChats.start")(function* (
       commandId: CommandId.make(`persona-chat:${yield* random.uuidV4()}`),
       threadId,
       projectId,
-      title: context.personaName,
+      title: run ? `${context.personaName}: ${run.title}` : context.personaName,
       titleRenamed: true,
       modelSelection: { instanceId: provider.instanceId, model: model.id },
-      runtimeMode: settings.defaultRuntimeMode,
+      // A duty run works on what someone else wrote, unattended: every risky step asks the holder.
+      runtimeMode: run ? "approval-required" : settings.defaultRuntimeMode,
       interactionMode: "default",
       workspaceStrategy: { type: "root" },
       createdBy: "user",
@@ -197,14 +215,95 @@ const start = Effect.fn("PersonaChats.start")(function* (
     personaName: context.personaName,
     folder,
     shared: [],
+    ...(run && { duty: true }),
   }));
-  return { kind: "chatStarted", threadId } as const;
+  return { kind: "chatStarted", threadId, projectId } as const;
 });
+
+const start = (relayOrigin: string, personaId: string, model: PersonaHubModel) =>
+  openThread(relayOrigin, personaId, model).pipe(
+    Effect.map((result) =>
+      result.kind === "chatStarted"
+        ? ({ kind: "chatStarted", threadId: result.threadId } as const)
+        : result,
+    ),
+  );
+
+class DutyRunError extends Schema.TaggedError<DutyRunError>()("DutyRunError", {
+  reason: Schema.String,
+}) {}
+
+/** Duty runs as threads: one new thread for each. */
+const threadRunner = (relayOrigin: string) => ({
+  start: Effect.fn("PersonaChats.startDutyRun")(function* (task: DutyTask) {
+    const thread = yield* openThread(relayOrigin, task.personaId, task.model, {
+      title: task.request.text.split("\n")[0]!.slice(0, 60),
+    });
+    if (thread.kind !== "chatStarted") return yield* new DutyRunError({ reason: thread.kind });
+    const random = yield* SecureRandom.SecureRandom;
+    const key = `persona-duty:${yield* random.uuidV4()}`;
+    yield* (yield* ThreadManagementService).sendToThread({
+      projectId: thread.projectId,
+      threadId: thread.threadId,
+      commandId: CommandId.make(key),
+      messageId: MessageId.make(key),
+      text: task.prompt,
+      attachments: [],
+      mode: "queue",
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    return thread.threadId;
+  }),
+  read: Effect.fn("PersonaChats.readDutyRun")(function* (threadId: string) {
+    const threads = yield* ThreadManagementService;
+    // A run the holder deleted is over, with nothing to send.
+    if (!(yield* threads.getThreadShell(ThreadId.make(threadId)))) return { ended: true };
+    const { runs, messages } = yield* threads.getThreadRecords(ThreadId.make(threadId), [
+      "runs",
+      "messages",
+    ]);
+    return dutyRunState(runs, messages);
+  }),
+});
+
+/**
+ * Runs the duty loop for every company this machine joined. Off unless the machine's owner turns it
+ * on: it starts agent runs on their provider usage without being asked.
+ */
+const runDutyLoops = Effect.gen(function* () {
+  const loops = new Map<string, ReturnType<typeof makeDutyLoop<DutyFailure, DutyServices>>>();
+  return yield* Effect.gen(function* () {
+    yield* Effect.sleep(DUTY_LOOP_INTERVAL);
+    for (const workspace of yield* readForMemory) {
+      const origin = !workspace.deleted && workspace.relay?.origin;
+      if (!origin) continue;
+      const desk = yield* (yield* BanneretRelayFeed).personaDesk(origin);
+      if (!desk) continue;
+      const loop = loops.get(origin) ?? makeDutyLoop(desk.duty, threadRunner(origin));
+      loops.set(origin, loop);
+      yield* loop.tick;
+    }
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("The persona duty loop failed", cause)),
+    Effect.forever,
+  );
+});
+const DUTY_LOOP_INTERVAL = "1 minute";
+// Anything but a clear yes leaves it off.
+const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
+  Config.withDefault(false),
+  Effect.orElseSucceed(() => false),
+);
+type DutyRunnerOf = ReturnType<typeof threadRunner>;
+type DutyCall = ReturnType<DutyRunnerOf["start"]> | ReturnType<DutyRunnerOf["read"]>;
+type DutyFailure = Effect.Error<DutyCall>;
+type DutyServices = Effect.Services<DutyCall>;
 
 /** Posts one reply to the persona's reports. The text is read here, never taken from the client. */
 const share = Effect.fn("PersonaChats.share")(function* (threadId: string, messageId: string) {
   const chat = yield* chatOf(threadId);
-  if (!chat) return UNAVAILABLE;
+  if (!chat || chat.duty) return UNAVAILABLE;
   if (chat.shared.includes(messageId))
     return { kind: "shared", chat: view(threadId, chat) } as const;
   const { thread, messages } = yield* (yield* ThreadManagementService).getThreadRecords(
@@ -326,6 +425,7 @@ export const setupPersonaChats = Effect.gen(function* () {
     ),
   );
   yield* installDutyUsage((yield* ProviderRegistry).getProviders);
+  if (yield* dutyLoopEnabled) yield* Effect.forkScoped(runDutyLoops);
   // Every finished tool call of a persona chat goes to the persona's audit log, by name only.
   const recorded = new Set<string>();
   const audit = Effect.fn("PersonaChats.audit")(function* (event: OrchestrationV2DomainEvent) {

@@ -951,19 +951,21 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           // Configure Git hooks on the destination repo, via a branch-scoped includeIf, and via
           // GIT_TEMPLATE_DIR in an isolated VcsProcess env to prove hooks and templates stay off.
           const hookMarker = path.join(root, "configured-hook-ran");
+          // Git's config and `sh` both read a backslash as an escape.
+          const touchMarker = `touch "${hookMarker.replaceAll("\\", "/")}"`;
           const scopedHookConfig = path.join(root, "scoped-hooks.gitconfig");
           const templateDir = path.join(root, "git-template");
           yield* fileSystem.makeDirectory(templateDir, { recursive: true });
           yield* fileSystem.writeFileString(
             path.join(templateDir, "config"),
-            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = ${touchMarker}\n`,
           );
           yield* fileSystem.writeFileString(
             scopedHookConfig,
-            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = ${touchMarker}\n`,
           );
           yield* sh(relBox, ["config", "hook.t3test.event", "post-checkout"]);
-          yield* sh(relBox, ["config", "hook.t3test.command", `touch "${hookMarker}"`]);
+          yield* sh(relBox, ["config", "hook.t3test.command", touchMarker]);
           yield* sh(relBox, ["config", "includeIf.onbranch:rel-branch.path", scopedHookConfig]);
 
           const baseProcesses = yield* VcsProcess.VcsProcess;
@@ -1706,7 +1708,8 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.makeDirectory(globalHooks);
         yield* fileSystem.writeFileString(
           path.join(home, "gitconfig"),
-          `[core]\n\thooksPath = ${globalHooks}\n`,
+          // Git's config reads a backslash as an escape.
+          `[core]\n\thooksPath = ${globalHooks.replaceAll("\\", "/")}\n`,
         );
         const env = process.env;
         const previousGlobal = env.GIT_CONFIG_GLOBAL;
@@ -1854,7 +1857,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* workOnLaptop(laptop);
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h4", outDir });
         assert.isFalse(
-          (yield* sh(packed.bundlePath.replace(/\/[^/]+$/, ""), [
+          (yield* sh(path.dirname(packed.bundlePath), [
             "bundle",
             "list-heads",
             packed.bundlePath,

@@ -9,15 +9,19 @@ Approved PRD · 2026-12-01. Partly built.
 - The [signed persona contract](../../banneret/relay-v1/README.md#personas) is optional and disabled by default.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
-  persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)). It runs no persona
-  execution loop.
+  persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)).
+- R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests
+  and posts reports. R25 is partly built: a run may use its provider's subagents on the holder's machine.
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
+- The web persona screens have a layout for narrow windows. The mobile app has no persona screens.
 
 ## Agent decisions, pending review
 
+- Agent decision, pending review: the mobile app gets persona screens only after a mockup for them is approved.
+  The approved mockup is a web design, so only its narrow-window rules are applied, to the web screens.
 - Agent decision, pending review: a personal chat receives the bundle as `AGENTS.md`, `CLAUDE.md` and skill files in
   its own folder, plus one pointer line, so it works with every provider without changing a system prompt.
 - Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.
@@ -31,6 +35,12 @@ Approved PRD · 2026-12-01. Partly built.
   anyone can use the persona.
 - Agent decision, pending review: the template list is on the **Manage personas** screen, also once personas exist.
 - Agent decision, pending review: a request type is typed as free text, because the relay lists none.
+- Agent decision, pending review: the duty loop is off until the holder's machine sets
+  `BANNERET_PERSONA_DUTY_LOOP=1`, because it spends their usage unattended on text other people wrote. That setting
+  is also how the holder allows work on their machine (R25).
+- Agent decision, pending review: each duty request gets a new supervised thread, one at a time per persona, once a
+  minute.
+- Agent decision, pending review: a request whose run gives no answer is left for the holder instead of retried.
 
 ## Requirements
 
