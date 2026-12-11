@@ -201,7 +201,7 @@ the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1599-1635]
   [relay chat/handoffs.go:556-612]
 - The receiver's Hub accepts by rule only when it has an orchestrator to send the task to. Without one the offer stays
   open, and the card and the Needs item say why. An accepted hand-off whose orchestrator is gone waits untaken, and
-  says why too. See
+  each of the receiver's machines says why on the card and in Needs you. See
   [Take and hand-off routing](orchestrators.md#take-and-hand-off-routing).
 - Offering needs `agents.ask`. [relay chat/handoffs.go:412-414]
 - Lines that need the task thread but were written by a call that did not read the board are kept as "owed" and

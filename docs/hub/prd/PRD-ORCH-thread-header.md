@@ -16,6 +16,10 @@ already lists for the offer, not on a second item or an open item, which only an
 An accepted hand-off whose orchestrator is gone before the take: built (2026-12-11). Nothing is claimed, the card says
 why, and **Take now** says nothing was taken. Agent decision, pending review: its line ends "waits. Your Hub takes the
 task once you set one up.", because an accepted hand-off cannot be accepted again.
+Such a hand-off is in Needs you at once, and every machine of the receiver says why: built (2026-12-11). Agent decision,
+pending review: another machine goes by the relay's orchestrator designations, and words the reason as an "if you sent
+the task to your orchestrator" after a click, because the choice stays on the machine taking it.
+Agent decision, pending review: the Hub's own Needs you item replaces the relay's stalled one, so there is only one.
 
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
 suggestion is built as a card in the main orchestrator's chat, with no approved mockup yet.

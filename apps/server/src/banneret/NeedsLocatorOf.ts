@@ -61,6 +61,7 @@ export function locatorForNeedsItem(item: Omit<BanneretFeedNeedsItem, "locator">
       break;
     case "handoff_offer":
     case "handoff_stalled":
+    case "handoff_waiting":
       if (item.handoffId !== undefined) return { kind: "handoff", handoffId: item.handoffId };
       break;
     case "review_question":
