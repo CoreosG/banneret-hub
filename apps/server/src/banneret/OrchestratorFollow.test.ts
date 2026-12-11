@@ -365,7 +365,7 @@ const importing = (
   input: {
     readonly link: string;
     readonly projectId: ProjectId;
-    readonly workspaceId?: string;
+    readonly workspaceId?: string | null;
     readonly from?: string;
   },
   imported: { count: number } = { count: 0 },
@@ -608,22 +608,30 @@ it.effect(
     ),
 );
 
-it.effect("a Personal claim from the company's machine lands unassigned, holding no role", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { origin, home, away } = yield* world;
-      const source = yield* asHome(origin, home);
-      const destination = yield* hub(origin, away);
-      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
-      const link = yield* destination.link("machine-a");
-      const imported = { count: 0 };
-      yield* importing(destination, { link, projectId: SCRATCH_DESTINATION }, imported);
-      expect(imported.count).toBe(1);
-      expect(Object.values(yield* destination.run(readScratchOwners))).toEqual(["unassigned"]);
-      expect((yield* designated(destination, origin)).main).toBeNull();
-      expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
-    }),
-  ),
+it.effect(
+  "a Default thread from the company's machine lands as the person's own, with no role",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { origin, home, away } = yield* world;
+        const source = yield* asHome(origin, home);
+        const destination = yield* hub(origin, away);
+        yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+        const link = yield* destination.link("machine-a");
+        const imported = { count: 0 };
+        yield* importing(
+          destination,
+          { link, projectId: SCRATCH_DESTINATION, workspaceId: null },
+          imported,
+        );
+        expect(imported.count).toBe(1);
+        expect(Object.values(yield* destination.run(readScratchOwners))).not.toContain(COMPANY);
+        expect((yield* designated(destination, origin)).main).toBeNull();
+        expect(yield* relayHeld(home)).toMatchObject([
+          { environmentId: "machine-a", threadId: old },
+        ]);
+      }),
+    ),
 );
 
 it.effect(

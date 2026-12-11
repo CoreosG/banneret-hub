@@ -1,8 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, HANDOFF_NO_PROJECT, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   handoffLinkCandidates,
+  handoffProjectCandidates,
   handoffRequestTarget,
   uniqueHandoffOptions,
 } from "./handoffRequest.ts";
@@ -50,5 +51,36 @@ describe("the machines a hand-off lists", () => {
         } as never,
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("the projects a hand-off lists", () => {
+  const project = (id: string) => ({
+    id: ProjectId.make(id),
+    title: id,
+    workspaceRoot: `/${id}`,
+  });
+  const noProject = { id: HANDOFF_NO_PROJECT, title: "No project" };
+  const ids = (projects: ReadonlyArray<{ readonly id: string }>) => projects.map(({ id }) => id);
+
+  // Moving Mac to PC and PC to Mac differ only in whether this client has seen the other side.
+  it.each([
+    ["never seen", []],
+    ["already seen, its No project included", [project("app"), project("scratch-folder")]],
+  ])("offers what the other machine listed when this client has %s", (_, known) => {
+    expect(ids(handoffProjectCandidates([project("app"), noProject], known))).toEqual([
+      "app",
+      HANDOFF_NO_PROJECT,
+    ]);
+  });
+
+  it("adds the other projects it knows to a list of repository matches", () => {
+    expect(
+      ids(handoffProjectCandidates([project("clone")], [project("clone"), project("other")])),
+    ).toEqual(["clone", "other"]);
+  });
+
+  it("falls back to the projects it knows when the other machine listed none", () => {
+    expect(ids(handoffProjectCandidates(undefined, [project("app")]))).toEqual(["app"]);
   });
 });

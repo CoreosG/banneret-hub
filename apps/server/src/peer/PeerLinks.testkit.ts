@@ -178,6 +178,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     return {
       url,
       auth,
+      /** Where it keeps its state, as the Hub's own files. */
+      config: Context.get(authContext, ServerConfig.ServerConfig),
       /** Its settings, as for turning its Linked environments beta off. */
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
