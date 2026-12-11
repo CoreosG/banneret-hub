@@ -153,6 +153,10 @@ import {
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import {
+  LocalSecretPolicy,
+  sentMessageSecretNotice,
+} from "../banneret/safety/localSecretPolicy.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
@@ -1489,6 +1493,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const secretPolicy = yield* LocalSecretPolicy;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -4058,6 +4063,7 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      const notice = sentMessageSecretNotice(input.message, secretPolicy.scanners());
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
@@ -4066,6 +4072,7 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
         delivery: result.delivery,
+        ...(notice === undefined ? {} : { notice }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

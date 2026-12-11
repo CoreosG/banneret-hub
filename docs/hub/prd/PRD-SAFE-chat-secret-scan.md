@@ -22,6 +22,8 @@ Hub's use of the effective list for memory notes, ask answers, task-thread text 
    Answer masking (`[redacted]`) stays for ask answers.
 6. **R6. Same list everywhere.** Memory notes, ask answers, task-thread text and approval requests all use the
    effective list.
+7. **R7. Nothing disappears.** A match in a thread record masks the matching part and keeps the rest. The
+   reader and the sender are told that something was masked or withheld.
 
 ## Acceptance criteria
 
@@ -50,6 +52,12 @@ Hub's use of the effective list for memory notes, ask answers, task-thread text 
 - The composer check runs through a Hub server call, so the list is never duplicated in the web bundle.
 - Agent decision, pending review: acceptance criterion 6 covers the list behind the chat, memory and approval
   scans; T3's own log and feedback redactors and setup sync's credential check stay separate.
+- Agent decision, pending review: ids in a thread item are stored as written, even when a pattern matches one.
+- Agent decision, pending review: while a company's patterns are unavailable, the thread stores a "could not
+  check" notice under its own id, so content stored earlier is not overwritten.
+- Agent decision, pending review: an MCP app view that matches is replaced by a withheld notice with none of
+  the app's permissions.
+- Agent decision, pending review: tool activity shows only the `[redacted]` marks, with no added line.
 
 ## Open points
 

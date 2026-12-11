@@ -134,6 +134,72 @@ export const PersonaHubChat = Schema.Struct({
 });
 export type PersonaHubChat = typeof PersonaHubChat.Type;
 
+export const PersonaHubRule = Schema.Struct({
+  requestType: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/)),
+  role: id,
+  handling: Schema.Literals(["approval", "judge", "auto"]),
+});
+export type PersonaHubRule = typeof PersonaHubRule.Type;
+
+const bundleRef = Schema.Struct({ bundleHash: Schema.String, version: Schema.Int });
+const proposal = Schema.Struct({ id, text: Schema.String, proposedBy: person });
+const activity = Schema.Struct({
+  id,
+  action: Schema.String,
+  tool: Schema.optionalKey(Schema.String),
+  operator: person,
+  requester: person,
+  at: Schema.String,
+});
+
+/** One persona's settings screen. Only `persona.manage` reads it. */
+export const PersonaHubSettings = Schema.Struct({
+  personaId,
+  name: Schema.String,
+  /** How many models the persona allows; none listed allows any. */
+  modelCount: Schema.Int,
+  minimumTier: Schema.NullOr(Schema.Int),
+  repositories: Schema.Array(Schema.String),
+  rules: Schema.Array(PersonaHubRule),
+  bufferWhileHeld: Schema.Boolean,
+  showUsage: Schema.Boolean,
+  approvedVersion: Schema.NullOr(Schema.Int),
+  /** A newer version than the approved one, waiting for review. */
+  pending: Schema.NullOr(bundleRef),
+  /** What the newest version holds: the one a manager would approve. */
+  bundle: Schema.NullOr(
+    Schema.Struct({
+      instructions: Schema.String,
+      skills: Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.String })),
+      tools: Schema.Array(Schema.String),
+      settings: Schema.String,
+    }),
+  ),
+  proposals: Schema.Array(proposal),
+  activity: Schema.Array(activity),
+});
+export type PersonaHubSettings = typeof PersonaHubSettings.Type;
+
+/** What one save changes. Everything not named keeps its stored value. */
+export const PersonaHubSettingsChange = Schema.Struct({
+  minimumTier: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  repositories: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(300))).check(Schema.isMaxLength(100)),
+  ),
+  /** Adds the rule, or replaces the one for the same request type and role. */
+  rule: Schema.optionalKey(PersonaHubRule),
+  bufferWhileHeld: Schema.optionalKey(Schema.Boolean),
+  showUsage: Schema.optionalKey(Schema.Boolean),
+});
+export type PersonaHubSettingsChange = typeof PersonaHubSettingsChange.Type;
+
+export const PersonaHubTemplate = Schema.Struct({
+  id: personaId,
+  name: Schema.String,
+  description: Schema.String,
+});
+export type PersonaHubTemplate = typeof PersonaHubTemplate.Type;
+
 const threadId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
 const messageId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
 
@@ -157,6 +223,18 @@ export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("chat"), threadId }),
   /** Posts one reply of a personal chat to the persona's reports. The server reads its text. */
   Schema.Struct({ kind: Schema.Literal("shareReply"), threadId, messageId }),
+  /** The settings screen and its changes: all `persona.manage`. */
+  Schema.Struct({ kind: Schema.Literal("settings"), ...on }),
+  Schema.Struct({
+    kind: Schema.Literal("saveSettings"),
+    ...on,
+    change: PersonaHubSettingsChange,
+  }),
+  Schema.Struct({ kind: Schema.Literal("approveBundle"), ...on, bundleHash: id }),
+  Schema.Struct({ kind: Schema.Literal("decideMemory"), ...on, memoryId: id, decision }),
+  Schema.Struct({ kind: Schema.Literal("templates") }),
+  /** Creates a persona from a built-in template, with its first version waiting for review. */
+  Schema.Struct({ kind: Schema.Literal("useTemplate"), templateId: personaId }),
 ]);
 export type PersonaHubAction = typeof PersonaHubAction.Type;
 
@@ -176,6 +254,9 @@ export const PersonaHubResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("chatStarted"), threadId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("chat"), chat: PersonaHubChat }),
   Schema.Struct({ kind: Schema.Literal("shared"), chat: PersonaHubChat }),
+  Schema.Struct({ kind: Schema.Literal("settings"), settings: PersonaHubSettings }),
+  Schema.Struct({ kind: Schema.Literal("templates"), items: Schema.Array(PersonaHubTemplate) }),
+  Schema.Struct({ kind: Schema.Literal("created"), personaId }),
   /** Refusals the screens explain. Anything else the relay answers is `unavailable`. */
   Schema.Struct({ kind: Schema.Literal("held"), holder: Schema.optionalKey(Schema.String) }),
   Schema.Struct({
@@ -188,6 +269,8 @@ export const PersonaHubResult = Schema.Union([
       "conditionFailed",
       /** No provider on this machine runs the chosen model. */
       "noProvider",
+      /** The relay refused what was typed. */
+      "invalid",
       "unavailable",
     ]),
   }),

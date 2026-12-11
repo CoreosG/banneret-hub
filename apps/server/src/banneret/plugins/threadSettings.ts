@@ -136,7 +136,7 @@ export const rememberPluginTools = (
 export const safeguardedTool = (source: string, name: string): SafeguardedTool =>
   source === toolkitSource
     ? { tool: name }
-    : { server: source.slice(pluginSource("").length), tool: name };
+    : { server: source.slice(pluginSource("").length), tool: name, surface: "plugin" };
 
 const plainNames: Record<string, string> = {
   banneret_board: "Change a board",

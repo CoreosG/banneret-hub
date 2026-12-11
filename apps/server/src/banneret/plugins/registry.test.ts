@@ -291,6 +291,8 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
     );
     served = health;
     expect((yield* Effect.flip(add)).message).toContain("plugin.json needs contractVersion");
+    served = { ...health, source: "co-pulse", contractVersion: 1 };
+    expect((yield* Effect.flip(add)).message).toContain("cannot start with co-");
     served = { ...health, contractVersion: 1, homepage: "https://example.org" };
     expect(yield* add).toMatchObject([{ source: "pulse", contractVersion: 1 }]);
 
