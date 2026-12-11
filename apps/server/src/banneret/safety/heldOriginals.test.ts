@@ -50,15 +50,13 @@ const event = (type: OrchestrationV2DomainEvent["type"], payload: unknown) =>
     payload,
   }) as unknown as OrchestrationV2DomainEvent;
 
-/** Writes an event the way the event sink does, and gives back what was stored. */
+/** A write as the event sink reports it: the record as written, and as it is stored. */
 const write = (
   originals: ReturnType<typeof makeHeldOriginals>,
-  written: OrchestrationV2DomainEvent,
-) => {
-  const stored = redactRecordEvent(written, [builtInSecrets]);
-  originals.hold(written, stored);
-  return stored;
-};
+  type: OrchestrationV2DomainEvent["type"],
+  written: unknown,
+  stored: unknown = written,
+) => originals.hold(event(type, written), event(type, stored));
 
 const guestThread = (text: string, title = "Thread") =>
   ({
@@ -98,11 +96,10 @@ const turnStart = (
 describe("what is stored masked and still delivered as written", () => {
   it("gives a waiting guest message as written, also after the thread is written again", () => {
     const originals = makeHeldOriginals();
-    const stored = write(originals, event("thread.guest-share-updated", guestThread(secret)));
-    assert.deepEqual(stored.payload, guestThread(masked));
+    write(originals, "thread.guest-share-updated", guestThread(secret), guestThread(masked));
     assert.deepEqual(originals.thread(guestThread(masked)), guestThread(secret));
     // A rename writes the whole thread back as it was stored.
-    write(originals, event("thread.metadata-updated", guestThread(masked, "Renamed")));
+    write(originals, "thread.metadata-updated", guestThread(masked, "Renamed"));
     assert.deepEqual(
       originals.thread(guestThread(masked, "Renamed")),
       guestThread(secret, "Renamed"),
@@ -111,13 +108,13 @@ describe("what is stored masked and still delivered as written", () => {
 
   it("gives a provider its goal as written, also after the goal's state changes", () => {
     const originals = makeHeldOriginals();
-    write(originals, event("provider-thread.updated", providerThread(secret)));
-    write(originals, event("provider-thread.updated", providerThread(masked, "paused")));
+    write(originals, "provider-thread.updated", providerThread(secret), providerThread(masked));
+    write(originals, "provider-thread.updated", providerThread(masked, "paused"));
     assert.deepEqual(
       turnStart(originals, { providerThreads: [providerThread(masked, "paused")] }).providerThreads,
       [providerThread(secret, "paused")],
     );
-    write(originals, event("provider-thread.updated", providerThread("Fix the test.")));
+    write(originals, "provider-thread.updated", providerThread("Fix the test."));
     assert.deepEqual(
       turnStart(originals, { providerThreads: [providerThread(masked)] }).providerThreads,
       [providerThread(masked)],
@@ -126,8 +123,8 @@ describe("what is stored masked and still delivered as written", () => {
 
   it("hands history over as written, also after its delivery is recorded", () => {
     const originals = makeHeldOriginals();
-    write(originals, event("context-handoff.updated", handoff(secret)));
-    write(originals, event("context-handoff.updated", handoff(masked, "superseded")));
+    write(originals, "context-handoff.updated", handoff(secret), handoff(masked));
+    write(originals, "context-handoff.updated", handoff(masked, "superseded"));
     assert.deepEqual(
       turnStart(originals, { contextHandoffs: [handoff(masked, "superseded")] }).contextHandoffs,
       [handoff(secret, "superseded")],
@@ -137,7 +134,9 @@ describe("what is stored masked and still delivered as written", () => {
   it("returns a run's result as returned, and says so when it was not kept", () => {
     const originals = makeHeldOriginals();
     const output = { value: { answer: secret }, submittedAt: "2026-01-01T00:00:00.000Z" };
-    const stored = write(originals, event("run.output-submitted", { runId, output }));
+    const written = event("run.output-submitted", { runId, output });
+    const stored = redactRecordEvent(written, [builtInSecrets]);
+    originals.hold(written, stored);
     assert.strictEqual(stored.type, "run.output-submitted");
     if (stored.type !== "run.output-submitted") return;
     const run = { id: runId, threadId, output: stored.payload.output } satisfies Pick<
@@ -161,10 +160,11 @@ describe("what is stored masked and still delivered as written", () => {
     };
     assert.deepEqual(turnStart(makeHeldOriginals(), stored), stored);
     const originals = makeHeldOriginals();
-    write(originals, event("thread.guest-share-updated", guestThread(secret)));
-    write(originals, event("provider-thread.updated", providerThread(secret)));
-    write(originals, event("context-handoff.updated", handoff(secret)));
-    originals.hold(event("thread.deleted", {}), event("thread.deleted", {}));
+    write(originals, "thread.guest-share-updated", guestThread(secret), guestThread(masked));
+    write(originals, "provider-thread.updated", providerThread(secret), providerThread(masked));
+    write(originals, "context-handoff.updated", handoff(secret), handoff(masked));
+    assert.notDeepEqual(turnStart(originals, stored), stored);
+    write(originals, "thread.deleted", {});
     assert.deepEqual(turnStart(originals, stored), stored);
     assert.deepEqual(originals.thread(guestThread(masked)), guestThread(masked));
   });
