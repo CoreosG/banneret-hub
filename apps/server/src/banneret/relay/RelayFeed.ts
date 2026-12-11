@@ -708,7 +708,8 @@ const problemMessage = (error: RelayCallError, relay: string): string => {
   if (error.code === "bad_response") return `${relay}'s answer did not match relay v1.`;
   if (error.code === "too_large_response") return `${relay}'s answer was too large.`;
   if (error.status === 401) return `${relay} refused this machine.`;
-  if (error.status === 403) return `${relay} does not allow this.`;
+  if (error.status === 403)
+    return error.relayExplained ? error.message : `${relay} does not allow this.`;
   if (error.status === 429) return `${relay} is limiting requests. Try again shortly.`;
   if (error.status === 0) return `Cannot read from ${relay}.`;
   if (error.retryable) return `${relay} is unavailable.`;

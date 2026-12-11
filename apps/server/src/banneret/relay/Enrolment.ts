@@ -113,6 +113,8 @@ import {
   parseBanneretRelayAddress,
   MACHINE_POLICY_PATH,
 } from "@t3tools/contracts";
+import { isWindowsRenameLock } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -124,6 +126,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -409,12 +412,14 @@ const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
 
 const FACTS_PATH = "/relay/v1/facts";
+/** The heartbeat cannot be sent without this list, so refusing it refuses the heartbeat. */
+const SECRET_PATTERNS_PATH = "/relay/v1/chat/secret-patterns";
 
 /**
- * Whether a 403 is about this machine's connection: a refused network identity, a refused heartbeat,
- * or a refusal to let this machine leave, which is what offers Forget. Any other 403 refuses only
- * what was asked, and whoever asked says so. A refused capabilities read counts too, and
- * `readCapabilities` records it.
+ * Whether a 403 is about this machine's connection: a refused network identity, a refused heartbeat
+ * or secret-pattern read, or a refusal to let this machine leave, which is what offers Forget. Any
+ * other 403 refuses only what was asked, and whoever asked says so. A refused capabilities read
+ * counts too, and `readCapabilities` records it.
  */
 const refusesConnection = (
   machineId: string,
@@ -424,6 +429,7 @@ const refusesConnection = (
 ) =>
   error.code === "network_identity_mismatch" ||
   target === FACTS_PATH ||
+  target === SECRET_PATTERNS_PATH ||
   (method === "DELETE" && target === `/relay/v1/machines/${encodeURIComponent(machineId)}`);
 
 /** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
@@ -850,6 +856,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const stateFile = path.join(shared.relaysDir, `${relayHash(origin)}.json`);
   const workspaceId = enterpriseWorkspaceId(origin);
   const recovering = () => unreadable.has(workspaceId);
+  const platform = yield* HostProcess.Platform;
   const KEY_SECRET = keySecret(origin);
   const TOKEN_SECRET = tokenSecret(origin);
   const NEXT_KEY_SECRET = nextKeySecret(origin);
@@ -946,7 +953,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         .link(stateFile, stateFile + ".unreadable-" + NodeCrypto.randomUUID())
         .pipe(Effect.orDie);
     }
-    yield* fs.rename(staging, stateFile).pipe(Effect.orDie);
+    // Windows refuses to replace a file while anything, here or a virus scanner, has it open.
+    yield* fs.rename(staging, stateFile).pipe(
+      Effect.retry({
+        times: 20,
+        schedule: Schedule.spaced("100 millis"),
+        while: (error) => platform === "win32" && isWindowsRenameLock(error),
+      }),
+      Effect.orDie,
+    );
     if (repairPending) unreadable.add(workspaceId);
     else unreadable.delete(workspaceId);
     if (!isEnrolled(next)) {
@@ -1876,7 +1891,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       .scanner(
         from.machineId,
         readCapabilities(from),
-        signedCall(from, "GET", "/relay/v1/chat/secret-patterns"),
+        signedCall(from, "GET", SECRET_PATTERNS_PATH),
       )
       .pipe(Effect.tap(() => requestScrub));
 
