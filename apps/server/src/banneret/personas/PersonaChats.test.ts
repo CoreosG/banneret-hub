@@ -7,23 +7,33 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { personaRpcHandlers } from "./PersonaChats.ts";
 
-const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-persona-chats-" }).pipe(
+// The mocks answer nothing, so a call that got past its refusal would fail the test.
+const layer = Layer.mergeAll(
+  Layer.mock(BanneretRelayFeed)({}),
+  Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(ThreadManagementService)({}),
+  Layer.mock(ManagedProjectFolders)({}),
+  Layer.mock(ProviderRegistry)({}),
+  Layer.mock(ServerSettingsService)({}),
+).pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "banneret-persona-chats-" })),
   Layer.provideMerge(NodeServices.layer),
 );
 
-/** Only the paths that stop before the relay and the threads are reached. */
 const run = (verified: boolean, action: PersonaHubAction) =>
   personaRpcHandlers(Effect.succeed(verified))[BANNERET_RELAY_FEED_WS_METHODS.personas]({
     relayOrigin: "",
     action,
-  }) as Effect.Effect<
-    { readonly kind: string },
-    never,
-    ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path
-  >;
+  });
 
 const propose = (threadId: string): PersonaHubAction => ({
   kind: "proposeMemory",
