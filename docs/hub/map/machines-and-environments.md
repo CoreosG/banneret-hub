@@ -215,12 +215,16 @@ and confirmations are neither signed nor exchanged.
 Hosts apply decisions in receipt order after checking each signature against the owner keys they currently
 trust. A relay preserves the signed record and carries no authority to approve it. A withdrawal takes effect
 before the next record in the batch is checked. A withdrawal is final for its identity regardless of when a
-confirmation was signed.
+confirmation was signed. A confirmed pairing that only later proves it is a withdrawn device loses its
+confirmation at that moment.
 
 The owner’s app delivers signed decisions automatically over its confirmed sessions. Linked hosts also exchange
 deltas every 30 seconds. A confirmed one-way link can carry updates in both directions. Each exchange carries
-up to 64 records and has a 1 MiB body limit. Hosts retain signed withdrawals and decisions for their own
-pairings. A relay keeps up to 128 other confirmations in memory and forwards the original signed bytes.
+up to 64 records and has a 1 MiB body limit, and a larger store crosses in further pages. Hosts retain signed
+withdrawals and decisions for their own pairings. A relay keeps up to 128 other confirmations in memory and
+forwards the original signed bytes.
+**Agent decision.** Withdrawals are never pruned: a host that forgot one would accept the older confirmation
+again.
 
 A decision signed by a verified owner device can authorize the host’s shell key to sign withdrawals. Each
 receiving host checks that authorization against its own trusted owner keys. A terminal withdrawal is saved

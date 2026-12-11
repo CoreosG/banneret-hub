@@ -23,7 +23,7 @@ import * as Stream from "effect/Stream";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
-import { bindDeviceIdentity, deviceIdentityChallenge } from "./personDeviceIdentity.ts";
+import { deviceIdentityChallenge, proveDeviceIdentity } from "./personDeviceIdentity.ts";
 import {
   applyOwnerConfirmations,
   confirmationHost,
@@ -37,6 +37,7 @@ import {
   signShellWithdrawal,
   verifyLocalDecision,
   withdrawnPairing,
+  withoutWithdrawnDevice,
 } from "./ownerConfirmationState.ts";
 import { OwnerGossip } from "./ownerDecisionGossip.ts";
 import { hasVerifiedPeerKey, linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
@@ -383,12 +384,22 @@ export const personDevicesHandler = (
       const current = (yield* auth.listClientSessions(session.sessionId)).find(
         (row) => row.current,
       );
+      const unidentified = refuse("not_confirmable", "Could not identify this paired device.");
       if (
         !current ||
-        (!isConfirmableDevice(current) && !(yield* isVerifiedPersonSession(session, auth))) ||
-        !(yield* bindDeviceIdentity(session.sessionId, input.proof))
+        (!isConfirmableDevice(current) && !(yield* isVerifiedPersonSession(session, auth)))
       )
-        return yield* refuse("not_confirmable", "Could not identify this paired device.");
+        return yield* unidentified;
+      // Under the confirmation lock, so no withdrawal lands between the binding and this check.
+      yield* updatePersonDevices((state) =>
+        Effect.gen(function* () {
+          const identity = yield* proveDeviceIdentity(session.sessionId, input.proof);
+          if (!identity) return yield* unidentified;
+          const next = withoutWithdrawnDevice(state, session.sessionId, identity.thumbprint);
+          // The confirmation goes first: if either write fails, the device is asked to identify again.
+          return { ...(next !== state && { next }), value: undefined, afterCommit: identity.adopt };
+        }),
+      );
       return yield* statesOf(session, auth);
     }
     // Managing devices reaches every workspace that asks for confirmation.

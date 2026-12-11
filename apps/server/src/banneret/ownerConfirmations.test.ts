@@ -29,7 +29,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
-import { bindDeviceIdentity } from "./personDeviceIdentity.ts";
+import { proveDeviceIdentity } from "./personDeviceIdentity.ts";
 import { EnvironmentAuth, layerRuntime } from "../auth/EnvironmentAuth.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
@@ -530,6 +530,63 @@ it.live("a withdrawal is terminal even when the owner signs a newer grant", () =
   }).pipe(withCompanyPolicy),
 );
 
+it.live("a withdrawal reaches a pairing that only later says which device it is", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const phone = makeDpopKey();
+    const receiver = yield* host("receiver", owner.thumbprint);
+    const pairing = yield* receiver.pairDevice();
+    yield* receiver.confirm(pairing.sessionId);
+    const at = yield* now;
+    const identity = `device:${phone.thumbprint}`;
+    const grant = decisionFor(receiver, owner, identity, true, at);
+    const withdrawal = decisionFor(receiver, owner, identity, false, at);
+    expect(yield* ingest(receiver, [withdrawal])).toEqual([withdrawal]);
+    expect((yield* receiver.record)?.confirmed).toContain(pairing.sessionId);
+
+    yield* personDevicesHandler(
+      { sessionId: pairing.sessionId, scopes },
+      receiver.auth,
+    )({
+      action: "identify",
+      proof: phone.sign({
+        method: "POST",
+        url: personDeviceIdentityUrl(receiver.id, pairing.sessionId),
+        token: "unused",
+        iat: Math.floor(at / 1000),
+      }),
+    }).pipe(Effect.provideContext(receiver.context));
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+
+    // The older grant, replayed by any route, brings nothing back.
+    yield* receiver.apply(grant);
+    expect(yield* ingest(receiver, [grant])).toEqual([]);
+    expect(yield* Effect.flip(receiver.confirm(pairing.sessionId))).toMatchObject({
+      code: "withdrawn",
+    });
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+  }).pipe(withCompanyPolicy),
+);
+
+it("hands a decision store larger than the request limit to a peer in pages that fit it", () => {
+  const gossip = makeOwnerGossip();
+  // The largest record the schema takes, with characters that double when the envelope escapes them.
+  const records = Array.from({ length: 300 }, (_, index): SignedOwnerConfirmation => ({
+    payload: `${index}`.padEnd(2048, '"'),
+    signature: "s".repeat(4096),
+    signer: "device",
+  }));
+  gossip.refresh(records, []);
+  const received: SignedOwnerConfirmation[] = [];
+  let page = gossip.page();
+  while (page.decisions.length > 0) {
+    expect(JSON.stringify(JSON.stringify(page)).length).toBeLessThan(1024 * 1024);
+    received.push(...page.decisions);
+    page = gossip.page(page.cursor);
+  }
+  expect(received).toEqual(records);
+});
+
 it.live(
   "carries shell withdrawals in both directions over a one-way link after owner authorization",
   () =>
@@ -615,7 +672,12 @@ it.live(
           iat,
         });
       const bind = (attestation: string) =>
-        bindDeviceIdentity(pairing.sessionId, attestation).pipe(Effect.provideContext(b.context));
+        proveDeviceIdentity(pairing.sessionId, attestation).pipe(
+          Effect.flatMap((identity) =>
+            identity ? identity.adopt.pipe(Effect.as(true)) : Effect.succeed(false),
+          ),
+          Effect.provideContext(b.context),
+        );
       expect(yield* bind(proof(a))).toBe(false);
       expect(yield* bind(proof(b))).toBe(true);
       expect(yield* bind(proof(b, makeDpopKey()))).toBe(false);
