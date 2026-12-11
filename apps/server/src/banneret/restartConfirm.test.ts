@@ -30,7 +30,9 @@ it("says what a restart stops, and nothing when it stops nothing", () => {
   expect(describeRestartImpact({ ...idle, terminalCommands: 2, threads: 2, keptJobs: 0 })).toBe(
     "This stops 2 terminal commands running in 2 threads.",
   );
-  expect(describeRestartImpact(null)).toContain("Count unavailable");
+  expect(describeRestartImpact("The database is locked.\n  at open")).toBe(
+    "Count unavailable: The database is locked.",
+  );
 });
 
 it.effect("asks only when something would stop, and needs --yes without a terminal", () =>
@@ -59,21 +61,29 @@ const listen = (server: NodeHttp.Server) =>
   );
 
 /** The server's real route and authentication over a fake count, as one listening server. */
-const serveCounts = Effect.fnUntraced(function* (config: ServerConfig.ServerConfig["Service"]) {
+const serveCounts = Effect.fnUntraced(function* (
+  config: ServerConfig.ServerConfig["Service"],
+  cannotCount?: string,
+) {
   const app = HttpRouter.serve(restartImpactRoute, {
     disableLogger: true,
     disableListenLog: true,
   }).pipe(
     Layer.provide(
       Layer.succeed(RestartImpact, {
-        here: () =>
-          Effect.succeed({
+        here: (_restart, options) => {
+          if (cannotCount !== undefined) {
+            options?.onUnknown?.(cannotCount);
+            return Effect.succeed(null);
+          }
+          return Effect.succeed({
             ...idle,
             replies: 1,
             threads: 1,
             keptJobs: 0,
             threadTitles: ["Fix header spacing"],
-          }),
+          });
+        },
       }),
     ),
     Layer.provide(EnvironmentAuth.layerRuntime.pipe(Layer.provide(ServerConfig.layer(config)))),
@@ -122,8 +132,15 @@ it.live("reads the counts from the service's running server", () =>
     );
     expect(unsigned.status).toBe(403);
 
+    record(yield* serveCounts(config, "the server did not finish counting within 7s"), true);
+    expect(yield* restartWarning(config)).toBe(
+      "Count unavailable: the server did not finish counting within 7s.",
+    );
+
     record(oldPort, true);
-    expect(yield* restartWarning(config)).toContain("Count unavailable");
+    expect(yield* restartWarning(config)).toBe(
+      "Count unavailable: the running server sent no count, so it may be older than this command.",
+    );
   }).pipe(
     Effect.scoped,
     Effect.provide(

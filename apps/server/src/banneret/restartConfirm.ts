@@ -1,6 +1,7 @@
 // Banneret Hub: before the command line restarts or stops the service, say what that ends and let
 // a person call it off (PRD-MACH-restart-keeps-background-jobs R6).
 import { AuthOrchestrationReadScope, type BanneretRestartImpact } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -29,9 +30,15 @@ export const yesFlag = Flag.Boolean("yes").pipe(
 const counted = (count: number, one: string, many: string) =>
   count === 0 ? [] : [`${count} ${count === 1 ? one : many}`];
 
-/** Undefined when nothing would end. A machine that could not count is not an idle one. */
-export function describeRestartImpact(impact: BanneretRestartImpact | null): string | undefined {
-  if (impact === null) return "Count unavailable: could not read what is running.";
+/**
+ * Undefined when nothing would end. A string says why there is no count: a machine that could not
+ * count is not an idle one.
+ */
+export function describeRestartImpact(impact: BanneretRestartImpact | string): string | undefined {
+  if (typeof impact === "string") {
+    const reason = impact.split("\n")[0]!.trim().replace(/\.$/, "");
+    return `Count unavailable: ${reason || "could not read what is running"}.`;
+  }
   const ending = [
     ...counted(impact.replies, "agent turn running", "agent turns running"),
     ...counted(impact.terminalCommands, "terminal command running", "terminal commands running"),
@@ -62,7 +69,13 @@ const readImpact = Effect.fnUntraced(function* (origin: string) {
       HttpClientRequest.bearerToken(session.token),
     ),
   );
-  return (yield* decodeReply(yield* reply.json)).impact;
+  if (reply.status !== 200) return `the running server answered HTTP ${reply.status}`;
+  const body = yield* reply.json.pipe(Effect.flatMap(decodeReply), Effect.option);
+  // An older server answers the unknown path with its web page.
+  if (Option.isNone(body)) {
+    return "the running server sent no count, so it may be older than this command";
+  }
+  return body.value.impact ?? body.value.reason ?? "the running server could not count";
 });
 
 /** What to tell a person before stopping this home's service, if anything. */
@@ -90,8 +103,11 @@ export const restartWarning = Effect.fn("BanneretRestartConfirm.warning")(functi
     ),
     Effect.provideService(References.MinimumLogLevel, "Error"),
     Effect.timeout("10 seconds"),
-    // An older or unresponsive server: the count is unknown.
-    Effect.orElseSucceed(() => null),
+    Effect.catch((error) =>
+      Effect.succeed(
+        Cause.isTimeoutError(error) ? "no answer within 10 seconds" : String(error.message),
+      ),
+    ),
   );
   return describeRestartImpact(impact);
 });

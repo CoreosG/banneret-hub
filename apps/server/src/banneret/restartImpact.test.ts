@@ -5,6 +5,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -64,7 +65,7 @@ const idle = {
   activityRunStatus: null,
 };
 
-const machine = (monitor: "healthy" | "unavailable") =>
+const machine = (monitor: "healthy" | "unavailable", terminalListTakes = 0) =>
   Layer.mergeAll(
     Layer.mock(ThreadManagementService)({
       listActiveShellIndex: () => Effect.succeed([{ id: working.id, mayBeLive: true }] as never),
@@ -74,7 +75,7 @@ const machine = (monitor: "healthy" | "unavailable") =>
       listMetadata: Effect.succeed([
         { threadId: idle.id, status: "running", hasRunningSubprocess: true },
         { threadId: idle.id, status: "running", hasRunningSubprocess: false },
-      ] as never),
+      ] as never).pipe(Effect.delay(terminalListTakes)),
     }),
     Layer.mock(ResourceTelemetry.ResourceTelemetry)({
       refresh: Effect.succeed({
@@ -107,10 +108,46 @@ it.effect("counts turns, terminal commands and processes, per restart path", () 
   ),
 );
 
+it.effect("still counts when listing background jobs uses up its own time limit", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    // A job list that never answers, so it runs to its 1 second limit.
+    const { here } = yield* makeRestartImpact.pipe(
+      Effect.provideService(FileSystem.FileSystem, { ...fs, exists: () => Effect.never }),
+    );
+    const read = yield* here("restart").pipe(Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Fiber.join(read)).toMatchObject({ replies: 1, keptJobs: 0 });
+  }).pipe(
+    // With 1.5 s of other reads, one after the other would pass the 2 second limit.
+    Effect.provide(machine("healthy", 1_500)),
+    Effect.provideService(HostProcess.Platform, "darwin"),
+  ),
+);
+
+it.effect("gives a caller that can wait longer than a linked machine its count", () =>
+  Effect.gen(function* () {
+    const { here } = yield* makeRestartImpact;
+    const reasons: Array<string> = [];
+    const onUnknown = (reason: string) => void reasons.push(reason);
+    const short = yield* here("restart", { onUnknown }).pipe(Effect.forkChild);
+    const long = yield* here("restart", { within: "7 seconds", onUnknown }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("3 seconds");
+    expect(yield* Fiber.join(short)).toBeNull();
+    expect(yield* Fiber.join(long)).toMatchObject({ replies: 1 });
+    expect(reasons).toEqual(["the server did not finish counting within 2s"]);
+  }).pipe(
+    Effect.provide(machine("healthy", 3_000)),
+    Effect.provideService(HostProcess.Platform, "darwin"),
+  ),
+);
+
 it.effect("reports unknown, not zero, when processes cannot be read", () =>
   Effect.gen(function* () {
     const { here } = yield* makeRestartImpact;
-    expect(yield* here("restart")).toBeNull();
+    let reason: string | undefined;
+    expect(yield* here("restart", { onUnknown: (why) => (reason = why) })).toBeNull();
+    expect(reason).toBe("The process monitor is unavailable.");
   }).pipe(
     Effect.provide(machine("unavailable")),
     Effect.provideService(HostProcess.Platform, "darwin"),

@@ -8,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -137,6 +139,13 @@ class ProcessesUnreadable extends Schema.TaggedError<ProcessesUnreadable>()(
 
 type RestartImpactHere = BanneretRestartImpactResult["here"];
 
+interface CountOptions {
+  /** For a caller that waits longer than a linked machine does. */
+  readonly within?: Duration.Input;
+  /** Told why, in one line, when the answer is null. */
+  readonly onUnknown?: (reason: string) => void;
+}
+
 const makeCount = Effect.gen(function* () {
   const threads = Option.getOrUndefined(yield* Effect.serviceOption(ThreadManagementService));
   const terminals = Option.getOrUndefined(
@@ -233,18 +242,28 @@ const makeCount = Effect.gen(function* () {
     Effect.orElseSucceed(() => 0),
   );
 
-  return (restart: BanneretRestartKind): Effect.Effect<RestartImpactHere> =>
+  return (
+    restart: BanneretRestartKind,
+    { within = COUNT_TIMEOUT, onUnknown }: CountOptions = {},
+  ): Effect.Effect<RestartImpactHere> =>
     Effect.gen(function* () {
-      const terminalCommands = (yield* terminals.listMetadata)
+      // All at once: in turn, a slow job list and a busy host's reads add up past the time limit.
+      const [terminalList, others, index, kept] = yield* Effect.all(
+        [
+          terminals.listMetadata,
+          // Only the background service's launcher can swap the server and stay up itself.
+          otherProcesses(
+            restart === "update" && service?.managed ? "launcher-swap" : "unit-restart",
+          ),
+          threads.listActiveShellIndex(),
+          keptJobs,
+        ],
+        { concurrency: "unbounded" },
+      );
+      const terminalCommands = terminalList
         .filter((terminal) => terminal.status === "running" && terminal.hasRunningSubprocess)
         .map((terminal) => terminal.threadId);
-      // Only the background service's launcher can swap the server and stay up itself.
-      const others = yield* otherProcesses(
-        restart === "update" && service?.managed ? "launcher-swap" : "unit-restart",
-      );
-      const live = (yield* threads.listActiveShellIndex()).flatMap((entry) =>
-        entry.mayBeLive ? [entry.id] : [],
-      );
+      const live = index.flatMap((entry) => (entry.mayBeLive ? [entry.id] : []));
       const wanted = new Set([
         ...live,
         ...terminalCommands.map((id) => ThreadId.make(id)),
@@ -261,7 +280,7 @@ const makeCount = Effect.gen(function* () {
           .map((shell) => shell.id),
         terminalCommands,
         otherProcesses: others,
-        keptJobs: yield* keptJobs,
+        keptJobs: kept,
       });
       return {
         ...impact,
@@ -271,16 +290,24 @@ const makeCount = Effect.gen(function* () {
           .map((shell) => shell.title),
       };
     }).pipe(
-      Effect.timeout(COUNT_TIMEOUT),
-      Effect.tapError((error) =>
-        Effect.logWarning("Could not count what a restart would stop", error),
-      ),
+      Effect.timeout(within),
+      Effect.tapError((error) => {
+        onUnknown?.(
+          Cause.isTimeoutError(error)
+            ? `the server did not finish counting within ${Duration.format(Duration.fromInputUnsafe(within))}`
+            : error.message,
+        );
+        return Effect.logWarning("Could not count what a restart would stop", error);
+      }),
       Effect.orElseSucceed(() => null),
     );
 });
 
 export class RestartImpact extends Context.Reference<{
-  readonly here: (restart: BanneretRestartKind) => Effect.Effect<RestartImpactHere>;
+  readonly here: (
+    restart: BanneretRestartKind,
+    options?: CountOptions,
+  ) => Effect.Effect<RestartImpactHere>;
 }>("banneret/RestartImpact", { defaultValue: () => ({ here: () => Effect.succeed(null) }) }) {}
 
 export const makeRestartImpact = Effect.map(makeCount, (here) => ({ here }));
