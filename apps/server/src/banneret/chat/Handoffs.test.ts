@@ -843,3 +843,66 @@ it.effect.each([false, true])(
       expect(cards()).toBe(list);
     }),
 );
+
+it.effect("an accepted hand-off whose orchestrator is gone takes nothing, and says so", () =>
+  Effect.gen(function* () {
+    const c = yield* continuation({ noOrchestrator: true });
+    c.tracker.viewer = ME;
+    yield* c.give.release({
+      ...ref,
+      reason: "handing_over",
+      freeToContinue: true,
+      note: "Goal: x",
+    });
+    c.tracker.viewer = OTHER;
+    const waiting: Handoff = {
+      ...offered,
+      state: "accepted",
+      step: "waiting_take",
+      machineId: "desk",
+    };
+    const page = { items: [waiting], nextCursor: null };
+    const device = {
+      ...c.device,
+      signedChat: (_method: string, path: string) =>
+        Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: path.includes("state=offered") ? { items: [], nextCursor: null } : page,
+        }),
+    };
+    // Take now is refused in words that claim no take.
+    expect(
+      yield* c.receiver.act(device, c.read, { kind: "advanceHandoff", id: "h1" }, false),
+    ).toEqual({
+      ok: false,
+      code: "handoff_waits_for_orchestrator",
+      message: "Nothing was taken. No orchestrator is set up.",
+    });
+    let changes = 0;
+    yield* c.receiver.reconcile(
+      device,
+      c.read,
+      Effect.sync(() => {
+        changes++;
+      }),
+    );
+    expect(changes).toBe(1);
+    expect(c.tracker.assignees).toEqual([]);
+    expect(c.events).toEqual([]);
+    expect(c.receiver.explainList(ref.relayOrigin, { ok: true, value: page })).toMatchObject({
+      value: { items: [{ id: "h1", waitsForOrchestrator: true }] },
+    });
+    const stalled = {
+      id: "h1",
+      kind: "handoff_stalled",
+      handoffId: "h1",
+      title: "Hand-off waiting on bo",
+      createdAt: "today",
+    };
+    expect(c.receiver.explainNeeds(ref.relayOrigin, [stalled])[0]?.title).toBe(
+      "Hand-off waiting on bo. No orchestrator is set up, so it waits until you set one up.",
+    );
+  }),
+);
