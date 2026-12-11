@@ -21,9 +21,11 @@ const toFailure = (error: { readonly _tag: string; readonly message: string }) =
     code:
       error._tag === "HtmlRenderLocalImagesDeniedError"
         ? "capability_denied"
-        : INVALID_PAGE_ERRORS.has(error._tag)
-          ? "invalid_request"
-          : "orchestration_error",
+        : error._tag === "HtmlRenderLockedError"
+          ? "company_locked"
+          : INVALID_PAGE_ERRORS.has(error._tag)
+            ? "invalid_request"
+            : "orchestration_error",
     message: error.message,
   });
 

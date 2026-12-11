@@ -173,8 +173,14 @@ Agent decision, pending review: the lock covers content search and diffs. A sear
 file under the searched folder is locked. A review, thread or pull request diff is refused whole when any file
 in its repository is locked. Neither is filtered, so a result is never partial without saying so.
 
+Agent decision, pending review: the lock covers the Hub's MCP tools that return file contents, search results
+or diffs, for the machine's own agents as well as outside clients, and refuses the whole result.
+
+Agent decision, pending review: in thread history the lock covers diffs, commands, file searches and tool calls.
+Messages stay readable even when they quote a file, so agents can still follow each other's work.
+
 Agent decision, pending review: the lock does not stop a terminal or an agent on a company machine from reading
-a file. Keeping those away from files is the sandbox's job.
+a file with its own tools. Keeping those away from files is the sandbox's job.
 
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag

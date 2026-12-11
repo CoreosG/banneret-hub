@@ -984,6 +984,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    // Tools that return file text ask the company's file transfer lock.
+    withTransferServices,
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),

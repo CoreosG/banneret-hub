@@ -14,8 +14,11 @@ import * as Path from "effect/Path";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
+import { vi } from "vite-plus/test";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import { Features } from "../banneret/Features.ts";
+import { DirectoryProjects } from "../banneret/files/DirectoryProjects.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -67,6 +70,51 @@ describe("HtmlRender", () => {
       }
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  // The lock's services come with the request, not with the layer.
+  it.effect("on a company machine, reads a page and its images only while unlocked", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1")),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-locked-" });
+      const png = path.join(directory, "shot.png");
+      const page = path.join(directory, "page.html");
+      yield* fileSystem.writeFile(png, PNG_BYTES);
+      yield* fileSystem.writeFileString(page, "<!doctype html><p>Report</p>");
+      const publishPage = htmlRender.publish({
+        localImages: true,
+        threadId: ThreadId.make("thread-html-locked"),
+        path: page,
+        title: "Report",
+        height: 100,
+      });
+      const inlineImage = htmlRender.prepare(`<img src="${png}">`, true);
+      const withHostLock = <A, E, R>(hostUnlocked: boolean, read: Effect.Effect<A, E, R>) =>
+        read.pipe(
+          Effect.provideService(Features, {
+            ...Features.defaultValue(),
+            hostAllows: () => Effect.succeed(hostUnlocked),
+          }),
+          Effect.provideService(DirectoryProjects, {
+            owners: () => Effect.succeed({ ownersFor: () => new Set<never>(), roots: [] }),
+          }),
+        );
+
+      expect((yield* withHostLock(false, publishPage).pipe(Effect.flip))._tag).toBe(
+        "HtmlRenderLockedError",
+      );
+      expect((yield* withHostLock(false, inlineImage).pipe(Effect.flip))._tag).toBe(
+        "HtmlRenderLockedError",
+      );
+      yield* withHostLock(true, publishPage);
+      expect(yield* withHostLock(true, inlineImage)).toContain("data:image/png");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("inlines local images by absolute path and leaves URLs and relative paths alone", () =>

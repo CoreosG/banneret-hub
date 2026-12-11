@@ -1,6 +1,6 @@
 // Banneret Hub: a change request's diff is the repository's file text, read from its host, so the
-// company's file transfer lock covers it as it covers the checkout. Agents read it through MCP,
-// which does not come this way.
+// company's file transfer lock covers it as it covers the checkout. This guards the app's reads;
+// MCP's are guarded in mcpTextAccess.ts.
 import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 

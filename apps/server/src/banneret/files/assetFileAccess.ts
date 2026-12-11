@@ -59,6 +59,18 @@ const onCompanyMachine = <E>(allowed: Effect.Effect<boolean, E>) =>
 /** Whether this real path's contents may be sent to a client. A decision that cannot be made is a no. */
 export const assetFileAllowed = (realPath: string) => onCompanyMachine(companyAllows(realPath));
 
+/** `assetFileAllowed` for a path that may be relative to a folder, or go through links. */
+export const linkedFileAllowed = (...segments: [string, ...Array<string>]) =>
+  onCompanyMachine(
+    Effect.flatMap(
+      Effect.suspend(() => realPathOf(NodePath.resolve(...segments))),
+      companyAllows,
+    ),
+  );
+
+/** The company's own lock alone, for file text no folder can be named for. */
+export const hostTextAllowed = Effect.suspend(() => onCompanyMachine(hostAllowsTransfer));
+
 /**
  * Whether a search of this folder may send its matching lines. One locked file anywhere inside
  * refuses the whole folder.
