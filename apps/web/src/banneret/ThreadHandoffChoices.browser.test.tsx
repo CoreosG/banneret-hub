@@ -1,10 +1,13 @@
-// "Continue on another machine" offers only the projects the move would accept.
+// "Continue on another machine", and an agent's request to move, offer only the projects the move
+// would accept.
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProjectId, ThreadId, type ThreadHandoffOption } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { HandoffRequestCard } from "../components/chat/HandoffRequestCard";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { openThreadHandoffDialog, threadHandoffDialogThreadAtom } from "../state/threadHandoff";
@@ -38,6 +41,14 @@ vi.mock(import("../state/entities"), async (original) => ({
   useProject: (() => null) as never,
   useProjects: (() => world.synced) as never,
 }));
+vi.mock(import("../state/threadHandoff"), async (original) => {
+  const yes = Atom.make(true);
+  return { ...(await original()), canMoveThreadsAtom: (() => yes) as never };
+});
+vi.mock(import("../state/peerLinks"), async (original) => ({
+  ...(await original()),
+  useLinkableMachines: (() => []) as never,
+}));
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentMachines: (() => new Map()) as never,
@@ -59,13 +70,18 @@ const machine = (extra: Partial<ThreadHandoffOption> = {}): ThreadHandoffOption 
   ...extra,
 });
 
-/** The dialog for a thread with no Git remote, which this client also knows two projects for. */
-function open(option: ThreadHandoffOption) {
+/** The machine's answer for a thread with no Git remote; this client knows two projects there. */
+function offer(option: ThreadHandoffOption) {
   world.options = [option];
   world.synced = [
     { environmentId: laptop, id: "docs", title: "Docs" },
     { environmentId: laptop, id: "billing", title: "Billing" },
   ];
+}
+
+/** The dialog for that thread. */
+function open(option: ThreadHandoffOption) {
+  offer(option);
   openThreadHandoffDialog({
     environmentId: EnvironmentId.make("desk"),
     threadId: ThreadId.make("t1"),
@@ -120,6 +136,48 @@ it("cannot pick a machine with no project left, and says why", async () => {
     .toHaveAttribute("aria-disabled", "true");
   await expect.element(picker()).not.toBeInTheDocument();
   await expect.element(dialog().getByRole("button", { name: "Move thread" })).toBeDisabled();
+});
+
+/** The card an agent's request to move to the laptop leaves in its thread. */
+const mountCard = (option: ThreadHandoffOption) => {
+  offer(option);
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <HandoffRequestCard
+        environmentId={EnvironmentId.make("desk")}
+        item={
+          {
+            type: "handoff_request",
+            id: "ask-1",
+            threadId: ThreadId.make("t1"),
+            environmentId: laptop,
+            handoffStatus: "pending",
+          } as never
+        }
+        visibility="local"
+      />
+    </RegistryContext.Provider>,
+  );
+};
+const card = () => page.getByRole("region", { name: "Move this thread" });
+const cardPicker = () => card().getByRole("combobox", { name: "Choose a project" });
+
+it("adds none of the projects it knows to a cut list on an agent's move request", async () => {
+  await using _screen = await mountCard(machine({ projectChoicesComplete: true }));
+  const move = card().getByRole("button", { name: "Move", exact: true });
+  await expect.element(move).toBeDisabled();
+  await cardPicker().click();
+  await expect.element(project("Docs")).toBeVisible();
+  await expect.element(project("Billing")).not.toBeInTheDocument();
+  await project("Docs").click();
+  await expect.element(move).toBeEnabled();
+});
+
+it("adds the projects it knows to an uncut list on an agent's move request", async () => {
+  await using _screen = await mountCard(machine());
+  await cardPicker().click();
+  await expect.element(project("Docs")).toBeVisible();
+  await expect.element(project("Billing")).toBeVisible();
 });
 
 forEachViewport("continue on another machine with a cut project list", async (at) => {
