@@ -258,7 +258,7 @@ it("saves delegated permissions as a version to approve, and warns what approvin
   const dialog = page.getByRole("dialog", { name: "Delegated permissions" });
   await expect
     .element(dialog)
-    .toHaveTextContent(
+    .toMatchTextContent(
       "Saving makes a new version. Once a manager approves it, the person on duty has to reload the persona, and grants already given are refused.",
     );
   await dialog.getByRole("button", { name: "Add permission" }).click();
