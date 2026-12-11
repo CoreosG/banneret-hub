@@ -525,16 +525,28 @@ local to the confirmation and does not change the active scope. The `banneret_pa
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.
 
-A run that ignores Stop gets a 30-second grace period. A run has ignored it while the provider has not ended
-the turn and its session is open, even if the provider accepted the Stop and the run already reads
-interrupted. If so when the grace period ends, the Hub force stops it with the same internal operation as the
-thread's **Force stop**, which can end the agent process. A process shared with other working threads is left
-running. Resume during the grace period cancels this, including a resume from another of the person's machines.
-A failed pause read does not cancel it. A second Stop keeps the first deadline. The pause status lists the runs
-force stopped since the last resume, and the server logs each one. The pending force stop is held in memory, so
-a server restart drops it. Threads have no tool for force stop: upstream's `t3_thread_force_stop` is offered to
-outside MCP clients only
+A run that ignores Stop gets a 30-second grace period. If the provider has still not ended the turn when it
+ends, the Hub force stops that turn with the same internal operation as the thread's **Force stop**, which can
+end the agent process. This holds even if a newer run has started on the thread. A queued follow-up then starts
+on a new agent session. A newer run already on the old session ends as failed with it, because closing the
+session is the only way to end the old turn. A process shared with other working threads is left running. Resume during the grace period cancels this, including a
+resume from another of the person's machines. A failed pause read does not cancel it. A second Stop keeps the
+first deadline. The pause status lists the runs force stopped since the last resume, and the server logs each
+one. The pending force stop is held in memory, so a server restart drops it. Threads have no tool for force
+stop: upstream's `t3_thread_force_stop` is offered to outside MCP clients only
 [[Pause.ts](../../../apps/server/src/banneret/Pause.ts)].
+
+A thread's own **Stop** never kills anything by itself. It stays pending until the turn ends, whether or not
+the provider answered it
+[[ProviderTurnControlService.ts](../../../apps/server/src/orchestration-v2/ProviderTurnControlService.ts)].
+
+| State or event                                    | Result                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Stop                                              | The thread reads **Stopping**. Follow-ups stay queued                                         |
+| The provider ends the turn, or its session closes | The run ends as interrupted                                                                   |
+| Turn still open 30 s after Stop                   | The thread reads **Agent not responding to Stop** and offers **Force stop**                   |
+| The provider ends the turn after that             | The run ends as interrupted and the notice goes away                                          |
+| Force stop                                        | The agent's processes are stopped and the run ends as interrupted. Queued follow-ups then run |
 
 ### Read guards
 

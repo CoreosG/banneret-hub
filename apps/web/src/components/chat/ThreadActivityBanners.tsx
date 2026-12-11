@@ -208,7 +208,7 @@ export function runStopNowItem(input: {
       <T context="run status">Stopping</T>
     ),
     description: unresponsive ? (
-      <T>It may be short on memory. Force stop kills its processes.</T>
+      <T>The turn has not ended. Force stop kills its processes.</T>
     ) : undefined,
     actions: (
       <>

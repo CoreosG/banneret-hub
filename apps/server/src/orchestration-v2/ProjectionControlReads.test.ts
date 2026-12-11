@@ -284,6 +284,7 @@ it.effect.each(storageCases)(
 
       const calls: string[] = [];
       const layerSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+        isTurnOpen: () => Effect.succeed(false),
         get: () =>
           Effect.succeedSome({
             interruptTurn: () =>

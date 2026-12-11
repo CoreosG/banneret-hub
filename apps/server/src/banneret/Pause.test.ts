@@ -676,11 +676,17 @@ it.effect("cancels the force stop when Pause is released during the grace period
 
 // The real orchestration stack. A provider can hang on Stop, accept it and carry on, or obey it.
 it.effect.each([
-  { onStop: "never answers", status: "running", forced: true },
-  // The Hub marks the run interrupted at once, although the turn goes on.
-  { onStop: "accepts it and carries on", status: "interrupted", forced: true },
-  { onStop: "ends the turn", status: "interrupted", forced: false },
-] as const)("after 30 seconds, force stops a provider that $onStop: $forced", (provider) =>
+  { by: "Pause", onStop: "never answers", followUp: "none", status: "running" },
+  // Accepting Stop ends nothing, so the Stop stays pending.
+  { by: "Pause", onStop: "accepts it and carries on", followUp: "none", status: "running" },
+  { by: "Pause", onStop: "accepts it and carries on", followUp: "queued", status: "running" },
+  // The run was ended without its turn, and a newer one is on the same session.
+  { by: "Pause", onStop: "accepts it and carries on", followUp: "started", status: "interrupted" },
+  { by: "Pause", onStop: "ends the turn", followUp: "none", status: "interrupted" },
+  // The thread's own Stop kills nothing by itself.
+  { by: "the thread", onStop: "accepts it and carries on", followUp: "none", status: "running" },
+  { by: "the thread", onStop: "never answers", followUp: "none", status: "running" },
+] as const)("30 s after Stop by $by, a provider that $onStop (follow-up: $followUp)", (provider) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("pause-force-stop");
     const driver = ProviderDriverKind.make("codex");
@@ -689,6 +695,20 @@ it.effect.each([
     const interrupted = yield* Deferred.make<void>();
     const closed: ProviderSessionId[] = [];
     const killed: string[] = [];
+    let providerEvents: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+    const turnEnded = (
+      providerThreadId: ProviderThreadId,
+      providerTurnId: ProviderTurnId,
+    ): ProviderAdapter.ProviderAdapterV2Event => ({
+      type: "turn.terminal",
+      driver,
+      providerThreadId,
+      providerTurnId,
+      runOrdinal: 1,
+      status: "interrupted",
+      failure: null,
+      threadDisposition: "reusable",
+    });
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       instanceId,
       driver,
@@ -698,6 +718,7 @@ it.effect.each([
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          providerEvents = events;
           yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(providerSessionId)));
           return {
             instanceId,
@@ -757,16 +778,7 @@ it.effect.each([
                   provider.onStop === "never answers"
                     ? Effect.never
                     : provider.onStop === "ends the turn"
-                      ? Queue.offer(events, {
-                          type: "turn.terminal",
-                          driver,
-                          providerThreadId: stop.providerThread.id,
-                          providerTurnId: stop.providerTurnId,
-                          runOrdinal: 1,
-                          status: "interrupted",
-                          failure: null,
-                          threadDisposition: "reusable",
-                        })
+                      ? Queue.offer(events, turnEnded(stop.providerThread.id, stop.providerTurnId))
                       : Effect.void,
                 ),
               ),
@@ -857,26 +869,96 @@ it.effect.each([
       const service = yield* makePause().pipe(
         Effect.provideService(ThreadManagementService, {
           ...threads,
-          forceStopThread: (input) =>
+          forceStopThread: (input, options) =>
             threads
-              .forceStopThread(input)
+              .forceStopThread(input, options)
               .pipe(Effect.tap(({ outcome }) => Deferred.succeed(forced, outcome))),
         }),
       );
-      yield* service.change({ kind: "stopAll" });
-      // The polite Stop reaches the provider, then waits a while for the turn to end.
+      const followUp = (dispatchMode: "queue_after_active" | "start_immediately") =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:follow-up"),
+          threadId,
+          messageId: MessageId.make("message:follow-up"),
+          text: "more work",
+          attachments: [],
+          dispatchMode: { type: dispatchMode },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const stopRequest = orchestrator.getThreadProjection(threadId).pipe(
+        Effect.map((projection) => {
+          const item = projection.turnItems.find((item) => item.type === "run_interrupt_request");
+          return item?.type === "run_interrupt_request" ? item : undefined;
+        }),
+      );
+      if (provider.by === "Pause") yield* service.change({ kind: "stopAll" });
+      else
+        yield* threads.interruptThread({
+          projectId: ProjectId.make("project:pause-force-stop"),
+          threadId,
+          runId: (yield* run).id,
+          commandId: CommandId.make("stop:thread"),
+        });
+      // The polite Stop reaches the provider, then waits for the turn to end.
       const politeStop = yield* worker.drain().pipe(Effect.forkScoped);
       yield* Deferred.await(interrupted);
-      yield* TestClock.adjust(ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
-      yield* Fiber.join(politeStop);
-
-      yield* TestClock.adjust(29_000 - ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+      yield* TestClock.adjust("10 seconds");
+      if (provider.followUp === "queued") yield* followUp("queue_after_active");
+      if (provider.followUp === "started") {
+        const [turn] = (yield* orchestrator.getThreadProjection(threadId)).providerTurns;
+        yield* orchestrator.dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("settle:without-the-turn"),
+          threadId,
+          providerThreadId: turn!.providerThreadId,
+          providerTurnId: turn!.id,
+        });
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(politeStop);
+        yield* followUp("start_immediately");
+        yield* worker.drain();
+        yield* TestClock.adjust(18_000);
+      } else {
+        yield* TestClock.adjust(19_000);
+      }
       expect((yield* run).status).toBe(provider.status);
       expect(yield* sessions.isLive(session)).toBe(true);
+      expect((yield* stopRequest)?.unresponsiveAt).toBeUndefined();
       expect(killed).toEqual([]);
 
       yield* TestClock.adjust("1 second");
-      if (!provider.forced) {
+      if (provider.by === "the thread") {
+        // Past the grace period the person is offered Force stop.
+        yield* Fiber.join(politeStop);
+        expect((yield* stopRequest)?.unresponsiveAt).toBeDefined();
+        expect((yield* run).status).toBe("running");
+        yield* TestClock.adjust("1 minute");
+        expect(killed).toEqual([]);
+        expect(yield* sessions.isLive(session)).toBe(true);
+        if (provider.onStop === "never answers") {
+          // The provider ends the turn after all, which clears the offer.
+          const ended = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) => event.type === "run.updated" && event.payload.status === "interrupted",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          const [turn] = (yield* orchestrator.getThreadProjection(threadId)).providerTurns;
+          yield* Queue.offer(providerEvents, turnEnded(turn!.providerThreadId, turn!.id));
+          yield* Fiber.join(ended);
+        } else {
+          yield* threads.forceStopThread({ threadId, runId: (yield* run).id });
+          expect(yield* sessions.isLive(session)).toBe(false);
+        }
+        expect((yield* run).status).toBe("interrupted");
+        return;
+      }
+      if (provider.onStop === "ends the turn") {
+        yield* Fiber.join(politeStop);
         yield* TestClock.adjust("1 minute");
         expect(killed).toEqual([]);
         expect(yield* sessions.isLive(session)).toBe(true);
@@ -884,13 +966,19 @@ it.effect.each([
         return;
       }
       expect(yield* Deferred.await(forced)).toBe("released");
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(politeStop);
       yield* worker.drain();
       expect((yield* run).status).toBe("interrupted");
-      expect(killed).toEqual([threadId]);
-      expect(yield* sessions.isLive(session)).toBe(false);
       expect(closed).toEqual([session]);
+      const later = (yield* orchestrator.getThreadProjection(threadId)).runs[1];
+      // A queued follow-up starts on a fresh session. One already on the stuck session ends with it.
+      expect(later?.status).toBe(
+        { none: undefined, queued: "running", started: "failed" }[provider.followUp],
+      );
+      expect(yield* sessions.isLive(session)).toBe(provider.followUp === "queued");
+      expect(killed).toEqual(provider.followUp === "started" ? [] : [threadId]);
       expect(yield* service.status()).toMatchObject({
-        running: [],
         forceStopped: [{ threadId, title: "Ignores Stop" }],
       });
     }).pipe(Effect.provide(stack));

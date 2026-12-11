@@ -559,6 +559,13 @@ export interface ThreadManagementServiceShape {
    */
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
+    options?: {
+      /**
+       * If the provider never ended `input.runId`'s turn, close its session even when a newer
+       * run has started or is queued: nothing else ends that turn.
+       */
+      readonly endStuckTurn?: boolean;
+    },
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
   /** Whether the provider has not ended the run's turn, whatever the run's status says. */
   readonly isRunTurnOpen: (input: {
@@ -1619,16 +1626,16 @@ const make = Effect.gen(function* () {
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
     "ThreadManagementService.forceStopThread",
   )(
-    function* (input) {
+    function* (input, options) {
       // Under the thread lock no new run can be created between the check and the kill. The
       // settlement below dispatches, which takes that lock itself, so it runs after release.
-      const { providerThreads, providerTurn, target, killed } = yield* threadDispatch.withLock(
+      const locked = yield* threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
           const records = yield* orchestrator.getThreadRecords(
             input.threadId,
             ["runs", "providerThreads"],
-            { stopRunIds: [] },
+            { stopRunIds: input.runId === undefined ? [] : [input.runId] },
           );
           const limit = yield* DispatchModeLimit;
           const exceeded =
@@ -1646,7 +1653,7 @@ const make = Effect.gen(function* () {
           }
           // The run Force stop acts on: the active one, else the latest that started. Queued
           // follow-ups never ran, so they neither count as targets nor supersede the request.
-          const target =
+          const current =
             latestActiveRun(records) ??
             records.runs
               .filter((run) => run.status !== "queued")
@@ -1655,7 +1662,24 @@ const make = Effect.gen(function* () {
                   current === undefined || run.ordinal > current.ordinal ? run : current,
                 undefined,
               );
-          if (input.runId !== undefined && input.runId !== target?.id) {
+          const superseded = input.runId !== undefined && input.runId !== current?.id;
+          const target = superseded ? records.runs.find((run) => run.id === input.runId) : current;
+          const targetThread = records.providerThreads.find(
+            (candidate) => candidate.id === target?.providerThreadId,
+          );
+          const targetSessionId = targetThread?.providerSessionId ?? null;
+          const stuck =
+            options?.endStuckTurn !== true ||
+            target === undefined ||
+            targetThread === undefined ||
+            targetSessionId === null
+              ? false
+              : yield* sessions.isTurnOpen({
+                  providerSessionId: targetSessionId,
+                  providerThreadId: targetThread.id,
+                  runOrdinal: target.ordinal,
+                });
+          if (superseded && !stuck) {
             return yield* new OrchestrationV2ForceStopThreadError({
               threadId: input.threadId,
               reason: "superseded",
@@ -1670,16 +1694,29 @@ const make = Effect.gen(function* () {
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
-          const killed = yield* agentScope.kill(input.threadId);
-          return { providerThreads: records.providerThreads, providerTurn, target, killed };
+          // An older turn leaves it: the newer run may have processes of its own there.
+          const killed = superseded ? false : yield* agentScope.kill(input.threadId);
+          return {
+            providerThreads: records.providerThreads,
+            providerTurn,
+            target,
+            targetSessionId,
+            superseded,
+            stuck,
+            killed,
+          };
         }),
       );
+      const { providerThreads, providerTurn, target, stuck, killed } = locked;
       const sessionIds = new Set(
-        providerThreads.flatMap((providerThread) =>
-          providerThread.appThreadId === input.threadId && providerThread.providerSessionId !== null
-            ? [providerThread.providerSessionId]
-            : [],
-        ),
+        locked.superseded && locked.targetSessionId !== null
+          ? [locked.targetSessionId]
+          : providerThreads.flatMap((providerThread) =>
+              providerThread.appThreadId === input.threadId &&
+              providerThread.providerSessionId !== null
+                ? [providerThread.providerSessionId]
+                : [],
+            ),
       );
       // A run that already ended may still hold background work; settling it is a no-op otherwise.
       const run = target;
@@ -1774,9 +1811,10 @@ const make = Effect.gen(function* () {
           .releaseUnlessBusy({
             providerSessionId,
             ownProviderThreadIds,
-            throughRunOrdinal,
+            // A stuck turn is not kept alive for this thread's later runs.
+            throughRunOrdinal: stuck ? Number.MAX_SAFE_INTEGER : throughRunOrdinal,
             // A promoted follow-up may not have marked its turn busy yet.
-            keepIf: laterRunActive(providerSessionId),
+            ...(stuck ? {} : { keepIf: laterRunActive(providerSessionId) }),
             reason: "manual_shutdown",
             detail: FORCE_STOP_REASON,
           })
@@ -1791,7 +1829,10 @@ const make = Effect.gen(function* () {
         );
         if (Option.isNone(released)) {
           releasing = true;
-        } else if (!released.value && !(yield* laterRunActive(release.providerSessionId))) {
+        } else if (
+          !released.value &&
+          (stuck || !(yield* laterRunActive(release.providerSessionId)))
+        ) {
           shared = true;
           yield* detach(release.providerSessionId);
         }

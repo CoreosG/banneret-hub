@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
+import { STOP_GRACE_MS } from "../orchestration-v2/ProviderTurnControlService.ts";
 import {
   ACTIVE_RUN_STATUSES,
   ThreadManagementService,
@@ -27,9 +28,8 @@ const relayError = (error: RelayCallError) =>
   new PauseError({ message: error.message, code: error.code, status: error.status });
 
 // Stop -> armed per run | resume -> dropped | 30 s, still paused and the turn not ended -> force
-// stopped. The run can read interrupted by then: only the provider or a closed session ends a turn.
+// stopped, even if a newer run has started since.
 // Held in memory: a server restart drops a pending force stop.
-const FORCE_STOP_GRACE = "30 seconds";
 type PausedRun = { threadId: ThreadId; runId: RunId; title: string };
 // Each client session and agent call builds its own service, so they share this by database.
 const forceStopsByDatabase = new WeakMap<
@@ -117,7 +117,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
     relay: PauseRelay | null,
     token: symbol,
   ) {
-    yield* Effect.sleep(FORCE_STOP_GRACE);
+    yield* Effect.sleep(STOP_GRACE_MS);
     // A resume from another of the person's machines shows only in the pause state.
     const stillPaused = yield* store.whenRunning(
       Effect.succeed(false),
@@ -129,7 +129,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
     if (!stillPaused) return;
     const active = (yield* running).some((run) => run.runId === runId);
     if (!active && !(yield* threads.isRunTurnOpen({ threadId, runId }))) return;
-    const { outcome } = yield* threads.forceStopThread({ threadId, runId });
+    const { outcome } = yield* threads.forceStopThread({ threadId, runId }, { endStuckTurn: true });
     forceStops.stopped.set(runId, { threadId, runId, title });
     yield* Effect.logWarning("banneret.pause.force-stopped", { threadId, runId, outcome });
   });

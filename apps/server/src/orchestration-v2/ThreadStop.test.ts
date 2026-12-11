@@ -2132,7 +2132,8 @@ it.effect.each([
               assert.deepInclude(stop.structuredContent, { runId, status: "interrupt_requested" });
               const stopWorker = yield* worker.drain().pipe(Effect.forkScoped);
               yield* Deferred.await(interruptStarted);
-              yield* TestClock.adjust(ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+              // The unanswered Stop stays pending for the whole grace period.
+              yield* TestClock.adjust("30 seconds");
               yield* Fiber.join(stopWorker);
               assert.lengthOf(interrupted, 1);
               assert.equal(
