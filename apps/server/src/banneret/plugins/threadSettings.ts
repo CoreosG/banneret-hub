@@ -760,7 +760,7 @@ export const personStartedTurn = (threads: Threads, threadId: ThreadId, turn?: R
   );
 
 /** What the agent and the person hear while the company's policy cannot be read. */
-export const unreadablePolicyMessage =
+const unreadablePolicyMessage =
   "Your company's settings couldn't be read, so this is blocked until they can. Try again shortly or ask an admin.";
 
 /** What an Off row tells the agent. */
