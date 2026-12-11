@@ -1185,17 +1185,19 @@ it.effect("imports another project's files from a main orchestrator under No pro
       yield* enableMemory;
       yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
       const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-      yield* put({
-        workspaces: [
-          {
-            id: "sandbox",
-            name: "Sandbox",
-            kind: "solo",
-            projectKeys: [projectPathKey(environment, path.join(root, claimed))],
-            updatedAt: "1970-01-01T00:00:00.000Z",
-          },
-        ],
-      });
+      const claim = (day: number, ids: ReadonlyArray<ProjectId>) =>
+        put({
+          workspaces: [
+            {
+              id: "sandbox",
+              name: "Sandbox",
+              kind: "solo",
+              projectKeys: ids.map((id) => projectPathKey(environment, path.join(root, id))),
+              updatedAt: `1970-01-0${day}T00:00:00.000Z`,
+            },
+          ],
+        });
+      yield* claim(1, [claimed]);
 
       // Only the open projects of this workspace are offered, and No project is not one.
       expect(yield* files({ kind: "read", threadId })).toMatchObject({
@@ -1237,11 +1239,70 @@ it.effect("imports another project's files from a main orchestrator under No pro
       expect(notesOf(shell.projectId)).toEqual([]);
       expect(yield* fs.readFileString(file)).toBe(content);
 
+      // Confirmed, it stays on the Memory page, with the line it came from.
+      const page = rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
+      const links = Effect.map(files({ kind: "read", threadId }), (view) => view.links);
+      expect(yield* page).toMatchObject([{ key: note!.key, scope: "project" }]);
+      expect(yield* links).toMatchObject([
+        { key: note!.key, file: "Alpha · CLAUDE.md", line: 1, state: "current" },
+      ]);
+
+      // Every control on it works from here, although it belongs to the other project.
+      const linked = { threadId, layer: "workspace", key: note!.key } as const;
+      yield* fs.writeFileString(file, `- ${editedNoteText}\n`);
+      const [changed] = yield* links;
+      expect(changed).toMatchObject({ state: "changed", change: { text: editedNoteText } });
+      const takeNewWording = {
+        ...linked,
+        kind: "update",
+        version: changed!.version,
+        digest: changed!.change!.digest,
+        line: 1,
+      } as const;
+      yield* files(takeNewWording);
+      expect(yield* page).toMatchObject([{ text: editedNoteText }]);
+      const [updated] = yield* page;
+      yield* rpcHandlers["memory.review"]({
+        threadId,
+        key: note!.key,
+        version: updated!.version,
+        action: { kind: "pin" },
+      });
+      const [pinned] = yield* page;
+      expect(pinned).toMatchObject({ trust: "pinned" });
+      const { undoId } = yield* rpcHandlers["memory.deleteNote"]({
+        threadId,
+        key: note!.key,
+        version: pinned!.version,
+      });
+      expect(yield* page).toEqual([]);
+      yield* rpcHandlers["memory.undoDelete"]({ threadId, undoId });
+      expect(yield* page).toMatchObject([{ key: note!.key, trust: "pinned" }]);
+      expect(yield* links).toHaveLength(1);
+
+      // Only the person's page reaches across projects: no agent here is given the rule.
+      const index = yield* layeredIndex(yield* agentAccess(threadId, environment), {
+        thread: threadId,
+        driver: "claudeAgent",
+      });
+      expect(index.parts.join("\n")).not.toContain(editedNoteText);
+
+      // Once the project leaves the workspace, its file is not read again.
+      yield* claim(2, [claimed, alpha]);
+      expect(yield* links).toMatchObject([{ file: "CLAUDE.md", state: "missing", change: null }]);
+      expect(yield* Effect.flip(files(takeNewWording))).toMatchObject({
+        detail: "That project is not in this workspace.",
+      });
+      yield* files({ ...linked, kind: "unlink" });
+      expect(yield* links).toEqual([]);
+      yield* claim(3, [claimed]);
+
       // A project orchestrator keeps to its own project.
       yield* saveDesignations(PERSONAL_KEY, {
         main: null,
         projects: { [shell.projectId]: threadId },
       });
+      expect(yield* page).toEqual([]);
       expect((yield* files({ kind: "read", threadId })).projects).toBeUndefined();
       expect(yield* Effect.flip(files({ kind: "read", threadId, projectId: alpha }))).toMatchObject(
         { detail: "Only the main orchestrator imports another project's files." },

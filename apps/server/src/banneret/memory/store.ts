@@ -41,10 +41,12 @@ export const standingRulesLabel =
 const day = 86400000;
 /** How long a candidate an orchestrator dropped stays visible before it is removed. */
 export const droppedKeepMs = 7 * day;
-// The main orchestrator reviews repeated corrections and captured proposals from every project, and
-// the rules it imported from another project's files.
+// The main orchestrator reviews repeated corrections and captured proposals from every project.
 const correctionProposal =
-  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals) or notes.key in (select key from funnel) or notes.key in (select key from main_imports))";
+  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals) or notes.key in (select key from funnel))";
+// It also manages the rules it imported from another project's files, before and after they are
+// confirmed. Only the person's screens use this: no read for an agent does.
+const mainReviews = `((${correctionProposal}) or notes.key in (select key from main_imports))`;
 const allVisible = "(projectId is null or projectId = $project)";
 /**
  * Confirmed, undisputed notes of kind user or feedback: the person's standing rules. They are kept in
@@ -254,7 +256,7 @@ function notes(
     const target = main
       ? db
           .prepare(
-            `select projectId from notes where key=? and ${correctionProposal.replaceAll("notes.key", "key")}`,
+            `select projectId from notes where key=? and ${mainReviews.replaceAll("notes.key", "key")}`,
           )
           .get(key)?.projectId
       : project;
@@ -339,6 +341,24 @@ function notes(
       if (note.projectId && note.projectId !== project)
         db.prepare("insert or ignore into main_imports values(?)").run(note.key);
       return true;
+    },
+    /** A note this view sees, or for the main orchestrator one it manages for another project. */
+    reviewable(key: string, main: boolean) {
+      const row = db
+        .prepare(
+          `select text,projectId from notes where key=$key and (($main and ${mainReviews}) or ${visible})`,
+        )
+        .get({ project, key, main: Number(main) });
+      return (
+        row && {
+          text: String(row.text),
+          projectId: typeof row.projectId === "string" ? row.projectId : null,
+        }
+      );
+    },
+    /** `relink` by the main orchestrator, in the note's own project. */
+    relinkAsMain(key: string, version: string, link: NoteLink, text: string) {
+      notes(db, trust, reviewProject(key, true), now, scan).relink(key, version, link, text);
     },
     /** Takes the source's new wording into a linked note: only the person asks for this. */
     relink(key: string, version: string, link: NoteLink, text: string) {
@@ -602,7 +622,7 @@ function notes(
       return db
         .prepare(`select ${layer} as scope, proposal_origins.threadId
         from notes left join proposal_origins using(key)
-        where ((${correctionProposal}) or ${visible})
+        where (${mainReviews} or ${visible})
           and notes.key not in (select key from retargets)
           and (${trust}) = 'proposed'`)
         .all(params)
@@ -620,7 +640,7 @@ function notes(
         end as previousSkill,${layer} as scope,
         ${trust} as trust,source,coalesce(why,'') as why,coalesce(flaggedBy,'') as flaggedBy,
         coalesce(disputeReason,'') as reason,coalesce(version,'') as version from notes left join review using(key) left join imports using(key) left join repo_conflicts using(key) left join captured_proposals using(key) left join proposal_origins using(key)
-        where (($main and ${correctionProposal}) or ${visible})
+        where (($main and ${mainReviews}) or ${visible})
           and notes.key not in (select key from retargets)
           and (confirmedAt is null or disputeReason is not null or ($pending=0 and
             ($thread is null or (proposal_origins.threadId=$thread and proposal_origins.turn is not null))))
@@ -1542,7 +1562,7 @@ function notes(
     counts(main = false) {
       const row = db
         .prepare(`select count(*) as total,count(*) filter(where trust='disputed') as disputed,
-        count(*) filter(where trust='proposed') as proposed from (select ${trust} as trust from notes where ($main and ${correctionProposal}) or ${visible})`)
+        count(*) filter(where trust='proposed') as proposed from (select ${trust} as trust from notes where ($main and ${mainReviews}) or ${visible})`)
         .get({ ...params, main: Number(main) });
       return {
         total: Number(row?.total),

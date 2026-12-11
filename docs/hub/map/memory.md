@@ -274,9 +274,15 @@ lines to take. Each becomes a proposal that remembers its file and line. A proje
 Project; a home file's rules to Personal.
 
 The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project, archived
-projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
-file is proposed to that project and waits in the main orchestrator's review. A project orchestrator reads only
-its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
+projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken
+from another project's file is proposed to that project and waits in the main orchestrator's review. A project
+orchestrator reads only its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
+
+Once confirmed, that note stays on the main orchestrator's Memory page, under Project, with the same controls as
+its own notes, including edit, delete with Undo and the source line, which names the project. Only the person's screens
+reach across projects: no agent outside that project is given the note. If the project leaves the workspace, the
+note stays and its file is no longer read, so the page offers only **Unlink**
+[apps/server/src/banneret/memory/store.ts].
 
 | Link state | Meaning                                   | What the person can do                          |
 | ---------- | ----------------------------------------- | ----------------------------------------------- |
@@ -946,8 +952,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
-- A rule imported for another project shows its source as text in review, without the link controls, and once
-  confirmed it is not listed on the main orchestrator's Memory page. Project orchestrators have no Memory page.
+- A note the main orchestrator imported for another project shows no **Also in** or **Sent to** on its Memory
+  page. Project orchestrators have no Memory page.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

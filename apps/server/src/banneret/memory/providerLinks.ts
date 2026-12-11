@@ -66,7 +66,7 @@ const linkedKey = (file: ProviderFile, text: string) => {
   return `linked-${stem || "file"}-${digestOf(file.path + "\n" + text).slice(0, 16)}`;
 };
 
-/** The project, when it belongs to the workspace `owner` and is not archived. No project belongs to none. */
+/** The project, when it belongs to the workspace `owner`. No project belongs to none. */
 const workspaceProject = Effect.fn("BanneretMemory.files.project")(function* (
   threadId: ThreadId,
   projectId: ProjectId,
@@ -75,9 +75,7 @@ const workspaceProject = Effect.fn("BanneretMemory.files.project")(function* (
 ) {
   const { readRepositoryIdentity } = yield* ProjectEnrichmentService;
   const found = yield* threadOwner(threadId, projectId, environment, readRepositoryIdentity);
-  return found && !found.scratch && !found.project.archivedAt && found.owner?.id === owner
-    ? found.project
-    : null;
+  return found && !found.scratch && found.owner?.id === owner ? found.project : null;
 });
 
 /** A file's text, refused whole when the secret list matches anything in it. */
@@ -136,6 +134,13 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   const scan = yield* access.secretScan;
   const workspace = yield* threadWorkspace(input.threadId, thread.projectId, environment);
   const owner = workspace?.owner?.id;
+  const projectOf = (id: ProjectId) => workspaceProject(input.threadId, id, environment, owner);
+  /** A note under this page, which for the main orchestrator may be another project's. */
+  const noteIn = (store: NoteStore, key: string) => {
+    const note = store.reviewable(key, access.main);
+    if (!note) throw new Error("Unknown note.");
+    return note;
+  };
   const named = "projectId" in input ? input.projectId : undefined;
   // Set when the main orchestrator reads a project it is not in.
   const other = named === thread.projectId ? undefined : named;
@@ -143,8 +148,9 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   if (other) {
     if (!access.main)
       return yield* refused("Only the main orchestrator imports another project's files.");
-    const project = yield* workspaceProject(input.threadId, other, environment, owner);
-    if (!project) return yield* refused("That project is not in this workspace.");
+    const project = yield* projectOf(other);
+    if (!project || project.archivedAt)
+      return yield* refused("That project is not in this workspace.");
     root = project.workspaceRoot;
   }
   // The chat's own account for its provider, the default one for the other.
@@ -169,13 +175,13 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       break;
     case "sendAnyway":
       yield* open(input.layer, (store) => {
-        store.read(input.key);
+        noteIn(store, input.key);
         store.files.setSendAnyway(input.key, drivers[input.provider], input.on);
       });
       break;
     case "unlink":
       yield* open(input.layer, (store) => {
-        store.read(input.key);
+        noteIn(store, input.key);
         store.files.unlink(input.key);
       });
       break;
@@ -235,17 +241,23 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       break;
     }
     case "update": {
-      const link = yield* open(input.layer, (store) => {
-        store.read(input.key);
-        return store.files.linkOf(input.key);
-      });
+      const { link, projectId } = yield* open(input.layer, (store) => ({
+        projectId: noteIn(store, input.key).projectId,
+        link: store.files.linkOf(input.key),
+      }));
       if (!link) return yield* refused("That note is not linked to a file.");
+      if (
+        projectId &&
+        projectId !== thread.projectId &&
+        !(yield* projectOf(projectId as ProjectId))
+      )
+        return yield* refused("That project is not in this workspace.");
       const read = yield* readSafely(link.path, scan);
       const entry = ruleEntries(read.content, link.topic).find(({ line }) => line === input.line);
       if (read.digest !== input.digest || !entry || entry.text.length > longest)
         return yield* refused("The file changed since you saw it. Check it again.");
       yield* open(input.layer, (store) =>
-        store.relink(
+        store.relinkAsMain(
           input.key,
           input.version,
           { ...link, line: entry.line, hash: digestOf(entry.text) },
@@ -262,9 +274,9 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   const projects = yield* Effect.forEach(
     shells,
     (shell) =>
-      workspaceProject(input.threadId, shell.id, environment, owner).pipe(
+      projectOf(shell.id).pipe(
         Effect.map((project) =>
-          project
+          project && !project.archivedAt
             ? [
                 {
                   id: shell.id,
@@ -318,32 +330,53 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
             });
           if (!matching || !match || sendAnyway) entry.sentTo.push(names[driver]);
         }
-      const versions = new Map(store.list(false).map((note) => [note.key, note.version]));
+      const versions = new Map(
+        store.list(false, access.main).map((note) => [note.key, note.version]),
+      );
       return {
         matches: [...matches]
           .filter(([, match]) => match.alsoIn.length)
           .map(([key, match]) => ({ layer, key, ...match })),
         links: store.files.links().flatMap((link) => {
-          const version = versions.get(link.key) ?? (store.has(link.key) ? "" : undefined);
-          return version === undefined
-            ? []
-            : [{ link, version, text: String(store.read(link.key).text) }];
+          const note = store.reviewable(link.key, access.main);
+          return note ? [{ link, version: versions.get(link.key) ?? "", ...note }] : [];
         }),
       };
     }),
   );
+  const linked = stored.flatMap((store, i) =>
+    store.links.map((entry) => ({
+      ...entry,
+      layer: layers[i]!,
+      elsewhere:
+        entry.projectId && entry.projectId !== thread.projectId
+          ? (entry.projectId as ProjectId)
+          : null,
+    })),
+  );
+  const otherProjects = new Map(
+    yield* Effect.forEach(
+      new Set(linked.flatMap(({ elsewhere }) => (elsewhere ? [elsewhere] : []))),
+      (id) => projectOf(id).pipe(Effect.map((project) => [id, project] as const)),
+    ),
+  );
   const links = yield* Effect.promise(() =>
     Promise.all(
-      stored.flatMap((store, i) =>
-        store.links.map(async ({ link, version, text }) => ({
-          layer: layers[i]!,
+      linked.map(async ({ layer, link, version, text, elsewhere }) => {
+        const project = elsewhere ? otherProjects.get(elsewhere) : undefined;
+        return {
+          layer,
           key: link.key,
           version,
           provider: names[link.driver],
-          file: link.label,
-          ...(await sourceState(link, text, scan)),
-        })),
-      ),
+          // Two projects' files share names, so another project's says which it is.
+          file: project ? `${project.title} · ${link.label}` : link.label,
+          // The file of a project that has left this workspace is not read.
+          ...(elsewhere && !project
+            ? { state: "missing" as const, line: link.line, change: null }
+            : await sourceState(link, text, scan)),
+        };
+      }),
     ),
   );
   return {
