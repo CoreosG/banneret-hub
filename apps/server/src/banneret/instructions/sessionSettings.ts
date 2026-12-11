@@ -30,21 +30,23 @@ export const claudeLayer = Layer.effect(
     const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
     return {
       ...runner,
-      open: (input: Parameters<typeof runner.open>[0]) => {
-        const { settings } = input.options;
-        // A settings file named in the launch arguments cannot take more keys.
-        if (typeof settings === "string") return runner.open(input);
-        return runner.open({
-          ...input,
-          options: {
-            ...input.options,
-            settings: under(
-              claude.instructions.hubSessionSettings.value,
-              (settings ?? {}) as Settings,
-            ) as NonNullable<typeof settings>,
-          },
-        });
-      },
+      open: Effect.fn("ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.open")(
+        (input: Parameters<typeof runner.open>[0]) => {
+          const { settings } = input.options;
+          // A settings file named in the launch arguments cannot take more keys.
+          if (typeof settings === "string") return runner.open(input);
+          return runner.open({
+            ...input,
+            options: {
+              ...input.options,
+              settings: under(
+                claude.instructions.hubSessionSettings.value,
+                (settings ?? {}) as Settings,
+              ) as NonNullable<typeof settings>,
+            },
+          });
+        },
+      ),
     };
   }),
 );
