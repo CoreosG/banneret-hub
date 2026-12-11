@@ -503,6 +503,8 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "operation_failed",
+  // Banneret Hub: a company's file transfer lock refuses the read.
+  "company_locked",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
 

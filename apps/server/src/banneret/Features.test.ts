@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   type BanneretFeaturePolicy,
   type BanneretEnrolmentView,
@@ -10,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -301,43 +303,123 @@ it.effect.each([
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("counts a company as joined while the join is set up or still holds its policy", () =>
+it.effect("takes the host company to be the one joined company whose pool lists this host", () =>
   Effect.gen(function* () {
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    // The ID is read from the process environment, not through Config.
+    yield* Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1"));
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    const origin = (company: string) => `https://${company}.example.test`;
     const join = (
-      workspaceId: string,
+      company: string,
       state: BanneretEnrolmentView["state"],
       featurePolicy?: BanneretFeaturePolicy,
     ): BanneretEnrolmentView => ({
       state,
-      workspaceId,
-      relayOrigin: `https://${workspaceId}.example.test`,
+      workspaceId: company,
+      relayOrigin: origin(company),
       ...(featurePolicy !== undefined && { featurePolicy }),
+    });
+    let joins: ReadonlyArray<BanneretEnrolmentView> = [];
+    let damaged: ReadonlyArray<string> = [];
+    // The hosts each relay's pool lists; a relay with no entry cannot be read.
+    const pools = new Map<string, ReadonlyArray<{ hostId: string; kind?: "personal" }>>();
+    const list = (company: string, ...hosts: ReadonlyArray<string>) =>
+      pools.set(
+        origin(company),
+        hosts.map((hostId) => ({ hostId })),
+      );
+    const relay = (relayOrigin: string) => ({
+      signedGet: () => {
+        const hosts = pools.get(relayOrigin);
+        if (!hosts) return Effect.fail("unreachable");
+        return Effect.succeed({
+          body: {
+            sandboxes: null,
+            bookings: [],
+            me: { workspaces: [] },
+            hosts: hosts.map((host) => ({
+              ...host,
+              workspaces: "on",
+              showNames: "on",
+              reporting: true,
+              heldCount: 0,
+              waitingCount: 0,
+              policy: null,
+              contention: null,
+            })),
+          },
+        });
+      },
     });
     const services = layer.pipe(
       Layer.provide(
         Layer.succeed(BanneretEnrolment, {
           ...BanneretEnrolment.defaultValue(),
-          list: Effect.succeed([
-            join("set-up", "configured"),
-            join("in-repair", "approved", {}),
-            join("unreadable", "none", null),
-            join("pairing", "requested"),
-            join("removed", "revoked"),
-          ]),
+          list: Effect.sync(() => joins),
+          unreadableWorkspaces: Effect.sync(() => damaged),
+          relay: (relayOrigin) => Effect.succeed(relay(relayOrigin) as never),
         }),
       ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), dir)),
     );
-    const joined = yield* Effect.flatMap(Features, (features) => features.joinedCompanies).pipe(
-      Effect.provide(services),
-    );
-    expect(joined.map((company) => company.workspaceId)).toEqual([
-      "set-up",
-      "in-repair",
-      "unreadable",
-    ]);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+
+    yield* Effect.gen(function* () {
+      const features = yield* Features;
+      const allowed = features.hostAllows("workspaceFileTransfer");
+      // Past the five minutes an answer is kept, the next question starts a new read.
+      const later = TestClock.adjust("6 minutes").pipe(Effect.andThen(allowed));
+      expect(yield* allowed).toBe(false);
+
+      // Never read: nothing is listed.
+      joins = [join("a", "configured")];
+      expect(yield* allowed).toBe(false);
+      list("a", "pool-host-1");
+      yield* later;
+      expect(yield* allowed).toBe(true);
+
+      joins = [join("a", "configured", { workspaceFileTransfer: { enabled: false } })];
+      expect(yield* allowed).toBe(false);
+      joins = [join("a", "configured", null)];
+      expect(yield* allowed).toBe(false);
+      // A damaged saved join has a policy nobody can read.
+      joins = [join("a", "configured")];
+      damaged = ["a"];
+      expect(yield* allowed).toBe(false);
+      damaged = [];
+      expect(yield* allowed).toBe(true);
+      // A join in repair counts while it holds a policy.
+      joins = [join("a", "approved", {})];
+      expect(yield* allowed).toBe(true);
+      joins = [join("a", "revoked")];
+      expect(yield* allowed).toBe(false);
+
+      // A relay that stops answering keeps its last answer.
+      joins = [join("a", "configured")];
+      pools.delete(origin("a"));
+      yield* later;
+      expect(yield* allowed).toBe(true);
+
+      // Another company that does not list this host changes nothing; two that do are refused.
+      joins = [join("a", "configured"), join("b", "configured")];
+      list("a", "pool-host-1");
+      list("b", "another-host");
+      yield* later;
+      expect(yield* allowed).toBe(true);
+      list("b", "pool-host-1");
+      yield* later;
+      expect(yield* allowed).toBe(false);
+
+      // Not listed any more, or listed only as someone's own computer.
+      joins = [join("a", "configured")];
+      list("a", "another-host");
+      yield* later;
+      expect(yield* allowed).toBe(false);
+      pools.set(origin("a"), [{ hostId: "pool-host-1", kind: "personal" }]);
+      yield* later;
+      expect(yield* allowed).toBe(false);
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("treats a damaged saved join as an unreadable policy, not as no company rules", () =>
@@ -356,7 +438,6 @@ it.effect("treats a damaged saved join as an unreadable policy, not as no compan
     );
     yield* Effect.gen(function* () {
       const features = yield* Features;
-      expect(yield* features.joinedCompanies).toEqual([{ workspaceId: damaged }]);
       // Found by relay origin, and by workspace id.
       for (const [relay, workspaceId] of [
         [origin, undefined],

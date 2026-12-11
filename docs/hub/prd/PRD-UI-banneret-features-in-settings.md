@@ -162,8 +162,12 @@ control what a person does with their own devices, as with thread moves.
 
 A malformed `BANNERET_POOL_HOST_ID` stops the Hub at startup, so a company machine never runs as a person's own.
 
-Agent decision, pending review: on a company machine, a file no project owns follows the one company the
-machine has joined, not the Default workspace's switch. With no company joined, or several, it is refused.
+Agent decision, pending review: on a company machine, the lock of the company that provides it covers every
+file, in any project or none, so a copied company file stays locked. That company is the joined company whose
+relay lists the machine in its pool. If none or several do, files are refused.
+
+Agent decision, pending review: the lock covers text previews as well as downloads, and a locked file answers
+differently from a missing one, so a viewer can say why.
 
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag

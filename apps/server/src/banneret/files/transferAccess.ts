@@ -9,16 +9,10 @@ import { featureEnabled, Features } from "../Features.ts";
 import { isCompanyMachine } from "../relay/Enrolment.ts";
 import { DirectoryProjects } from "./DirectoryProjects.ts";
 
-// A file no project owns on a company machine follows the company that provides it: the one company
-// the machine has joined. With none, or several, nobody can say which, so it is refused.
-const hostCompanyAllows = Effect.gen(function* () {
-  const [company, ...others] = yield* (yield* Features).joinedCompanies;
-  return (
-    company !== undefined &&
-    others.length === 0 &&
-    (yield* featureEnabled("workspaceFileTransfer", company.relayOrigin, company.workspaceId))
-  );
-});
+/** Whether the company that provides this machine leaves file transfer unlocked. */
+export const hostAllowsTransfer = Effect.flatMap(Features, (service) =>
+  service.hostAllows("workspaceFileTransfer"),
+);
 
 export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(function* (
   ...paths: ReadonlyArray<string>
@@ -45,23 +39,30 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
       });
     // A company's lock covers only machines it provides (pool hosts). On the person's own machine a
     // company project follows the person's own switch, as Personal and Solo do.
-    const ownMachine = owner?.kind === "enterprise" && !isCompanyMachine();
-    const unowned = matches.size === 0 && isCompanyMachine();
+    const companyMachine = isCompanyMachine();
+    const ownMachine = owner?.kind === "enterprise" && !companyMachine;
+    // On a company machine a file no project owns has no workspace switch of its own.
+    const unowned = matches.size === 0 && companyMachine;
     if (
       (workspaceId !== undefined && (owner?.id ?? null) !== workspaceId) ||
-      !(yield* unowned
-        ? hostCompanyAllows
-        : ownMachine
+      !(
+        unowned ||
+        (yield* ownMachine
           ? featureEnabled("workspaceFileTransfer")
           : featureEnabled("workspaceFileTransfer", owner?.relay?.origin, owner?.id))
+      )
     )
       return yield* new WorkspaceFilesError({
         failure: "feature_unavailable",
-        message: unowned
-          ? "Workspace file transfer is off or unavailable for files outside any project on this company machine."
-          : owner
-            ? `Workspace file transfer is off or unavailable in '${owner.name}'.`
-            : "Workspace file transfer is off or unavailable in the Default workspace.",
+        message: owner
+          ? `Workspace file transfer is off or unavailable in '${owner.name}'.`
+          : "Workspace file transfer is off or unavailable in the Default workspace.",
+      });
+    // The machine is the company's, so its lock covers every file on it, whichever project holds it.
+    if (companyMachine && !(yield* hostAllowsTransfer))
+      return yield* new WorkspaceFilesError({
+        failure: "feature_unavailable",
+        message: "Workspace file transfer is off or unavailable on this company machine.",
       });
     return owner?.id ?? null;
   });
