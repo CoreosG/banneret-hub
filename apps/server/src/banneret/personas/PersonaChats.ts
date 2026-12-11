@@ -32,8 +32,10 @@ import { threadHasQueuedTurnStart } from "../../orchestration-v2/ThreadSettlemen
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { configuredPoolHostId } from "../relay/Enrolment.ts";
 import type { PersonaChatContext, PersonaDesk, Refused } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
+import { isSandboxRuntime } from "../sandbox/control.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
@@ -241,7 +243,7 @@ class DutyRunError extends Schema.TaggedError<DutyRunError>()("DutyRunError", {
 const threadRunner = (relayOrigin: string) => ({
   start: Effect.fn("PersonaChats.startDutyRun")(function* (task: DutyTask) {
     const thread = yield* openThread(relayOrigin, task.personaId, task.model, {
-      title: task.request.text.split("\n")[0]!.slice(0, 60),
+      title: task.request?.text.split("\n")[0]!.slice(0, 60) ?? "Scheduled check",
       session: task.session,
     });
     if (thread.kind !== "chatStarted") return yield* new DutyRunError({ reason: thread.kind });
@@ -298,7 +300,11 @@ const runDutyLoops = Effect.gen(function* () {
       let loop = loops.get(desk);
       if (!loop) {
         // Named, or the types are taken from `start` alone and `stop` can fail in more ways.
-        loop = makeDutyLoop<DutyFailure, DutyServices>(desk.duty, threadRunner(origin));
+        loop = makeDutyLoop<DutyFailure, DutyServices>(
+          desk.duty,
+          threadRunner(origin),
+          isSandboxRuntime ? "sandbox" : configuredPoolHostId() ? "shared" : "own",
+        );
         loops.set(desk, loop);
         // A released or reassigned duty stops its run at once, not at the next look.
         yield* desk.duty.ended.pipe(

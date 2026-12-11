@@ -10,10 +10,15 @@ Approved PRD · 2026-12-01. Partly built.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)).
-- R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests.
-  A report is taken once the run's subagents and background tasks are done, waits for the holder to post it,
-  survives a restart and is posted once; a run stops when its duty ends. R25 is partly built: a run may use its
-  provider's subagents on the holder's machine.
+- R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests,
+  channel mentions included, and runs a scheduled check when the persona's settings ask for one. A report is taken
+  once the run's subagents and background tasks are done, waits for the holder to post it, survives a restart and is
+  posted once; a run stops when its duty ends. Not built: the bot identity (R6, relay side) and a switch for the loop
+  in the app.
+- The duty loop writes the hand-off note as it goes, so a duty that is released or lapses hands over (R5).
+- R25 is partly built: a run may use its provider's subagents, and the persona's settings can keep its work to a
+  shared machine or a sandbox that the holder takes the duty from. The Hub starts no sandbox and no run on another
+  machine.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
@@ -56,6 +61,14 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: the duty loop is off until the holder's machine sets
   `BANNERET_PERSONA_DUTY_LOOP=1`, because it spends their usage unattended on text other people wrote. That setting
   is also how the holder allows work on their machine (R25).
+- Agent decision, pending review: the environment watch is a run every `dutyWatchMinutes` of the bundle's settings,
+  at least 15, and off without it. What it finds is held like a report, with the holder as requester, and no new
+  check starts while one waits.
+- Agent decision, pending review: `dutyRunsOn` (`shared` or `sandbox`) is matched against the machine the duty is
+  held from, instead of the Hub starting a run elsewhere: a booked sandbox needs its owner to pair it within three
+  minutes, and a run on another Hub would not have the persona's tool limits. Judging happens anywhere.
+- Agent decision, pending review: the loop writes only a request's kind, requester and state into the hand-off note,
+  so nothing a run wrote leaves the machine before the holder releases it.
 - Agent decision, pending review: each duty request gets a new supervised thread, one at a time per persona, once a
   minute.
 - Agent decision, pending review: a request whose run gives no answer is left for the holder instead of retried.

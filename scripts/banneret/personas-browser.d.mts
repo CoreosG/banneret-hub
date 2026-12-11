@@ -30,7 +30,7 @@ export declare function startPersonaCompany(options?: {
     readonly kim: CompanyPerson;
     readonly ria: CompanyPerson;
   };
-  readonly approve: (instructions: string) => Promise<void>;
+  readonly approve: (instructions: string, settings?: Record<string, unknown>) => Promise<void>;
   readonly request: (text: string) => Promise<{ readonly id: string; readonly createdAt: string }>;
   readonly close: () => Promise<void>;
 }>;

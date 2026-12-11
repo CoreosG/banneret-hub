@@ -1087,33 +1087,41 @@ findings and hand over to a human approver after 2 review rounds
 ### The duty loop
 
 **Off unless the machine's owner starts the Hub with `BANNERET_PERSONA_DUTY_LOOP=1`.** There is no switch in the app
-yet. With it on, once a minute the Hub reads the queue of each persona this machine holds, and gives one request at a
-time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
+yet. With it on, once a minute the Hub looks at each persona this machine holds, and gives one thing at a time to a
+new agent run [apps/server/src/banneret/personas/dutyLoop.ts]. It has two sources:
 
-| State   | Event                                                              | Next                                                      |
-| ------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
-| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                    |
-| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                    |
-| judging | the run is over, with accept or refuse                             | idle; the relay records the decision                      |
-| working | the run is over, with a report                                     | idle; the report is held for the holder                   |
-| working | the same, with auto-post on                                        | idle; the report is posted and the request done           |
-| held    | the holder chooses **Post report**                                 | posted; the request is done                               |
-| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again          |
-| held    | **Post report**, on a request that no longer waits for one         | dropped; nothing is sent                                  |
-| held    | the relay cannot be reached when posting                           | held                                                      |
-| held    | the same person takes the duty again after a restart               | held                                                      |
-| either  | the run is not over, or waits for the holder                       | the same                                                  |
-| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                       |
-| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                 |
-| any     | the duty ends while the Hub runs                                   | idle; the run is stopped and held reports are dropped     |
-| any     | the Hub restarts                                                   | idle; held reports are kept, skipped requests tried again |
+- **The queue.** Requests, and channel mentions, which the relay adds to the same queue.
+- **A scheduled check,** when the approved bundle's settings have `dutyWatchMinutes` (never under 15). A run looks at
+  what the persona's instructions say to watch. Nothing else wakes the loop.
 
-Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
+| State    | Event                                                                         | Next                                                      |
+| -------- | ----------------------------------------------------------------------------- | --------------------------------------------------------- |
+| idle     | a scheduled check is due, and no earlier finding waits for the holder         | checking: a run looks                                     |
+| idle     | the queue holds a request the persona must judge                              | judging: a run decides                                    |
+| idle     | the queue holds an accepted request that has no report yet                    | working: a run does it                                    |
+| idle     | the same, or a check is due, on a machine the persona's settings do not allow | idle; the request waits, and the hand-off note says so    |
+| checking | the run is over, with nothing to report or no answer                          | idle; the next check is one interval later                |
+| checking | the run is over, with a finding                                               | idle; the finding is held for the holder like a report    |
+| judging  | the run is over, with accept or refuse                                        | idle; the relay records the decision                      |
+| working  | the run is over, with a report                                                | idle; the report is held for the holder                   |
+| working  | the same, with auto-post on                                                   | idle; the report is posted and the request done           |
+| held     | the holder chooses **Post report**                                            | posted; a request it answers is done                      |
+| held     | the holder chooses **Discard**                                                | dropped; this duty does not do the request again          |
+| held     | **Post report**, on a request that no longer waits for one                    | dropped; nothing is sent                                  |
+| held     | the relay cannot be reached when posting                                      | held                                                      |
+| held     | the same person takes the duty again after a restart                          | held                                                      |
+| any run  | the run is not over, or waits for the holder                                  | the same                                                  |
+| any run  | the relay cannot be reached with the answer                                   | the same; sent again a minute later                       |
+| any run  | the run cannot start, ends without an answer, or the relay refuses            | idle; a request is left for the holder                    |
+| any      | the duty ends while the Hub runs                                              | idle; the run is stopped and held reports are dropped     |
+| any      | the Hub restarts                                                              | idle; held reports are kept, skipped requests tried again |
+
+Each run is its own thread, titled after the persona and the request (or **Scheduled check**), with the same bundle, privacy, isolation and
 audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
 supervised, so risky steps wait for the holder's approval. The prompt carries the hand-off note and the request as
 data. Reading the queue and posting go through the Hub, which takes the answer from the run's last message: a
-short JSON verdict when it judges, the report itself when it works. **Share to persona reports** is not offered in a
-run.
+short JSON verdict when it judges, the report itself when it works or finds something. A check that replies
+`NOTHING TO REPORT` is dropped. **Share to persona reports** is not offered in a run.
 
 - **A run is over when its thread is.** A turn can end while the run still has a subagent, a background task, work
   it waits on, a question or a queued message; its last message is not the answer then. The Hub takes the last
@@ -1130,6 +1138,16 @@ run.
   allows once the old hold times out, they are back, and none is posted until they choose **Post report**.
 - **A report is posted once.** Before posting, the Hub asks the relay whether the request still waits for a report,
   so a post whose answer was lost is not sent again [apps/server/src/banneret/relay/Personas.ts].
+- **The loop keeps the hand-off note** [apps/server/src/banneret/personas/handOff.ts]. It adds one line for each
+  request it touched: the kind of request, who asked and where it stands, never the request's words or anything a run
+  wrote. The lines go out with every heartbeat, so a duty that lapses, or is let go for provider usage, still hands
+  over. A note a person saves is kept as they wrote it, and a release with an empty note keeps the loop's lines. When
+  a list is full, the loop's oldest lines go first.
+- **The settings can say where the work runs.** With `dutyRunsOn` set to `shared`, the loop does work and checks only
+  on a Hub on a [shared machine](pool-and-shared-machines.md) (a seat); with `sandbox`, only on a sandbox's
+  Hub, whose image has to turn the loop on. Elsewhere it still judges, and accepted requests wait for a holder there.
+  Any other value matches no machine. The Hub books and reaches no other machine for a persona: the holder takes the
+  duty from the Hub the work should run on.
 - **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
   and it is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed

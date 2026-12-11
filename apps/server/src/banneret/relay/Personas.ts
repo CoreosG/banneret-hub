@@ -27,6 +27,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Duration from "effect/Duration";
 
+import {
+  type DutyPlan,
+  dutyPlan,
+  type HandOffEntry,
+  handOffNote,
+  subjectOf,
+} from "../personas/handOff.ts";
+
 /** What a duty heartbeat reports about this machine's provider usage. */
 export interface DutyUsage {
   readonly exhausted: boolean;
@@ -67,7 +75,12 @@ type Proof = Extract<PersonaCommand, { op: "heartbeat" }>["proof"];
 interface Session {
   readonly proof: Proof;
   readonly operatorId: string;
+  readonly operator: PersonaHubRequest["requester"];
+  /** The hand-off note as last saved by a person, or as the duty started with it. */
   note: PersonaHubNote | undefined;
+  /** What the duty loop has seen happen to each request since, added to the note it sends. */
+  readonly log: Map<string, HandOffEntry>;
+  readonly plan: DutyPlan;
   readonly outbox: DutyOutbox;
 }
 /**
@@ -195,6 +208,8 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   result: PersonaHubResult,
 }) {}
 const refused = (result: PersonaHubResult) => new Refused({ result });
+/** The relay would not take what was written, as opposed to not answering. */
+const textRefused = ({ result }: Refused) => result.kind === "secret" || result.kind === "invalid";
 /** For what a person typed: the relay refusing it as such is worth saying. */
 const typed = (error: PersonaCallError): PersonaHubResult => {
   if (error.code === "secret_detected") return { kind: "secret" };
@@ -300,6 +315,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
         ...(usedUp.has(entry.id) && { releasedForUsage: true }),
       };
     usedUp.delete(entry.id);
+    const note = mine && handOffNote(mine.note, mine.log);
     return {
       ...base,
       duty: {
@@ -309,7 +325,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
         stale: duty.stale,
         ...(duty.usagePercent !== undefined && { usagePercent: duty.usagePercent }),
       },
-      ...(mine?.note && { note: mine.note }),
+      ...(note && { note }),
       ...(mine && { model: mine.proof.model }),
     };
   };
@@ -360,7 +376,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const session: Session = {
       proof,
       operatorId,
+      operator: person(start.session.operator),
       note: state.note,
+      log: new Map(),
+      plan: dutyPlan(state.bundle.settings),
       outbox: { personaName: entry.name, autoPost: false, reports: new Map(kept) },
     };
     sessions.set(personaId, session);
@@ -372,19 +391,24 @@ export function makePersonaDesk(relay: PersonaRelay) {
 
   /**
    * One heartbeat, with this machine's usage. Reporting it exhausted makes the relay release the
-   * duty, and its reply then names no holder.
+   * duty, and its reply then names no holder. It carries the hand-off note whenever the duty loop
+   * has added to it, so a duty that ends without a release still hands over.
    */
   const beat = Effect.fn("BanneretPersonas.beat")(function* (
     personaId: string,
+    session: Session,
     proof: Proof,
-    note?: PersonaHubNote,
+    written?: PersonaHubNote,
   ) {
     const usage = relay.usage ? yield* relay.usage(proof.model) : { exhausted: false };
-    const reply = yield* send(
-      personaId,
-      { op: "heartbeat", proof, ...(note && { note }), ...usage },
-      "duty",
-    );
+    const renew = (note: PersonaHubNote | undefined, why = refusal) =>
+      send(personaId, { op: "heartbeat", proof, ...(note && { note }), ...usage }, "duty", why);
+    const added =
+      !written && session.log.size > 0 ? handOffNote(session.note, session.log) : undefined;
+    const reply = yield* added
+      ? // A note the relay will not take must not cost the duty its renewal.
+        renew(added, typed).pipe(Effect.catchIf(textRefused, () => renew(undefined)))
+      : renew(written);
     if (usage.exhausted) usedUp.add(personaId);
     return reply;
   });
@@ -393,12 +417,16 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const session = yield* proofOf(personaId);
     const entry = yield* entryOf(personaId);
     if (entry.approvedHash === null) return yield* refused({ kind: "unavailable" });
-    yield* send(personaId, { op: "read_bundle", bundleHash: entry.approvedHash }, "bundle_content");
+    const { bundle } = yield* send(
+      personaId,
+      { op: "read_bundle", bundleHash: entry.approvedHash },
+      "bundle_content",
+    );
     const proof = { ...session.proof, bundleHash: entry.approvedHash };
-    const reply = yield* beat(personaId, proof);
+    const reply = yield* beat(personaId, session, proof);
     if (sessions.get(personaId) === session) {
       if (reply.duty?.operator.id === session.operatorId)
-        sessions.set(personaId, { ...session, proof });
+        sessions.set(personaId, { ...session, proof, plan: dutyPlan(bundle.settings) });
       else endSession(personaId);
     }
     wakeLoop();
@@ -411,8 +439,19 @@ export function makePersonaDesk(relay: PersonaRelay) {
     release: boolean,
   ) {
     const session = yield* proofOf(personaId);
+    const letGo = (written: PersonaHubNote, why = refusal) =>
+      send(personaId, { op: "release", proof: session.proof, note: written }, "duty", why);
+    // A release with nothing written keeps what the duty loop saw, instead of blanking it.
+    const added =
+      !note.goal && !note.done && !note.next && session.log.size > 0
+        ? handOffNote(session.note, session.log)
+        : undefined;
     const reply = release
-      ? yield* send(personaId, { op: "release", proof: session.proof, note }, "duty").pipe(
+      ? yield* (
+          added
+            ? letGo(added, typed).pipe(Effect.catchIf(textRefused, () => letGo(note)))
+            : letGo(note)
+        ).pipe(
           // Once the relay says the duty is released or not ours, renewing it would only fail;
           // a relay that cannot be reached keeps the session so the release can be tried again.
           Effect.tapError(({ result }) =>
@@ -422,9 +461,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
             }),
           ),
         )
-      : yield* beat(personaId, session.proof, note);
+      : yield* beat(personaId, session, session.proof, note);
     if (release || reply.duty?.operator.id !== session.operatorId) endSession(personaId);
-    else session.note = note;
+    else {
+      session.note = note;
+      session.log.clear();
+    }
     return yield* persona(personaId);
   });
 
@@ -822,22 +864,65 @@ export function makePersonaDesk(relay: PersonaRelay) {
       return save(personaId, session);
     });
     if (publish)
-      yield* postOnce(personaId, session.proof, requestId, report.text).pipe(
+      yield* (
+        report.selfDirected
+          ? send(
+              personaId,
+              { op: "report", proof: session.proof, text: report.text },
+              "report",
+            ).pipe(Effect.asVoid)
+          : postOnce(personaId, session.proof, requestId, report.text)
+      ).pipe(
         // A closed request can take no report; any other failure leaves it waiting.
         Effect.tapError(({ result }) => (result.kind === "closed" ? settled : Effect.void)),
       );
     yield* settled;
+    if (!report.selfDirected)
+      session.log.set(requestId, {
+        status: publish ? "reported" : "discarded",
+        subject: session.log.get(requestId)?.subject ?? `a request from ${report.requester.login}`,
+      });
     return { kind: "decided" } satisfies PersonaHubResult;
   });
+
+  /** Keeps one report for the holder, and posts it at once when they turned auto-post on. */
+  const hold = (
+    personaId: string,
+    sessionId: string,
+    report: Pick<
+      PersonaHubHeldReport,
+      "requestId" | "request" | "requester" | "text" | "selfDirected"
+    >,
+    held: (session: Session) => void = () => {},
+  ) =>
+    lockFor(personaId).withPermits(1)(
+      Effect.gen(function* () {
+        const session = yield* sameDuty(personaId, sessionId);
+        const { outbox } = session;
+        // Posted or discarded already.
+        if (outbox.reports.get(report.requestId) === null) return;
+        outbox.reports.set(report.requestId, {
+          personaId,
+          personaName: outbox.personaName,
+          ...report,
+          at: DateTime.formatIso(yield* DateTime.now),
+        });
+        held(session);
+        // Saved before it is posted, so a restart in between loses nothing.
+        yield* save(personaId, session);
+        if (outbox.autoPost) yield* decideReport(personaId, report.requestId, true);
+      }),
+    );
 
   /** What the duty loop may do with the duties this machine holds. */
   const duty = {
     held: () =>
-      [...sessions].map(([personaId, { proof, note }]) => ({
+      [...sessions].map(([personaId, { proof, note, log, plan }]) => ({
         personaId,
         session: proof.sessionId,
         model: proof.model,
-        note,
+        note: handOffNote(note, log),
+        ...plan,
       })),
     /** Resolves when a duty session ends: released, taken by someone else or expired. */
     ended: Queue.take(dutyEnded),
@@ -853,43 +938,61 @@ export function makePersonaDesk(relay: PersonaRelay) {
     judge: (
       personaId: string,
       sessionId: string,
-      requestId: string,
+      of: PersonaHubRequest,
       decision: "accept" | "refuse",
       reason: string,
     ) =>
       lockFor(personaId).withPermits(1)(
-        Effect.flatMap(sameDuty(personaId, sessionId), ({ proof, outbox }) =>
-          judge(
+        Effect.gen(function* () {
+          const { proof, outbox, log } = yield* sameDuty(personaId, sessionId);
+          yield* judge(
             personaId,
             proof,
-            requestId,
+            of.id,
             decision,
             outbox.autoPost ? reason : VERDICT[decision],
-          ),
-        ),
-      ),
-    /** One run's report: held for the holder, and posted at once when they turned auto-post on. */
-    report: (personaId: string, sessionId: string, of: PersonaHubRequest, text: string) =>
-      lockFor(personaId).withPermits(1)(
-        Effect.gen(function* () {
-          const session = yield* sameDuty(personaId, sessionId);
-          const { outbox } = session;
-          // Posted or discarded already.
-          if (outbox.reports.get(of.id) === null) return;
-          outbox.reports.set(of.id, {
-            personaId,
-            personaName: outbox.personaName,
-            requestId: of.id,
-            request: of.text,
-            requester: of.requester,
-            text,
-            at: DateTime.formatIso(yield* DateTime.now),
+          );
+          log.set(of.id, {
+            status: decision === "accept" ? "accepted" : "declined",
+            subject: subjectOf(of),
           });
-          // Saved before it is posted, so a restart in between loses nothing.
-          yield* save(personaId, session);
-          if (outbox.autoPost) yield* decideReport(personaId, of.id, true);
         }),
       ),
+    /** One run's report on a request. */
+    report: (personaId: string, sessionId: string, of: PersonaHubRequest, text: string) =>
+      hold(
+        personaId,
+        sessionId,
+        { requestId: of.id, request: of.text, requester: of.requester, text },
+        ({ log }) => log.set(of.id, { status: "unposted", subject: subjectOf(of) }),
+      ),
+    /** What a scheduled check found. It answers no request, so the holder stands as who asked. */
+    observed: (personaId: string, sessionId: string, id: string, text: string) =>
+      Effect.flatMap(sameDuty(personaId, sessionId), ({ operator }) =>
+        hold(personaId, sessionId, {
+          requestId: id,
+          request: "Scheduled check",
+          requester: operator,
+          text,
+          selfDirected: true,
+        }),
+      ),
+    /** True while an earlier check's finding still waits for the holder. */
+    observationWaiting: (personaId: string) =>
+      [...(sessions.get(personaId)?.outbox.reports.values() ?? [])].some(
+        (report) => report?.selfDirected,
+      ),
+    /** Notes where a request stands, for the hand-off note. */
+    mark: (
+      personaId: string,
+      sessionId: string,
+      of: PersonaHubRequest,
+      status: "working" | "waiting" | "unfinished",
+    ) => {
+      const session = sessions.get(personaId);
+      if (session?.proof.sessionId === sessionId)
+        session.log.set(of.id, { status, subject: subjectOf(of) });
+    },
     /** True when this duty already has the request's report, so it is not done again. */
     reported: (personaId: string, requestId: string) =>
       sessions.get(personaId)?.outbox.reports.has(requestId) === true,
@@ -1026,7 +1129,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
             // A note, release or reload that ran while this waited already settled the session.
             sessions.get(personaId) !== session
               ? Effect.void
-              : beat(personaId, session.proof).pipe(
+              : beat(personaId, session, session.proof).pipe(
                   Effect.tap((reply) =>
                     Effect.sync(() => {
                       if (reply.duty?.operator.id !== session.operatorId) endSession(personaId);

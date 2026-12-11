@@ -25,7 +25,7 @@ const config = {
   showUsage: false,
   delegatePermissions: {},
 };
-const bundle = (instructions) => ({ instructions, skills: [], tools: [], settings: {} });
+const bundle = (instructions, settings = {}) => ({ instructions, skills: [], tools: [], settings });
 
 async function enrol(relay, login, role, usage, saved) {
   const client = new RelayClient(relay.url);
@@ -103,8 +103,11 @@ export async function startPersonaCompany(options = {}) {
     const kim = await enrol(relay, "kim", "persona_operator");
     const ria = await enrol(relay, "ria", "staff");
     const command = (who, body) => who.call("POST", "personas/" + PERSONA_ID, body);
-    const approve = async (instructions) => {
-      const { bundleHash } = await command(kim, { op: "put_bundle", bundle: bundle(instructions) });
+    const approve = async (instructions, settings) => {
+      const { bundleHash } = await command(kim, {
+        op: "put_bundle",
+        bundle: bundle(instructions, settings),
+      });
       await command(kim, { op: "approve_bundle", bundleHash });
     };
     if (!options.empty) {
