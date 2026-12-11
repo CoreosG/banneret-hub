@@ -151,7 +151,7 @@ const dutyMachine: DutyMachine = isSandboxRuntime
   : configuredPoolHostId()
     ? "shared"
     : "own";
-/** A shared machine whose owner turned the duty loop on runs other machines' duty work. */
+/** A shared machine with the duty loop on runs the duty work a holder's other machine sends. */
 const takesSeatRuns = Effect.map(dutyLoopEnabled, (on) => on && dutyMachine === "shared");
 
 /** What a duty run's thread is for: the duty session held here, or the person who holds it. */
@@ -299,6 +299,27 @@ const startRun = Effect.fn("PersonaChats.startDutyRun")(function* (
   return thread.threadId;
 });
 
+const readRun = Effect.fn("PersonaChats.readDutyRun")(function* (threadId: string) {
+  const threads = yield* ThreadManagementService;
+  const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
+  // A run the holder deleted is over, with nothing to send.
+  if (!shell) return { ended: true };
+  const { runs, messages } = yield* threads.getThreadRecords(ThreadId.make(threadId), [
+    "runs",
+    "messages",
+  ]);
+  const queuedTurn = threadHasQueuedTurnStart(shell, yield* Clock.currentTimeMillis);
+  return dutyRunState({ ...shell, queuedTurn }, runs, messages);
+});
+
+const stopRun = Effect.fn("PersonaChats.stopDutyRun")(function* (id: string) {
+  const threadId = ThreadId.make(id);
+  // Its tools go first, so nothing is offered while the agent process is being ended.
+  revokePersona(threadId);
+  const threads = yield* ThreadManagementService;
+  if (yield* threads.getThreadShell(threadId)) yield* threads.forceStopThread({ threadId });
+});
+
 /** Duty runs as threads: one new thread for each. */
 const threadRunner = (relayOrigin: string) => ({
   start: (task: DutyTask) =>
@@ -309,25 +330,8 @@ const threadRunner = (relayOrigin: string) => ({
       { title: dutyTitle(task), session: task.session },
       task.prompt,
     ),
-  read: Effect.fn("PersonaChats.readDutyRun")(function* (threadId: string) {
-    const threads = yield* ThreadManagementService;
-    const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
-    // A run the holder deleted is over, with nothing to send.
-    if (!shell) return { ended: true };
-    const { runs, messages } = yield* threads.getThreadRecords(ThreadId.make(threadId), [
-      "runs",
-      "messages",
-    ]);
-    const queuedTurn = threadHasQueuedTurnStart(shell, yield* Clock.currentTimeMillis);
-    return dutyRunState({ ...shell, queuedTurn }, runs, messages);
-  }),
-  stop: Effect.fn("PersonaChats.stopDutyRun")(function* (id: string) {
-    const threadId = ThreadId.make(id);
-    // Its tools go first, so nothing is offered while the agent process is being ended.
-    revokePersona(threadId);
-    const threads = yield* ThreadManagementService;
-    if (yield* threads.getThreadShell(threadId)) yield* threads.forceStopThread({ threadId });
-  }),
+  read: readRun,
+  stop: stopRun,
 });
 
 /** This shared machine's side of a run another machine sends: the same threads, admitted here. */
@@ -340,15 +344,8 @@ const seatMachine = {
       { title: input.title, seatFor: input.operatorId },
       input.prompt,
     ),
-  read: Effect.fn("PersonaChats.readSeatRun")(function* (threadId: string) {
-    const chat = yield* chatOf(threadId);
-    if (chat?.seatFor === undefined) return null;
-    return yield* threadRunner(chat.relayOrigin).read(threadId);
-  }),
-  stop: Effect.fn("PersonaChats.stopSeatRun")(function* (threadId: string) {
-    const chat = yield* chatOf(threadId);
-    if (chat) yield* threadRunner(chat.relayOrigin).stop(threadId);
-  }),
+  read: readRun,
+  stop: stopRun,
   held: Effect.fn("PersonaChats.seatRunHeld")(function* (input: SeatRunStart) {
     const desk = yield* (yield* BanneretRelayFeed).personaDesk(input.relayOrigin);
     return desk ? yield* desk.seat.held(input.personaId, input.operatorId) : false;

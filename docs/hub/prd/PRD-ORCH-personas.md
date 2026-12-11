@@ -103,8 +103,8 @@ Approved PRD · 2026-12-01. Partly built.
   work. Judging happens where the duty is held. The Hub starts no sandbox: a booked one needs its owner to pair it
   within three minutes.
 - Agent decision, pending review: a holder's Hub sends `shared` work to the first linked environment that takes it. A
-  shared machine takes it only if its own owner turned the duty loop on and it is joined as the person on duty, so
-  nobody's machine runs another person's duty.
+  shared machine takes it only if its duty loop is on and it is joined as the person on duty, so nobody's machine
+  runs another person's duty.
 - Agent decision, pending review: the shared machine has the company admit each turn as a personal session of the
   holder, so the holder needs `persona.use` as well as `persona.assume`. The run gets the shared memory, not the
   holder's own notes.

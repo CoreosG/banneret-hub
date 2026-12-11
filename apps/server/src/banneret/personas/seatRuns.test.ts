@@ -39,7 +39,7 @@ const fakeMachine = () => {
     now,
     machine: {
       open: (run: SeatRunStart) => Effect.sync(() => `run-${opened.push(run)}`),
-      read: (id: string) => Effect.sync(() => (id.startsWith("run-") ? now.state : null)),
+      read: () => Effect.sync(() => now.state),
       stop: (id: string) => Effect.sync(() => void stopped.push(id)),
       held: () => Effect.sync(() => now.holds),
     },
@@ -51,13 +51,13 @@ describe("a shared machine's duty runs", () => {
     Effect.gen(function* () {
       const { machine, opened, stopped } = fakeMachine();
       const runs = makeSeatRuns(machine);
-      expect(yield* runs.start(input("first"))).toBe("run-1");
-      expect(yield* runs.start(input("first"))).toBe("run-1");
+      expect(yield* runs.start("link", input("first"))).toBe("run-1");
+      expect(yield* runs.start("link", input("first"))).toBe("run-1");
       expect(opened).toHaveLength(1);
 
       // Asking about the run is what keeps it going.
       yield* TestClock.adjust("4 minutes");
-      yield* runs.state("run-1");
+      yield* runs.state("link", "run-1");
       yield* TestClock.adjust("4 minutes");
       yield* runs.sweep;
       expect(stopped).toEqual([]);
@@ -71,7 +71,7 @@ describe("a shared machine's duty runs", () => {
     Effect.gen(function* () {
       const { machine, stopped, now } = fakeMachine();
       const runs = makeSeatRuns(machine);
-      yield* runs.start(input("first"));
+      yield* runs.start("link", input("first"));
       yield* runs.sweep;
       expect(stopped).toEqual([]);
       now.holds = false;
@@ -84,19 +84,33 @@ describe("a shared machine's duty runs", () => {
     Effect.gen(function* () {
       const { machine, stopped } = fakeMachine();
       const runs = makeSeatRuns(machine);
-      expect(yield* runs.state("some-thread")).toBeNull();
-      yield* runs.stop("some-thread");
+      expect(yield* runs.state("link", "some-thread")).toBeNull();
+      expect(yield* runs.stop("link", "some-thread")).toBe(false);
       expect(stopped).toEqual([]);
+    }),
+  );
+
+  it.effect("belong to the link that started them, even to another that knows the key", () =>
+    Effect.gen(function* () {
+      const { machine, stopped } = fakeMachine();
+      const runs = makeSeatRuns(machine);
+      expect(yield* runs.start("link", input("first"))).toBe("run-1");
+      // The other link gets a run of its own, admitted like any other.
+      expect(yield* runs.start("other-link", input("first"))).toBe("run-2");
+      expect(yield* runs.state("other-link", "run-1")).toBeNull();
+      expect(yield* runs.stop("other-link", "run-1")).toBe(false);
+      expect(stopped).toEqual([]);
+      expect(yield* runs.state("link", "run-1")).toEqual({ ended: false });
     }),
   );
 });
 
 /** Who each bearer token signs in as on the shared machine. */
-const SESSIONS: Record<string, { peerLink: boolean; access: string }> = {
-  "full-link": { peerLink: true, access: "full-access" },
-  "limited-link": { peerLink: true, access: "approval-required" },
-  "reading-link": { peerLink: true, access: "read-only" },
-  "outside-agent": { peerLink: false, access: "full-access" },
+const SESSIONS: Record<string, { sessionId: string; peerLink: boolean; access: string }> = {
+  "full-link": { sessionId: "s1", peerLink: true, access: "full-access" },
+  "limited-link": { sessionId: "s2", peerLink: true, access: "approval-required" },
+  "reading-link": { sessionId: "s3", peerLink: true, access: "read-only" },
+  "outside-agent": { sessionId: "s4", peerLink: false, access: "full-access" },
 };
 
 /** The shared machine's routes, served in memory, and a holder's runner that calls them. */
@@ -192,6 +206,21 @@ describe("a duty run sent over a link", () => {
       });
       expect(yield* holder.start(task)).toBeNull();
       expect(opened).toEqual([]);
+    }),
+  );
+
+  it.effect("is not read or stopped over another link", () =>
+    Effect.gen(function* () {
+      const { machine, stopped, now } = fakeMachine();
+      yield* installSeatRuns(makeSeatRuns(machine));
+      const holder = yield* linked({ token: "full-link" });
+      const other = yield* linked({ token: "limited-link" });
+      const id = yield* holder.start(task);
+      now.state = { ended: true, turn: "turn-1", reply: "The dates differ." };
+      // To the other link there is no such run, so no report either.
+      expect(yield* other.read(id!)).toEqual({ ended: true });
+      yield* other.stop(id!);
+      expect(stopped).toEqual([]);
     }),
   );
 
