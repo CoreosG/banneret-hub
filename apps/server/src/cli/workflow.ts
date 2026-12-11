@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { threadWorkspaceFlag } from "../banneret/localThreadCli.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
@@ -515,4 +516,5 @@ export const workflowCommand = Command.make("workflow").pipe(
     hooksCommand,
     storeCommand,
   ]),
+  Command.withGlobalFlags([threadWorkspaceFlag]),
 );

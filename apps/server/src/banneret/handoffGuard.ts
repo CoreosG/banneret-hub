@@ -5,6 +5,8 @@ import { resolveWorkspacePolicy, toolAsksFirst } from "./workspacePolicy.ts";
 import {
   OrchestratorMcpFailure,
   ThreadHandoffError,
+  repositoryGroupingKeyOf,
+  uncontestedWorkspaceOwnerOfKeys,
   type BanneretWorkspace,
   type EnvironmentId,
   type OrchestrationProjectShell,
@@ -23,7 +25,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
 import { importedThreadId, SCRATCH_DESTINATION } from "./handoffDestination.ts";
-import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -38,7 +39,7 @@ import { linkSessions } from "./peerLinkEnvironment.ts";
 import { forwardingLayer } from "./linkedPeerRuntime.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
-import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { ownerOf, ownersByKey, projectPathKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
 import { designationLock, readDesignations, reserveHandoffStart } from "./OrchestratorState.ts";
 import { VerifiedInputAuthor } from "./messageProvenance.ts";
@@ -49,15 +50,9 @@ import {
   rolesToFollow,
   syncCompanyQuietly,
 } from "./OrchestratorRelay.ts";
-import { holdContinuation } from "./HeldContinuations.ts";
 import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
 import { readRelayDesignations } from "./relay/Designations.ts";
-import {
-  recordScratchOwner,
-  reserveUnassigned,
-  settleReservation,
-  withImportLock,
-} from "./ScratchOwnership.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
 
 const MACHINE_PAGES = 10;
 
@@ -172,17 +167,21 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
     enrichment.readRepositoryIdentity,
   );
   if (!source) return yield* refused("This thread's workspace cannot be read.");
-  if (input.projectId === SCRATCH_DESTINATION && !source.scratch)
-    return yield* refused("Only a No project thread continues in another machine's No project.");
+  // No project keeps the thread's workspace (the receiver checks it again), except a Solo one's,
+  // which only a project there can keep.
+  if (input.projectId === SCRATCH_DESTINATION) {
+    if (!source.scratch && source.owner?.kind === "solo")
+      return yield* refused(
+        `Choose a project there: a ${source.owner.name} thread stays in its workspace.`,
+      );
+    return;
+  }
   if (source.scratch) {
-    // No project goes to No project, in the same workspace (the receiver checks the workspace again).
-    if (input.projectId !== undefined && input.projectId !== SCRATCH_DESTINATION)
+    if (input.projectId !== undefined)
       return yield* refused("A No project thread continues in the other machine's No project.");
     return;
   }
-  const identity = source.scratch
-    ? null
-    : yield* enrichment.readRepositoryIdentity(thread.worktreePath ?? source.root);
+  const identity = yield* enrichment.readRepositoryIdentity(thread.worktreePath ?? source.root);
   // Upstream's own choices: the projects there with this thread's repository.
   const option = (yield* handoff.options(input.threadId)).find(
     (candidate) => candidate.environmentId === input.environmentId,
@@ -205,7 +204,10 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
     return yield* refused("That project belongs to another workspace.");
 });
 
-/** The company workspace a thread belongs to, or null. Other threads are the person's own. */
+/**
+ * Whose a thread is, decided on the machine it leaves from the workspace claims: a company's, or the
+ * person's own. A thread whose owner cannot be told stays.
+ */
 const originOf = Effect.fn("Banneret.handoffOrigin")(function* (thread: {
   readonly id: ThreadId;
   readonly projectId: ProjectId;
@@ -219,14 +221,22 @@ const originOf = Effect.fn("Banneret.handoffOrigin")(function* (thread: {
     enrichment.readRepositoryIdentity,
   );
   if (!source) return yield* refused("This thread's workspace cannot be read.");
-  return source.owner?.kind === "enterprise" ? source.owner.id : null;
+  if (source.owner?.kind === "enterprise") return { workspaceId: source.owner.id };
+  // A No project thread is owned by its own record, not by a folder.
+  if (source.scratch) return { workspaceId: null };
+  const identity = yield* enrichment.readRepositoryIdentity(source.root);
+  return {
+    workspaceId: null,
+    folder: source.root,
+    ...(identity === null ? {} : { repository: repositoryGroupingKeyOf(identity) }),
+  };
 });
 
 /**
  * The sender's half once more, at the moment the import is sent, which can be after a turn ended
- * and the bundle was packed: a thread that took a task lease meanwhile stays. Names the company
- * the thread belongs to, which the receiver checks against its own link record. A take that
- * follows finds the move "departing" and is refused (`holdThreadLease`).
+ * and the bundle was packed: a thread that took a task lease meanwhile stays. Says whose the thread
+ * is, which the receiver checks against its own records. A take that follows finds the move
+ * "departing" and is refused (`holdThreadLease`).
  */
 const departureCheck = Effect.fn("Banneret.departureCheck")(function* (threadId: ThreadId) {
   yield* withThreadLeaseLock(requireNoThreadLease(threadId));
@@ -247,10 +257,10 @@ export const departureForwarding = Layer.effect(
       return departureCheck(input.source.threadId).pipe(
         Effect.provideContext(context),
         Effect.mapError((cause) => deny(cause.message)),
-        Effect.flatMap((workspaceId) =>
+        Effect.flatMap((origin) =>
           forwarding.call(scope, tool, environmentId, {
             ...input,
-            source: { ...input.source, workspaceId },
+            source: { ...input.source, ...origin },
           } as typeof params),
         ),
       );
@@ -335,7 +345,7 @@ export const layer = Layer.effect(
           Effect.orElseSucceed(() => false),
         );
         return scratch
-          ? offered.map((option) =>
+          ? offered.map(({ projectChoices, ...option }) =>
               option.projectId === null && option.projectSelectionRequired === true
                 ? {
                     ...option,
@@ -343,7 +353,7 @@ export const layer = Layer.effect(
                     reason: null,
                     projectSelectionRequired: false,
                   }
-                : option,
+                : { ...option, ...(projectChoices === undefined ? {} : { projectChoices }) },
             )
           : offered;
       }),
@@ -431,17 +441,35 @@ const readOwners = withHubState(
 );
 
 /**
- * The receiving half: a company's thread lands only in that company's project, from a machine its
- * relay lists. A Personal claim that cannot be proven (a listed or unknown machine) is refused into
- * a project and accepted into No project as `unassigned`, which the caller marks before the thread
- * exists. `source.environmentId` is the machine this receiver's own link record names, or null.
+ * What a move says about whose thread it is. `environmentId` is the machine this receiver's own link
+ * record names, or null. `workspaceId` is the company, null for the person's own, or absent when the
+ * sender decided nothing. `claimKeys` name the folder and repository the thread comes from.
+ */
+interface HandoffSource {
+  readonly environmentId: EnvironmentId | null;
+  readonly workspaceId: string | null | undefined;
+  readonly claimKeys?: ReadonlyArray<string>;
+}
+
+const sourceClaimKeys = (source: OrchestratorMcpThreadImportInput["source"]) =>
+  source.folder === undefined
+    ? []
+    : [
+        projectPathKey(source.environmentId, source.folder),
+        ...(source.repository === undefined ? [] : [`repo:${source.repository}`]),
+      ];
+
+/**
+ * The receiving half. A company's thread lands only in its company's project, from a machine that
+ * relay lists. The person's own lands anywhere but a company's project, unless the claims here say a
+ * company owns where it comes from. A move naming no owner is refused where there is a company.
  */
 export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(function* (
   project: Pick<
     OrchestrationProjectShell,
     "id" | "workspaceRoot" | "repositoryIdentity" | "legacyScratch"
   >,
-  source: { readonly environmentId: EnvironmentId | null; readonly workspaceId: string | null },
+  source: HandoffSource,
   here: { readonly environmentId: EnvironmentId },
 ) {
   const enrichment = yield* Effect.serviceOption(ProjectEnrichmentService);
@@ -451,45 +479,53 @@ export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(funct
         .pipe(Effect.orElseSucceed(() => project.repositoryIdentity ?? null))
     : (project.repositoryIdentity ?? null);
   const workspaces = yield* readOwners;
+  const owners = ownersByKey(workspaces);
   const owner = ownerOf(
-    ownersByKey(workspaces),
+    owners,
     { id: project.id, workspaceRoot: project.workspaceRoot, repositoryIdentity: identity },
     here.environmentId,
   );
   if (owner === null) return yield* deny("Several workspaces claim this project.");
-  const listedIn = (company: BanneretWorkspace) =>
-    company.relay !== undefined && source.environmentId !== null
-      ? relayHasMachine(company.relay.origin, source.environmentId)
-      : Effect.succeed(false);
-  // The sender says where the thread comes from; a company's thread lands only in that company.
-  if (source.workspaceId !== null && owner?.id !== source.workspaceId)
+  const company = owner?.kind === "enterprise" ? owner : undefined;
+  if (source.workspaceId === undefined) {
+    if (workspaces.some((workspace) => workspace.kind === "enterprise" && !workspace.deleted))
+      return yield* deny(
+        "This move does not say whose the thread is. Update Banneret Hub on the sending machine, then move it again.",
+      );
+  } else if (source.workspaceId === null) {
+    if (company)
+      return yield* deny(
+        `This project belongs to ${company.name}, and this thread does not. Choose another project there, or No project.`,
+      );
+    const from = uncontestedWorkspaceOwnerOfKeys(owners, source.claimKeys ?? []);
+    if (from === null)
+      return yield* deny(
+        "This machine cannot tell which workspace the folder this thread comes from is in. Open Banneret Hub on both machines so their workspaces match, then move the thread again.",
+      );
+    if (from?.kind === "enterprise")
+      return yield* deny(
+        `The folder this thread comes from belongs to ${from.name}. Open Banneret Hub on the sending machine so it picks that up, then move the thread again.`,
+      );
+  } else if (owner?.id !== source.workspaceId) {
     return yield* deny(
       "This thread belongs to a company workspace and cannot land in this project.",
     );
-  let unassigned = false;
-  if (source.workspaceId === null) {
-    const folders = yield* Effect.serviceOption(ManagedProjectFolders);
-    const scratch =
-      project.legacyScratch === true ||
-      (Option.isSome(folders) && (yield* folders.value.isScratchProject(project.id)));
-    for (const company of workspaces.filter((w) => w.kind === "enterprise" && w.relay)) {
-      if (source.environmentId === null || (yield* listedIn(company))) {
-        if (!scratch)
-          return yield* deny(
-            `A thread from a machine in ${company.name} must say it is ${company.name}'s. Move it into No project instead, or move it after it arrives.`,
-          );
-        unassigned = true;
-      }
-    }
   }
-  if (owner?.kind === "enterprise" && !(yield* listedIn(owner)))
-    return yield* deny(`This project belongs to ${owner.name}; the sending machine is not in it.`);
-  return { unassigned };
+  if (company && !(yield* listedIn(company, source.environmentId)))
+    return yield* deny(
+      `This project belongs to ${company.name}; the sending machine is not in it.`,
+    );
 });
+
+/** Whether the company's relay lists the sending machine. A machine nobody can name is not listed. */
+const listedIn = (company: BanneretWorkspace, environmentId: EnvironmentId | null) =>
+  company.relay !== undefined && environmentId !== null
+    ? relayHasMachine(company.relay.origin, environmentId)
+    : Effect.succeed(false);
 
 /**
  * A No project thread lands in this machine's No project, in the workspace the sender names. A company's
- * thread needs that company joined here and the sending machine in its relay; a Personal claim is held to the
+ * thread needs that company joined here and the sending machine in its relay; any other is held to the
  * same rule as for a project (`guardHandoffImport`).
  */
 const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
@@ -497,10 +533,11 @@ const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
     OrchestrationProjectShell,
     "id" | "workspaceRoot" | "repositoryIdentity" | "legacyScratch"
   >,
-  source: { readonly environmentId: EnvironmentId | null; readonly workspaceId: string | null },
+  source: HandoffSource,
   here: { readonly environmentId: EnvironmentId },
 ) {
-  if (source.workspaceId === null) return yield* guardHandoffImport(scratch, source, here);
+  if (typeof source.workspaceId !== "string")
+    return yield* guardHandoffImport(scratch, source, here);
   const company = (yield* readOwners).find(
     (workspace) =>
       workspace.id === source.workspaceId &&
@@ -518,17 +555,7 @@ const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
     return yield* deny(
       `This thread belongs to ${company.name}; the sending machine is not in it, or ${company.name}'s relay could not be reached to confirm it.`,
     );
-  return { unassigned: false };
 });
-
-/** Runs `effect` with no calling agent in scope, which is how a thread reads as there when hidden. */
-const asNoCaller = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.updateContext(
-      (context: Context.Context<R>) =>
-        Context.omit(McpInvocationContext)(context) as Context.Context<R>,
-    ),
-  );
 
 /** The machine this receiver's own record names for a link session; the payload's claim is not used. */
 const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
@@ -542,15 +569,6 @@ const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
     null
   );
 });
-
-/**
- * The guarded import again, under a name the server's own services do not use. An HTTP call's services
- * win over the ones a tool was registered with, so the tool call is handed this one (`advertisingServer`).
- */
-export const GuardedThreadImport = Context.Reference<ThreadImportService["Service"] | undefined>(
-  "banneret/GuardedThreadImport",
-  { defaultValue: () => undefined },
-);
 
 /** Upstream's thread import, behind the receiving half of the check. */
 export const importLayer = Layer.effectContext(
@@ -588,12 +606,16 @@ export const importLayer = Layer.effectContext(
         const sender = yield* linkedEnvironment(input.linkOrigin?.sessionId);
         if (sender !== null && sender !== input.source.environmentId)
           return yield* deny("The sending machine is not the one this link was made with.");
-        const claim = input.source.workspaceId ?? null;
+        const claim = input.source.workspaceId;
+        const from = {
+          environmentId: sender,
+          workspaceId: claim,
+          claimKeys: sourceClaimKeys(input.source),
+        };
         const toScratch = input.projectId === SCRATCH_DESTINATION;
         const folders = yield* Effect.serviceOption(ManagedProjectFolders);
         let landing = input;
         let scratchOwner: string | null = null;
-        let unassigned = false;
         if (toScratch) {
           if (Option.isNone(folders)) return yield* deny("This machine has no No project.");
           const scratch = yield* folders.value.ensureScratchProject.pipe(
@@ -603,11 +625,7 @@ export const importLayer = Layer.effectContext(
             .getShell(scratch.projectId)
             .pipe(Effect.mapError(() => deny("This project cannot be read.")));
           if (Option.isNone(shell)) return yield* deny("This machine's No project cannot be read.");
-          unassigned = (yield* guardScratchImport(
-            shell.value,
-            { environmentId: sender, workspaceId: claim },
-            { environmentId },
-          )).unassigned;
+          yield* guardScratchImport(shell.value, from, { environmentId });
           // A bundle brings its own folder (`handoffCheckout`).
           const folder =
             input.bundle !== undefined
@@ -628,24 +646,18 @@ export const importLayer = Layer.effectContext(
             projectId: scratch.projectId,
             ...(Option.isSome(folder) ? { worktreePath: folder.value } : {}),
           };
-          scratchOwner = unassigned ? null : (claim ?? "personal");
+          scratchOwner = claim ?? "personal";
         }
         const project = yield* projects
           .getShell(landing.projectId)
           .pipe(Effect.mapError(() => deny("This project cannot be read.")));
         if (Option.isNone(project)) return yield* imports.importThread(landing);
-        if (!toScratch)
-          unassigned = (yield* guardHandoffImport(
-            project.value,
-            { environmentId: sender, workspaceId: claim },
-            { environmentId },
-          )).unassigned;
+        if (!toScratch) yield* guardHandoffImport(project.value, from, { environmentId });
         // The thread keeps its group only where every thread of it here is in the same workspace.
         if (landing.group !== undefined) {
           const joined = { id: importedThreadId(input.source), ...landing };
           const groupId = landing.group.id;
           const keeps =
-            !unassigned &&
             Option.isSome(folders) &&
             (yield* withRoleServices(
               makeThreadGroupsFor(threads, projects).pipe(
@@ -658,62 +670,6 @@ export const importLayer = Layer.effectContext(
             landing = ungrouped;
           }
         }
-        /**
-         * A Personal claim nobody can vouch for lands owned by no workspace, and its agent does not
-         * continue until a person has assigned it: no continuation prompt goes with it. The prompt is kept,
-         * and the person's Continue sends it once they have chosen the thread's workspace.
-         */
-        const importUnassigned = (input: typeof landing) => {
-          const { continuationPrompt, ...held } = input;
-          const threadId = importedThreadId(input.source);
-          // Read as no caller, so a hidden (unassigned) thread still reads as there.
-          const shell = asNoCaller(threads.getThreadShell(threadId));
-          // One attempt at a time per thread: a failed attempt settles only the mark it reserved.
-          return withImportLock(
-            threadId,
-            Effect.gen(function* () {
-              const there = yield* shell.pipe(
-                Effect.mapError(() => deny("This thread cannot be read.")),
-              );
-              // A retry that finds the thread leaves its owner alone; it may be a person's choice by now.
-              if (there !== null) return yield* imports.importThread(held);
-              // The mark is made before the thread exists, so no view ever shows it as Personal.
-              yield* withHubState(
-                reserveUnassigned(threadId),
-                "This machine cannot record who owns this thread.",
-              ).pipe(Effect.mapError(() => deny("This thread's workspace cannot be recorded.")));
-              const arrived = yield* imports.importThread(held).pipe(
-                Effect.onExit((exit) =>
-                  Effect.gen(function* () {
-                    const absent =
-                      exit._tag === "Failure" &&
-                      (yield* shell.pipe(
-                        Effect.map((found) => found === null),
-                        Effect.orElseSucceed(() => false),
-                      ));
-                    yield* withHubState(settleReservation(threadId, absent), "no state");
-                  }).pipe(Effect.ignore, Effect.uninterruptible),
-                ),
-              );
-              // Kept once the thread exists; a machine that cannot keep it just offers no Continue.
-              if (continuationPrompt !== undefined)
-                yield* withHubState(
-                  holdContinuation(threadId, {
-                    prompt: continuationPrompt,
-                    title: input.title,
-                    from: {
-                      environmentId: input.source.environmentId,
-                      threadId: input.source.threadId,
-                    },
-                  }),
-                  "no state",
-                ).pipe(Effect.ignore);
-              return arrived;
-            }),
-          );
-        };
-        // An unassigned thread holds no company role: nobody has vouched for it.
-        if (unassigned) return yield* importUnassigned(landing);
         // The roles the source thread holds are the relay's word for the machine this link was made with,
         // never the payload's claim. A link with no record of its machine carries no role.
         const roles =
@@ -738,9 +694,6 @@ export const importLayer = Layer.effectContext(
         );
         return arrived;
       })) as ThreadImportService["Service"]["importThread"];
-    const guarded = ThreadImportService.of({ importThread });
-    return Context.make(ThreadImportService, guarded).pipe(
-      Context.add(GuardedThreadImport, guarded),
-    );
+    return Context.make(ThreadImportService, ThreadImportService.of({ importThread }));
   }),
 );

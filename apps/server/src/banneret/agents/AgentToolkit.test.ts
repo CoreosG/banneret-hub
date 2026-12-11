@@ -9,7 +9,6 @@ import { ExitCode } from "effect/process/ChildProcessSpawner";
 import { moveScratchOwner } from "../ScratchOwnership.ts";
 import { layer as peerMcpClientLayer, PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import { bindPeerLinkEnvironment } from "../peerLinkEnvironment.ts";
-import { scopedThreads } from "../agentWorkspaceThreads.ts";
 import { layer as peerDispatchLayer } from "../peerSensitiveDispatch.ts";
 import { pairingRedirect, signLinkedOrganization } from "../linkedOrchestratorProof.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
@@ -194,6 +193,7 @@ import { defaults, defaultsFor } from "../skills/catalog.ts";
 import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
+import { withThreadScope } from "./transport.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
 import * as BanneretRpc from "../rpc.ts";
 import { needsResolveRpcHandlers } from "../NeedsLocators.ts";
@@ -1485,7 +1485,7 @@ describe("agent toolkit listing", () => {
             // Answers whether the calling device is confirmed.
             approvalLifecycle(McpServer.McpServer),
           ).pipe(
-            Layer.provide(scopedThreads),
+            withThreadScope,
             Layer.provide(
               Layer.mergeAll(
                 local,

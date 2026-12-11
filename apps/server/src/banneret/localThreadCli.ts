@@ -24,7 +24,7 @@ export const threadWorkspaceFlag = GlobalFlag.Setting("banneret-thread-workspace
   flag: Flag.String("workspace").pipe(
     Flag.withSchema(TrimmedNonEmptyString),
     Flag.withDescription(
-      `Limit local thread reads and sends to a workspace id, or use personal for the ${DEFAULT_WORKSPACE_LABEL} workspace.`,
+      `Limit local thread and workflow commands to a workspace id, or use personal for the ${DEFAULT_WORKSPACE_LABEL} workspace.`,
     ),
     Flag.optional,
   ),
@@ -109,6 +109,8 @@ export const readLocalCliLaunchScope = Effect.fn("Banneret.readLocalCliLaunchSco
 export const LocalThreadCliCall = Context.Reference<
   | {
       readonly target: string | undefined;
+      /** The call names a workflow run, so each thread of it is a named one. */
+      readonly namesRun?: boolean;
       readonly outsideWorkspace: Ref.Ref<boolean>;
       readonly lookupFailed: Ref.Ref<boolean>;
       readonly targetRefusal?: Ref.Ref<string | undefined>;
@@ -152,12 +154,16 @@ export const localCliWorkspaceAllowed = Effect.fn("Banneret.localCliWorkspaceAll
   return origin !== undefined && (yield* currentMemberWorkspace(origin)) === workspace.id;
 });
 
-const threadTools = new Set([
+const cliTools = new Set([
   "t3_thread_list",
   "t3_thread_read",
   "t3_thread_send",
   "t3_thread_wait",
   "t3_thread_launch",
+  // `thread send` asks it whether the thread waits on a question, and answers with it.
+  "t3_pending_request",
+  // `t3 workflow`: a run is reached through the threads it names.
+  "t3_workflow",
 ]);
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
@@ -165,7 +171,7 @@ const isThreadListResult = Schema.is(OrchestratorMcpThreadListResult);
 
 /** Only these tools see the scope. Other calls using the same bearer keep their usual authority. */
 export function withLocalThreadCliCall(registration: Registration): Registration {
-  if (!threadTools.has(registration.tool.name)) return registration;
+  if (!cliTools.has(registration.tool.name)) return registration;
   return {
     ...registration,
     handle: Effect.fn("Banneret.localThreadCli.call")(function* (
@@ -178,6 +184,12 @@ export function withLocalThreadCliCall(registration: Registration): Registration
         typeof args.threadId === "string"
           ? args.threadId
           : undefined;
+      const namesRun =
+        registration.tool.name === "t3_workflow" &&
+        typeof args === "object" &&
+        args !== null &&
+        "runId" in args &&
+        typeof args.runId === "string";
       const outsideWorkspace = yield* Ref.make(false);
       const lookupFailed = yield* Ref.make(false);
       const targetRefusal = yield* Ref.make<string | undefined>(undefined);
@@ -186,6 +198,7 @@ export function withLocalThreadCliCall(registration: Registration): Registration
       const result = yield* registration.handle(args).pipe(
         Effect.provideService(LocalThreadCliCall, {
           target,
+          namesRun,
           outsideWorkspace,
           lookupFailed,
           targetRefusal,
@@ -201,7 +214,7 @@ export function withLocalThreadCliCall(registration: Registration): Registration
       }
       if (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) {
         const message = (yield* Ref.get(outsideWorkspace))
-          ? "That thread is in another workspace. Omit --workspace or select its workspace."
+          ? `That ${namesRun ? "run" : "thread"} is in another workspace. Omit --workspace or select its workspace.`
           : yield* Ref.get(targetRefusal);
         if (message !== undefined)
           return new McpSchema.CallToolResult({

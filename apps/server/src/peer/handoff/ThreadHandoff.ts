@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  HANDOFF_NO_PROJECT,
   isMovedThreadId,
   linkOriginIsFenced,
   MessageId,
@@ -32,7 +33,6 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { SCRATCH_DESTINATION } from "../../banneret/handoffDestination.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -311,6 +311,37 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Every project there, and which of them is its No project. */
+  const remoteProjects = Effect.fnUntraced(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+  ) {
+    const listed = new Map<
+      ProjectId,
+      {
+        readonly id: ProjectId;
+        readonly title: string;
+        readonly workspaceRoot: string;
+        readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+      }
+    >();
+    let noProjectId: ProjectId | undefined;
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const page: {
+        readonly projects: ReadonlyArray<NonNullable<ReturnType<typeof listed.get>>>;
+        readonly nextCursor: number | null;
+        readonly noProjectId?: ProjectId;
+      } = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+        .pipe(Effect.mapError(fromRemote));
+      for (const project of page.projects) listed.set(project.id, project);
+      noProjectId ??= page.noProjectId;
+      cursor = page.nextCursor;
+    }
+    return { projects: [...listed.values()], noProjectId };
+  });
+
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
@@ -325,34 +356,38 @@ const make = Effect.gen(function* () {
       here === undefined
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+    const choice = ({
+      id,
+      title,
+      workspaceRoot,
+    }: ThreadHandoffProjectChoice): ThreadHandoffProjectChoice => ({
+      id,
+      title,
+      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+    });
     if (key === undefined) {
+      // No repository to match on, so the user picks from everything there. A list that cannot be
+      // read still leaves the machine pickable, which is all a No project thread needs.
+      const there = yield* remoteProjects(scope, environmentId).pipe(Effect.option);
       return {
         projectId: null,
         projectSelectionRequired: true,
         reason: "Choose the destination project for this thread.",
+        ...(Option.isSome(there)
+          ? {
+              projectChoices: [
+                ...there.value.projects
+                  .filter(({ id }) => id !== there.value.noProjectId)
+                  .map(choice),
+                { id: HANDOFF_NO_PROJECT, title: "No project" },
+              ],
+            }
+          : {}),
       } as const;
     }
-    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const page: {
-        readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-          }
-        >;
-        readonly nextCursor: number | null;
-      } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
-        .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
-          matchesById.set(id, { id, title, workspaceRoot });
-        }
-      }
-      cursor = page.nextCursor;
-    }
-    const matches = [...matchesById.values()];
+    const matches = (yield* remoteProjects(scope, environmentId)).projects
+      .filter(({ repositoryIdentity }) => repositoryIdentity?.canonicalKey === key)
+      .map(choice);
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
     return {
       projectId: null,
@@ -683,7 +718,7 @@ const make = Effect.gen(function* () {
                 outDir: tempDir,
                 trackedFolders,
                 extras: requested,
-                selfContained: projectId === SCRATCH_DESTINATION,
+                selfContained: projectId === HANDOFF_NO_PROJECT,
               })
               .pipe(
                 // A folder outside git is refused too: moving only the conversation leaves its files behind.

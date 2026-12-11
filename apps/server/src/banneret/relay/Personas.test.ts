@@ -529,7 +529,7 @@ describe("persona settings", () => {
       const saved = settingsOf(yield* save({ repositories: ["github.com/example-org/docs"] }));
       expect(saved).toMatchObject({
         name: "Release guide",
-        modelCount: 1,
+        models: [model],
         minimumTier: 1,
         showUsage: true,
         bufferWhileHeld: false,
@@ -538,6 +538,90 @@ describe("persona settings", () => {
       });
       expect(settingsOf(yield* save({ minimumTier: null })).minimumTier).toBeNull();
       expect(yield* save({ repositories: ["not a repository"] })).toEqual({ kind: "invalid" });
+    }),
+  );
+
+  it.effect("renames a persona and lists its models, never fewer than the minimum tier", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const save = (change: PersonaHubSettingsChange) =>
+        Effect.promise(() => people.ada.run({ kind: "saveSettings", personaId: release, change }));
+      const second = { provider: "claudeAgent", id: "release-model-large" };
+      const saved = settingsOf(
+        yield* save({ name: "  Release lead ", models: [model, second], minimumTier: 2 }),
+      );
+      expect(saved).toMatchObject({
+        name: "Release lead",
+        models: [model, second],
+        minimumTier: 2,
+      });
+      // Dropping a model would leave the tier pointing past the list: nothing is saved.
+      expect(yield* save({ models: [model] })).toEqual({ kind: "invalid" });
+      expect(settingsOf(yield* save({ showUsage: true })).models).toEqual([model, second]);
+      expect(settingsOf(yield* save({ models: [model], minimumTier: null })).models).toEqual([
+        model,
+      ]);
+    }),
+  );
+
+  it.effect("saves edited instructions and skills as a new version that waits for approval", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, ria } = people;
+      const read = Effect.map(
+        Effect.promise(() => ada.run({ kind: "settings", personaId: release })),
+        settingsOf,
+      );
+      const before = yield* read;
+      const save = (instructions: string, baseHash: string, as = ada) =>
+        Effect.promise(() =>
+          as.run({
+            kind: "saveBundle",
+            personaId: release,
+            baseHash,
+            instructions,
+            skills: [{ name: "Release notes", text: "Compare them with the tag." }],
+          }),
+        );
+      const first = before.bundle!;
+      expect(yield* save("Check the dates.", first.hash, ria)).toEqual({ kind: "forbidden" });
+
+      const saved = settingsOf(yield* save("Check the dates.", first.hash));
+      expect(saved).toMatchObject({
+        approvedVersion: before.approvedVersion,
+        pending: { version: 2 },
+        bundle: {
+          instructions: "Check the dates.",
+          skills: [{ name: "Release notes" }],
+          tools: first.tools,
+          settings: first.settings,
+        },
+      });
+      // An edit that started from the version before is not allowed to replace this one.
+      expect(yield* save("Check the links.", first.hash)).toEqual({ kind: "changed" });
+      expect((yield* read).bundle?.instructions).toBe("Check the dates.");
+    }),
+  );
+
+  it.effect("says so when an edit puts an earlier version's content back", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const save = (instructions: string, baseHash: string) =>
+        Effect.promise(() =>
+          people.ada.run({
+            kind: "saveBundle",
+            personaId: release,
+            baseHash,
+            instructions,
+            skills: [],
+          }),
+        );
+      const hash = settingsOf(
+        yield* Effect.promise(() => people.ada.run({ kind: "settings", personaId: release })),
+      ).bundle!.hash;
+      const second = settingsOf(yield* save("The second.", hash)).bundle!.hash;
+      const third = settingsOf(yield* save("The third.", second)).bundle!.hash;
+      expect(yield* save("The second.", third)).toEqual({ kind: "duplicate" });
     }),
   );
 

@@ -1,4 +1,5 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
+import { handoffProjectCandidates } from "@t3tools/client-runtime/handoff-request";
 import {
   getCloneDirectoryName,
   projectSubdirectory,
@@ -6,6 +7,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  HANDOFF_NO_PROJECT,
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
@@ -42,13 +44,7 @@ export function useHandoffProject(
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
+  const candidates = handoffProjectCandidates(needsProject ? projectChoices : undefined, synced);
   const key = source?.repositoryIdentity?.canonicalKey;
   const matches =
     key && !projectChoices
@@ -88,8 +84,10 @@ export function useHandoffProject(
           {candidates.map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}
-              label={candidate.title}
-              description={candidate.workspaceRoot}
+              label={candidate.id === HANDOFF_NO_PROJECT ? gt`No project` : candidate.title}
+              {...(candidate.workspaceRoot === undefined
+                ? {}
+                : { description: candidate.workspaceRoot })}
               selected={project?.id === candidate.id}
               separated={index > 0}
               disabled={disabled}

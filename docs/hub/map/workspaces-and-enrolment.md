@@ -136,7 +136,7 @@ thread's workspace; claims do. With no workspace set up, groups behave as upstre
 **Agent decision, pending approval,** how the rule is applied:
 
 - Joining a group that another workspace's thread on the machine carries is refused. A thread created with such a
-  group, or handed over with it, starts without one. A thread that arrives unassigned has no group.
+  group, or handed over with it, starts without one.
 - A thread that moves to another workspace leaves its group. A copy into another workspace starts without one.
 - The app offers only the active workspace's groups, including those with threads on other machines
   [apps/web/src/banneret/threadGroupScope.ts].

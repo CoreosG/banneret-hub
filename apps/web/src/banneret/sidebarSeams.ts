@@ -4,7 +4,7 @@ export { threadMenuFor } from "./threadMenu";
 export { useBanneretThreadMenu } from "./chat/headerMenu";
 export { useWorkspaceScopeProjectKeys as useScope } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
-export { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
+export { projectMenu } from "./projectOfferMenu";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { useWorkspaceScopedThreads as useScopedThreads } from "./useWorkspaceScopedThreads";

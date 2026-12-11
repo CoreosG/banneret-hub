@@ -1,5 +1,5 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-import { isPrivateThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread, relocatingCommands } from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
@@ -36,6 +36,7 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
+import { readForMemory } from "./Workspaces.ts";
 import { LocalCliSendDispatch } from "./localCliDispatch.ts";
 import {
   LocalThreadCliCall,
@@ -90,6 +91,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const ownership = yield* Effect.context<Effect.Services<typeof readScratchOwners>>();
   const folders = yield* ManagedProjectFolders;
   const scratchOwners = readScratchOwners.pipe(Effect.provideContext(ownership), Effect.option);
+  const workspaceFile = yield* Effect.context<Effect.Services<typeof readForMemory>>();
+  // An unreadable list may hold a company workspace.
+  const noWorkspaces = readForMemory.pipe(
+    Effect.provideContext(workspaceFile),
+    Effect.map((workspaces) => workspaces.length === 0),
+    Effect.orElseSucceed(() => false),
+  );
   // Cross-workspace reach still requires a workspace for No project threads.
   const assigned = <T extends Pick<ThreadShell, "id" | "projectId">>(targets: ReadonlyArray<T>) =>
     Effect.flatMap(scratchOwners, (owners) =>
@@ -141,8 +149,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     }).pipe(Effect.option);
     const workspaceUnknown =
       "The Hub could not resolve the thread's workspace. Check the project's workspace and repository in the Hub app.";
+    const named = (id: ThreadId) => call.namesRun === true || call.target === id;
     const refuse = (id: ThreadId, message: string) =>
-      call.target === id && call.targetRefusal !== undefined
+      named(id) && call.targetRefusal !== undefined
         ? Ref.set(call.targetRefusal, message)
         : Effect.void;
     if (Option.isNone(resolved)) {
@@ -158,7 +167,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         continue;
       }
       const matches = selected === null || (workspace?.id ?? "personal") === selected;
-      if (!matches && call.target !== thread.id) continue;
+      if (!matches && !named(thread.id)) continue;
       // The shell only counts pending guest messages. Read the share itself, even when it is empty.
       const records = yield* engine.getThreadRecords(thread.id, []).pipe(Effect.option);
       if (Option.isNone(records) || records.value.thread.guestShare != null) continue;
@@ -323,10 +332,16 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     threadId: ThreadId,
     op: PeerReachOp,
+    reachSelf = true,
   ) {
+    const self = reachSelf && caller.thread?.threadId === threadId;
     const owner = op !== "command" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    // A thread hidden from every agent (a private chat or one it delegated, or a No project thread
+    // nobody has assigned) still reaches itself.
+    if (self && target?.deletedAt === null && (yield* assigned([target])).length === 0)
+      return target;
     if (target === null) {
       if (!owner) yield* markPeerRefusal(caller, threadId);
       return null;
@@ -395,7 +410,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   ) {
     const owner = yield* ownerLink(caller);
     caller = yield* actingFor(caller);
-    if (owner || (yield* reachesEveryWorkspace(caller))) {
+    const cli = yield* localCliWorkspace(caller);
+    // With no workspace set up there is nothing to limit but a link and an explicit --workspace, so
+    // items naming a deleted or remote thread show, as in stock T3.
+    const unlimited = linkOf(caller) === undefined && !cli && (yield* noWorkspaces);
+    if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
       if (Option.isSome(owners))
         return items.map((ids) =>
@@ -405,7 +424,15 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
       return items.map((ids) => ids.every((id) => known.has(id)));
     }
-    const ids = yield* discoverableIds(caller, items.flat());
+    // The local CLI reaches what its thread commands reach: by current membership, within --workspace.
+    const ids =
+      cli === undefined
+        ? yield* discoverableIds(caller, items.flat())
+        : new Set(
+            (yield* localCliThreads(caller, cli, yield* loadShellBatches(items.flat()))).map(
+              (shell) => shell.id,
+            ),
+          );
     return items.map((threads) =>
       threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
     );
@@ -496,11 +523,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       ),
   };
 
-  const requireThread = (threadId: ThreadId, op: PeerReachOp = "read") =>
+  const requireThread = (threadId: ThreadId, op: PeerReachOp = "read", reachSelf = true) =>
     scope.pipe(
       Effect.flatMap((caller) =>
         caller
-          ? visibleThread(caller, threadId, op).pipe(Effect.map((thread) => thread !== null))
+          ? visibleThread(caller, threadId, op, reachSelf).pipe(
+              Effect.map((thread) => thread !== null),
+            )
           : Effect.succeed(true),
       ),
     );
@@ -526,10 +555,25 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const checkCommand = <A, E, R>(
     command: OrchestrationV2ServerCommand,
     operation: Effect.Effect<A, E, R>,
-  ) =>
-    Effect.forEach(commandTargets(command), (id) => checked(id, Effect.void, "command"), {
-      discard: true,
-    }).pipe(Effect.andThen(operation));
+  ) => {
+    // Reaching itself never lets a hidden thread copy or move its conversation out of hiding.
+    const stays = !relocatingCommands.has(command.type) && command.type !== "thread.merge_back";
+    // The local CLI answers a waiting question as part of `thread send`, so it reaches what a send does.
+    const reach: Effect.Effect<PeerReachOp> =
+      command.type === "runtime-request.respond"
+        ? Effect.map(cliCaller, (cli) => (cli ? "send" : "command"))
+        : Effect.succeed("command");
+    return Effect.flatMap(reach, (op) =>
+      Effect.forEach(
+        commandTargets(command),
+        (id) =>
+          requireThread(id, op, stays).pipe(
+            Effect.flatMap((allowed) => (allowed ? Effect.void : Effect.fail(missing(id)))),
+          ),
+        { discard: true },
+      ),
+    ).pipe(Effect.andThen(operation));
+  };
 
   const filterIds = (ids: ReadonlyArray<ThreadId>) => Effect.filter(ids, (id) => requireThread(id));
   const protectReads = (
@@ -922,11 +966,6 @@ const scopedThreadSearch = (
   });
 };
 
-export const ScopedMcpThreadSearch = Context.Reference<ThreadSearch["Service"] | undefined>(
-  "banneret/ScopedMcpThreadSearch",
-  { defaultValue: () => undefined },
-);
-
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
     const [
@@ -946,7 +985,6 @@ export const scopedThreads = Layer.effectContext(
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
-      Context.add(ScopedMcpThreadSearch, search),
       Context.add(
         ThreadDiscovery,
         ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf, canWaitOn }),

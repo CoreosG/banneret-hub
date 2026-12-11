@@ -10,6 +10,12 @@ const layer = Schema.Literals(["workspace", "personal"]);
 const note = { threadId: ThreadId, layer, key: bounded(256) };
 const source = { threadId: ThreadId, source: bounded(8192) };
 
+/** The error detail when the secret list matches a file: nothing of it is shown or stored. */
+export const MEMORY_SECRET_REFUSED =
+  "Refused: this note appears to contain a token, password or private key.";
+/** The error detail when a file changed between its preview and the import. */
+export const MEMORY_FILE_CHANGED = "The file changed since you saw it. Preview it again.";
+
 export const memoryProviderFilesRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("read"), threadId: ThreadId }),
   /** Turns matching on or off for this machine. Off by default. */

@@ -337,8 +337,10 @@ On Windows:
 
 ### What a restart would stop
 
-One read, `server.banneretRestartImpact`, counts what a restart or update would end. Nothing shows it yet.
+One read, `server.banneretRestartImpact`, counts what a restart or update would end. The app shows it before it
+restarts anything; the command line does not yet.
 [apps/server/src/banneret/restartImpact.ts] [apps/server/src/banneret/linkedRestartImpact.ts]
+[apps/web/src/banneret/RestartImpact.tsx]
 
 | Count             | What it is                                                                                         |
 | ----------------- | -------------------------------------------------------------------------------------------------- |
@@ -348,7 +350,14 @@ One read, `server.banneretRestartImpact`, counts what a restart or update would 
 | Threads           | threads the three counts above belong to                                                           |
 | Kept jobs         | running `banneret job run` jobs                                                                    |
 
-- The dialog that will show them reads each machine over its own connection, without the linked ones.
+- The update dialog (Update everything, an update-track switch and a reinstall) reads each machine that restarts
+  over its own connection, without the linked ones, each time it opens, and gives it 3 s. One that does not answer,
+  is disconnected or is too old to count shows "Count unavailable".
+- Each of those machines gets one line saying what it stops, and the dialog says how many jobs keep running. If
+  anything stops or cannot be counted, the confirm button says **Stop work and update** (or **reinstall**). Confirm
+  waits while counting, focus starts on Cancel, and only ticked machines count.
+- A reinstall of the desktop app with nothing to stop asks the same question as before.
+  [apps/web/src/banneret/useReinstallConfirm.tsx]
 - The caller says `update` or `restart`. An update under the background service swaps the server, so without agent
   scopes it counts no other processes, except on Windows.
 - This machine's reply also names up to ten of those threads. No reply carries a command line.
@@ -522,8 +531,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
   running on macOS and on Linux without scopes.
   Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. A command started with `banneret job run`
   survives. No test runs a Windows job against a real Task Scheduler.
-- No warning before an update or restart shows the counts yet: Update everything, the desktop reinstall and
-  `banneret update` name none, and `banneret service restart` and `service stop` ask nothing.
+- The command line shows no counts yet: `banneret update` names none, and `banneret service restart` and
+  `service stop` ask nothing.
 - The count of other processes includes servers an idle agent session keeps running, such as MCP servers. Without
   agent scopes it names no thread for them, and knows only the Codex, Claude, Cursor, OpenCode, Grok and
   Antigravity CLIs by name, so it misses what other providers' agents start. No test reads a real agent scope.

@@ -16,6 +16,8 @@ Approved PRD · 2026-12-01. Partly built.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
+  They also edit a persona's name, model list (R4), instructions and skills; an edited bundle is a new version that
+  waits for approval.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
 - The web persona screens have a layout for narrow windows. The mobile app has no persona screens.
@@ -37,6 +39,10 @@ Approved PRD · 2026-12-01. Partly built.
   anyone can use the persona.
 - Agent decision, pending review: the template list is on the **Manage personas** screen, also once personas exist.
 - Agent decision, pending review: a request type is typed as free text, because the relay lists none.
+- Agent decision, pending review: allowed models are typed one `provider/model` per line, because a manager may
+  list models their own machine does not have.
+- Agent decision, pending review: an edit to instructions or skills is saved unapproved, even by a manager who
+  could approve it, so approving stays a separate step.
 - Agent decision, pending review: the duty loop is off until the holder's machine sets
   `BANNERET_PERSONA_DUTY_LOOP=1`, because it spends their usage unattended on text other people wrote. That setting
   is also how the holder allows work on their machine (R25).

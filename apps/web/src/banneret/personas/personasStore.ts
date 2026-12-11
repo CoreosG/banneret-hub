@@ -77,8 +77,12 @@ export async function runPersonaAction(target: RelayTarget, action: PersonaHubAc
         entry.items?.map((item) => (item.id === result.item.id ? result.item : item)) ??
         entry.items,
     }));
-  // A refusal can mean the duty moved; read who holds it now.
-  else if (refusalMessage(result) !== null) void refreshCatalog(target);
+  // A refusal can mean the duty moved, and a rename shows in the catalog: read it again.
+  else if (
+    refusalMessage(result) !== null ||
+    (action.kind === "saveSettings" && action.change.name !== undefined)
+  )
+    void refreshCatalog(target);
   return result;
 }
 

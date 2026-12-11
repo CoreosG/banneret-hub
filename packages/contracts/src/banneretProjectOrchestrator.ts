@@ -36,7 +36,9 @@ export const ProjectOrchestratorOffer = Schema.Struct({
   answeredAt: Schema.NullOr(Schema.String),
   chosenThread: Schema.NullOr(ThreadId),
   /** The project's chats the person may pick from; only on an open offer. */
-  chats: Schema.Array(Schema.Struct({ id: ThreadId, title: Schema.String })),
+  chats: Schema.Array(
+    Schema.Struct({ id: ThreadId, title: Schema.String, updatedAt: Schema.String }),
+  ),
 });
 export type ProjectOrchestratorOffer = typeof ProjectOrchestratorOffer.Type;
 
@@ -55,6 +57,7 @@ export const ProjectOrchestratorRow = Schema.Struct({
 export type ProjectOrchestratorRow = typeof ProjectOrchestratorRow.Type;
 
 export const ProjectOrchestratorList = Schema.Struct({
+  /** The open offers; a person also gets those answered in the last day, while the answer holds. */
   offers: Schema.Array(ProjectOrchestratorOffer),
   orchestrators: Schema.Array(ProjectOrchestratorRow),
   /** Projects where the person turned offers off. */

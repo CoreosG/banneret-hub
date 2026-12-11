@@ -1,5 +1,6 @@
 import * as Banneret from "../banneret/orchestratorHooks.ts";
 import { SentMessages } from "../banneret/safety/sentMessages.ts";
+import { HeldOriginals } from "../banneret/safety/heldOriginals.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -1838,6 +1839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
   const sentMessages = yield* SentMessages;
+  const heldOriginals = yield* HeldOriginals;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -4732,7 +4734,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const now = yield* DateTime.now;
-    const decided = decideGuestMessageSend({ thread, guestMessageId, now });
+    // A waiting guest message is stored masked; the agent gets it as the guest wrote it.
+    const decided = decideGuestMessageSend({
+      thread: heldOriginals.thread(thread),
+      guestMessageId,
+      now,
+    });
     if (Result.isFailure(decided)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

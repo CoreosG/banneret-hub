@@ -88,7 +88,7 @@ function namesThread(payload: unknown, matches: (id: string) => boolean, exact: 
 
 // A persona chat works like any chat for its person, but it never leaves its folder or this machine.
 const relocating = /move|handoff|transfer|fork|guest|share(?!Reply)|continue|createFromThread/i;
-const relocatingCommands: ReadonlySet<string> = new Set([
+export const relocatingCommands: ReadonlySet<string> = new Set([
   "thread.create",
   "thread.fork",
   "thread.workspace.move",

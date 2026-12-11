@@ -143,6 +143,10 @@ export function refusalMessage(result: PersonaHubResult): string | null {
       return "No provider on this machine runs that model. Choose another.";
     case "invalid":
       return "The company relay did not accept that. Check the entries and try again.";
+    case "changed":
+      return "Someone saved a newer version while you were editing. Copy your text, close this and edit again.";
+    case "duplicate":
+      return "An earlier version has exactly this content, so no new version was made. Change something and save again.";
     case "unavailable":
       return "The company relay could not be reached. Try again.";
     default:
@@ -220,9 +224,27 @@ export const tierLabel = (tier: number) => (tier > 1 ? `Tier ${tier} or above` :
 /** A tier is a model's place in the persona's list, so there are as many as it lists. */
 export const tierChoices = (settings: PersonaHubSettings): ReadonlyArray<number> =>
   Array.from(
-    { length: Math.max(settings.modelCount, settings.minimumTier ?? 1) },
+    { length: Math.max(settings.models.length, settings.minimumTier ?? 1) },
     (_, index) => index + 1,
   );
+
+/** The allowed models as they are edited: one `provider/model` per line, lowest tier first. */
+export const modelText = (models: ReadonlyArray<PersonaHubModel>) =>
+  models.map(({ provider, id }) => `${provider}/${id}`).join("\n");
+
+/** The models typed, or null when a line is not `provider/model`. A repeated line counts once. */
+export function modelLines(text: string): ReadonlyArray<PersonaHubModel> | null {
+  const models = new Map<string, PersonaHubModel>();
+  for (const line of text.split("\n").map((entry) => entry.trim())) {
+    if (!line) continue;
+    // The model's own name may hold slashes; the provider's never does.
+    const slash = line.indexOf("/");
+    if (slash < 1 || slash === line.length - 1) return null;
+    const model = { provider: line.slice(0, slash), id: line.slice(slash + 1) };
+    models.set(modelKey(model), model);
+  }
+  return [...models.values()];
+}
 
 /** "Version 7 approved · Version 8 ready for review". */
 export function bundleStatus(settings: PersonaHubSettings): string {

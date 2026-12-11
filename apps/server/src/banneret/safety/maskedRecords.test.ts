@@ -1,11 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ContextHandoffId,
   EventId,
   MessageId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
@@ -100,6 +102,26 @@ describe("records with something that looks like a secret", () => {
       });
       assert.strictEqual(item.type, "user_message");
       assert.strictEqual(textOf(item), `Use [redacted] to push.\n\n${MASKED_NOTE}`);
+    }),
+  );
+
+  it.effect("masks the summary of handed-over history shown in the thread", () =>
+    Effect.gen(function* () {
+      const item = yield* redacted({
+        ...base,
+        type: "handoff",
+        contextHandoffId: ContextHandoffId.make("handoff"),
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("provider-thread"),
+        fromProviderInstanceIds: [],
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        strategy: "full_thread_summary",
+        summary: `The log showed ${token}.`,
+      });
+      assert.deepInclude(item, {
+        type: "handoff",
+        summary: "The log showed [redacted].",
+      });
     }),
   );
 

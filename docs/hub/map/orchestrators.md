@@ -298,6 +298,10 @@ my main orchestrator** on the destination.
   one per name unless two of that name can both take the thread. While it waits, the thread shows that it needs
   the user [apps/web/src/components/chat/HandoffRequestCard.tsx]
   [apps/server/src/orchestration-v2/ProjectionStore.ts].
+- **Which project.** A thread with a Git remote goes to the project there with the same repository. A thread
+  with none offers every project on the other machine and its No project, asked of that machine, whether or not
+  this app has seen them. A thread in a project may continue in No project, unless it is a Solo workspace's
+  [apps/server/src/peer/handoff/ThreadHandoff.ts] [packages/client-runtime/src/handoffRequest.ts].
 - **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
   when the relay's record names it. The Hub
@@ -306,6 +310,13 @@ my main orchestrator** on the destination.
   is refused ("An orchestrator in the Default workspace can't move to another machine yet…"). A company thread keeps to its
   workspace (the existing rule). A No project thread offers the other machine's No project as its one
   destination, in the same workspace.
+- **Whose the thread is.** The sending machine decides it from the workspace claims as the move is sent: a
+  company's, or the person's own (Default or Solo). A thread whose owner cannot be told stays. A company's thread
+  lands only in that company's project or No project, from a machine its relay lists. The person's own thread
+  lands in any project that no company owns, or in No project, whatever companies either machine has joined, and
+  over a link that records no machine. The receiver refuses it when its copy of the claims says a company owns
+  the folder or repository it comes from. A move that names no owner is refused on a machine with a company
+  workspace. A workspace the person left counts for nothing.
 - **On arrival.** The machine the thread lands on checks the sender against its own record of the link, never the
   payload's claim; with no record of the sending machine no role follows and a company's thread is refused. It
   reads the relay record for the project role and checks the destination repository. After the
@@ -597,7 +608,15 @@ and `copy` as well as `move`, and `banneret_orchestrator` refuses another worksp
 in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent
 through MCP, not by a person in the app. A person's menu has no such limit. Agent thread lists filter to the
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
-return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
+return the same not-found result as a missing thread. A thread hidden from every agent (a personal persona chat,
+a thread it delegated, or a No project thread nobody has assigned) still reaches itself, but cannot fork, merge back,
+or move itself [apps/server/src/banneret/agentWorkspaceThreads.ts].
+
+These limits apply to a tool call over any transport. An HTTP call carries the server's own unlimited services, so
+the Hub gives its limited ones to every call, not only to the tool when it is registered. Upstream's tools get the
+limited view of threads, search, scheduled tasks, workflow runs, milestones, thread moves arriving from a linked
+machine, and thread groups sent to one. The Hub's own tools get the limited view of threads and search
+[apps/server/src/banneret/callOverrides.ts; apps/server/src/banneret/agents/transport.ts].
 
 With no workspace policy, authenticated local agents can list, read, and act on eligible threads in every
 local workspace on the same machine. Peer links operate within their assigned access level. An authenticated
@@ -628,21 +647,32 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   verified, nothing is granted and each thread keeps its own workspace
   [apps/server/src/banneret/crossWorkspace.ts; docs/banneret/grant-authority.md].
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Default and company
-  workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
-  from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
-  owner. If Git confirms that the project folder has no repository or remote, the CLI uses the folder's claim.
-  When a repository claim could apply, the CLI requires a verified identity or a confirmed absence.
-  Threads started through Full access links are eligible even
+  workspaces. A `thread send` to a thread waiting on a question answers it, under the same rule. Enterprise access
+  and MCP launches into Enterprise projects require a current member response from the enrolled relay. The CLI
+  resolves an existing thread's workspace from its project or its No project owner. If Git confirms that the project
+  folder has no repository or remote, the CLI uses the folder's claim. When a repository claim could apply, the CLI
+  requires a verified identity or a confirmed absence. Threads started through Full access links are eligible even
   after their pairing ends. Threads from links with less or unknown access and threads shared with a guest are
   excluded. A named thread whose workspace or current membership cannot be checked returns the reason and where
-  to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
-  the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
-  Listing still filters by the selected project. Text rows show the workspace name between status and title.
-  The JSON output keeps the thread fields. Show and send resolve a thread ID without switching workspaces.
-  An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
-  minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
-  keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
-  [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
+  to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If
+  it cannot look up the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to
+  narrow the command. Listing still filters by the selected project. Text rows show the workspace name between
+  status and title. The JSON output keeps the thread fields. Show and send resolve a thread ID without switching
+  workspaces. An explicit mismatch says the thread is in another workspace.
+
+  `t3 workflow` follows the same rules for runs, with the same `--workspace` flag. A run is reached through the
+  threads it and its child runs name: all of them must pass. A run that names no thread belongs to no workspace and
+  shows with any `--workspace`. Once a workspace is set up, a run naming a thread that is not on this machine
+  (deleted, or on a linked one) is hidden, because it cannot be placed. With none set up and no `--workspace`, every
+  caller but a link sees such a run, and such a scheduled task. Starting a run, hooks, the store and a signal sent to
+  a channel are not limited by workspace.
+
+  The CLI binds this access to its short-lived session, renewed each minute while the command runs and revoked at
+  the end. `feedback`, other MCP clients and peer links keep their own workspace rules. CLI sessions cannot confirm
+  a device or grant, or change MAIN
+  [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts]
+  [apps/server/src/banneret/scopedTasksAndWorkflows.ts].
+
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send,
   wait and interrupt a running turn in Default and company workspaces. Interrupts respect the target's runtime and
   interaction mode limits. The sending Hub signs the request and its thread assertion with the host key recorded at
@@ -988,11 +1018,15 @@ or its held reports
 **Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
 
 - **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
-  **Approve version N** while a newer one waits.
-- **Access and request rules**: the minimum model tier (a model's place in the persona's list), the repositories it
-  may work in (**Edit scope**), one rule per request type and role (**Edit rules**: Human approval, Persona judges
-  or Accept automatically), buffering requests while on duty, and showing the holder's usage percentage. Each save
-  changes only what was edited.
+  **Approve version N** while a newer one waits. **Edit instructions and skills** saves them as a new version that
+  keeps the tools and settings and waits for approval. An edit that started from an older version than the newest
+  is refused, and so is putting back the exact content of an earlier version, which the relay would not store again.
+- **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
+  `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
+  in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
+  rules**: Human approval, Persona judges or Accept automatically), buffering requests while on duty, and showing
+  the holder's usage percentage. Each save changes only what was edited. A model list shorter than the minimum tier
+  is refused.
 - **Memory proposals**: **Add to shared memory** or **Keep private**.
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
 
@@ -1009,21 +1043,21 @@ findings and hand over to a human approver after 2 review rounds
 yet. With it on, once a minute the Hub reads the queue of each persona this machine holds, and gives one request at a
 time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
 
-| State   | Event                                                              | Next                                                       |
-| ------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
-| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                     |
-| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                     |
-| judging | the run answers accept or refuse                                   | idle; the relay records the decision                       |
-| working | the run answers with a report                                      | idle; the report is held for the holder                    |
-| working | the same, with auto-post on                                        | idle; the report is posted and the request done            |
-| held    | the holder chooses **Post report**                                 | posted; the request is done                                |
-| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again           |
-| held    | the relay cannot be reached when posting                           | held                                                       |
-| either  | the run is still going, or waits for the holder                    | the same                                                   |
-| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                        |
-| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                  |
-| any     | the duty ends                                                      | idle; the run is stopped and held reports are dropped      |
-| any     | the Hub restarts                                                   | idle; held reports are gone, skipped requests tried again  |
+| State   | Event                                                              | Next                                                      |
+| ------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
+| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                    |
+| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                    |
+| judging | the run answers accept or refuse                                   | idle; the relay records the decision                      |
+| working | the run answers with a report                                      | idle; the report is held for the holder                   |
+| working | the same, with auto-post on                                        | idle; the report is posted and the request done           |
+| held    | the holder chooses **Post report**                                 | posted; the request is done                               |
+| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again          |
+| held    | the relay cannot be reached when posting                           | held                                                      |
+| either  | the run is still going, or waits for the holder                    | the same                                                  |
+| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                       |
+| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                 |
+| any     | the duty ends                                                      | idle; the run is stopped and held reports are dropped     |
+| any     | the Hub restarts                                                   | idle; held reports are gone, skipped requests tried again |
 
 Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
 audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
@@ -1191,8 +1225,8 @@ Besides "Moving a thread", what ships:
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
-- Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
-  remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.
+- Company settings cannot edit a persona's tools, bundle settings or delegated permissions, remove a request
+  rule, or go back to an earlier version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R2, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
@@ -1201,16 +1235,19 @@ Besides "Moving a thread", what ships:
   there as an ordinary thread, without its private line or **Share to persona reports**. These screens need an
   approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Proactive checks read the company relay feed. Default has no check source yet.
-- Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
-  `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
-  2 agents over 2 days, or 2 chats with watched pull requests) and refuses a light project, one that has an
-  orchestrator, one the person said Never to, a second open offer, and a project declined with Not now until it
-  grows heavier. Only the person's session answers (Use an existing chat, Create one, Not now, Never; the project's
-  thread menu turns offers back on), and that click is the only designation; an agent's `set` of a project slot is
-  refused. The main's list gives each project orchestrator's status, running agents and last report, and suggests
-  Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
-  orchestrator raised, tagged with its project
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
+- Project orchestrator offer: the main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
+  project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
+  requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
+  offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
+  the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
+  project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
+  the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
+  day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
+  orchestrator again**. The mobile app has no card. The server's list also gives each project orchestrator's status,
+  running agents and last report (the newest open item it raised, tagged with its project) and suggests Demote or
+  Keep after 14 days with no agents and no report; no screen shows that suggestion yet
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39
+  [apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
 
 ## Decisions
 

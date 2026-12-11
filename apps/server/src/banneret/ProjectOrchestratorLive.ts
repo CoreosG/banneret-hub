@@ -110,7 +110,7 @@ const makeLiveDeps = Effect.gen(function* () {
           listed
             .filter((entry) => publicThread(entry) && !except.includes(entry.id))
             .slice(0, CHAT_LIMIT)
-            .map((entry) => ({ id: entry.id, title: entry.title })),
+            .map((entry) => ({ id: entry.id, title: entry.title, updatedAt: ms(entry.updatedAt) })),
         ),
         Effect.orElseSucceed(() => []),
       ),

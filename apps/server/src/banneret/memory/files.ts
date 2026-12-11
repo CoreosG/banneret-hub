@@ -1,3 +1,4 @@
+import { MEMORY_SECRET_REFUSED } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { parse, stringify } from "yaml";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
@@ -16,10 +17,7 @@ export type MemoryScan = (value: string) => void;
 export const makeMemoryScan =
   (scanner: SecretScanner): MemoryScan =>
   (value) => {
-    if (scanner.has(value))
-      throw new MemoryFileError({
-        message: "Refused: this note appears to contain a token, password or private key.",
-      });
+    if (scanner.has(value)) throw new MemoryFileError({ message: MEMORY_SECRET_REFUSED });
   };
 export const scanMemory = makeMemoryScan(builtInSecrets);
 export const memoryScanUnavailable: MemoryScan = () => {

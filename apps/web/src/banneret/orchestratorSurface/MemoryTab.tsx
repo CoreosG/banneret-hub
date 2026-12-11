@@ -6,8 +6,8 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { DroppedByOrchestrator, HeldByOrchestrator, layerCounts } from "../MemoryFunnel";
+import { MemoryPageWithFiles } from "../MemoryFiles";
 import { MemoryNotes } from "../MemoryReview";
-import { MemoryPage } from "../memoryPage/MemoryPage";
 import { useMemoryView } from "../memoryView";
 import { SurfaceSection } from "./SurfaceSection";
 
@@ -22,7 +22,10 @@ export function MemoryTab(props: {
   const view = useMemoryView(props.threadRef);
   const [page, setPage] = useState(false);
   const { threadId } = props.threadRef;
-  if (page) return <MemoryPage view={view} back={() => setPage(false)} />;
+  if (page)
+    return (
+      <MemoryPageWithFiles threadRef={props.threadRef} view={view} back={() => setPage(false)} />
+    );
   const open = (id: string) => !props.folded.includes(id);
   const queue = view.notes.filter(
     (note) =>

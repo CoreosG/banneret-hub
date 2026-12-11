@@ -1,11 +1,13 @@
 // Banneret Hub: the persona dialogs. Assume duty (with the model the session runs on), the hand-off
-// note while on duty and at release, and the reason for a decline.
+// note while on duty and at release, the reason for a decline, and a manager's edits.
 import type {
+  PersonaHubAction,
   PersonaHubItem,
   PersonaHubModel,
   PersonaHubNote,
   PersonaHubResult,
   PersonaHubRule,
+  PersonaHubSettings,
 } from "@t3tools/contracts";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
@@ -30,6 +32,8 @@ import {
   handlingLabel,
   machineModels,
   modelKey,
+  modelLines,
+  modelText,
   NOTE_FIELDS,
   refusalMessage,
   repositoryLines,
@@ -281,6 +285,210 @@ export function ScopeDialog(props: {
           </Button>
           <Button type="submit" disabled={pending}>
             Save scope
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+export function NameDialog(props: {
+  readonly name: string;
+  readonly onClose: () => void;
+  readonly onSave: (name: string) => Promise<PersonaHubResult>;
+}) {
+  const [name, setName] = useState(props.name);
+  const id = useId();
+  const { pending, problem, submit } = useSubmit(() => props.onSave(name.trim()));
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Persona name</DialogTitle>
+          <DialogDescription>Everyone in the company sees this name.</DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-name`}>Name</Label>
+              <Input
+                id={`${id}-name`}
+                value={name}
+                maxLength={100}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || !name.trim()}>
+            Save name
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+/** The allowed models, lowest tier first. The list cannot be shorter than the minimum tier. */
+export function ModelsDialog(props: {
+  readonly models: ReadonlyArray<PersonaHubModel>;
+  readonly minimumTier: number | null;
+  readonly onClose: () => void;
+  readonly onSave: (models: ReadonlyArray<PersonaHubModel>) => Promise<PersonaHubResult>;
+}) {
+  const [text, setText] = useState(modelText(props.models));
+  const id = useId();
+  const models = modelLines(text);
+  const tooShort = models !== null && (props.minimumTier ?? 0) > models.length;
+  const { pending, problem, submit } = useSubmit(() =>
+    models ? props.onSave(models) : Promise.resolve({ kind: "invalid" }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Allowed models</DialogTitle>
+          <DialogDescription>
+            One per line as provider/model, lowest tier first, for example codex/model-name. With
+            none listed, any model is allowed.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-models`}>Models</Label>
+              <Textarea
+                id={`${id}-models`}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </div>
+            <Problem
+              text={
+                models === null
+                  ? "Write each line as provider/model."
+                  : tooShort
+                    ? `The minimum tier is ${props.minimumTier}. List that many models, or lower the tier first.`
+                    : problem
+              }
+            />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || models === null || tooShort}>
+            Save models
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+type BundleEdit = Extract<PersonaHubAction, { kind: "saveBundle" }>;
+
+/** Instructions and skills. Saving makes a new version, which waits for approval. */
+export function BundleDialog(props: {
+  readonly bundle: NonNullable<PersonaHubSettings["bundle"]>;
+  readonly onClose: () => void;
+  readonly onSave: (
+    edit: Pick<BundleEdit, "baseHash" | "instructions" | "skills">,
+  ) => Promise<PersonaHubResult>;
+}) {
+  // The version this edit started from, even if the screen behind reads a newer one.
+  const [baseHash] = useState(props.bundle.hash);
+  const [instructions, setInstructions] = useState(props.bundle.instructions);
+  const [skills, setSkills] = useState(() =>
+    props.bundle.skills.map((skill, key) => ({ ...skill, key })),
+  );
+  const id = useId();
+  const complete =
+    instructions.trim() !== "" && skills.every((s) => s.name.trim() && s.text.trim());
+  const change = (key: number, field: "name" | "text", value: string) =>
+    setSkills(skills.map((s) => (s.key === key ? { ...s, [field]: value } : s)));
+  const { pending, problem, submit } = useSubmit(() =>
+    props.onSave({
+      baseHash,
+      instructions,
+      skills: skills.map(({ name, text }) => ({ name: name.trim(), text })),
+    }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Instructions and skills</DialogTitle>
+          <DialogDescription>
+            Saving makes a new version. The persona uses it once a manager approves it.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-instructions`}>Instructions</Label>
+              <Textarea
+                id={`${id}-instructions`}
+                value={instructions}
+                maxLength={100_000}
+                onChange={(event) => setInstructions(event.target.value)}
+              />
+            </div>
+            {skills.map((skill, index) => (
+              <div key={skill.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-${skill.key}-name`}>Skill {index + 1}</Label>
+                <Input
+                  id={`${id}-${skill.key}-name`}
+                  value={skill.name}
+                  maxLength={100}
+                  placeholder="Name"
+                  onChange={(event) => change(skill.key, "name", event.target.value)}
+                />
+                <Textarea
+                  aria-label={`Skill ${index + 1} text`}
+                  value={skill.text}
+                  maxLength={100_000}
+                  onChange={(event) => change(skill.key, "text", event.target.value)}
+                />
+                <Button
+                  className="self-start"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSkills(skills.filter((s) => s.key !== skill.key))}
+                >
+                  Remove skill {index + 1}
+                </Button>
+              </div>
+            ))}
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              disabled={skills.length >= 50}
+              onClick={() =>
+                setSkills([
+                  ...skills,
+                  { key: 1 + Math.max(-1, ...skills.map((s) => s.key)), name: "", text: "" },
+                ])
+              }
+            >
+              Add skill
+            </Button>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || !complete}>
+            Save new version
           </Button>
         </DialogFooter>
       </form>

@@ -19,6 +19,7 @@ import {
 import { safeMemoryPayload, type MemoryScan } from "./files.ts";
 import { modelOutput } from "./modelOutput.ts";
 import type { NoteStore } from "./store.ts";
+import { HeldOriginals } from "../safety/heldOriginals.ts";
 
 type Counts = Record<
   | "retries"
@@ -179,7 +180,8 @@ export const readWorkflowJudgment = Effect.fn(function* (
   if (!runId) return {};
   const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
   const run = runs[0];
-  const value = run?.output?.value;
+  const returned = run === undefined ? null : (yield* HeldOriginals).runOutput(run);
+  const value = returned?.kept ? returned.value : undefined;
   if (!isJudgment(value)) return { reviewing: !!run && !isTerminalRunStatus(run.status) };
   if (!Object.values(evidence(report)).some((count) => count > 0))
     return { judgment: { summary: value.summary, setup: null, rule: null, draft: null } };
