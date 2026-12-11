@@ -100,9 +100,12 @@ const bundleVersion = Schema.Struct({
 const proof = Schema.Struct({ sessionId: id, bundleHash: hash, model }).annotate({
   identifier: "PersonaProof",
 });
-const session = Schema.Struct({ ...proof.fields, mode, operator: person }).annotate({
-  identifier: "PersonaSession",
-});
+const session = Schema.Struct({
+  ...proof.fields,
+  /** `run` is what the machine doing one duty run is answered with. */
+  mode: Schema.Literals(["personal", "duty", "run"]),
+  operator: person,
+}).annotate({ identifier: "PersonaSession" });
 const requestInput = Schema.Struct({
   kind: Schema.Literals(["mention", "request"]),
   requestType: slug,
@@ -141,9 +144,9 @@ const agentProof = Schema.Struct({ sessionId: hash, secret: hash }).annotate({
 });
 /**
  * One run under a duty session, from `start_run`. The holder's Hub passes it as `runProof` in the
- * body of the linked start request, so the machine doing the run can name the session with its own key.
+ * body of the linked start request, and the machine doing the run sends it in place of `proof`.
  */
-export const PersonaRunProof = Schema.Struct({ runId: id, secret: hash }).annotate({
+export const PersonaRunProof = Schema.Struct({ runId: hash, secret: hash }).annotate({
   identifier: "PersonaRunProof",
 });
 const grantInput = Schema.Struct({
@@ -179,6 +182,11 @@ const audit = Schema.Struct({
   dutySessionId: Schema.optionalKey(id),
 }).annotate({ identifier: "PersonaAudit" });
 const noteInput = { note: Schema.optionalKey(note) };
+const toolCall = {
+  tool: text,
+  callId: Schema.optionalKey(id),
+  calledAt: Schema.optionalKey(timestamp),
+};
 const requestId = { requestId: id };
 const decisionInput = { decision, reason: text };
 const command = <const K extends string, F extends Schema.Struct.Fields>(op: K, fields: F) =>
@@ -193,10 +201,8 @@ export const PersonaCommand = Schema.Union([
   command("read_bundle", { bundleHash: hash }),
   command("bundles", {}),
   command("start", { mode, bundleHash: hash, model }),
-  acting("session_state", {
-    phase: Schema.optionalKey(dutyPhase),
-    runProof: Schema.optionalKey(PersonaRunProof),
-  }),
+  acting("session_state", { phase: Schema.optionalKey(dutyPhase) }),
+  command("session_state", { runProof: PersonaRunProof }),
   acting("start_run", { phase: dutyPhase }),
   acting("assume", {}),
   acting("heartbeat", {
@@ -219,12 +225,8 @@ export const PersonaCommand = Schema.Union([
   acting("report", { requestId: Schema.optionalKey(id), text }),
   command("reports", {}),
   command("audit", {}),
-  acting("tool_used", {
-    tool: text,
-    callId: Schema.optionalKey(id),
-    calledAt: Schema.optionalKey(timestamp),
-    runProof: Schema.optionalKey(PersonaRunProof),
-  }),
+  acting("tool_used", toolCall),
+  command("tool_used", { ...toolCall, runProof: PersonaRunProof }),
   acting("propose_memory", { text }),
   command("memory_proposals", {}),
   command("decide_memory", { memoryId: id, ...decisionInput }),
@@ -259,7 +261,7 @@ export const PersonaResult = Schema.Union([
   command("memory_proposals", { items: Schema.Array(memory) }),
   command("grant", { grant }),
   command("agent_session", { agentProof }),
-  command("run", { runId: id, secret: hash }),
+  command("run", { runProof: PersonaRunProof }),
   command("approvals", { requests: Schema.Array(request), grants: Schema.Array(grant) }),
 ]);
 export type PersonaResult = typeof PersonaResult.Type;

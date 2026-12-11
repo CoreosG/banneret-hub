@@ -1494,6 +1494,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         machine.facts.sandbox.image?.endsWith("@" + image) === true
       );
     },
+    options.personas !== undefined && options.personas.dutyRunsOn !== false,
   );
   const poolHosts = new Set(poolConfig?.hosts.map((h) => h.id));
   const pairings = new Map<string, Pairing>();

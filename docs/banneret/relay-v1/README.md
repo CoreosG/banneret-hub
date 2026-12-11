@@ -1182,7 +1182,7 @@ See [request](examples/approval-request.json), [Needs item](examples/approval-re
 ## Personas
 
 A company persona uses a versioned bundle and relay-owned state. An enrolled, signed `GET /capabilities`
-can include `personas: {version: 1, dutyTimeoutSeconds, lateToolCalls?}`. The attribute is absent by default and absent from the
+can include `personas: {version: 1, dutyTimeoutSeconds, lateToolCalls?, dutyRunsOn?, dutyRuns?}`. The attribute is absent by default and absent from the
 public document. While absent, persona routes return `404 not_found` to an authenticated caller. Enabling the
 capability on a fresh relay starts with an empty catalog. Templates belong to the picker and create no rows.
 
@@ -1204,8 +1204,8 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | `queue`, `judge` | Duty holder | `queue`, `request` |
 | `act` | Session mode permission. A request-bound action or channel post requires duty. A tool must appear in the bundle and the operator must hold its required permission. | `recorded` |
 | `report`, `reports` | Acting session for a write. `persona.reports` for a read. | `report`, `reports` |
+| `tool_used` | Acting session, or a duty run. | `recorded` |
 | `start_run` | Duty holder | `run` |
-| `tool_used` | Acting session. | `recorded` |
 | `audit` | `persona.manage` | `audit` |
 | `propose_memory`, `memory_proposals`, `decide_memory` | Acting session to propose. `persona.manage` to review. | `memory`, `memory_proposals`, `memory` |
 | `start_agent_session` | The signed owner device of a registered agent handle starts that agent's current session. | `agent_session` |
@@ -1217,8 +1217,7 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
   Versions count from 1 in the order their content was first stored; storing the same content again adds none.
   The catalog's `approvedHash` says which one is approved.
 - `configure` returns `400 malformed` for a `minimumTier` above the number of listed models.
-- A bundle contains instructions, skills, a tool list and settings, and may say
-  [where duty work runs](#where-duty-work-runs). The relay computes its lowercase SHA-256 hash
+- A bundle contains instructions, skills, a tool list, settings and optionally `dutyRunsOn`. The relay computes its lowercase SHA-256 hash
   over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
 - A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model
   pair. Every session command repeats both in `proof` and passes the current permission check. A mismatched hash
@@ -1253,6 +1252,43 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
   channel mention uses `@persona/<personaId>`, contributes its message once to the queue and wakes nothing.
   The relay derives the mention from the stored message. Any requester text is data and does not change the bundle.
 
+### Where duty work runs
+
+A relay that advertises `personas.dutyRunsOn: true` holds duty work to the machines the approved bundle names in
+`dutyRunsOn`. Without the field, any machine may do it.
+
+| `dutyRunsOn` | Machine allowed |
+| --- | --- |
+| `shared` | A seat of the operator: its `machineId` in a host report of their seat, in state `ready_to_join` or `active`. |
+| `sandbox` | The machine of a running sandbox the operator booked with inside control. |
+
+A client says what a turn is for with `phase` (`judge`, `work` or `watch`) on a duty session's `session_state`, and
+on `start_run`. For `work` and `watch`, another machine gets `403 persona_machine_not_allowed`. Judging a request does
+none of it, so `judge` runs anywhere. Without `phase` the relay checks nothing: this holds an honest client to the
+rule, not a changed one.
+
+### Duty runs
+
+A relay that advertises `personas.dutyRuns: true` lets the session on duty hand a run to another machine of the
+same person, such as their seat. The session on duty sends `start_run {proof, phase}` and gets
+`runProof {runId, secret}` once. The relay keeps a verifier. The client passes the proof to the other machine, which
+sends it in place of `proof` on its own signed calls:
+
+- `session_state {runProof}` before each turn. It answers with a session in mode `run`, the approved bundle, the
+  duty session's model and the shared memory. It carries no private notes and no hand-off note.
+- `tool_used {runProof, tool, callId?, calledAt?}` for each tool call. Its audit entry names the duty session in
+  `dutySessionId`.
+
+A run allows nothing else. Verdicts, reports, the hand-off note, memory and grants stay with the session on duty. The
+operator needs `persona.assume`, not `persona.use`.
+
+| State | Event | Result |
+| --- | --- | --- |
+| Issued | A machine of the operator sends `session_state` | The run belongs to that machine from then on, if `dutyRunsOn` allows it for the run's phase. |
+| Issued or bound | The duty ends | `session_state` returns `403 forbidden`. The bound machine's late `tool_used` is still recorded. |
+| Any | Another person or a second machine uses it | `403 forbidden`. |
+| Any | Relay restarts | The run is kept. |
+
 ### Duty, queue and memory
 
 | Current state | Event | Result |
@@ -1278,46 +1314,6 @@ unfinished accepted work is queued for the next holder and retains the approval 
 Personal sessions are isolated. A personal conversation produces a report only through an explicit `report` command.
 A new memory note stays proposed until a decision. An accepted note is shared. A refused note stays available to
 its proposer in their personal sessions only. Notes never replace approved instructions or locked skills.
-
-### Where duty work runs
-
-A relay that holds duty work to a kind of machine advertises `personas.dutyRunsOn: true`. A client sends
-`bundle.dutyRunsOn` and `session_state.phase` only to such a relay.
-
-- `dutyRunsOn` is `shared` or `sandbox`, and absent allows any machine. It is part of the bundle, so it is hashed,
-  reviewed and approved with the rest of a version, and only the approved version's value applies.
-- A duty session states what it is about to do with `session_state {proof, phase}`: `judge`, `work` or `watch`.
-  Judging is allowed on any machine. `work` and `watch` need a machine of the bundle's kind, and any other machine
-  gets `403 persona_machine_not_allowed`. The duty and the session stay as they were.
-- `shared` is a machine named as `machineId` on one of the caller's own seats in a Pool host's last report. The seat
-  is `ready_to_join` or `active`. `sandbox` is the machine of one of the caller's own running sandbox bookings with
-  inside control.
-- A relay that names a seat's machine this way puts `seat_machine_id` among the flags of its host reply. A host
-  sends `machineId` only after it has seen the flag.
-- Known limit: the seat's own account writes the file the host reads `machineId` from, so a member with a seat can
-  name another of their own machines. `shared` stops mistakes, not a member who sets out to get round it.
-- The relay checks the rule when a command states a phase, directly or through a `runProof`. A client that states
-  none is admitted as before.
-
-### Runs under a duty
-
-A relay that lets another of the holder's machines do one duty run advertises `personas.dutyRuns: true`. A client
-sends `start_run`, `runProof` and a booking's `dutyRuns` only to such a relay.
-
-- The holder sends `start_run {proof, phase}` from the duty session's own machine and gets
-  `run {runId, secret}`, once, with `Cache-Control: no-store`. The relay stores a verifier for the secret. The
-  holder passes the two as `runProof` in the body of the linked start request to the machine that does the run,
-  which keeps the secret out of logs.
-- That machine signs with its own key, as the same person, and adds `runProof` to `session_state` and `tool_used`.
-  `proof` names the duty session. No other command takes a `runProof`, so the run cannot assume, judge, report,
-  act or release.
-- `session_state` with a `runProof` is answered while the session holds the duty, and the run's phase decides
-  where it may run. A `phase` that differs from the run's gets `403 forbidden`, as does a wrong secret, a run of
-  another session, another person's machine, or a run whose duty has ended.
-- The audit entry of a `tool_used` with a `runProof` carries `dutySessionId`. With `personas.lateToolCalls`, it is
-  taken after the duty ended, like any late tool call.
-- A sandbox booking may set `dutyRuns: true`; absent is false. The host starts that sandbox's Hub taking duty runs
-  only then.
 
 ### Scoped grants
 
@@ -2909,6 +2905,9 @@ An owner can still read their own seat status, quota and booking state. Seat-req
 are visible only to callers with `pool.manage` and identify the host without naming the requester.
 The machine-to-machine host protocol is outside `showNames`: host facts carry person IDs to bind
 seats to owners and sandbox offers carry person IDs so the runner can select the local account.
+A seat's row also carries `machineId`, the machine its Banneret joined as, once it has joined. The relay uses it to
+tell a seat from the owner's other machines (see "Where duty work runs"). A relay that reads it lists
+`seat_machine_id` in the flags of a shared host's facts reply, and the host sends the field only then.
 Ended bookings belong to the owner.
 
 Disk and memory values are bytes. PID and inode values are counts. A null limit is unlimited.
@@ -3030,13 +3029,9 @@ credentials never belong in the field. Omission leaves the list as stored. An em
 The booking owner can read a stored nonempty list. A successful host state acknowledgement returns
 `PoolHostStateReceipt`, with the booking ID, state, machine ID, confirmed end time and reason.
 
-With `seat_machine_id` (`pool.seat_machine_id`), each seat row of a facts report may carry `machineId`,
-the machine that seat's Hub joined this relay as. It is used for [where duty work runs](#where-duty-work-runs).
-A relay without the flag refuses the field.
-
-A booking request may set `dutyRuns: true` to have the booked sandbox take its owner's
-[duty runs](#runs-under-a-duty). A client sends it only to a relay that advertises `personas.dutyRuns`.
-The host reads it from the signed bytes in the offer, so the offer has no new field.
+A booking may set `dutyRuns: true` in its signed request, so that the sandbox's Banneret takes a persona's duty runs
+(see "Duty runs"). Absent means false. It travels in the signed bytes the offer carries, and a host reads it from
+them, never from an unsigned field. A client sends it to a relay that advertises `personas.dutyRuns`.
 
 #### Sandbox control mode
 

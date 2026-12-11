@@ -55,7 +55,6 @@ const poolFlags: readonly PoolFlag[] = [
   "missing_sign_ins",
   "oom_kill",
   "sandbox_control",
-  "seat_machine_id",
 ];
 
 export function queueSettings({
@@ -100,6 +99,8 @@ export function createPool(
   bookingAdmission: (owner: string, proof: Proof) => "member" | "outside" | undefined,
   now = () => Date.now(),
   isRegisteredSandbox: (owner: string, machineId: string, image: string) => boolean = () => false,
+  /** Whether the relay tells seats from other machines, so hosts name each seat's machine. */
+  seatMachines = false,
 ) {
   if (config?.hosts.some(({ id }) => id.startsWith("personal-")))
     throw new Error("Shared Pool host IDs cannot start with personal-.");
@@ -455,7 +456,7 @@ export function createPool(
         facts.workspaces.some((seat) => seat.resources.warnings.oomKill !== undefined)
       )
         fail("malformed", "oomKill requires the oom_kill Pool flag.");
-      if (!config.seat_machine_id && facts.workspaces.some((seat) => seat.machineId !== undefined))
+      if (!seatMachines && facts.workspaces.some((seat) => seat.machineId !== undefined))
         fail("malformed", "machineId requires the seat_machine_id Pool flag.");
       if (
         !config.sandbox_control &&
@@ -491,10 +492,13 @@ export function createPool(
       };
       for (const w of facts.workspaces) workspaces.get(w.personId)?.delete(host);
       hosts.set(host, { facts, received: now(), policy });
-      const hostFlags =
-        personalHost && !flags.includes("missing_sign_ins")
-          ? [...flags, "missing_sign_ins"]
-          : flags;
+      const hostFlags: PoolFlag[] = [
+        ...flags,
+        ...(personalHost && !flags.includes("missing_sign_ins")
+          ? (["missing_sign_ins"] as const)
+          : []),
+        ...(seatMachines && !personalHost ? (["seat_machine_id"] as const) : []),
+      ];
       return {
         ...policy,
         ...(hostFlags.length && { flags: hostFlags }),

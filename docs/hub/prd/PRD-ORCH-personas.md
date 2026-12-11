@@ -21,7 +21,7 @@ Approved PRD · 2026-12-01. Partly built.
   machine.
 - R25 has its relay contract: a bundle version can
   [hold duty work to a shared machine or a sandbox](../../banneret/relay-v1/README.md#where-duty-work-runs), and a
-  [run on another of the holder's machines](../../banneret/relay-v1/README.md#runs-under-a-duty) gets a credential
+  [run on another of the holder's machines](../../banneret/relay-v1/README.md#duty-runs) gets a credential
   of its own. The duty loop also follows the rule where the relay enforces it.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R8 is built as far as each provider allows: [what a persona is held to](../map/orchestrators.md#what-a-persona-is-held-to).

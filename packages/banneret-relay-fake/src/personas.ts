@@ -77,9 +77,15 @@ interface Persona {
   started: Map<string, { readonly view: Session; readonly machineId: string }>;
   /** The audit entry each `tool_used` call id wrote, by session and call id. */
   toolCalls: Map<string, Audit>;
+  /** By run id. `machineId` is set by the first machine that reads the run's session. */
   runs: Map<
     string,
-    { sessionId: string; phase: Input<"start_run">["phase"]; secretDigest: Buffer }
+    {
+      sessionId: string;
+      phase: Input<"start_run">["phase"];
+      secretDigest: Buffer;
+      machineId?: string;
+    }
   >;
   memory: Map<string, Output<"memory">["memory"]>;
   grants: Map<string, { view: Grant; proof: Proof }>;
@@ -323,11 +329,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     if (
       (!dutyRunsOn &&
         ((input.op === "put_bundle" && input.bundle.dutyRunsOn !== undefined) ||
-          (input.op === "session_state" && input.phase !== undefined))) ||
-      (!dutyRuns &&
-        (input.op === "start_run" ||
-          ((input.op === "session_state" || input.op === "tool_used") &&
-            input.runProof !== undefined)))
+          (input.op === "session_state" && "phase" in input))) ||
+      (!dutyRuns && (input.op === "start_run" || "runProof" in input))
     )
       access.fail("malformed", "Unknown field.");
     let p = personas.get(personaId);
@@ -593,44 +596,78 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       }
     }
 
+    // Holds work and checks to the machines the approved bundle names. Judging runs anywhere.
+    const requireMachine = (phase: Input<"start_run">["phase"]) => {
+      const runsOn = p.bundles.get(p.approvedHash!)!.dutyRunsOn;
+      if (runsOn && phase !== "judge" && access.machineKind(actor.id, machineId) !== runsOn)
+        access.fail(
+          "persona_machine_not_allowed",
+          runsOn === "shared"
+            ? "This persona's duty work runs on a shared machine."
+            : "This persona's duty work runs in a sandbox.",
+        );
+    };
+    // A run's own calls name the run in place of a session. No other command takes it.
+    if ("runProof" in input) {
+      const run = p.runs.get(input.runProof.runId);
+      const own = run && p.started.get(run.sessionId);
+      if (
+        !run ||
+        !own ||
+        !NodeCrypto.timingSafeEqual(run.secretDigest, digest(input.runProof.secret)) ||
+        own.view.operator.id !== actor.id ||
+        (run.machineId !== undefined && run.machineId !== machineId)
+      )
+        return access.fail("forbidden", "This run belongs to another person or machine.");
+      requirePermission(actor, "persona.assume");
+      const holding = p.duty?.sessionId === run.sessionId;
+      if (input.op === "tool_used") {
+        // A late call records what the run already did, so the duty may have ended since.
+        if (run.machineId === undefined || (!lateToolCalls && !holding))
+          access.fail("forbidden", "This run cannot record a tool call.");
+        if (!lateToolCalls && (input.callId || input.calledAt))
+          access.fail("malformed", "Unknown field.");
+        access.scan(input.tool);
+        const key = input.callId && run.sessionId + " " + input.callId;
+        const recorded = key ? p.toolCalls.get(key) : undefined;
+        if (recorded) return { op: "recorded", audit: recorded };
+        const target = { kind: "tool", name: input.tool } as const;
+        const audit = record(actor, undefined, target, input.calledAt, run.sessionId);
+        if (key) p.toolCalls.set(key, audit);
+        return { op: "recorded", audit };
+      }
+      if (!holding) access.fail("forbidden", "The duty this run belongs to has ended.");
+      const bundleHash = p.approvedHash!;
+      const model = own.view.model;
+      checkProof(p, { bundleHash, model });
+      requireMachine(run.phase);
+      run.machineId = machineId;
+      return {
+        op: "session",
+        session: { sessionId: run.sessionId, bundleHash, model, mode: "run", operator: actor },
+        bundle: p.bundles.get(bundleHash)!,
+        memory: [...p.memory.values()].filter(({ state }) => state === "shared"),
+      };
+    }
+
     const proof = input.proof;
-    const runProof =
-      input.op === "session_state" || input.op === "tool_used" ? input.runProof : undefined;
-    const underRun = runProof && p.runs.get(runProof.runId);
-    if (
-      runProof &&
-      (!underRun ||
-        underRun.sessionId !== proof.sessionId ||
-        !NodeCrypto.timingSafeEqual(underRun.secretDigest, digest(runProof.secret)))
-    )
-      access.fail("forbidden", "This run does not belong to that duty session.");
     // A record of what the session's agent already did: it admits no tool list, and may arrive after
     // the session ended.
     if (input.op === "tool_used" && lateToolCalls) {
       const own = p.started.get(proof.sessionId);
-      if (!own || (!underRun && own.machineId !== machineId) || own.view.operator.id !== actor.id)
+      if (!own || own.machineId !== machineId || own.view.operator.id !== actor.id)
         return access.fail("forbidden", "This device started no such persona session.");
       requirePermission(actor, modePermission(own.view.mode));
       access.scan(input.tool);
       const key = input.callId && proof.sessionId + " " + input.callId;
       const recorded = key ? p.toolCalls.get(key) : undefined;
       if (recorded) return { op: "recorded", audit: recorded };
-      const audit = record(
-        actor,
-        undefined,
-        { kind: "tool", name: input.tool },
-        input.calledAt,
-        underRun && proof.sessionId,
-      );
+      const audit = record(actor, undefined, { kind: "tool", name: input.tool }, input.calledAt);
       if (key) p.toolCalls.set(key, audit);
       return { op: "recorded", audit };
     }
     const stored = p.sessions.get(proof.sessionId);
-    if (
-      !stored ||
-      (!underRun && stored.machineId !== machineId) ||
-      stored.view.operator.id !== actor.id
-    )
+    if (!stored || stored.machineId !== machineId || stored.view.operator.id !== actor.id)
       return access.fail(
         "forbidden",
         "This persona session belongs to another device or has ended.",
@@ -667,23 +704,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       return request;
     };
 
-    if (input.op === "session_state" && session.mode === "duty") {
-      if (underRun && input.phase !== undefined && input.phase !== underRun.phase)
-        access.fail("forbidden", "The run was started for another phase.");
-      const phase = underRun?.phase ?? input.phase;
-      const runsOn = p.bundles.get(proof.bundleHash)!.dutyRunsOn;
-      if (
-        runsOn &&
-        (phase === "work" || phase === "watch") &&
-        access.machineKind(actor.id, machineId) !== runsOn
-      )
-        access.fail(
-          "persona_machine_not_allowed",
-          runsOn === "shared"
-            ? "This persona's duty work runs on a shared machine."
-            : "This persona's duty work runs in a sandbox.",
-        );
-    }
+    if (input.op === "session_state" && input.phase && session.mode === "duty")
+      requireMachine(input.phase);
 
     if (session.bundleHash !== proof.bundleHash)
       stored.view = { ...session, bundleHash: proof.bundleHash };
@@ -693,15 +715,14 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           return sessionState(stored.view);
         case "start_run": {
           requireDuty();
-          const runId = id();
-          const secret = id();
-          p.runs.set(runId, {
+          const runProof = { runId: id(), secret: id() };
+          p.runs.set(runProof.runId, {
             sessionId: proof.sessionId,
             phase: input.phase,
-            secretDigest: digest(secret),
+            secretDigest: digest(runProof.secret),
           });
           record();
-          return { op: "run", runId, secret };
+          return { op: "run", runProof };
         }
         case "heartbeat":
         case "release": {
@@ -800,10 +821,9 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         case "tool_used": {
           if (input.callId || input.calledAt) access.fail("malformed", "Unknown field.");
           access.scan(input.tool);
-          const target = { kind: "tool", name: input.tool } as const;
           return {
             op: "recorded",
-            audit: record(actor, undefined, target, undefined, underRun && proof.sessionId),
+            audit: record(actor, undefined, { kind: "tool", name: input.tool }),
           };
         }
         case "report": {

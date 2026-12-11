@@ -3992,7 +3992,6 @@ components:
         missing_sign_ins: {type: boolean}
         queue_policy: {type: boolean}
         sandbox_control: {type: boolean}
-        seat_machine_id: {type: boolean}
         enabled: {type: boolean}
         hosts: {type: array, items: {$ref: '#/components/schemas/PoolHostLimits'}}
         warnings: {$ref: '#/components/schemas/PoolWarnings'}
@@ -4302,9 +4301,7 @@ components:
         image: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
         taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         dutyRuns:
-          description: >-
-            The booked sandbox takes its owner's persona duty runs. Absent is false. Sent only to a relay that
-            advertises `personas.dutyRuns`. The host reads it from the signed request bytes in the offer.
+          description: Asks the sandbox to take a persona's duty runs. Absent means false.
           type: boolean
     PoolHostFacts:
       description: Authenticated host report. The relay uses seat person IDs to associate quotas regardless of showNames.
@@ -4330,13 +4327,13 @@ components:
             required: [personId, state, resources]
             properties:
               personId: {$ref: '#/components/schemas/Id'}
+              machineId:
+                description: The machine the seat's Banneret joined as. Absent until it has joined.
+                $ref: '#/components/schemas/Id'
               state:
                 type: string
                 enum: [asked, approved, ready_to_join, active, suspended, removed]
               resources: {$ref: '#/components/schemas/PoolQuota'}
-              machineId:
-                description: The machine the seat's Hub joined as. Sent only after a reply carries `seat_machine_id`.
-                allOf: [{$ref: '#/components/schemas/Id'}]
         running: {type: array, items: {$ref: '#/components/schemas/Id'}}
         policyFingerprint:
           description: Fingerprint of the signed machine policy the host applies. Absent when it applies none.
@@ -7166,8 +7163,8 @@ components:
                 Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
                 `network_identity_mismatch`, `feature_unavailable`, `not_offered`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
-                Persona codes: persona_model_not_allowed, persona_machine_not_allowed (403); persona_bundle_outdated, persona_duty_held,
-                persona_decision_closed and persona_grant_condition_failed (409).
+                Persona codes: persona_model_not_allowed (403); persona_bundle_outdated, persona_duty_held,
+                persona_decision_closed and persona_grant_condition_failed (409); persona_machine_not_allowed (403).
                 Memory copy codes: capacity (409, the caller's copy is full), revision_mismatch (412), revision_required (428).
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
                 Role and chat codes: secret_detected (400), invalid_safeguards (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
@@ -8100,20 +8097,8 @@ components:
             required: [name, repositoryAccess]
             additionalProperties: false
         settings: {type: object, additionalProperties: true}
-        dutyRunsOn:
-          description: The machines that may do this persona's duty work and checks. Absent allows any.
-          type: string
-          enum: [shared, sandbox]
+        dutyRunsOn: {type: string, enum: [shared, sandbox]}
       required: [instructions, skills, tools, settings]
-      additionalProperties: false
-    PersonaDutyPhase: {type: string, enum: [judge, work, watch]}
-    PersonaRunProof:
-      description: One run under a duty session, from `start_run`.
-      type: object
-      properties:
-        runId: {$ref: '#/components/schemas/Id'}
-        secret: {$ref: '#/components/schemas/PersonaHash'}
-      required: [runId, secret]
       additionalProperties: false
     PersonaHash: {type: string, pattern: '^[0-9a-f]{64}$'}
     PersonaProof:
@@ -8207,6 +8192,14 @@ components:
         secret: {$ref: '#/components/schemas/PersonaHash'}
       required: [sessionId, secret]
       additionalProperties: false
+    PersonaRunProof:
+      type: object
+      properties:
+        runId: {$ref: '#/components/schemas/PersonaHash'}
+        secret: {$ref: '#/components/schemas/PersonaHash'}
+      required: [runId, secret]
+      additionalProperties: false
+    PersonaDutyPhase: {type: string, enum: [judge, work, watch]}
     PersonaGrantInput:
       type: object
       properties:
@@ -8269,18 +8262,23 @@ components:
         additionalProperties: false
       - type: object
         properties:
-          phase: {$ref: '#/components/schemas/PersonaDutyPhase'}
-          runProof: {$ref: '#/components/schemas/PersonaRunProof'}
           proof: {$ref: '#/components/schemas/PersonaProof'}
+          phase: {$ref: '#/components/schemas/PersonaDutyPhase'}
           op: {type: string, enum: [session_state]}
         required: [proof, op]
         additionalProperties: false
       - type: object
         properties:
-          phase: {$ref: '#/components/schemas/PersonaDutyPhase'}
+          runProof: {$ref: '#/components/schemas/PersonaRunProof'}
+          op: {type: string, enum: [session_state]}
+        required: [runProof, op]
+        additionalProperties: false
+      - type: object
+        properties:
           proof: {$ref: '#/components/schemas/PersonaProof'}
+          phase: {$ref: '#/components/schemas/PersonaDutyPhase'}
           op: {type: string, enum: [start_run]}
-        required: [phase, proof, op]
+        required: [proof, phase, op]
         additionalProperties: false
       - type: object
         properties:
@@ -8368,10 +8366,18 @@ components:
           tool: {type: string, minLength: 1}
           callId: {$ref: '#/components/schemas/Id'}
           calledAt: {$ref: '#/components/schemas/Timestamp'}
-          runProof: {$ref: '#/components/schemas/PersonaRunProof'}
           proof: {$ref: '#/components/schemas/PersonaProof'}
           op: {type: string, enum: [tool_used]}
         required: [tool, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          tool: {type: string, minLength: 1}
+          callId: {$ref: '#/components/schemas/Id'}
+          calledAt: {$ref: '#/components/schemas/Timestamp'}
+          runProof: {$ref: '#/components/schemas/PersonaRunProof'}
+          op: {type: string, enum: [tool_used]}
+        required: [tool, runProof, op]
         additionalProperties: false
       - type: object
         properties:
@@ -8460,7 +8466,7 @@ components:
         sessionId: {$ref: '#/components/schemas/Id'}
         bundleHash: {$ref: '#/components/schemas/PersonaHash'}
         model: {$ref: '#/components/schemas/PersonaModel'}
-        mode: {type: string, enum: [personal, duty]}
+        mode: {type: string, enum: [personal, duty, run]}
         operator: {$ref: '#/components/schemas/PersonRef'}
       required: [sessionId, bundleHash, model, mode, operator]
       additionalProperties: false
@@ -8524,9 +8530,7 @@ components:
         calledAt: {$ref: '#/components/schemas/Timestamp'}
         requestId: {$ref: '#/components/schemas/Id'}
         target: {$ref: '#/components/schemas/PersonaTarget'}
-        dutySessionId:
-          description: The duty session a run's tool call was made under, when it came with a `runProof`.
-          allOf: [{$ref: '#/components/schemas/Id'}]
+        dutySessionId: {$ref: '#/components/schemas/Id'}
       required: [id, action, operator, requester, at]
       additionalProperties: false
     PersonaGrant:
@@ -8660,10 +8664,9 @@ components:
         additionalProperties: false
       - type: object
         properties:
-          runId: {$ref: '#/components/schemas/Id'}
-          secret: {$ref: '#/components/schemas/PersonaHash'}
+          runProof: {$ref: '#/components/schemas/PersonaRunProof'}
           op: {type: string, enum: [run]}
-        required: [runId, secret, op]
+        required: [runProof, op]
         additionalProperties: false
       - type: object
         properties:
@@ -8678,12 +8681,8 @@ components:
         version: {type: number, enum: [1]}
         dutyTimeoutSeconds: {type: integer, maximum: 9007199254740991, exclusiveMinimum: 0}
         lateToolCalls: {type: boolean}
-        dutyRunsOn:
-          description: The relay takes `PersonaBundle.dutyRunsOn` and `session_state.phase`, and holds duty work to it.
-          type: boolean
-        dutyRuns:
-          description: The relay takes `start_run`, `runProof` and `PoolSandboxRequest.dutyRuns`.
-          type: boolean
+        dutyRunsOn: {type: boolean}
+        dutyRuns: {type: boolean}
       required: [version, dutyTimeoutSeconds]
       additionalProperties: false
     PersonaCatalog:

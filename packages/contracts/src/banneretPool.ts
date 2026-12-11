@@ -91,7 +91,6 @@ export type PoolConfig = {
   readonly missing_sign_ins?: boolean;
   readonly oom_kill?: boolean;
   readonly sandbox_control?: boolean;
-  readonly seat_machine_id?: boolean;
   readonly hosts: ReadonlyArray<PoolHostLimits>;
   readonly warnings: PoolWarnings;
   readonly sandboxes: PoolQueuePolicy & {

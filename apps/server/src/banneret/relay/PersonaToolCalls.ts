@@ -12,7 +12,7 @@ import type { PersonaCallError, PersonaRelay } from "./Personas.ts";
 /** The relay session a chat acts under. */
 export interface ChatSession {
   readonly personaId: string;
-  readonly proof: Extract<PersonaCommand, { op: "tool_used" }>["proof"];
+  readonly proof: Extract<PersonaCommand, { op: "tool_used"; proof: unknown }>["proof"];
 }
 /** A tool call the relay has not recorded yet, with the session it was made under. */
 export interface UnsentToolCall extends ChatSession {
