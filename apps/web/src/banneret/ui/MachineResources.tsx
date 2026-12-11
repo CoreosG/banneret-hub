@@ -1,4 +1,4 @@
-import { useRelayFeature } from "../featuresStore";
+import { useRelayFeatureState } from "../featuresStore";
 import { machineView } from "./machineResources.logic";
 import type { EnvironmentId, PoolResources, ResourceReport } from "@t3tools/contracts";
 import { useEffectEvent, useEffect, useState } from "react";
@@ -44,19 +44,32 @@ function useReading<T>(key: string | null, read: () => Promise<RelayOutcome<T>>)
   return outcome?.ok ? outcome.value : null;
 }
 export function usePoolResources(target: RelayTarget | null, enabled: boolean) {
+  const reading = usePoolReading(target, enabled);
+  return reading.state === "read" && reading.outcome.ok ? reading.outcome.value : null;
+}
+
+/**
+ * The company's Pool as the page needs it: still waiting, Shared machines off for this company, or
+ * the last read, which may have failed with the relay's reason.
+ */
+export function usePoolReading(target: RelayTarget | null, enabled: boolean) {
   const id = target?.environmentId,
     origin = target?.relayOrigin;
-  const available = useRelayFeature(id, origin, "sharedMachines");
+  const feature = useRelayFeatureState(id, origin, "sharedMachines");
   const viewer = useEnrolmentStore((s) =>
     id
       ? s.views[id]?.find((v) => v.state === "configured" && v.relayOrigin === origin)?.me?.login
       : undefined,
   );
   const read = () => enrolmentRpc.pool({ environmentId: id!, relayOrigin: origin! });
-  return useReading(
-    id && origin && viewer && available && enabled ? JSON.stringify([id, origin, viewer]) : null,
+  const outcome = useReadingOutcome(
+    id && origin && viewer && feature === "on" && enabled
+      ? JSON.stringify([id, origin, viewer])
+      : null,
     read,
   );
+  if (enabled && feature === "off") return { state: "off" } as const;
+  return outcome === null ? ({ state: "waiting" } as const) : ({ state: "read", outcome } as const);
 }
 export const bytes = (v: number) =>
   v < 1024

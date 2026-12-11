@@ -3178,7 +3178,17 @@ const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(func
 const readPoolResources = (relay: RelayEnrolment) =>
   relay.signedGet("/relay/v1/pool").pipe(
     Effect.flatMap((reply) => decodeReply(PoolResources, reply)),
-    Effect.mapError(() => new BanneretRelayError({ message: "Pool resources are unavailable." })),
+    // The relay's own refusal, such as its Shared machines feature being off, or a reply this Hub
+    // cannot read, says why; anything else stays general.
+    Effect.mapError(
+      (error) =>
+        new BanneretRelayError({
+          message:
+            error.relayExplained || error.code === "bad_response"
+              ? error.message
+              : "Pool resources are unavailable.",
+        }),
+    ),
   );
 
 export const sandboxConnectHandler = (person: Effect.Effect<boolean>) =>
