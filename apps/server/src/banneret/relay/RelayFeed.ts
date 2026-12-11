@@ -16,6 +16,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { dutyUsage } from "../personas/dutyUsage.ts";
 import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
 import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
@@ -707,7 +708,8 @@ const problemMessage = (error: RelayCallError, relay: string): string => {
   if (error.code === "bad_response") return `${relay}'s answer did not match relay v1.`;
   if (error.code === "too_large_response") return `${relay}'s answer was too large.`;
   if (error.status === 401) return `${relay} refused this machine.`;
-  if (error.status === 403) return `${relay} does not allow this.`;
+  if (error.status === 403)
+    return error.relayExplained ? error.message : `${relay} does not allow this.`;
   if (error.status === 429) return `${relay} is limiting requests. Try again shortly.`;
   if (error.status === 0) return `Cannot read from ${relay}.`;
   if (error.retryable) return `${relay} is unavailable.`;
@@ -874,6 +876,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const personaDesk = makePersonaDesk({
     get: (path) => enrolment.signedGet(path),
     post: (personaId, command) => enrolment.signedPersona(personaId, command),
+    // Whether the usage ran out is always reported; the percentage only where usage is shared.
+    usage: (model) =>
+      Effect.zipWith(
+        dutyUsage(model),
+        enrolment.sharesUsage ?? Effect.succeed(false),
+        (usage, shared) => (shared ? usage : { exhausted: usage.exhausted }),
+      ),
   });
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;

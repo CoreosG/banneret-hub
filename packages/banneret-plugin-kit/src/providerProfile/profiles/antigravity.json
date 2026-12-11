@@ -1,0 +1,470 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "sources": {
+    "rules-page": {
+      "url": "https://antigravity.google/docs/rules.md",
+      "checked": "2026-12-10"
+    },
+    "hooks-page": {
+      "url": "https://antigravity.google/docs/hooks.md",
+      "checked": "2026-12-10"
+    },
+    "mcp-page": {
+      "url": "https://antigravity.google/docs/mcp.md",
+      "checked": "2026-12-10"
+    },
+    "skills-page": {
+      "url": "https://antigravity.google/docs/skills.md",
+      "checked": "2026-12-10"
+    },
+    "subagents-page": {
+      "url": "https://antigravity.google/docs/subagents.md",
+      "checked": "2026-12-10"
+    },
+    "hub-environment": {
+      "code": "apps/server/src/provider/antigravityAuthSupport.ts",
+      "symbol": "antigravityEnvironment",
+      "commit": "3d51dba406",
+      "checked": "2026-12-10"
+    }
+  },
+  "instructions": {
+    "agentsMd": {
+      "value": "native",
+      "from": ["rules-page"]
+    },
+    "nameSetting": {
+      "unknown": "The page describes .agents/rules.json, which adds rule files, and no setting that changes the file names.",
+      "from": ["rules-page"]
+    },
+    "homeFolder": {
+      "value": {
+        "path": "~/.gemini",
+        "env": "GEMINI_HOME"
+      },
+      "from": ["rules-page", "hub-environment"],
+      "note": "The Hub starts Antigravity with a private home that links ~/.gemini/AGENTS.md and ~/.gemini/GEMINI.md, not the files under ~/.gemini/config."
+    },
+    "managed": {
+      "unknown": "The page describes no organization instruction file.",
+      "from": ["rules-page"]
+    },
+    "user": {
+      "value": {
+        "names": ["AGENTS.md", "GEMINI.md", "config/AGENTS.md", "config/GEMINI.md"],
+        "take": "all"
+      },
+      "from": ["rules-page"]
+    },
+    "project": {
+      "walk": {
+        "value": {
+          "startsAt": "startFolder",
+          "stopsAt": "projectRoot"
+        },
+        "from": ["rules-page"]
+      },
+      "root": {
+        "unknown": "The page says the search ends at the repository root and not what happens outside a repository.",
+        "from": ["rules-page"]
+      },
+      "names": {
+        "value": {
+          "names": ["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"],
+          "take": "all"
+        },
+        "from": ["rules-page"]
+      },
+      "fallback": {
+        "value": {
+          "when": "never"
+        },
+        "from": ["rules-page"]
+      }
+    },
+    "subdirectory": {
+      "value": {
+        "load": "never"
+      },
+      "from": ["rules-page"]
+    },
+    "sizeCaps": {
+      "user": {
+        "limit": {
+          "value": {
+            "amounts": [
+              {
+                "amount": 24000,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null
+          },
+          "from": ["rules-page"]
+        },
+        "counts": {
+          "value": "eachFile",
+          "from": ["rules-page"]
+        },
+        "over": {
+          "value": "keepsStart",
+          "from": ["rules-page"]
+        }
+      },
+      "project": {
+        "limit": {
+          "value": {
+            "amounts": [
+              {
+                "amount": 24000,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null
+          },
+          "from": ["rules-page"]
+        },
+        "counts": {
+          "value": "eachFile",
+          "from": ["rules-page"]
+        },
+        "over": {
+          "value": "keepsStart",
+          "from": ["rules-page"]
+        }
+      },
+      "subdirectory": null
+    },
+    "precedence": {
+      "unknown": "All rules are combined. The page states no order.",
+      "from": ["rules-page"]
+    },
+    "rules": {
+      "value": {
+        "folders": [
+          {
+            "level": "user",
+            "path": "~/.gemini/config/rules"
+          },
+          {
+            "level": "project",
+            "path": ".agents/rules"
+          },
+          {
+            "level": "project",
+            "path": ".agent/rules"
+          }
+        ],
+        "pathScopeField": "globs"
+      },
+      "from": ["rules-page"]
+    },
+    "imports": {
+      "unknown": "@[label](path) inlines a file. The page gives no depth limit.",
+      "from": ["rules-page"]
+    }
+  },
+  "memory": {
+    "learns": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "onByDefault": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "writesByItself": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "location": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "offAtLaunch": {
+      "unknown": "The pages read do not describe a learned memory."
+    }
+  },
+  "hooks": {
+    "model": {
+      "value": "entries",
+      "from": ["hooks-page"],
+      "note": "The Hub installs none; Antigravity asks for approval itself."
+    },
+    "configFiles": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.gemini/config/hooks.json"
+        },
+        {
+          "level": "project",
+          "path": ".agents/hooks.json"
+        }
+      ],
+      "from": ["hooks-page"]
+    },
+    "handlers": {
+      "unknown": "The page names command handlers and does not say what happens to another type.",
+      "from": ["hooks-page"]
+    },
+    "events": {
+      "value": [
+        {
+          "native": "SessionStart",
+          "common": "sessionStart"
+        },
+        {
+          "native": "PreToolUse",
+          "common": "toolBefore"
+        },
+        {
+          "native": "PostToolUse",
+          "common": "toolAfter"
+        },
+        {
+          "native": "PreInvocation",
+          "common": "modelRequestBefore"
+        },
+        {
+          "native": "PostInvocation",
+          "common": "modelRequestAfter"
+        },
+        {
+          "native": "Stop",
+          "common": "stop"
+        }
+      ],
+      "from": ["hooks-page"]
+    },
+    "tools": {
+      "value": [
+        {
+          "kind": "shell",
+          "names": ["run_command"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "fileWrite",
+          "names": ["write_file"],
+          "aliases": [],
+          "paths": {
+            "field": "toolCall.args.Path",
+            "helper": null
+          }
+        },
+        {
+          "kind": "fileEdit",
+          "names": ["edit_file"],
+          "aliases": [],
+          "paths": {
+            "field": "toolCall.args.Path",
+            "helper": null
+          }
+        },
+        {
+          "kind": "fileRead",
+          "names": ["read_file"],
+          "aliases": [],
+          "paths": {
+            "field": "toolCall.args.Path",
+            "helper": null
+          }
+        },
+        {
+          "kind": "webSearch",
+          "names": ["search_web"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "subagent",
+          "names": ["invoke_subagent"],
+          "aliases": [],
+          "paths": null
+        }
+      ],
+      "from": ["hooks-page"]
+    },
+    "mcpToolName": {
+      "value": "mcp_{server}_{tool}",
+      "from": ["mcp-page"],
+      "note": "Only for a server set to load eagerly. Other MCP calls arrive as call_mcp_tool with ServerName and ToolName."
+    },
+    "inputFields": {
+      "value": {
+        "sessionId": "conversationId",
+        "cwd": "cwd",
+        "eventName": "hookEventName",
+        "toolName": "toolCall.name",
+        "toolInput": "toolCall.args",
+        "toolUseId": "toolCall.id",
+        "shellCommand": "toolCall.args.CommandLine",
+        "filePath": "toolCall.args.Path"
+      },
+      "from": ["hooks-page"]
+    },
+    "blocks": {
+      "value": {
+        "exitCode": null,
+        "decisions": ["PreToolUse: decision deny"]
+      },
+      "from": ["hooks-page"]
+    },
+    "ask": {
+      "value": "supported",
+      "from": ["hooks-page"]
+    },
+    "whenHookFails": {
+      "unknown": "The page does not say what a failed or timed out hook does.",
+      "from": ["hooks-page"]
+    },
+    "contextLimit": {
+      "unknown": "The page names no limit."
+    },
+    "trust": {
+      "unknown": "The page describes no trust step."
+    },
+    "cannotCarry": {
+      "value": [
+        {
+          "kind": "event",
+          "name": "sessionEnd",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "promptSubmit",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "toolFailed",
+          "why": "PostToolUse reports failures and successes alike."
+        },
+        {
+          "kind": "event",
+          "name": "permissionRequest",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "notification",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "interrupt",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "subagentStart",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "subagentStop",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "compactBefore",
+          "why": "The documented hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "compactAfter",
+          "why": "The documented hooks have no matching event."
+        }
+      ],
+      "from": ["hooks-page"]
+    },
+    "recordedInputs": {
+      "unknown": "No input has been captured from a real run."
+    }
+  },
+  "skills": {
+    "locations": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.gemini/config/skills"
+        },
+        {
+          "level": "user",
+          "path": "~/.gemini/skills"
+        },
+        {
+          "level": "project",
+          "path": ".agents/skills"
+        },
+        {
+          "level": "project",
+          "path": ".agent/skills"
+        }
+      ],
+      "from": ["skills-page"]
+    },
+    "entryFile": {
+      "value": "SKILL.md",
+      "from": ["skills-page"]
+    },
+    "sharedAgentsFolder": {
+      "value": true,
+      "from": ["skills-page"]
+    }
+  },
+  "agents": {
+    "locations": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.gemini/config/agents",
+          "format": "markdown"
+        },
+        {
+          "level": "project",
+          "path": ".agents/agents",
+          "format": "markdown"
+        }
+      ],
+      "from": ["subagents-page"]
+    }
+  },
+  "mcp": {
+    "configs": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.gemini/config/mcp_config.json",
+          "key": "mcpServers"
+        },
+        {
+          "level": "project",
+          "path": ".agents/mcp_config.json",
+          "key": "mcpServers"
+        }
+      ],
+      "from": ["mcp-page"],
+      "note": "A plugin's own mcp_config.json adds servers too."
+    }
+  },
+  "hubNotes": {
+    "unknown": "The pages do not say how a note added to a turn is treated."
+  },
+  "conformance": {
+    "instructionLoads": {
+      "mixed": {
+        "atStart": [],
+        "onDemand": [],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project"]
+      },
+      "agentsOnly": {
+        "atStart": [],
+        "onDemand": [],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project"]
+      }
+    }
+  }
+}

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
+  type BanneretRestartImpact,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ServerConfig,
@@ -1030,5 +1031,30 @@ export function describeUpdateEverything(
       null,
     providerCount,
     rows: Array.from(rows.values()),
+  };
+}
+
+/** Totals what the machines' counts say an update would stop, for its confirmation
+ * (PRD-MACH-restart-keeps-background-jobs R6). A machine that could not be counted has no impact,
+ * and counts as above zero: the confirmation then defaults to cancel. */
+export function totalRestartImpact(
+  machines: ReadonlyArray<{
+    readonly label: string;
+    readonly impact: BanneretRestartImpact | null;
+  }>,
+) {
+  const counted = machines.flatMap((machine) => (machine.impact ? [machine.impact] : []));
+  const sum = (count: (impact: BanneretRestartImpact) => number) =>
+    counted.reduce((total, impact) => total + count(impact), 0);
+  const stops = sum((impact) => impact.replies + impact.terminalCommands + impact.otherProcesses);
+  const uncounted = machines
+    .filter((machine) => machine.impact === null)
+    .map((machine) => machine.label);
+  return {
+    stops,
+    threads: sum((impact) => impact.threads),
+    keptJobs: sum((impact) => impact.keptJobs),
+    uncounted,
+    defaultToCancel: stops > 0 || uncounted.length > 0,
   };
 }

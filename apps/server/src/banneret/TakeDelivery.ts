@@ -86,15 +86,6 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
   });
   const ours = (key: string) =>
     !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key;
-  // A folder may join this workspace, also as a new checkout of its own repository, unless another
-  // workspace claims the folder or the repository.
-  const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
-    const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
-    return [
-      projectPathKey(environmentId, root),
-      ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
-    ].every(ours);
-  });
   // A claimed folder as the disk would have it, also while its last parts are not there.
   const onDisk = Effect.fn("TakeDelivery.onDisk")(function* (folder: string) {
     const missing: string[] = [];
@@ -105,14 +96,33 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
       missing.unshift(path.basename(there));
     }
   });
-  // A folder not there yet is judged by the folder it is made in, by every claim on it or inside it,
-  // and by the nearest claimed folder above it, however the claim spells the way there.
-  const freeToMake = Effect.fn("TakeDelivery.freeToMake")(function* (root: string, parent: string) {
+  // Every folder claimed on this machine. A claim keeps the path its project was added by, which may
+  // reach the folder through a link, so each one is also given as the disk has it.
+  const claimedHere = Effect.fn("TakeDelivery.claimedHere")(function* () {
     const prefix = `path:${environmentId}:`;
-    const claims = yield* Effect.forEach(
+    return yield* Effect.forEach(
       [...owners.keys()].filter((key) => key.startsWith(prefix)),
       (key) => onDisk(key.slice(prefix.length)).pipe(Effect.map((folder) => ({ key, folder }))),
     );
+  });
+  // A folder may join this workspace, also as a new checkout of its own repository, unless another
+  // workspace claims the folder or the repository.
+  const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
+    const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
+    const folder = projectPathKey(environmentId, root);
+    const aliases = (yield* claimedHere()).filter(
+      (claim) => projectPathKey(environmentId, claim.folder) === folder,
+    );
+    return [
+      folder,
+      ...aliases.map(({ key }) => key),
+      ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
+    ].every(ours);
+  });
+  // A folder not there yet is judged by the folder it is made in, by every claim on it or inside it,
+  // and by the nearest claimed folder above it, however the claim spells the way there.
+  const freeToMake = Effect.fn("TakeDelivery.freeToMake")(function* (root: string, parent: string) {
+    const claims = yield* claimedHere();
     const above = claims.filter(({ folder }) => isSameOrInsideProjectPath(folder, root));
     // All of them lead to the same place, so the longest is the nearest.
     const nearest = Math.max(...above.map(({ folder }) => folder.length));

@@ -155,7 +155,7 @@ describe("agent setup sync", () => {
     );
     expect((await engine.run("global", null, { kind: "status" })).enabled).toBe(false);
     expect(
-      await nativeFiles(null, "linux").read(
+      await nativeFiles(null, platformUnderTest).read(
         NodePath.join(f.home, ".codex", "prompts", "review.md"),
       ),
     ).toBeNull();
@@ -186,7 +186,7 @@ describe("agent setup sync", () => {
     expect(await f.read(claude)).toContain('"notes"');
     expect(await f.read(codex)).toContain("[mcp_servers.notes]");
     expect(await f.read(codex)).toContain("[mcp_servers.docs]");
-    const globalFiles = nativeFiles(null, "linux");
+    const globalFiles = nativeFiles(null, platformUnderTest);
     expect(await globalFiles.read(destination)).toBeNull();
     const personal = await engine.run("global", null, { kind: "preview" });
     const enabled = await engine.run("global", null, {
@@ -697,6 +697,8 @@ describe("agent setup sync", () => {
         (root) => nativeFiles(root, platform, worker),
         Date.now,
         localAdapters(f.state, platform, async () => "1.2.3"),
+        undefined,
+        worker,
       );
       const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
       await f.write(NodePath.join(f.home, ".claude/commands/review.md"), "Check $ARGUMENTS.");

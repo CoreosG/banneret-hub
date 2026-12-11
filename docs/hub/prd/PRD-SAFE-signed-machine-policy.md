@@ -31,9 +31,11 @@ Rollout: Hubs update first, then servers enforce introspection, then `hub.json` 
   message and asks again only when the person presses Sign in, even once the relay turns the feature on.
 - Agent decision, pending review: after `forbidden` the sign-in shows Refused with the relay's message, and only
   Sign in asks again.
-- Agent decision, pending review: only `network_identity_mismatch`, a 403 to the capabilities read, the heartbeat
-  or a setup call, and a refusal to let this machine leave mark the relay connection forbidden. Any other 403,
-  from lists and new calls too, goes to whoever asked.
+- Agent decision, pending review: only `network_identity_mismatch`, a 403 to the capabilities read, the heartbeat,
+  the secret-pattern read the heartbeat needs or a setup call, and a refusal to let this machine leave mark the
+  relay connection forbidden. Any other 403, from lists and new calls too, goes to whoever asked.
+- Agent decision, pending review: a relay view that gets a 403 shows the relay's message with the relay account,
+  and "<relay> does not allow this." only when the relay sent no message.
 - Agent decision, pending review: a failed token call waits `Retry-After`, or 30 s without one; an agent's
   request waits at most 5 s for a new token and uses the old one meanwhile; Sign in ignores the wait.
 - Agent decision, pending review: a saved relay token counts as no sign-in once the source goes back to pasted

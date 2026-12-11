@@ -166,9 +166,9 @@ Rules:
   [apps/web/src/banneret/claimNewProject.ts].
 - A checkout nobody has claimed or released by folder shows with its repository claim, however it arrived. A
   company gets it only once its folder is claimed: ticked, added, taken or saved in the company workspace.
-- Starting a task in an existing folder is refused when another workspace claims the folder or its repository.
-  A new checkout of the company's own repository is accepted, and its folder is claimed
-  [apps/server/src/banneret/TakeDelivery.ts].
+- Starting a task in an existing folder is refused when another workspace claims the folder or its repository,
+  also when its claim names the folder through a link. A new checkout of the company's own repository is
+  accepted, and its folder is claimed [apps/server/src/banneret/TakeDelivery.ts].
 - **Agent decision, pending review.** Starting a task in a new folder under a chosen folder is refused, before
   the folder is made, when another workspace claims the new path, anything inside it, the chosen folder or its
   repository, or the nearest claimed folder above. A claim that names any of these through a link counts.
@@ -357,8 +357,11 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 - Health values (memory only): `healthy`, `unreachable`, `outside_check_pending`, `clock_wrong`, `refused`,
   `unknown_machine`, `forbidden`, `invalid_reply` [packages/contracts/src/banneretRelay.ts:90-100].
 - A 403 sets `forbidden` only when it is about the connection: `network_identity_mismatch` on any call, the
-  capabilities read, the heartbeat, a setup call, or this machine's own removal. Any other 403 goes to whoever
-  asked and leaves health alone [apps/server/src/banneret/relay/Enrolment.ts].
+  capabilities read, the heartbeat or the secret-pattern read it needs, a setup call, or this machine's own
+  removal. Any other 403 goes to whoever asked and leaves health alone
+  [apps/server/src/banneret/relay/Enrolment.ts].
+- Replacing the state file is retried for 2 s on Windows, which refuses it while anything has the file open
+  [apps/server/src/banneret/relay/Enrolment.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s

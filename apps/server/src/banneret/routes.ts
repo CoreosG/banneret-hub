@@ -6,6 +6,7 @@ import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
 import { httpDispatchLayer } from "./httpDispatch.ts";
+import * as RestartImpact from "./restartImpact.ts";
 import { ownerConfirmationLayer } from "./ownerConfirmations.ts";
 import { pairingTransport } from "./peerPairingDispatch.ts";
 import * as PeerDispatch from "./peerSensitiveDispatch.ts";
@@ -38,7 +39,11 @@ import * as ServedSkills from "./skills/ServedSkills.ts";
 import * as CompanyFolderBackfill from "./companyFolderBackfill.ts";
 import * as CompanyThresholdsWatch from "./resources/CompanyThresholdsWatch.ts";
 
-export const httpRoutes = RecipeSetupHttp.layer.pipe(Layer.provideMerge(httpDispatchLayer));
+export const httpRoutes = RecipeSetupHttp.layer.pipe(
+  Layer.provideMerge(httpDispatchLayer),
+  // A linked machine asks over HTTP what a restart here would stop.
+  Layer.provide(RestartImpact.layer),
+);
 
 // Signed transfers recheck the token's path and owner using live host services outside an RPC session.
 export const withTransferServices = HttpRouter.provideRequest(

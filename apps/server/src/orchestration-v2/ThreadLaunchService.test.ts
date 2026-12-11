@@ -56,6 +56,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import { VerifiedInputAuthor } from "../banneret/messageProvenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -439,7 +440,9 @@ it.effect.each(
               launchInput({ command: "command:existing", thread: "thread:existing" }),
             )
           : null;
-      const { task } = yield* tasks.upsert({
+      // Only a verified person's request keeps "user"; the same caller saves and runs it.
+      const asAuthor = Effect.provideService(VerifiedInputAuthor, createdBy);
+      const upsert = tasks.upsert({
         id: ScheduledTaskId.make("scheduled-task:attribution"),
         title: "Daily audit",
         prompt: "Audit performance and crashes.",
@@ -454,7 +457,8 @@ it.effect.each(
         createdBy,
         creationSource: createdBy === "agent" ? "mcp" : "web",
       });
-      const result = yield* tasks.runNow({ id: task.id });
+      const { task } = yield* asAuthor(upsert);
+      const result = yield* asAuthor(tasks.runNow({ id: task.id }));
       assert.equal(result.task.lastRunStatus, "succeeded");
       const projectThreads = yield* threads.listProjectThreads({
         projectId,

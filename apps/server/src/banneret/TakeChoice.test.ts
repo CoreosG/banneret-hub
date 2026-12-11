@@ -63,6 +63,8 @@ import { rememberChoice } from "./TakeDelivery.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 const { relayOrigin } = ref;
+// A take answers with real paths, and macOS reaches its temp folder through a link.
+const TMP = NodeFS.realpathSync(NodeOS.tmpdir());
 const REPO = ProjectId.make("repo");
 const PERSONAL = ProjectId.make("personal");
 const SCRATCH = ProjectId.make("scratch");
@@ -462,7 +464,7 @@ it.effect("start here: a new folder is made in its parent and joins the task's w
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const parent = yield* fs.makeTempDirectoryScoped();
+      const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const result = yield* w.take(w.input(here({ kind: "new_folder", name: "invites", parent })));
       const root = path.join(parent, "invites");
       expect(w.created).toEqual([
@@ -491,7 +493,7 @@ it.effect("start here: an existing folder joins the workspace, unless another on
   return w.run(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const free = yield* fs.makeTempDirectoryScoped();
+      const free = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       yield* fs.makeDirectory(held, { recursive: true });
       yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(held, { recursive: true })));
       expect(
@@ -506,7 +508,7 @@ it.effect("start here: an existing folder joins the workspace, unless another on
 });
 
 it.effect("start here: refuses a checkout of a repository another workspace claims", () => {
-  const checkout = NodePath.join(NodeOS.tmpdir(), `take-choice-checkout-${process.pid}`);
+  const checkout = NodePath.join(TMP, `take-choice-checkout-${process.pid}`);
   const w = world({ otherCheckout: checkout });
   return w.run(
     Effect.gen(function* () {
@@ -522,19 +524,18 @@ it.effect("start here: refuses a checkout of a repository another workspace clai
 });
 
 it.effect("start here: a new checkout of the company's own repository joins by its folder", () => {
-  const checkout = NodePath.join(NodeOS.tmpdir(), `take-choice-own-${process.pid}`);
+  const checkout = NodePath.join(TMP, `take-choice-own-${process.pid}`);
   const w = world({ ownCheckout: checkout });
   return w.run(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       yield* fs.makeDirectory(checkout, { recursive: true });
       yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(checkout, { recursive: true })));
-      const root = yield* fs.realPath(checkout);
       expect(yield* w.take(w.input(here({ kind: "folder", path: checkout })))).toMatchObject({
         outcome: "taken",
         destination: { kind: "started" },
       });
-      expect(yield* claimedClaimsOf).toContain(`path:local:${root}`);
+      expect(yield* claimedClaimsOf).toContain(`path:local:${checkout}`);
     }),
   );
 });
@@ -733,11 +734,30 @@ it.effect("start here refuses a link to a folder, and a folder another workspace
   );
 });
 
+it.effect("start here refuses a folder another workspace claimed by a path through a link", () => {
+  const base = NodeFS.mkdtempSync(NodePath.join(TMP, "take-choice-linked-"));
+  const real = NodePath.join(base, "real", "held");
+  const claimed = NodePath.join(base, "link", "held");
+  NodeFS.mkdirSync(real, { recursive: true });
+  NodeFS.symlinkSync(NodePath.join(base, "real"), NodePath.join(base, "link"), "junction");
+  const w = world({ otherClaims: [claimed] });
+  return w.run(
+    Effect.gen(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(base, { recursive: true, force: true })),
+      );
+      for (const path of [real, claimed])
+        expect(yield* Effect.flip(w.take(w.input(here({ kind: "folder", path }))))).toMatchObject({
+          reason: "refused",
+        });
+      expect(w.tracker.writes).toEqual([]);
+    }),
+  );
+});
+
 // A real folder to make new ones in, with a second way to it through a link.
 const newFolderPlace = () => {
-  const base = NodeFS.mkdtempSync(
-    NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "take-choice-new-"),
-  );
+  const base = NodeFS.mkdtempSync(NodePath.join(TMP, "take-choice-new-"));
   const parent = NodePath.join(base, "parent");
   NodeFS.mkdirSync(parent);
   NodeFS.symlinkSync(parent, NodePath.join(base, "link"), "junction");
