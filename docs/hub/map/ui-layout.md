@@ -403,6 +403,9 @@ Both modes draw full-height text tabs; the active one is underlined on the bar's
   while the relay offers chat [apps/web/src/banneret/workspacePaletteItems.tsx:83-115]; also the Ports item, Pause everything /
   Resume automatic work, and Review my workflow [apps/web/src/banneret/workspacePaletteItems.tsx:91-120]. The palette's thread search covers the
   active workspace's threads [apps/web/src/banneret/useWorkspaceScopedThreads.ts:8].
+- **Thread search** (sidebar and palette): a thread handed off to another machine is found once. The copy left
+  behind is found while this app does not list its continuation, as the thread list shows it
+  [packages/client-runtime/src/state/threadSearch.ts].
 
 ### Settings search
 
