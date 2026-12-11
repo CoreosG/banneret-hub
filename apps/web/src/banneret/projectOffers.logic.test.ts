@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { relayKey } from "./enrolmentStore";
-import { mainOrchestratorPlaces, offerAnswer } from "./projectOffers.logic";
+import { demoteSuggestions, mainOrchestratorPlaces, offerAnswer } from "./projectOffers.logic";
 
 const laptop = EnvironmentId.make("laptop");
 const server = EnvironmentId.make("server");
@@ -40,6 +40,33 @@ describe("offerAnswer", () => {
       "created",
       "notNow",
       "never",
+    ]);
+  });
+});
+
+describe("demoteSuggestions", () => {
+  const row = (id: string, suggestDemote: boolean, lastReportAt: string | null) => ({
+    project: ProjectId.make(id),
+    projectName: id.toUpperCase(),
+    thread: ThreadId.make(`${id}-lead`),
+    status: "idle" as const,
+    agents: 0,
+    lastReportAt,
+    suggestDemote,
+  });
+
+  it("suggests only the orchestrators the machine found quiet, saying why", () => {
+    const suggestions = demoteSuggestions(
+      [
+        row("api", true, "2026-11-01T00:00:00.000Z"),
+        row("site", false, null),
+        row("docs", true, null),
+      ],
+      () => "40d ago",
+    );
+    expect(suggestions).toEqual([
+      { project: "api", projectName: "API", reasons: ["No agents running", "Last report 40d ago"] },
+      { project: "docs", projectName: "DOCS", reasons: ["No agents running", "No report yet"] },
     ]);
   });
 });
