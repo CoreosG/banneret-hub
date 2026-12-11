@@ -19,7 +19,7 @@ Approved PRD · 2026-12-01. Partly built.
   scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
   personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
   skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
-  earlier version that a manager restores.
+  earlier version that a manager restores. A manager can read an earlier version before restoring it.
 - R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
   conditions, and Needs you shows grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).

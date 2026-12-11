@@ -727,6 +727,37 @@ describe("persona settings", () => {
     }),
   );
 
+  it.effect("shows a manager what an earlier version holds", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, ria } = people;
+      const run = (action: PersonaHubAction, as = ada) => Effect.promise(() => as.run(action));
+      const read = Effect.map(run({ kind: "settings", personaId: release }), settingsOf);
+      const first = (yield* read).bundle!;
+      const second = settingsOf(
+        yield* run({
+          kind: "saveBundle",
+          personaId: release,
+          baseHash: first.hash,
+          instructions: "The second.",
+          skills: [],
+          tools: [],
+          settings: "",
+        }),
+      ).bundle!;
+      yield* run({ kind: "approveBundle", personaId: release, bundleHash: second.hash });
+      const open: PersonaHubAction = {
+        kind: "bundleVersion",
+        personaId: release,
+        bundleHash: first.hash,
+      };
+      expect(yield* run(open)).toEqual({ kind: "bundleVersion", bundle: first });
+      // A replaced version is for managers only, and reading it changes nothing.
+      expect(yield* run(open, ria)).toEqual({ kind: "forbidden" });
+      expect(yield* read).toMatchObject({ approvedVersion: 2, pending: null, bundle: second });
+    }),
+  );
+
   it.effect("saves what the persona may delegate, replacing the whole list", () =>
     Effect.gen(function* () {
       const { people } = yield* company();

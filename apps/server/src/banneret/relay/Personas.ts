@@ -131,6 +131,13 @@ const sha256 = (text: string) =>
 const settingsText = (settings: object) =>
   Object.keys(settings).length > 0 ? JSON.stringify(settings, null, 2) : "";
 const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings);
+const bundleView = ({ bundleHash, bundle }: Extract<PersonaResult, { op: "bundle_content" }>) => ({
+  hash: bundleHash,
+  instructions: bundle.instructions,
+  skills: bundle.skills,
+  tools: bundle.tools,
+  settings: settingsText(bundle.settings),
+});
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
 const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
@@ -591,13 +598,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           newest && newest.version > (approved?.version ?? 0)
             ? { bundleHash: newest.bundleHash, version: newest.version }
             : null,
-        bundle: content && {
-          hash: content.bundleHash,
-          instructions: content.bundle.instructions,
-          skills: content.bundle.skills,
-          tools: content.bundle.tools,
-          settings: settingsText(content.bundle.settings),
-        },
+        bundle: content && bundleView(content),
         earlierVersions: versions.items
           .slice(0, -1)
           .toReversed()
@@ -1025,6 +1026,17 @@ export function makePersonaDesk(relay: PersonaRelay) {
       case "saveBundle":
         return lockFor("config:" + action.personaId).withPermits(1)(
           saveBundle(action.personaId, action),
+        );
+      case "bundleVersion":
+        return send(
+          action.personaId,
+          { op: "read_bundle", bundleHash: action.bundleHash },
+          "bundle_content",
+        ).pipe(
+          Effect.map((content): PersonaHubResult => ({
+            kind: "bundleVersion",
+            bundle: bundleView(content),
+          })),
         );
       case "restoreBundle":
         return lockFor("config:" + action.personaId).withPermits(1)(
