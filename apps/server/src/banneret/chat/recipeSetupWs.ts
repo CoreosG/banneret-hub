@@ -19,12 +19,15 @@ import { installPeerTranscriptViewer } from "../peerTranscriptViewer.ts";
 import { guardOutsideDispatch } from "../sandbox/OutsideTurn.ts";
 import {
   guardSetupRpc,
+  isRecipeSetupThread,
+  makePersonaDelegates,
   makeSetupOwnerCheck,
   onlySetupOwnerShell,
   onlySetupOwnerThread,
   RecipeSetupOwner,
   visibleSnapshot,
   withSetupOwner,
+  type PersonaDelegates,
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -50,7 +53,11 @@ const isStream = (
 ): value is Stream.Stream<unknown, EnvironmentAuthorizationError> => Stream.isStream(value);
 
 /** Install once on the fresh WS handler record, before it is registered or split into groups. */
-export function installRecipeRpcPrivacy(handlers: object, owner: Effect.Effect<boolean>) {
+export function installRecipeRpcPrivacy(
+  handlers: object,
+  owner: Effect.Effect<boolean>,
+  delegatesOf: PersonaDelegates,
+) {
   // RpcGroup.of has already checked each tag's payload and result. The decorator
   // forwards both unchanged, except for filtering thread discovery and refusing access.
   const table = handlers as Record<string, Handler>;
@@ -66,16 +73,19 @@ export function installRecipeRpcPrivacy(handlers: object, owner: Effect.Effect<b
                     EnvironmentAuthorizationError
                   >,
                   owner,
+                  delegatesOf,
                 )
               : method === methods.subscribeThread &&
                   input &&
                   typeof input === "object" &&
                   "threadId" in input &&
                   typeof input.threadId === "string"
-                ? onlySetupOwnerThread(input.threadId, owner)(response)
+                ? onlySetupOwnerThread(input.threadId, owner, delegatesOf)(response)
                 : response;
           return Stream.unwrap(
-            guardSetupRpc(method, input, Effect.succeed(stream)).pipe(withSetupOwner(owner)),
+            guardSetupRpc(method, input, Effect.succeed(stream), delegatesOf).pipe(
+              withSetupOwner(owner),
+            ),
           ).pipe(Stream.provideService(RecipeSetupOwner, owner));
         }
         const effect =
@@ -85,16 +95,27 @@ export function installRecipeRpcPrivacy(handlers: object, owner: Effect.Effect<b
                   { threads: ReadonlyArray<{ id: string }> },
                   EnvironmentAuthorizationError
                 >,
-                // The archive hides private chats even from their person.
-                (snapshot) => visibleSnapshot(snapshot, false),
+                // The person finds their archived persona chats here; setup chats are never listed.
+                (snapshot) => {
+                  const threads = snapshot.threads.filter(
+                    (thread) => !isRecipeSetupThread(thread.id),
+                  );
+                  return Effect.flatMap(owner, (verified) =>
+                    visibleSnapshot({ ...snapshot, threads }, verified),
+                  );
+                },
               )
             : response;
-        return guardSetupRpc(method, input, effect).pipe(withSetupOwner(owner));
+        return guardSetupRpc(method, input, effect, delegatesOf).pipe(withSetupOwner(owner));
       });
   }
 }
-export function installThreadRpcPrivacy(handlers: object, person: Effect.Effect<boolean>) {
-  installRecipeRpcPrivacy(handlers, person);
+export function installThreadRpcPrivacy(
+  handlers: object,
+  person: Effect.Effect<boolean>,
+  delegatesOf: PersonaDelegates,
+) {
+  installRecipeRpcPrivacy(handlers, person, delegatesOf);
   const table = handlers as Record<string, Handler>;
   const dispatch = table[methods.dispatchCommand];
   if (dispatch) {
@@ -117,7 +138,7 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   const deviceContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof isUnconfirmedDevice>>>();
   yield* installPeerTranscriptViewer(handlers, person);
-  installThreadRpcPrivacy(handlers, person);
+  installThreadRpcPrivacy(handlers, person, yield* makePersonaDelegates);
   const threads = yield* ThreadManagementService;
   // Cached for a moment: a filtered stream asks once per row.
   const unconfirmed = yield* Effect.cachedWithTTL(

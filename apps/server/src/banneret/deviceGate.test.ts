@@ -196,9 +196,12 @@ describe("every thread list, for a device nobody has confirmed", () => {
     { kind: "project.updated", sequence: 3, project: projects[1] },
     { kind: "thread.updated", sequence: 4, thread: own },
   ] as never[];
-  const shell = onlySetupOwnerShell(Stream.fromIterable(items), Effect.succeed(false)).pipe(
-    Stream.runCollect,
-  );
+  const noDelegates = () => Effect.succeed(new Set<string>());
+  const shell = onlySetupOwnerShell(
+    Stream.fromIterable(items),
+    Effect.succeed(false),
+    noDelegates,
+  ).pipe(Stream.runCollect);
 
   it.effect("the live thread list carries only the person's own work", () =>
     Effect.gen(function* () {
@@ -247,7 +250,11 @@ describe("every thread list, for a device nobody has confirmed", () => {
   it.effect("an open list reloads when a role starts asking", () =>
     Effect.gen(function* () {
       let asking = false;
-      const reloaded = yield* onlySetupOwnerShell(Stream.never, Effect.succeed(false)).pipe(
+      const reloaded = yield* onlySetupOwnerShell(
+        Stream.never,
+        Effect.succeed(false),
+        noDelegates,
+      ).pipe(
         Stream.runHead,
         asUnconfirmed,
         Effect.provideService(WorkspacePolicySource, (target) =>

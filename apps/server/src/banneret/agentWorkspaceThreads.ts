@@ -416,10 +416,22 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const unlimited = linkOf(caller) === undefined && !cli && (yield* noWorkspaces);
     if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
-      if (Option.isSome(owners))
-        return items.map((ids) =>
-          ids.every((id) => owners.value[id] !== UNASSIGNED_SCRATCH_OWNER && !isPrivateThread(id)),
+      if (Option.isSome(owners)) {
+        // A persona chat's delegated thread has an ordinary id, so only its shell gives it away.
+        const delegated = new Set(
+          (yield* loadShellBatches(items.flat()))
+            .filter((shell) => !publicThread(shell))
+            .map((shell) => shell.id),
         );
+        return items.map((ids) =>
+          ids.every(
+            (id) =>
+              owners.value[id] !== UNASSIGNED_SCRATCH_OWNER &&
+              !isPrivateThread(id) &&
+              !delegated.has(id),
+          ),
+        );
+      }
       const shells = yield* loadThreadShells([...new Set(items.flat())]);
       const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
       return items.map((ids) => ids.every((id) => known.has(id)));

@@ -1216,10 +1216,11 @@ starts with `persona-chat-`, a namespace only the server creates
   `AGENTS.md` and `CLAUDE.md` (instructions, tool list, settings, shared memory and the person's own notes) and one
   `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. A turn
   from any other folder is refused [apps/server/src/banneret/personas/bundleFiles.ts].
-- **Private.** Only the verified person sees the chat, in their thread list and in search. It is left out of other
-  sessions' thread lists and search, agents' thread tools and linked machines. It cannot be forked, moved, handed
-  off or shared [apps/server/src/banneret/chat/recipeSetupPrivacy.ts]
-  [apps/server/src/banneret/chat/recipeSetupSearch.ts].
+- **Private.** Only the verified person sees the chat, in their thread list, search and archive. It is left out of
+  other sessions' thread lists and search, agents' thread tools and linked machines. A thread it delegates to is as
+  private: reading it by its id takes the verified person, and no guest or linked machine can read it. Neither can
+  be forked, moved, handed off or shared [apps/server/src/banneret/chat/recipeSetupPrivacy.ts]
+  [apps/server/src/banneret/chat/recipeSetupSearch.ts] [apps/server/src/banneret/chat/recipeSetupWs.ts].
 - **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. The
   agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
   servers. The provider's own tools run under the chat's permission mode, as in any thread.

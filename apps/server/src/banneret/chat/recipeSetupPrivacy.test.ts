@@ -22,15 +22,18 @@ import { installRecipeRpcPrivacy, installThreadRpcPrivacy } from "./recipeSetupW
 import { makeRecipeSetupImportFilter } from "./recipeSetupImports.ts";
 import { layer, RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
 import {
+  makePersonaDelegates,
   onlySetupOwnerShell,
   onlySetupOwnerThread,
   publicThread,
   setupRpcAccess,
   withSetupHttpPrivacy,
+  type PersonaDelegates,
 } from "./recipeSetupPrivacy.ts";
 
 const threadId = ThreadId.make("recipe-setup-00000000-0000-4000-8000-000000000001");
 const method = ORCHESTRATION_V2_WS_METHODS.getThreadProjection;
+const noDelegates: PersonaDelegates = () => Effect.succeed(new Set<string>());
 const group = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
@@ -55,7 +58,7 @@ it.effect.each([false, true])(
             );
           }),
       });
-      installRecipeRpcPrivacy(handlers, Effect.succeed(verified));
+      installRecipeRpcPrivacy(handlers, Effect.succeed(verified), noDelegates);
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(group.toLayer(handlers), layer([AuthOrchestrationReadScope]))),
       );
@@ -84,6 +87,7 @@ it.effect("refuses an agent's outside-chat retry before dispatch", () =>
     installThreadRpcPrivacy(
       handlers,
       Effect.sync(() => verified),
+      noDelegates,
     );
     const client = yield* RpcTest.makeClient(dispatchGroup).pipe(
       Effect.provide(
@@ -114,12 +118,13 @@ it.effect("only serves history to the owner and refuses transcript exports for e
     const url = "/api/orchestration/threads/" + threadId;
     for (const owner of [false, true]) {
       const verifier = Effect.succeed(owner);
-      expect(
-        (yield* withSetupHttpPrivacy({ url: url + "/history?cursor=x" }, verifier, effect)).status,
-      ).toBe(owner ? 200 : 404);
-      expect(
-        (yield* withSetupHttpPrivacy({ url: url + "/transcript" }, verifier, effect)).status,
-      ).toBe(404);
+      const status = (path: string) =>
+        Effect.map(
+          withSetupHttpPrivacy({ url: url + path }, verifier, effect, noDelegates),
+          (response) => response.status,
+        );
+      expect(yield* status("/history?cursor=x")).toBe(owner ? 200 : 404);
+      expect(yield* status("/transcript")).toBe(404);
     }
   }),
 );
@@ -127,12 +132,12 @@ it.effect("only serves history to the owner and refuses transcript exports for e
 it.effect("keeps live setup shell events out of other sessions", () =>
   Effect.gen(function* () {
     const event = { kind: "thread.removed", threadId, sequence: 4, location: "active" } as const;
-    expect(
-      yield* Stream.runCollect(onlySetupOwnerShell(Stream.make(event), Effect.succeed(false))),
-    ).toEqual([]);
-    expect(
-      yield* Stream.runCollect(onlySetupOwnerShell(Stream.make(event), Effect.succeed(true))),
-    ).toEqual([event]);
+    const seenBy = (owner: boolean) =>
+      Stream.runCollect(
+        onlySetupOwnerShell(Stream.make(event), Effect.succeed(owner), noDelegates),
+      );
+    expect(yield* seenBy(false)).toEqual([]);
+    expect(yield* seenBy(true)).toEqual([event]);
     expect(
       setupRpcAccess(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
         type: "thread.fork",
@@ -147,9 +152,9 @@ it.effect("stops an open setup stream when its session stops counting as the own
     let reads = 0;
     const owner = Effect.sync(() => reads++ === 0);
     const messages = Stream.make("first", "private after access was revoked");
-    expect(yield* Stream.runCollect(onlySetupOwnerThread(threadId, owner)(messages))).toEqual([
-      "first",
-    ]);
+    expect(
+      yield* Stream.runCollect(onlySetupOwnerThread(threadId, owner, noDelegates)(messages)),
+    ).toEqual(["first"]);
   }),
 );
 
@@ -166,6 +171,110 @@ it("keeps a persona chat with its person, in its own folder", () => {
   expect(publicThread({ id: "child", lineage: { rootThreadId: persona } })).toBe(false);
   expect(publicThread({ id: "child", lineage: { rootThreadId: "ordinary" } })).toBe(true);
 });
+
+it.effect.each([false, true])(
+  "reads a persona chat's delegated thread only as the chat's person (verified: %s)",
+  (verified) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const chat = "persona-chat-00000000-0000-4000-8000-000000000001";
+      const child = ThreadId.make("thread:subagent:of-a-persona");
+      const ordinary = ThreadId.make("thread:subagent:of-an-ordinary-chat");
+      for (const [id, rootThreadId] of [
+        [child, chat],
+        [ordinary, "ordinary-chat"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+             created_at, updated_at, payload_json)
+          VALUES
+            (${id}, 'project', 'Subagent', 'codex', 'full-access', 'default', '', '',
+             json_object('lineage', json_object('rootThreadId', ${rootThreadId})))
+        `;
+      }
+      const delegatesOf = yield* makePersonaDelegates;
+      const person = Effect.succeed(verified);
+
+      const reached: Array<string> = [];
+      const handlers = group.of({
+        [method]: (input) =>
+          Effect.suspend(() => {
+            reached.push(input.threadId);
+            return Effect.fail(
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: "Reached the handler",
+                cause: "test",
+              }),
+            );
+          }),
+      });
+      installRecipeRpcPrivacy(handlers, person, delegatesOf);
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(group.toLayer(handlers), layer([AuthOrchestrationReadScope]))),
+      );
+      yield* client[method]({ threadId: child }).pipe(Effect.flip);
+      yield* client[method]({ threadId: ordinary }).pipe(Effect.flip);
+      expect(reached).toEqual(verified ? [child, ordinary] : [ordinary]);
+
+      const status = (id: string) =>
+        Effect.map(
+          withSetupHttpPrivacy(
+            { url: "/api/orchestration/threads/" + encodeURIComponent(id) + "/history" },
+            person,
+            Effect.succeed(HttpServerResponse.text("messages")),
+            delegatesOf,
+          ),
+          (response) => response.status,
+        );
+      expect(yield* status(child)).toBe(verified ? 200 : 404);
+      expect(yield* status(ordinary)).toBe(200);
+
+      const live = (id: string) =>
+        Stream.runCollect(onlySetupOwnerThread(id, person, delegatesOf)(Stream.make("message")));
+      expect(yield* live(child)).toEqual(verified ? ["message"] : []);
+      expect(yield* live(ordinary)).toEqual(["message"]);
+
+      const changes = [child, ordinary].flatMap((id) => [
+        {
+          kind: "thread.patched",
+          sequence: 1,
+          location: "active",
+          threadId: id,
+          patch: {},
+        } as const,
+        { kind: "thread.removed", sequence: 2, location: "active", threadId: id } as const,
+      ]);
+      const listed = yield* Stream.runCollect(
+        onlySetupOwnerShell(Stream.fromIterable(changes), person, delegatesOf),
+      );
+      expect(listed).toEqual(verified ? changes : changes.slice(2));
+
+      expect(
+        setupRpcAccess(WS_METHODS.threadHandoffStart, { threadId: child }, new Set([child])),
+      ).toBe("deny");
+    }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect.each([false, true])(
+  "lists an archived persona chat for its person only (verified: %s)",
+  (verified) =>
+    Effect.gen(function* () {
+      const chat = "persona-chat-00000000-0000-4000-8000-000000000001";
+      const threads = [
+        { id: chat, lineage: { rootThreadId: chat } },
+        { id: "delegated", lineage: { rootThreadId: chat } },
+        { id: threadId, lineage: { rootThreadId: threadId } },
+        { id: "ordinary", lineage: { rootThreadId: "ordinary" } },
+      ];
+      const archived = ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot;
+      const handlers = { [archived]: () => Effect.succeed({ threads }) };
+      installRecipeRpcPrivacy(handlers, Effect.succeed(verified), noDelegates);
+      const listed = (yield* handlers[archived]()).threads.map((thread) => thread.id);
+      expect(listed).toEqual(verified ? [chat, "delegated", "ordinary"] : ["ordinary"]);
+    }),
+);
 
 it.effect("cannot re-import a private setup chat from its native provider history", () =>
   Effect.gen(function* () {
