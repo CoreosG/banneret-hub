@@ -6,7 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import type { OrchestratorWatchPatch, ScopedThreadRef } from "@t3tools/contracts";
 import { orchestratorWatchSettingsProblem } from "@t3tools/contracts";
-import { InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
@@ -20,7 +20,7 @@ import type { Scope } from "../threadMenu";
 import { MainOrchestratorSettings } from "./MainOrchestratorSettings";
 import type { OrchestratorRole } from "./role";
 import { SetupLists } from "./SetupLists";
-import { SurfaceSection } from "./SurfaceSection";
+import { SurfaceNote as Note, SurfaceSection } from "./SurfaceSection";
 import {
   CHECKS,
   checkPatch,
@@ -40,15 +40,6 @@ import { useClock, useWatch } from "./watchStore";
 const MODES = ["reactive", "proactive"] as const;
 const selectClass =
   "h-7 rounded-md border border-input bg-background px-1.5 text-sm text-foreground disabled:opacity-60";
-
-function Note(props: { readonly children: ReactNode; readonly icon?: boolean }) {
-  return (
-    <p className="flex items-start gap-1.5 px-1 py-1 text-muted-foreground text-xs leading-4.5">
-      {props.icon ? <InfoIcon aria-hidden className="mt-0.5 size-3 shrink-0" /> : null}
-      <span>{props.children}</span>
-    </p>
-  );
-}
 
 function Row(props: {
   readonly label: string;
@@ -485,6 +476,7 @@ export function SetupTab(props: {
         key={`${workspaceId}\u0000${threadRef.threadId}`}
         threadRef={threadRef}
         workspaceId={workspaceId}
+        relayOrigin={role.relayOrigin}
         folded={props.folded}
         toggle={props.toggle}
         now={now}
