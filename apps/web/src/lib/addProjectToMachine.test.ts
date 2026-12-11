@@ -28,6 +28,10 @@ vi.mock("../state/projectClones", async () => {
 });
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
+vi.mock("../banneret/workspacesStore", () => ({
+  useWorkspacesStore: { getState: () => ({ activeId: null }) },
+}));
+vi.mock("../banneret/claimNewProject", () => ({ claimNewProject: vi.fn() }));
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
 }));

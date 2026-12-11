@@ -55,6 +55,8 @@ export const PersonaHubItem = Schema.Struct({
   note: Schema.optionalKey(PersonaHubNote),
   /** The model this machine's duty session runs on. */
   model: Schema.optionalKey(PersonaHubModel),
+  /** This machine let the duty go because its provider usage ran out, and nobody has taken it. */
+  releasedForUsage: Schema.optionalKey(Schema.Boolean),
 });
 export type PersonaHubItem = typeof PersonaHubItem.Type;
 

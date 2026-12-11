@@ -23,6 +23,7 @@ import {
   forgetLaunch,
   hasCompanyEntry,
   markCompanyEntry,
+  ownAntigravityCopies,
   ownOpenCodeCopies,
   recordLaunch,
   type OwnServer,
@@ -77,6 +78,7 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
     : [];
   return {
     companyWorkspace: workspace === null || workspace.owner?.kind === "enterprise",
+    companyOwned: workspace?.owner?.kind === "enterprise",
     plugins,
   };
 });
@@ -116,7 +118,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
       const issued = yield* issue(request);
       if (isOutsideThread(request.threadId)) return issued;
       const session = issued.config;
-      const { companyWorkspace, plugins } = yield* sessionPlugins(
+      const { companyWorkspace, companyOwned, plugins } = yield* sessionPlugins(
         request.threadId,
         session.environmentId,
       ).pipe(
@@ -125,7 +127,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
         Effect.provideService(Path.Path, path.value),
         Effect.provideService(SecureRandom.SecureRandom, random.value),
         Effect.provideContext(services),
-        Effect.orElseSucceed(() => ({ companyWorkspace: true, plugins: [] })),
+        Effect.orElseSucceed(() => ({ companyWorkspace: true, companyOwned: false, plugins: [] })),
       );
       forgetLaunch(request.threadId);
       const servers = plugins.map(({ manifest, company }) => {
@@ -156,7 +158,9 @@ export const McpSessionRegistry = Effect.gen(function* () {
             pluginCodex: Object.fromEntries(servers.map((s) => ["mcp_servers." + s.name, s.codex])),
             pluginCursor: claude,
             pluginOpenCode: claude,
+            pluginAntigravity: claude,
             companyWorkspace,
+            companyOwned,
             ...(hasCompanyEntry(claude)
               ? {
                   switchOffInOpenCode: (own: ReadonlyArray<OwnServer>, canSwitchOff: boolean) => {
@@ -167,6 +171,14 @@ export const McpSessionRegistry = Effect.gen(function* () {
                       found.copies.map((copy) => ({ ...copy, off: canSwitchOff })),
                     );
                     return canSwitchOff ? found.names : [];
+                  },
+                  switchOffInAntigravity: (
+                    declared: ReadonlyArray<OwnServer>,
+                    loaded: ReadonlyArray<OwnServer>,
+                  ) => {
+                    const found = ownAntigravityCopies(claude, declared, loaded);
+                    recordLaunch(request.threadId, "Antigravity", found.copies, found.renamed);
+                    return found;
                   },
                 }
               : {}),

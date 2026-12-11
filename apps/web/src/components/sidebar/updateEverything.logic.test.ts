@@ -9,6 +9,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  totalRestartImpact,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -322,6 +323,31 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [view], null, 0).action).toBe("retry");
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
+    );
+  });
+});
+
+describe("totalRestartImpact", () => {
+  const idle = { replies: 0, terminalCommands: 0, otherProcesses: 0, threads: 0, keptJobs: 1 };
+  const busy = { replies: 2, terminalCommands: 1, otherProcesses: 3, threads: 3, keptJobs: 1 };
+
+  it("adds up what stops, and defaults to cancel for work or an uncounted machine", () => {
+    expect(
+      totalRestartImpact([
+        { label: "This computer", impact: busy },
+        { label: "Build server", impact: idle },
+        { label: "Studio PC", impact: null },
+      ]),
+    ).toEqual({
+      stops: 6,
+      threads: 3,
+      keptJobs: 2,
+      uncounted: ["Studio PC"],
+      defaultToCancel: true,
+    });
+    expect(totalRestartImpact([{ label: "Studio PC", impact: null }]).defaultToCancel).toBe(true);
+    expect(totalRestartImpact([{ label: "Build server", impact: idle }]).defaultToCancel).toBe(
+      false,
     );
   });
 });

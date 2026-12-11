@@ -26,11 +26,12 @@ const ThreadListWithWorkspaces = Schema.Struct({
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export function formatThreadListRow(
-  thread: Pick<OrchestratorMcpThreadListItem, "threadId" | "status" | "title">,
+  thread: Pick<OrchestratorMcpThreadListItem, "threadId" | "status" | "title" | "waitingForInput">,
   workspace: string | undefined,
 ) {
+  const status = thread.waitingForInput === true ? "needs input" : thread.status;
   const name = workspace?.replace(/[\r\n]/g, " ") || "Unknown";
-  return `${thread.threadId}  ${thread.status.padEnd(11)}  ${name}  ${thread.title}`;
+  return `${thread.threadId}  ${status.padEnd(11)}  ${name}  ${thread.title}`;
 }
 
 export const threadListWithWorkspace =
