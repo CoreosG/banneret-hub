@@ -259,6 +259,58 @@ it("keeps a view-only person to the duty status", async () => {
     .not.toBeInTheDocument();
 });
 
+/** The settings tab of a persona with an earlier bundle version, with its list open. */
+async function earlierVersions(
+  resources: AsyncDisposableStack,
+  options: Parameters<typeof company>[1] = {},
+) {
+  const hub = await company(resources, options);
+  await commands.personas("approve", "Review release notes and their dates.");
+  await hub.open(`/personas?persona=${RELEASE}&tab=settings`);
+  const bundle = main().getByRole("region", { name: "Bundle" });
+  await bundle.getByText("Earlier versions", { exact: true }).click();
+  return bundle;
+}
+
+const restores = () =>
+  vi.mocked(personaRpc.run).mock.calls.filter(([, action]) => action.kind === "restoreBundle");
+
+it("shows an earlier bundle version read only, and restores it from the same dialog", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const bundle = await earlierVersions(resources);
+  const view = bundle.getByRole("button", { name: "View version 1" });
+  const dialog = page.getByRole("dialog", { name: "Version 1" });
+  await view.click();
+  await expect.element(dialog.getByText("Review release notes.", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("No extra tools.")).toBeVisible();
+  await expect.element(dialog.getByRole("textbox")).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  // Reading a version changes nothing.
+  expect(restores()).toHaveLength(0);
+  await view.click();
+  await dialog.getByRole("button", { name: "Restore this version" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(restores()).toHaveLength(1);
+  // The copy is a new version that waits for approval.
+  await expect
+    .element(bundle.getByText("Version 2 approved · Version 3 ready for review"))
+    .toBeVisible();
+});
+
+it("offers no restore for a version the relay will not show", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const bundle = await earlierVersions(resources, {
+    answer: (action) => (action.kind === "bundleVersion" ? { kind: "forbidden" } : undefined),
+  });
+  await bundle.getByRole("button", { name: "View version 1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Version 1" });
+  await expect.element(dialog.getByText("Your role does not allow this.")).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Restore this version" })).toBeDisabled();
+});
+
 it("lists a persona approval once in Needs you, and the first decision wins", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
@@ -435,6 +487,19 @@ forEachViewport("persona approvals in Needs you", async (at) => {
   const approve = approvals.getByRole("button", { name: "Approve grant" });
   await expect.element(approve).toBeVisible();
   expectClickable(approve.element(), "Approve grant");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("persona earlier version", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const bundle = await earlierVersions(resources);
+  await bundle.getByRole("button", { name: "View version 1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Version 1" });
+  await expect.element(dialog.getByText("Review release notes.", { exact: true })).toBeVisible();
+  const restore = dialog.getByRole("button", { name: "Restore this version" });
+  expectClickable(restore.element(), "Restore this version");
+  expectUnclipped(dialog.element(), "the version dialog");
   expectNoPageScroll();
   await at.screenshot();
 });

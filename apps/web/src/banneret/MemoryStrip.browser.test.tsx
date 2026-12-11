@@ -1,10 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type ChatFollows, EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { setMemoryPanel } from "./chat/memoryPanel";
 import { useMemoryAvailability, memoryThreadKey } from "./memoryCommand";
-import { MemoryStrip } from "./MemoryStrip";
+import { ChatFollowsList } from "./ChatFollowsList";
+import { MemoryStrip, useMemoryStrip } from "./MemoryStrip";
+import { expectNoPageScroll, expectUnclipped, forEachViewport } from "./test/viewports";
 import "~/index.css";
 
 const respond = vi.hoisted(() => vi.fn());
@@ -300,6 +302,7 @@ it("shows no confirm or edit controls unless the server says this is a verified 
   expect(screen.getByRole("button", { name: "Confirm habit" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: /Confirm all/ }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Dismiss habit" }).query()).toBeNull();
+  expect(screen.getByText("What this chat follows").query()).toBeNull();
 });
 
 it("shows only notes read for this workspace and project, and none after a failed read", async () => {
@@ -341,4 +344,135 @@ it("shows only notes read for this workspace and project, and none after a faile
   fail = true;
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   await vi.waitFor(() => expect(screen.getByText("Note mine.").query()).toBeNull());
+});
+
+const follows: ChatFollows = {
+  provider: { driver: ProviderDriverKind.make("someAgent"), name: "Some Agent", profile: true },
+  startFolder: "/repo",
+  files: [
+    { path: "/repo/AGENTS.md", level: "project", state: "loaded", bytes: 2048 },
+    {
+      path: "/repo/docs/style.md",
+      level: "project",
+      state: "cut",
+      bytes: 4096,
+      loadedBytes: 1024,
+      importedBy: "/repo/AGENTS.md",
+    },
+  ],
+  unknownLevels: ["user"],
+  checks: [
+    { kind: "overLimit", path: "/repo/docs/style.md", detail: "Only part of this file is read." },
+  ],
+  memory: {
+    boxes: ["project", "personal"],
+    rules: [
+      {
+        key: "format",
+        text: "Use two spaces.",
+        kind: "feedback",
+        layer: "project",
+        standing: true,
+      },
+    ],
+    omitted: 1,
+    providerMemory: "offRequested",
+  },
+  company: { name: "Example Company", joinPageLinked: false, policy: "unreadable", tools: [] },
+};
+
+it("lists what this chat follows once opened, and reads it again when a turn ends", async () => {
+  const ref = { environmentId: EnvironmentId.make("machine"), threadId: ThreadId.make("follows") };
+  let current = follows;
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary"
+        ? { total: 1, proposed: 0, disputed: 0 }
+        : tag === "memory.list"
+          ? []
+          : tag === "memory.chatFollows"
+            ? current
+            : null,
+  }));
+  const reads = () =>
+    respond.mock.calls.filter(([, command]) => command.tag === "memory.chatFollows");
+  function Chat({ working }: { working: boolean }) {
+    const view = useMemoryStrip(ref, false, working);
+    return view.wrapTimeline(view.footer);
+  }
+  await using screen = await render(<Chat working={false} />);
+  await openPanel(ref);
+  const group = screen.getByText("What this chat follows");
+  await expect.element(group).toBeVisible();
+  // The files are read only when the person asks for them.
+  expect(reads()).toHaveLength(0);
+  await group.click();
+  await expect.element(screen.getByText("/repo/AGENTS.md", { exact: true })).toBeVisible();
+  expect(reads()[0]?.[2]).toEqual({
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId },
+  });
+  for (const line of [
+    "Project · Read · 2.00 KB",
+    "Project · Only the first 1.00 KB of 4.00 KB is read · Brought in by /repo/AGENTS.md",
+    "Not known for Some Agent: which personal files it reads.",
+    "This chat reads: Project, Personal. The Hub asked Some Agent to keep its own memory off.",
+    "Use two spaces.",
+    "Project · Standing rule",
+    "1 note did not fit.",
+    "The Hub could not read the company's rules, so every tool asks first.",
+  ])
+    await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+  const checks = screen.getByRole("region", { name: "Checks" }).element().textContent;
+  expect(checks).toContain("Over the size limit");
+  expect(checks).toContain("Only part of this file is read.");
+  // The agent changes its instructions during a turn.
+  current = {
+    ...follows,
+    files: [{ path: "/repo/NEW.md", level: "project", state: "loaded", bytes: 10 }],
+  };
+  await screen.rerender(<Chat working />);
+  await screen.rerender(<Chat working={false} />);
+  await expect.element(screen.getByText("/repo/NEW.md", { exact: true })).toBeVisible();
+});
+
+it("says so when what the chat follows cannot be read", async () => {
+  const ref = { environmentId: EnvironmentId.make("machine"), threadId: ThreadId.make("unread") };
+  respond.mockReset().mockImplementation(async (_registry, { tag }) =>
+    tag === "memory.chatFollows"
+      ? { _tag: "Failure" }
+      : {
+          _tag: "Success",
+          value:
+            tag === "memory.summary"
+              ? { total: 1, proposed: 0, disputed: 0 }
+              : tag === "memory.list"
+                ? []
+                : null,
+        },
+  );
+  await using screen = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
+  await screen.getByText("What this chat follows").click();
+  await expect.element(screen.getByText("Could not read what this chat follows.")).toBeVisible();
+});
+
+forEachViewport("what this chat follows", async (at) => {
+  const deep = `/home/person/projects/${"a-long-folder-name/".repeat(8)}AGENTS.md`;
+  await using screen = await render(
+    <div className="mx-auto max-w-3xl p-4 text-sm">
+      <ChatFollowsList
+        follows={{
+          ...follows,
+          files: [{ path: deep, level: "project", state: "loaded", bytes: 2048 }],
+        }}
+      />
+    </div>,
+  );
+  const path = screen.getByText(deep, { exact: true });
+  await expect.element(path).toBeVisible();
+  expectUnclipped(path.element(), "a long file path", "x");
+  expectNoPageScroll();
+  await at.screenshot();
 });

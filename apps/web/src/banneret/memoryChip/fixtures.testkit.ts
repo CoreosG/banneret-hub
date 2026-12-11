@@ -4,6 +4,7 @@ import type {
   MemoryBudgetLimits,
   MemoryBudgetResult,
   MemoryBudgetView,
+  MemoryLearningSettings,
   MemoryModelEntry,
   MemoryModelsView,
   MemoryRoundupView,
@@ -85,5 +86,14 @@ export const roundup = (change: Partial<MemoryRoundupView> = {}): MemoryRoundupV
       why: "You said it twice.",
     },
   ],
+  ...change,
+});
+
+/** What ships: idle learning off, and the default fade days. */
+export const learning = (change: Partial<MemoryLearningSettings> = {}): MemoryLearningSettings => ({
+  idleLearning: false,
+  idleMinutes: 30,
+  captureOff: false,
+  fade: { staleDays: 45, archiveDays: 90, skillStaleDays: 90, skillArchiveDays: 180 },
   ...change,
 });
