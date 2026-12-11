@@ -2349,10 +2349,14 @@ describe("BanneretEnrolment", () => {
       Effect.gen(function* () {
         const enrolment = yield* Enrolment.BanneretEnrolment;
         yield* join(fake, relay);
-        const pages = yield* Effect.all(
-          Array.from({ length: 300 }, () => enrolment.machines(focus.origin, undefined)),
-          { concurrency: "unbounded" },
-        );
+        const call = (count: number) =>
+          Effect.all(
+            Array.from({ length: count }, () => enrolment.machines(focus.origin, undefined)),
+            { concurrency: "unbounded" },
+          );
+        // Windows refuses more than about 230 connections opened at once, so some are open first.
+        yield* call(150);
+        const pages = yield* call(300);
         expect(pages).toHaveLength(300);
       }).pipe(onFreshHub({ counterSaveMs: 5000 })),
     ),

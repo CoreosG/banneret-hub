@@ -107,7 +107,10 @@ const fakeSystemd = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("jobs", (it) => {
-  it.effect("starts its own unit under the agents' limits and keeps the caller's values", () =>
+  // For a test that runs the Linux job script with a real /bin/sh, which Windows does not have.
+  const withShell = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+  withShell("starts its own unit under the agents' limits and keeps the caller's values", () =>
     Effect.gen(function* () {
       const systemd = yield* fakeSystemd;
       const fs = yield* FileSystem.FileSystem;

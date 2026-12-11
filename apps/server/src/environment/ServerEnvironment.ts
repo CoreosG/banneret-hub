@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { retryLockedRename } from "../banneret/retryLockedRename.ts"; // banneret: Windows rename retry
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
@@ -146,7 +147,8 @@ const makeIdentity = Effect.gen(function* () {
         // Keep the recovery ID so delayed initializers also publish the same winner.
         yield* fileSystem.remove(tempPath);
         yield* fileSystem.copyFile(destinationPath, tempPath);
-        yield* fileSystem.rename(tempPath, serverConfig.environmentIdPath);
+        // banneret: Windows refuses to replace an open file.
+        yield* retryLockedRename(fileSystem.rename(tempPath, serverConfig.environmentIdPath));
       }
     },
     Effect.scoped,

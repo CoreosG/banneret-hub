@@ -45,6 +45,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import { projectPathKey } from "./relay/Facts.ts";
 import type { RelayEnrolment } from "./relay/Enrolment.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
@@ -252,7 +253,7 @@ const world = (options: WorldOptions = {}) => {
           kind: "enterprise",
           updatedAt: "2026-11-20T00:00:00Z",
           projectKeys: [
-            ...(options.otherClaims ?? []).map((root) => `path:local:${root}`),
+            ...(options.otherClaims ?? []).map((root) => projectPathKey("local", root)),
             ...(options.otherCheckout ? ["repo:github.com/example/other"] : []),
           ],
           relay: { origin: "https://other.example", displayName: "Other" },
@@ -476,7 +477,7 @@ it.effect("start here: a new folder is made in its parent and joins the task's w
         projectTitle: "invites",
         projectId: w.created[0]!.projectId,
       });
-      expect(yield* claimedClaimsOf).toContain(`path:local:${root}`);
+      expect(yield* claimedClaimsOf).toContain(projectPathKey("local", root));
       expect(w.launches.map((launch) => launch.projectId)).toEqual([w.created[0]!.projectId]);
       // Next time the dialog opens on the project that was made, not on a name that now exists.
       expect(yield* w.lastChoice({ relayOrigin })).toMatchObject({
@@ -502,7 +503,7 @@ it.effect("start here: an existing folder joins the workspace, unless another on
       expect(w.tracker.writes).toEqual([]);
       const result = yield* w.take(w.input(here({ kind: "folder", path: free })));
       expect(result.destination).toMatchObject({ kind: "started" });
-      expect(yield* claimedClaimsOf).toContain(`path:local:${free}`);
+      expect(yield* claimedClaimsOf).toContain(projectPathKey("local", free));
     }),
   );
 });
@@ -535,7 +536,7 @@ it.effect("start here: a new checkout of the company's own repository joins by i
         outcome: "taken",
         destination: { kind: "started" },
       });
-      expect(yield* claimedClaimsOf).toContain(`path:local:${checkout}`);
+      expect(yield* claimedClaimsOf).toContain(projectPathKey("local", checkout));
     }),
   );
 });
@@ -710,7 +711,8 @@ it.effect("start here refuses a link to a folder, and a folder another workspace
       yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(held, { recursive: true })));
       const dir = yield* fs.makeTempDirectoryScoped();
       const alias = path.join(dir, "alias");
-      yield* fs.symlink(held, alias);
+      // A junction needs no symlink permission on Windows; elsewhere the type is ignored.
+      NodeFS.symlinkSync(held, alias, "junction");
       // The alias looks unclaimed by its own path: it is refused as a link, before ownership is read.
       expect(
         yield* Effect.flip(w.take(w.input(here({ kind: "folder", path: alias })))),
