@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { laneBriefSection } from "../chat/LaneText.ts";
 import {
   LocalSecretPolicy,
   MASKED_NOTE,
@@ -191,10 +192,41 @@ const covered: ReadonlyArray<
     (text, line = text) => event("message.updated", message("assistant", line)),
   ],
   [
-    "the notice beside a sent message",
-    (text) =>
+    "a sent message, with what is attached to it",
+    (text, line = text) =>
       event("message.updated", {
-        ...message("user", "Typed."),
+        ...message("user", line),
+        context: {
+          version: 1,
+          guest: { guestMessageId: "guest-message", name: "Guest", text },
+          records: [
+            {
+              version: 1,
+              kind: "terminal",
+              contextId: "terminal-1",
+              label: text,
+              terminalId: "terminal",
+              terminalLabel: "Terminal",
+              lineStart: 1,
+              lineEnd: 2,
+              text,
+            },
+            {
+              version: 1,
+              kind: "review-comment",
+              contextId: "review-1",
+              label: text,
+              sectionId: "section",
+              sectionTitle: "Section",
+              filePath: "src/index.ts",
+              startIndex: 0,
+              endIndex: 1,
+              rangeLabel: "1",
+              text,
+              diff: text,
+            },
+          ],
+        },
         notification: {
           source: { kind: "delegated_task", taskIds: [nodeId] },
           outcome: "completed",
@@ -327,9 +359,64 @@ describe("stored events with something that looks like a secret", () => {
     assert.strictEqual(redactRecordEvent(clean, scanners), clean);
   });
 
+  it("masks the lists in an attached preview note", () => {
+    const noteOn = (text: string) =>
+      event("message.updated", {
+        ...message("user", "Look."),
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "preview-annotation",
+              contextId: "preview-1",
+              label: "Preview",
+              annotationId: "annotation",
+              pageUrl: text,
+              pageTitle: text,
+              comment: text,
+              targetSummary: text,
+              styleChanges: [text],
+              elements: [
+                {
+                  pageUrl: text,
+                  pageTitle: text,
+                  tagName: "div",
+                  selector: text,
+                  htmlPreview: text,
+                  componentName: null,
+                  source: null,
+                  styles: text,
+                },
+              ],
+              styleChangeDetails: [
+                {
+                  targetId: "target",
+                  selector: null,
+                  property: "color",
+                  previousValue: text,
+                  value: text,
+                },
+              ],
+            },
+          ],
+        },
+      });
+    assert.isTrue(isEvent(noteOn(secret)), "the fixture is a valid event");
+    assert.deepEqual(redactRecordEvent(noteOn(secret), scanners), noteOn(masked));
+  });
+
+  it("leaves an agent's lane brief in what was sent to it", () => {
+    const nonce = "0".repeat(32);
+    const asked = event(
+      "message.updated",
+      message("user", `${laneBriefSection("Review only.", nonce)}Check the export.`),
+    );
+    assert.strictEqual(redactRecordEvent(asked, scanners), asked);
+  });
+
   it("leaves what the server sends back to a provider, or returns as data, as written", () => {
     const events = [
-      event("message.updated", message("user", secret)),
       event("thread.metadata-updated", {
         ...thread("Fix the test."),
         rollbackFailure: null,

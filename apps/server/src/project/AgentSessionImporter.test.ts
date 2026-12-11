@@ -481,6 +481,28 @@ it.effect("counts only new threads when re-importing cached and recovered transc
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+it.effect("re-import writes nothing for a message that was stored masked", () =>
+  Effect.gen(function* () {
+    const events = yield* EventStore.EventStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    // Built from parts, so a patch of this file matches no pattern. It is not a real secret.
+    const pasted = ["gh", "p_", "Z".repeat(36)].join("");
+    const session = candidate(CODEX_MODEL_SELECTION, "pasted-a-secret");
+    session.thread.messages[0]!.text = `Use ${pasted} to push.`;
+    const threadId = importId(session);
+    yield* (yield* makeImporter([session])).run;
+    const [first] = (yield* projections.getThreadRecords(threadId, ["messages"])).messages;
+    expect(first?.text).not.toContain(pasted);
+    const before = yield* events.read({ threadId }).pipe(Stream.runCollect);
+
+    session.source.size += 100;
+    session.source.mtimeMs += 1;
+    yield* (yield* makeImporter([session])).run;
+
+    expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual(before);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;

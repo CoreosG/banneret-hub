@@ -1,4 +1,5 @@
 import { memorySteer, promptReminders } from "../banneret/memory/promptHook.ts";
+import { NOT_KEPT_FAILURE, notKept, SentMessages } from "../banneret/safety/sentMessages.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   MessageId,
@@ -124,6 +125,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sentMessages = yield* SentMessages;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
@@ -440,13 +442,24 @@ export const layer: Layer.Layer<
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
-          const { message, run } = loaded.context;
+          const { run } = loaded.context;
+          const message = loaded.context.message && sentMessages.asSent(loaded.context.message);
           if (message === undefined || run === undefined) {
             return yield* new ProviderTurnControlError({
               threadId: input.threadId,
               operation: "steer",
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
+            });
+          }
+          // Queued again, so that its own turn fails and says to send it again.
+          if (notKept(message)) {
+            return yield* new ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "steer",
+              providerTurnId: input.providerTurnId,
+              steerDeclined: true,
+              cause: NOT_KEPT_FAILURE,
             });
           }
           const memoryText = yield* memorySteer.resolve(message);

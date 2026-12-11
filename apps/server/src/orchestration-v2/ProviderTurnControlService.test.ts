@@ -27,6 +27,8 @@ import * as Stream from "effect/Stream";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
+import { UNCHECKED_NOTICE } from "../banneret/safety/localSecretPolicy.ts";
+import { makeSentMessages, SentMessages } from "../banneret/safety/sentMessages.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -476,5 +478,93 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+  }),
+);
+
+it.effect.each([
+  { held: true, stored: "Use [redacted].", gets: "Use hunter2." },
+  { held: false, stored: "Use [redacted].", gets: "Use [redacted]." },
+  { held: false, stored: UNCHECKED_NOTICE, gets: null },
+])("steers with a message as it was sent, while that is held: %j", ({ held, stored, gets }) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:steer-sent");
+    const sessionId = ProviderSessionId.make("provider-session:steer-sent");
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer-sent");
+    const attemptId = RunAttemptId.make("run-attempt:steer-sent");
+    const messageId = MessageId.make("message:steer-sent");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:steer-sent"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
+    const message = {
+      id: messageId,
+      threadId,
+      text: stored,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    } as unknown as NonNullable<ProjectionStore.ProjectionProviderControlContext["message"]>;
+    const sentMessages = makeSentMessages();
+    if (held) sentMessages.hold({ ...message, text: "Use hunter2." }, message);
+    const steered: Array<string> = [];
+    const runtime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId: sessionId,
+      steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+        Effect.sync(() => void steered.push(input.message.text)),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerProjectionStore(() =>
+            Effect.succeed({
+              providerThread,
+              providerTurn: projection.providerTurns[0],
+              attempt: projection.attempts[0],
+              message,
+              run: {
+                id: RunId.make("run:steer-sent"),
+                status: "running",
+                activeAttemptId: attemptId,
+              } as OrchestrationV2Run,
+            }),
+          ),
+          layerSessions(sessionId, runtime),
+          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(McpAppModelContext.McpAppModelContext)({
+            forThread: () => Effect.succeed([]),
+          }),
+        ),
+      ),
+    );
+
+    const result = yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      yield* control.steer({
+        threadId,
+        providerSessionId: sessionId,
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        messageId,
+      });
+    }).pipe(
+      Effect.provide(layerControl),
+      Effect.provideService(SentMessages, sentMessages),
+      Effect.result,
+    );
+
+    assert.deepEqual(steered, gets === null ? [] : [gets]);
+    // Declined, so the message is queued again and its own turn says to send it again.
+    assert.equal(
+      result._tag === "Failure" &&
+        "steerDeclined" in result.failure &&
+        result.failure.steerDeclined,
+      gets === null,
+    );
   }),
 );
