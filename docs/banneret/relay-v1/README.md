@@ -28,8 +28,8 @@ All under `/relay/v1`.
 | `GET /machine-policy` | The company's signed machine policy, when enrolled capabilities advertise `machinePolicy`. See "Signed machine policy". |
 | `POST /enroll/start` | Start enrolment with the machine's public key and facts; returns a pairing id, confirm code and browser URL. |
 | `POST /enroll/poll` | `pending`, `awaiting_approval`, `approved`, `refused` or `expired`; the device token once, on approval. |
-| `GET /machines` | The Team machines list, paged: named machines for viewers with hub.machinesAll, all machines for founders, revoked ones for their owner and founders. |
-| `DELETE /machines/{machineId}` | Revoke a machine (its owner or a founder). |
+| `GET /machines` | The Team machines list, paged: named machines for viewers with `hub.machinesAll`, all machines for those who also hold `relay.admin`, revoked ones for their owner and holders of `relay.admin`. |
+| `DELETE /machines/{machineId}` | Revoke a machine (its owner or a holder of `relay.admin`). |
 | `POST /facts` | The heartbeat: machine facts plus activity facts, every 30 seconds. |
 | `GET /today` | Needs you, shipped, working, stuck and optionally health. `?since=...` filters shipped work (see below). |
 | `GET /needs` | Needs-you items, paged, most urgent first. |
@@ -69,7 +69,7 @@ All under `/relay/v1`.
    - at confirmation it must be the signed-in person's registered network identity, or the pairing is refused
      with reason `network_identity_mismatch`;
    - every later signed call is checked again, and a mismatch is refused with 403 `network_identity_mismatch`.
-5. A person new to the relay waits in `awaiting_approval` until a founder approves, for at most 7 days; then the
+5. A person new to the relay waits in `awaiting_approval` until a holder of `relay.admin` approves, for at most 7 days; then the
    pairing is `expired` with reason `approval_expired`. [Orchestrator]
 6. The Hub polls `POST /enroll/poll`, no sooner than `retryAfterMs`. `expiresAt` is the deadline of the current
    state (the code while `pending`, the approval while `awaiting_approval`). Once the pairing is `approved`:
@@ -141,9 +141,10 @@ proxy cannot add or drop the cutoff.
 TARGET is verified byte for byte. Proxies in front of the relay must not rewrite the path or query; a Tailscale
 Serve path mount must preserve the `/relay/v1/...` target as the Hub sent it.
 
-**The counter is time-based** [Orchestrator]: the Hub's Unix time in milliseconds × 1000, plus a sequence number
-0–999 that resets each millisecond. It is strictly increasing per machine, so a restarted Hub never reuses one
-and needs no stored counter. Enrolment calls use `0`.
+**The counter is time-based** [Orchestrator]: the Hub's Unix time in milliseconds × 1000, or its last counter + 1
+when that is not higher. It is strictly increasing per machine. The Hub saves its highest counter, at most every
+5 seconds. After a restart it waits for its clock to pass the saved counter before it signs, and reports a wrong
+clock if that would take more than 2 minutes. Enrolment calls use `0`.
 
 The relay refuses, each with 401:
 - a missing or malformed `X-Banneret-Counter`, `X-Banneret-Sent-At` or `X-Banneret-Signature` (including a
@@ -303,11 +304,11 @@ page). Cursors are opaque. Today's needs-you block holds at most 20 items, and i
 
 ## Machines
 
-`GET /machines` lists named machines for viewers with hub.machinesAll, all own machines, and all machines for founders. A
-revoked machine is listed only to its owner and to founders, with `revokedAt` set, `connected` false and
+`GET /machines` lists all own machines, named machines for viewers with `hub.machinesAll`, and all machines for those who also hold `relay.admin`. A
+revoked machine is listed only to its owner and to holders of `relay.admin`, with `revokedAt` set, `connected` false and
 `revocable` false; nobody else sees it. Live machines come first, newest heartbeat first; revoked machines follow,
 most recently revoked first. `DELETE /machines/{machineId}` answers 404 `not_found` for a malformed id or an unknown or hidden
-machine. A colleague who can see the machine receives 403 `forbidden`. Owners and founders can revoke it. [Orchestrator]
+machine. A colleague who can see the machine receives 403 `forbidden`. Its owner and holders of `relay.admin` can revoke it. [Orchestrator]
 
 ## Orchestrator designations
 
@@ -581,7 +582,7 @@ space on each side).
 **Matching rules.** The line prefixes `claim:` and `release:` are exact and lower case: `Claim:` and `Release: done`
 are not protocol lines. A reason is a lower-case token too: `DONE` is not a token, and reads as `other`. Two things
 match without regard to case: the `free to continue` suffix (`Free To Continue` counts), and logins (`Ada-Example`
-and `ada-example` are the same person, for the claim line against the comment's author, for assignees, for founders
+and `ada-example` are the same person, for the claim line against the comment's author, for assignees, for holders of `leases.releaseOthers`
 and for the holder).
 
 | Line 1 | Meaning |
@@ -677,7 +678,8 @@ not an assignee: once someone is assigned, it reads false.
 written, and `reasonText` and `note` when present. Withdrawals make no entry.
 
 **Shared fold fixtures.** `fixtures/lease-fold/*.json` are cases of `{name, description, input{comments[{id, author,
-createdAt, updatedAt?, body}], assignees, labels, founders, now}, expected{lease, lastRelease, releases}}`. `lease` is
+createdAt, updatedAt?, body}], assignees, labels, founders, now}, expected{lease, lastRelease, releases}}`. `founders` lists
+the logins that hold `leases.releaseOthers`. `lease` is
 `{holder, state, since, claimants}` (logins; `since` is null when no claim comment backs it) or null for free.
 A comment without `updatedAt` was never edited: it equals `createdAt`. `releases` lists every counted release in order, `{by, holder, at, reason, freeToContinue, reasonText?, note?}`,
 with `freeToContinue` as written. Every reader of the protocol runs all of them: the Hub
@@ -1013,7 +1015,7 @@ Both writes emit `team.rooms_changed`. Both Team events are live only, without a
 
 Each heartbeat carries the machine's sharing choice. The Hub defaults to `agents_only` for companies and `hidden` for communities. A missing choice
 means hidden. Hidden machines contribute no sessions. Only `agents_and_name` includes the session's
-`machineId` and lists the machine for colleagues. Owners and founders can manage machines.
+`machineId` and lists the machine for colleagues. Owners and holders of `relay.admin` can manage machines.
 Claims stay visible. Use `<login>/private` when the machine name is private. Claim chips show live, paused or quiet.
 Status text and meeting links are UTF-8 byte limited. Schema validators must enforce `x-maxBytes` for strings and `x-maxJsonBytes` for serialized snapshot JSON.
 `shareUsage` controls disclosure of a stopped agent's reason, and whether the machine's usage counts toward its
@@ -1301,6 +1303,9 @@ Today and needs-you items that belong to a thread carry `deepLink {environmentId
 thread when the environment is its own, and otherwise says which machine holds it.
 
 ## Capabilities
+
+The document and its feature flags say which features a relay has. They never stand for a contract version, and a
+new field comes with no new version.
 
 - **Anonymous callers** get `displayName`, `iconUrl` (or null) and `enrolment` only.
 - **Enrolled callers** also get the following, none of it secret:
@@ -2642,7 +2647,7 @@ and `state = 'active'`. Otherwise 403 `forbidden`.
 |---|---|
 | Person | Channels allowed by the channel rules below and DMs they are in |
 | Agent (handle) | Within the owner's read access: public channels (when `chat.agents.readPublic`); channels it is a member of; DMs it is in; threads it follows; its owner's DMs with people only while `person_settings.agents_read_dms = 1` for the owner and `chat.agents.ownerDmRead` is true. Read and search only: never a delivery or a wake |
-| Founder | Same as a person. Founders do not read others' DMs through the API. The operator can read the file |
+| Holder of `relay.admin` | Same as a person. `relay.admin` gives no access to others' DMs through the API. The operator can read the file |
 
 One read filter implements this table. `chat_read`, `chat_search`, `/chat/changes` and `/chat/conversations` all
 use it, so the A3 switch cannot be bypassed through a second path. Turning the switch off takes effect on the next
@@ -2798,8 +2803,8 @@ Size suffixes K, M and G are binary. Changes to the core pool table definitions 
 linked to its booking and is pruned with it.
 
 Host enrolment uses the existing signed start and poll bodies at `/pool/hosts/enroll/start` and
-`/pool/hosts/enroll/poll`. The machine environment ID names the configured host. A founder must
-confirm the pairing. Bind the resulting credential to that host and permit only host calls. Ordinary
+`/pool/hosts/enroll/poll`. The machine environment ID names the configured host. A holder of `pool.manage`
+must confirm the pairing. Bind the resulting credential to that host and permit only host calls. Ordinary
 device tokens authorize the Hub calls. Scope sandbox reads, cancellation and extension to the owner.
 
 Every 30 seconds the host replaces its previous facts with one full report. Drop superseded samples.
@@ -2987,7 +2992,7 @@ no-seat bookings are enabled. The relay publishes no mapping identities.
 
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
-| Workspace asked | Founder approves or declines | Relay keeps the request |
+| Workspace asked | A holder of `pool.manage` approves or declines | Relay keeps the request |
 | Approved | Admin creates the account and verifies limits | Relay keeps approval |
 | Ready to join | Member joins, or the host administrator removes the seat | Host facts rebuild the row |
 | Active | The host administrator removes the seat | Host restarts the member's service |
@@ -3000,7 +3005,7 @@ no-seat bookings are enabled. The relay publishes no mapping identities.
 | Cleanup failed | Admin verifies cleanup and closes the request | Host and relay keep the slot unavailable |
 | Ended | Delete after seven days | Relay retains the owner-only result |
 
-#### Founder pool controls
+#### Pool management controls
 
 With the pool enabled, capabilities advertise the `pool_manage` section (version 1) to callers with
 `pool.manage`. The `pool` section and its browsing tools require `hub.pool`. A signed Hub device

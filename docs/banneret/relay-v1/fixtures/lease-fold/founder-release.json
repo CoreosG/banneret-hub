@@ -1,6 +1,6 @@
 {
   "name": "founder-release",
-  "description": "A founder releases someone else's lease: it counts, by the founder, ending the holder's claim.",
+  "description": "A holder of leases.releaseOthers releases someone else's lease: it counts, by them, ending the holder's claim.",
   "input": {
     "comments": [
       {
