@@ -52,6 +52,10 @@ let transfersOn = true;
 let companyTransfersOn = true;
 let companyRoot: string | undefined;
 let companyKind: "solo" | "enterprise" = "solo";
+/** A project no workspace claims, so it belongs to the Default workspace. */
+let defaultRoot: string | undefined;
+/** The companies this machine has joined. */
+let joined: ReadonlyArray<{ relayOrigin: string; workspaceId: string }> = [];
 // Each registration is newer, so it replaces the previous copy of the workspace.
 let registrations = 0;
 const env = EnvironmentId.make("file-tests");
@@ -61,6 +65,7 @@ const layerServices = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.succeed(Features, {
       ...Features.defaultValue(),
+      joinedCompanies: Effect.sync(() => joined),
       enabled: (feature, _origin, workspaceId) =>
         Effect.sync(
           () =>
@@ -89,14 +94,14 @@ const layerServices = Layer.empty.pipe(
           Layer.mock(ProjectStoreV2)({
             listShells: () =>
               Effect.sync(() =>
-                companyRoot === undefined
-                  ? []
-                  : [
-                      {
-                        id: ProjectId.make("company-project"),
-                        workspaceRoot: companyRoot,
-                      } as OrchestrationProjectShell,
-                    ],
+                Object.entries({
+                  "company-project": companyRoot,
+                  "default-project": defaultRoot,
+                }).flatMap(([id, workspaceRoot]) =>
+                  workspaceRoot === undefined
+                    ? []
+                    : [{ id: ProjectId.make(id), workspaceRoot } as OrchestrationProjectShell],
+                ),
               ),
           }),
           ServerSettings.layerTest(),
@@ -337,8 +342,12 @@ describe("a company's file transfer lock", () => {
     companyTransfersOn = true;
     companyKind = "solo";
     companyRoot = undefined;
+    defaultRoot = undefined;
+    joined = [];
     Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
   };
+  const hostCompany = { relayOrigin: "https://relay.test", workspaceId: enterpriseWorkspace };
+  const folder = () => NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "folder-")));
 
   it("does not reach the person's own machine, even in a company project", async () => {
     try {
@@ -435,10 +444,11 @@ describe("a company's file transfer lock", () => {
     }
   });
 
-  it("leaves files no company owns alone, whatever the person's own switch says", async () => {
+  it("leaves Default workspace projects alone, whatever the person's own switch says", async () => {
     try {
       await signIn();
-      const own = await assetLinks(cwd);
+      defaultRoot = folder();
+      const own = await assetLinks(defaultRoot);
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
       companyTransfersOn = false;
       transfersOn = false;
@@ -448,6 +458,62 @@ describe("a company's file transfer lock", () => {
       reset();
     }
   });
+
+  it("gives a file no project owns the host company's policy on a company machine", async () => {
+    try {
+      await signIn();
+      const outside = folder();
+      const unowned = await assetLinks(outside);
+      const input = { relativePath: "shot.png", cwd: outside };
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      joined = [hostCompany];
+      expect(await statuses(unowned)).toEqual(every(200));
+      const signed = await rpc("workspaceFiles.createDownloadUrl", input);
+      expect(signed.ok).toBe(true);
+
+      // The company's lock decides, not the Default workspace's switch.
+      companyTransfersOn = false;
+      expect(await statuses(unowned)).toEqual(every(404));
+      expect((await rpc("workspaceFiles.createDownloadUrl", input)).failure).toBe(
+        "feature_unavailable",
+      );
+      expect((await app.handler(new Request(base + signed.result!.relativeUrl))).status).toBe(403);
+
+      // With no company joined, or two, nobody can say whose machine this is.
+      companyTransfersOn = true;
+      for (const companies of [
+        [],
+        [hostCompany, { relayOrigin: "https://other.test", workspaceId: "other-company" }],
+      ]) {
+        joined = companies;
+        expect(await statuses(unowned)).toEqual(every(404));
+        expect((await rpc("workspaceFiles.createDownloadUrl", input)).failure).toBe(
+          "feature_unavailable",
+        );
+      }
+
+      // The person's own machine is as it was.
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await statuses(unowned)).toEqual(every(200));
+      expect((await rpc("workspaceFiles.createDownloadUrl", input)).ok).toBe(true);
+    } finally {
+      reset();
+    }
+  });
+
+  it.each(["pool.host", "a".repeat(65)])(
+    "never treats a machine with the malformed pool host ID %s as the person's own",
+    async (id) => {
+      try {
+        const company = await assetLinks((await signIn()).cwd);
+        process.env.BANNERET_POOL_HOST_ID = id;
+        companyTransfersOn = false;
+        expect(await statuses(company)).toEqual(every(404));
+      } finally {
+        reset();
+      }
+    },
+  );
 });
 
 it("refuses recursive operations through a parent with transfers enabled", async () => {

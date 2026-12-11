@@ -5,9 +5,20 @@ import * as NodePath from "node:path";
 import { WorkspaceFilesError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { featureEnabled } from "../Features.ts";
-import { configuredPoolHostId } from "../relay/Enrolment.ts";
+import { featureEnabled, Features } from "../Features.ts";
+import { isCompanyMachine } from "../relay/Enrolment.ts";
 import { DirectoryProjects } from "./DirectoryProjects.ts";
+
+// A file no project owns on a company machine follows the company that provides it: the one company
+// the machine has joined. With none, or several, nobody can say which, so it is refused.
+const hostCompanyAllows = Effect.gen(function* () {
+  const [company, ...others] = yield* (yield* Features).joinedCompanies;
+  return (
+    company !== undefined &&
+    others.length === 0 &&
+    (yield* featureEnabled("workspaceFileTransfer", company.relayOrigin, company.workspaceId))
+  );
+});
 
 export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(function* (
   ...paths: ReadonlyArray<string>
@@ -34,18 +45,23 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
       });
     // A company's lock covers only machines it provides (pool hosts). On the person's own machine a
     // company project follows the person's own switch, as Personal and Solo do.
-    const ownMachine = owner?.kind === "enterprise" && configuredPoolHostId() === undefined;
+    const ownMachine = owner?.kind === "enterprise" && !isCompanyMachine();
+    const unowned = matches.size === 0 && isCompanyMachine();
     if (
       (workspaceId !== undefined && (owner?.id ?? null) !== workspaceId) ||
-      !(yield* ownMachine
-        ? featureEnabled("workspaceFileTransfer")
-        : featureEnabled("workspaceFileTransfer", owner?.relay?.origin, owner?.id))
+      !(yield* unowned
+        ? hostCompanyAllows
+        : ownMachine
+          ? featureEnabled("workspaceFileTransfer")
+          : featureEnabled("workspaceFileTransfer", owner?.relay?.origin, owner?.id))
     )
       return yield* new WorkspaceFilesError({
         failure: "feature_unavailable",
-        message: owner
-          ? `Workspace file transfer is off or unavailable in '${owner.name}'.`
-          : "Workspace file transfer is off or unavailable in the Default workspace.",
+        message: unowned
+          ? "Workspace file transfer is off or unavailable for files outside any project on this company machine."
+          : owner
+            ? `Workspace file transfer is off or unavailable in '${owner.name}'.`
+            : "Workspace file transfer is off or unavailable in the Default workspace.",
       });
     return owner?.id ?? null;
   });

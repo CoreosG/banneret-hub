@@ -392,14 +392,30 @@ it.live("redeems workspace file transfer URLs without a session", () =>
 );
 
 /** A server on a company machine: `bootServer` hands this process's environment to it. */
-async function bootPoolHost() {
-  process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+async function bootPoolHost(poolHostId = "pool-host-1") {
+  process.env.BANNERET_POOL_HOST_ID = poolHostId;
   try {
     return await bootServer();
   } finally {
     Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
   }
 }
+
+it.live("does not start with a malformed pool host ID", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootPoolHost("pool.host")),
+      (booted) => Effect.promise(() => stopServer(booted)),
+    );
+    const failure = yield* Effect.promise(() =>
+      server.ready.then(
+        () => "started",
+        (error: Error) => error.message,
+      ),
+    );
+    expect(failure).toContain("BANNERET_POOL_HOST_ID is malformed");
+  }).pipe(Effect.scoped),
+);
 
 // The asset route's transfer check reads references too. Without server.ts's `withTransferServices`
 // a company machine cannot tell who owns a file, and refuses every preview.
@@ -409,16 +425,33 @@ it.live("serves a preview on a company machine, where the asset route checks own
       Effect.promise(() => stopServer(booted)),
     );
     const protocol = yield* webSocketProtocol(server);
-    const path = NodePath.join(server.home, "shot.png");
-    yield* Effect.promise(() => NodeFSP.writeFile(path, "preview"));
-    const signed = yield* Effect.gen(function* () {
+    const project = NodePath.join(server.home, "project");
+    const owned = NodePath.join(project, "shot.png");
+    const unowned = NodePath.join(server.home, "shot.png");
+    yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(project);
+      await NodeFSP.writeFile(owned, "preview");
+      await NodeFSP.writeFile(unowned, "preview");
+    });
+    yield* Effect.gen(function* () {
       const client = yield* RpcClient.make(WsRpcGroup);
-      return yield* client[WS_METHODS.assetsCreateUrl]({
-        resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path },
+      yield* client[WS_METHODS.projectsMutate]({
+        type: "project.create",
+        commandId: CommandId.make("preview"),
+        projectId: ProjectId.make("preview"),
+        title: "Preview",
+        workspaceRoot: project,
       });
+      const status = Effect.fnUntraced(function* (path: string) {
+        const signed = yield* client[WS_METHODS.assetsCreateUrl]({
+          resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path },
+        });
+        return (yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl))).status;
+      });
+      expect(yield* status(owned)).toBe(200);
+      // No project owns it, and this machine has joined no company that could allow it.
+      expect(yield* status(unowned)).toBe(404);
     }).pipe(Effect.provide(protocol));
-    const response = yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl));
-    expect(response.status).toBe(200);
   }).pipe(Effect.scoped),
 );
 

@@ -160,6 +160,11 @@ applies, even to a company project; there, as in Personal and Solo, only the per
 company machine refuses at signing and at use; the person's own switch hides the actions. A company does not
 control what a person does with their own devices, as with thread moves.
 
+A malformed `BANNERET_POOL_HOST_ID` stops the Hub at startup, so a company machine never runs as a person's own.
+
+Agent decision, pending review: on a company machine, a file no project owns follows the one company the
+machine has joined, not the Default workspace's switch. With no company joined, or several, it is refused.
+
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag
 and send `capabilities.changed`. The relay also enforces company-locked off features on its member-facing
