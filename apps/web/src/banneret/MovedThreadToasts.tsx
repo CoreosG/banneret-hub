@@ -55,6 +55,10 @@ export function MovedThreadToasts() {
               done = true;
               const left = tasksLeftBehind(result.value.tasks, thread.threadId).length;
               if (left > 0) say(thread, left);
+              // Read once. Released afterwards: `immediate` runs this before `read` exists.
+              queueMicrotask(() => {
+                if (waiting.delete(read)) read();
+              });
             },
             { immediate: true },
           );

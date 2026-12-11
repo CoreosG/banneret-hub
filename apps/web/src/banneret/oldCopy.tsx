@@ -21,19 +21,22 @@ const setShown = (thread: MovedThread, on: boolean) =>
   });
 export const showOldCopy = (thread: MovedThread) => setShown(thread, true);
 
-type Shell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "handoff">;
+type Shell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff">;
 
-/** The thread, when it is an old copy the person asked to see. */
-export function useShownOldCopy(shell: Shell | null | undefined): MovedThread | null {
-  const moved = shell ? movedThread(shell) : null;
-  const shown = useShown((state) => (moved ? state.shown.has(keyOf(moved)) : false));
-  return shown ? moved : null;
+/** Whether this is an old copy the person asked to see. */
+export function useShownOldCopy(shell: Shell | null | undefined): boolean {
+  const key =
+    shell?.handoff?.state === "departed"
+      ? scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id))
+      : null;
+  return useShown((state) => key !== null && state.shown.has(key));
 }
 
 /** Takes the composer's place in a shown old copy; null in every other thread. */
-export function useOldCopyNotice(shell: Shell | null | undefined) {
-  const moved = useShownOldCopy(shell);
+export function useOldCopyNotice(shell: (Shell & { readonly title: string }) | null | undefined) {
+  const shown = useShownOldCopy(shell);
   const navigate = useNavigate();
+  const moved = shown && shell ? movedThread(shell) : null;
   if (!moved) return null;
   const open = () =>
     void navigate({

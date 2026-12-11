@@ -98,7 +98,7 @@ export function useThreadHandoffBannerItem(
   );
   const handoff = shell?.handoff ?? null;
   // A shown old copy says where the thread went in place of the composer.
-  const readingOldCopy = useShownOldCopy(shell) !== null;
+  const readingOldCopy = useShownOldCopy(shell);
   if (readingOldCopy) return null;
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";
