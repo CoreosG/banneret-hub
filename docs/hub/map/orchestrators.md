@@ -1310,7 +1310,9 @@ have [apps/server/src/banneret/personas/narrowing.ts].
   [apps/server/src/banneret/sources/ownCopyGuards.ts].
 - **OpenCode** starts one server for each persona session, with its home and config folders in the Hub's state,
   removed when the session ends. It is given the instructions and skills of the chat's folder only. A server the
-  person runs keeps its own settings [packages/provider-opencode/src/server/ownSettings.ts].
+  person runs keeps its own settings [packages/provider-opencode/src/server/ownSettings.ts]. Because the home is
+  not the person's, neither OpenCode nor a command it runs finds what they keep there, such as AWS or Google Cloud
+  credentials, a `gh` sign-in or their git name; only OpenCode's own sign-in carries over.
 - The Hub writes none of the person's provider settings. OpenCode does keep using their data folder, which holds the
   sign-in: a persona's sessions and logs are saved there, as any chat's are. So is a persona's Codex history when it
   runs from their own folder.
