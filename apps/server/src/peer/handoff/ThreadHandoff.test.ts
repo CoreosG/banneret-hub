@@ -179,7 +179,7 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
             return project;
           }),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
-        listShells: () => Effect.sync(() => held),
+        listShells: () => Effect.succeed(held),
         listPage: () =>
           Effect.forEach(held, (project) =>
             identities
