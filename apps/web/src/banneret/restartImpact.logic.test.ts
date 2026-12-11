@@ -1,7 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { mayStopWork, restartConfirmation, restartTargets } from "./restartImpact.logic";
+import {
+  mayStopWork,
+  restartConfirmation,
+  restartTargets,
+  type RestartReading,
+} from "./restartImpact.logic";
 import { readRestartImpact } from "./restartImpactRead";
 
 const app = EnvironmentId.make("this-computer");
@@ -72,9 +77,9 @@ describe("restartConfirmation", () => {
   });
 
   it("waits for every ticked machine before it decides", () => {
-    const readings = new Map([
+    const readings = new Map<EnvironmentId, RestartReading>([
       [app, busy],
-      [server, "checking" as const],
+      [server, "checking"],
     ]);
     expect(restartConfirmation(rows, readings, new Set())).toMatchObject({
       counting: true,

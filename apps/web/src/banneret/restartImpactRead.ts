@@ -50,11 +50,12 @@ export async function readRestartImpact(
 }
 
 // Atoms nobody reads are dropped, so each opening of a confirmation counts again.
-const readingAtom = Atom.family((target: string) =>
-  Atom.make(Effect.promise(() => readRestartImpact(JSON.parse(target) as RestartTarget))).pipe(
-    Atom.withLabel(`banneret:restart-impact:${target}`),
-  ),
-);
+const readingAtom = Atom.family((key: string) => {
+  const target = JSON.parse(key) as RestartTarget;
+  return Atom.make(Effect.promise(() => readRestartImpact(target))).pipe(
+    Atom.withLabel(`banneret:restart-impact:${key}`),
+  );
+});
 
 const readingsAtom = Atom.family((targets: string) =>
   Atom.make(
