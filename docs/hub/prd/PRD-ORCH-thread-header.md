@@ -101,6 +101,9 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   - **Access:** the access this orchestrator has been given and the access it has given, each with a **Remove** action.
   - **Rules and skills:** the rules and skills in force, each with its source (the layer it comes from).
 - **R5.** A section with nothing in it is hidden. A tab with nothing to show says so in one line.
+  Agent decision, pending review: while the company's relay is unreachable, refuses or does not allow the
+  machine, or the machine's clock is off, Setup shows **Machines** with one notice line that says why instead of
+  hiding it, because a hidden section reads as having no machines.
 - **R6.** The panel remembers, for each person on this device, the open tabs, the active inner tab, which sections are
   collapsed and the width. Nothing is sent to the relay.
 - **R7.** On narrow windows, including a phone browser, the panel opens as a sheet over the thread.
@@ -250,9 +253,11 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   20 seconds.
 - Agent decision, pending review: R39's suggestion is a card of the same kind in the same place, one for each quiet
   project orchestrator. **Demote** acts at once, because the thread can be marked again.
-- Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
-  orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
-  time the menu is opened.
+- Agent decision, pending review: **Offer a project orchestrator again** is in the menu of each of that project's
+  threads, because the default sidebar has no menu on a project itself. The grouped sidebar also has it on the
+  project's menu.
+- Agent decision, pending review: no menu waits for the machine. The app reads the offer list from start-up and
+  every 20 seconds, only for a workspace that has a main orchestrator, so the item is there on the first click.
 - **Reconciles.** R34 to R36 add an offer on top of the designation rules and change none of them: a project may
   have one orchestrator, designation is the person's explicit choice, and no agent creates one. R36 and R35 take over
   from the sentence in the `banneret_route_task` prompt that tells the main orchestrator to agree with the person

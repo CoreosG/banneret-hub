@@ -135,6 +135,8 @@ member's machine; a per-person sign-in on the server is what refuses it.
   machine that joined without the admin key is not marked on its own screen.
 - Agent decision, pending review: another outdated machine that is connected gets the badge without the "when it's
   back online" note.
+- Agent decision, pending review: so does every other outdated machine while the relay is unreachable, since the
+  Hub does not know then whether it is offline.
 
 ## Mechanism vs default
 

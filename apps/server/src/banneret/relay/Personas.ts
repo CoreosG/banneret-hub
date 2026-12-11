@@ -28,6 +28,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Duration from "effect/Duration";
 
+import { makeToolCallQueue, type SavedToolCalls } from "./PersonaToolCalls.ts";
+
 /** What a duty heartbeat reports about this machine's provider usage. */
 export interface DutyUsage {
   readonly exhausted: boolean;
@@ -57,6 +59,11 @@ export interface PersonaRelay {
   readonly saved?: {
     readonly read: (personaId: string) => Effect.Effect<SavedOutbox | null>;
     readonly write: (personaId: string, outbox: SavedOutbox | null) => Effect.Effect<void>;
+  };
+  /** Where unsent tool calls outlast a restart; without it a restart loses them. */
+  readonly toolCalls?: {
+    readonly read: Effect.Effect<SavedToolCalls | null>;
+    readonly write: (calls: SavedToolCalls) => Effect.Effect<void>;
   };
 }
 export interface PersonaCallError {
@@ -131,6 +138,13 @@ const sha256 = (text: string) =>
 const settingsText = (settings: object) =>
   Object.keys(settings).length > 0 ? JSON.stringify(settings, null, 2) : "";
 const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings);
+const bundleView = ({ bundleHash, bundle }: Extract<PersonaResult, { op: "bundle_content" }>) => ({
+  hash: bundleHash,
+  instructions: bundle.instructions,
+  skills: bundle.skills,
+  tools: bundle.tools,
+  settings: settingsText(bundle.settings),
+});
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
 const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
@@ -143,9 +157,11 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
  * The `personas` capability, or null. Only version 1 with a positive whole timeout turns it on;
  * the permissions are the caller's known `persona.*` grants.
  */
-export function readPersonaCapability(
-  body: unknown,
-): { readonly feature: PersonaFeature; readonly meId: string | undefined } | null {
+export function readPersonaCapability(body: unknown): {
+  readonly feature: PersonaFeature;
+  readonly meId: string | undefined;
+  readonly lateToolCalls?: true;
+} | null {
   const fields = record(body);
   const personas = record(fields?.personas);
   const timeout = personas?.dutyTimeoutSeconds;
@@ -162,6 +178,7 @@ export function readPersonaCapability(
     granted.includes(`persona.${name}`),
   ) satisfies PersonaPermission[];
   return {
+    ...(personas.lateToolCalls === true && { lateToolCalls: true as const }),
     feature: { dutyTimeoutSeconds: timeout, permissions },
     meId: typeof me?.id === "string" ? me.id : undefined,
   };
@@ -208,6 +225,7 @@ const typed = (error: PersonaCallError): PersonaHubResult => {
 export function makePersonaDesk(relay: PersonaRelay) {
   let feature: PersonaFeature | null = null;
   let meId: string | undefined;
+  let lateToolCalls = false;
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
@@ -215,6 +233,11 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const usedUp = new Set<string>();
   // Personal sessions, by chat. A restart forgets them and the next turn starts another.
   const chats = new Map<string, { readonly personaId: string; readonly proof: Proof }>();
+  const toolCalls = makeToolCallQueue(relay);
+  const admitted = (chatId: string, personaId: string, proof: Proof) => {
+    chats.set(chatId, { personaId, proof });
+    return toolCalls.admitted(chatId, { personaId, proof });
+  };
   // One lock per persona: a slow assume of one persona never holds up another persona's renewal.
   const locks = new Map<string, Semaphore.Semaphore>();
   const lockFor = (personaId: string) => {
@@ -513,9 +536,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
       live ?? (yield* read({ op: "start", mode: "personal", bundleHash: approved, model }));
     const context = yield* admit("personal", entry.name, approved, reply);
     if (started !== generation) return yield* refused({ kind: "unavailable" });
-    chats.set(chatId, {
-      personaId,
-      proof: { sessionId: reply.session.sessionId, bundleHash: approved, model },
+    yield* admitted(chatId, personaId, {
+      sessionId: reply.session.sessionId,
+      bundleHash: approved,
+      model,
     });
     return context;
   });
@@ -546,7 +570,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const context = yield* admit("duty", entry.name, approved, reply);
     // The duty may have ended while the relay answered.
     yield* sameDuty(personaId, sessionId);
-    chats.set(chatId, { personaId, proof });
+    yield* admitted(chatId, personaId, proof);
     return context;
   });
 
@@ -591,13 +615,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           newest && newest.version > (approved?.version ?? 0)
             ? { bundleHash: newest.bundleHash, version: newest.version }
             : null,
-        bundle: content && {
-          hash: content.bundleHash,
-          instructions: content.bundle.instructions,
-          skills: content.bundle.skills,
-          tools: content.bundle.tools,
-          settings: settingsText(content.bundle.settings),
-        },
+        bundle: content && bundleView(content),
         earlierVersions: versions.items
           .slice(0, -1)
           .toReversed()
@@ -1026,6 +1044,17 @@ export function makePersonaDesk(relay: PersonaRelay) {
         return lockFor("config:" + action.personaId).withPermits(1)(
           saveBundle(action.personaId, action),
         );
+      case "bundleVersion":
+        return send(
+          action.personaId,
+          { op: "read_bundle", bundleHash: action.bundleHash },
+          "bundle_content",
+        ).pipe(
+          Effect.map((content): PersonaHubResult => ({
+            kind: "bundleVersion",
+            bundle: bundleView(content),
+          })),
+        );
       case "restoreBundle":
         return lockFor("config:" + action.personaId).withPermits(1)(
           restoreBundle(action.personaId, action.bundleHash),
@@ -1140,16 +1169,22 @@ export function makePersonaDesk(relay: PersonaRelay) {
       const proof = yield* chatProof(chatId, personaId, model);
       yield* send(personaId, { op: "propose_memory", proof, text }, "memory", typed);
     }),
-    /** Records one tool call in the persona's audit log, by name only. */
-    toolUsed: (chatId: string, tool: string) =>
-      Effect.suspend(() => {
-        const chat = chats.get(chatId);
-        return chat
-          ? send(chat.personaId, { op: "tool_used", proof: chat.proof, tool }, "recorded").pipe(
-              Effect.asVoid,
-            )
-          : off();
-      }),
+    /**
+     * Saves one tool call for the persona's audit log, by name only, until the relay has it. `use`
+     * is the Hub's own id for the call; only its hash is sent.
+     */
+    toolUsed: Effect.fn("BanneretPersonas.toolUsed")(function* (
+      chatId: string,
+      tool: string,
+      use: string,
+    ) {
+      const calledAt = DateTime.formatIso(yield* DateTime.now);
+      yield* toolCalls.add(
+        chatId,
+        { callId: yield* sha256(use), calledAt, tool },
+        chats.get(chatId),
+      );
+    }),
   };
 
   return {
@@ -1168,7 +1203,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
       const changed = feature?.dutyTimeoutSeconds !== read?.feature.dutyTimeoutSeconds;
       feature = read?.feature ?? null;
       meId = read?.meId;
+      lateToolCalls = read?.lateToolCalls === true;
       if (changed) wakeLoop();
+      // The relay just answered, so whatever waited for it can go now.
+      if (feature) toolCalls.wake();
     },
     feature: () => feature,
     /** Adds a persona from a template (`persona.manage`). */
@@ -1179,6 +1217,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
             .withPermits(1)(createFrom(template))
             .pipe(Effect.catch((refused) => Effect.succeed(refused.result))),
     heartbeat: heartbeat.pipe(Effect.andThen(forgetEnded)),
+    /** Sends the tool calls the relay has not recorded; none while personas are off. */
+    sendToolCalls: Effect.suspend(() =>
+      feature === null ? Effect.void : toolCalls.send(lateToolCalls),
+    ),
+    /** Resolves when a tool call was saved, or the relay answered again. */
+    toolCallsWaiting: toolCalls.woken,
     personal,
     duty,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
@@ -1194,6 +1238,17 @@ export function makePersonaDesk(relay: PersonaRelay) {
   };
 }
 export type PersonaDesk = ReturnType<typeof makePersonaDesk>;
+
+/**
+ * Sends saved tool calls as they arrive, and every minute while some are left. The first round after
+ * a start sends what the last run could not.
+ */
+export const runPersonaToolCalls = (desk: PersonaDesk) =>
+  Effect.forever(
+    Effect.raceFirst(Effect.sleep(Duration.minutes(1)), desk.toolCallsWaiting).pipe(
+      Effect.andThen(desk.sendToolCalls),
+    ),
+  );
 
 /**
  * The heartbeat loop: waits one interval, or less when the desk asks for a beat now, then beats.

@@ -21,16 +21,22 @@ export const policyRefusal = (
 /**
  * What a row of the Machines list says about the company's policy; undefined when nothing is wrong.
  * `own` is what the machine reading the list says about itself, which beats the relay's older view of
- * it. Any other machine is only known to the relay as up to date or not.
+ * it. Any other machine is only known to the relay as up to date or not. While the list is
+ * `relayOutdated` (see `machineStatus`), no other machine is called offline.
  */
 export function machinePolicyRow(
   machine: Pick<BanneretRelayMachine, "thisMachine" | "policyOutdated" | "revokedAt" | "connected">,
   own: BanneretMachinePolicyStatus | undefined,
+  relayOutdated = false,
 ) {
   if (machine.revokedAt !== undefined) return undefined;
   if (!machine.thisMachine)
     return machine.policyOutdated
-      ? ({ status: "outdated", thisMachine: false, offline: !machine.connected } as const)
+      ? ({
+          status: "outdated",
+          thisMachine: false,
+          offline: !relayOutdated && !machine.connected,
+        } as const)
       : undefined;
   const refusal = policyRefusal(own);
   if (refusal) return { status: "refused", refusal } as const;

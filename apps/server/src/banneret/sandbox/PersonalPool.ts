@@ -19,7 +19,6 @@ const unavailable = {
   configured: false,
   registered: false,
   allowlist: [],
-  signInsUnavailable: false,
   pool: null,
 };
 

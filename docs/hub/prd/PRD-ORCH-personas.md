@@ -19,12 +19,12 @@ Approved PRD · 2026-12-01. Partly built.
   scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
   personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
   skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
-  earlier version that a manager restores.
+  earlier version that a manager restores. A manager can read an earlier version before restoring it.
 - R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
   conditions, and Needs you shows grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R13 is built on the Hub side: tool calls of persona chats, duty runs and their subagent threads reach the audit
-  log. Delivery is best effort.
+  log. A call made while the relay is unreachable, or not yet sent when the Hub stops, is saved and sent later.
 - R22 is partly built: a person [proposes a memory note](../map/orchestrators.md#proposed-memory) from a personal
   chat, and a persona manager decides it in Needs you. The agent does not propose notes by itself.
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
@@ -43,6 +43,14 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.
 - Agent decision, pending review: a subagent thread's tool calls are recorded under its persona chat's relay
   session, and starting a subagent is recorded as a call named `subagent`.
+- Agent decision, pending review: each audit call carries an id, a hash of the Hub's own id for the call, and the
+  relay records a repeated one once.
+- Agent decision, pending review: the relay takes a late audit call from the device and person that started its
+  session, even after the session ended, so an outage longer than a duty's hold loses nothing.
+- Agent decision, pending review: the Hub sends a call's id and time only to a relay whose `personas` capability
+  says `lateToolCalls`. To any other, a waiting call is sent only while its session can act.
+- Agent decision, pending review: the Hub keeps at most 1,000 unsent audit calls for each company and drops the
+  oldest beyond that.
 - Agent decision, pending review: search shows a persona chat to exactly the sessions whose thread list shows it.
 - Agent decision, pending review: the provider's own tools run under the chat's permission mode; the bundle's tool
   list limits the Banneret tools and what the relay accepts as the persona.

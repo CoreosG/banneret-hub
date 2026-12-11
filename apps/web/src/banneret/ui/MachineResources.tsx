@@ -208,8 +208,18 @@ function ResourceSummary({
   environmentId: EnvironmentId | null;
 }) {
   const [folders, setFolders] = useState<string | null>(null);
-  const { pressure, measured, busy, chip, detail, windows, hostOnly, unavailable, hostMemory } =
-    machineView(mine ? report : null, host?.reporting ? host.contention : null);
+  const {
+    pressure,
+    measured,
+    busy,
+    chip,
+    detail,
+    windows,
+    hostOnly,
+    noFolderSizes,
+    unavailable,
+    hostMemory,
+  } = machineView(mine ? report : null, host?.reporting ? host.contention : null);
   const own = mine ? report?.own : null;
   const quota = mine && host?.reporting ? workspace?.resources : null;
   const disk = quota?.disk ?? own?.disk ?? null,
@@ -324,7 +334,7 @@ function ResourceSummary({
             <button
               className="w-fit text-left underline disabled:text-muted-foreground disabled:no-underline"
               type="button"
-              disabled={windows}
+              disabled={noFolderSizes !== null}
               onClick={() => {
                 setFolders("Reading folder sizes…");
                 void enrolmentRpc
@@ -339,7 +349,9 @@ function ResourceSummary({
                   );
               }}
             >
-              {windows ? "Show largest folders: Not available on Windows" : "Show largest folders"}
+              {noFolderSizes
+                ? "Show largest folders: Not available on " + noFolderSizes
+                : "Show largest folders"}
             </button>
           )}
           {folders && <span role="status">{folders}</span>}

@@ -14,8 +14,10 @@ import {
   budgetParts,
   compactBudgetLabel,
   fallbackLine,
+  idleMinutesFrom,
   inputs,
   moveDown,
+  noteFadeFrom,
   percentLabel,
   problemText,
   roundupModeText,
@@ -119,6 +121,26 @@ it("says index only when the cost could not be measured, never a number under th
   expect(budgetLabel(unmeasured, LIMITS)).toBe("Memory: index only");
   expect(compactBudgetLabel(unmeasured, LIMITS)).toBe("Memory: index only");
   expect(budgetNote("indexOnly", LIMITS, false)).toMatch(/could not be worked out/);
+});
+
+it("accepts only fade days and idle minutes the server would keep", () => {
+  const typed = {
+    staleDays: "45",
+    archiveDays: "90",
+    skillStaleDays: "90",
+    skillArchiveDays: "180",
+  };
+  expect(noteFadeFrom(typed)).toEqual({
+    staleDays: 45,
+    archiveDays: 90,
+    skillStaleDays: 90,
+    skillArchiveDays: 180,
+  });
+  // Archived before stale, not a whole number, empty.
+  for (const bad of [{ archiveDays: "45" }, { skillStaleDays: "1.5" }, { staleDays: "" }])
+    expect(noteFadeFrom({ ...typed, ...bad })).toBeNull();
+  expect(["5", "30", "10080"].map(idleMinutesFrom)).toEqual([5, 30, 10080]);
+  expect(["4", "10081", ""].map(idleMinutesFrom)).toEqual([null, null, null]);
 });
 
 const provider = (
