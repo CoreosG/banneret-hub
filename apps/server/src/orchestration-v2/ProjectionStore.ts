@@ -11119,6 +11119,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                   )
               )
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items move
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE move.thread_id = t.thread_id
+                  AND move.status IN ('pending', 'running', 'waiting')
+                  AND move.type = 'handoff_request' AND move.status = 'waiting'
+                  -- A move card stops asking as a link card does.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs later
+                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                      AND later.requested_at > COALESCE(
+                        json_extract(move.payload_json, '$.startedAt'), move.updated_at
+                      )
+                      AND NOT ${isSilentShellRun("later")}
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages message
+                    WHERE message.thread_id = t.thread_id AND message.role = 'user'
+                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                      AND NOT ${isIdleCompactionMessage("message")}
+                      AND message.updated_at > COALESCE(
+                        json_extract(move.payload_json, '$.startedAt'), move.updated_at
+                      )
+                  )
+              )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
