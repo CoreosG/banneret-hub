@@ -283,3 +283,39 @@ forEachViewport("Personal pause controls fit without relay wording", async (at) 
   expectUnclipped(pause.element(), "Pause new work");
   await expect.element(screen.getByText(unsupported)).not.toBeInTheDocument();
 });
+
+// Settings → Banneret at a 1280×800 window leaves the settings column about 640 px wide. A long line in
+// the controls (the relay note, or the Stop all question) must not squeeze the row's description.
+it("keeps the Pause controls description readable beside a long control line", async () => {
+  using _storage = keepBrowserStorage();
+  using _fixture = pauseFixture("company");
+  await using screen = await render(
+    <>
+      <PauseHost />
+      <div style={{ width: 640 }}>
+        <PauseSetting id={machine} label="This machine" origin={origin} />
+      </div>
+    </>,
+  );
+  await expect.element(screen.getByText(unsupported)).toBeVisible();
+  const description = screen.getByText("Pause new work lets running turns finish.", {
+    exact: false,
+  });
+  const readable = () => {
+    const text = description.element().getBoundingClientRect();
+    expect(text.width).toBeGreaterThan(200);
+    for (const button of screen.getByRole("button").elements()) {
+      const box = button.getBoundingClientRect();
+      const overlaps =
+        text.left < box.right &&
+        box.left < text.right &&
+        text.top < box.bottom &&
+        box.top < text.bottom;
+      expect(overlaps, button.textContent ?? "").toBe(false);
+    }
+  };
+  readable();
+  await screen.getByRole("button", { name: "Stop all" }).click();
+  await expect.element(screen.getByRole("button", { name: "Stop everything" })).toBeVisible();
+  readable();
+});
