@@ -169,6 +169,9 @@ Rules:
 - Starting a task in an existing folder is refused when another workspace claims the folder or its repository,
   also when its claim names the folder through a link. A new checkout of the company's own repository is
   accepted, and its folder is claimed [apps/server/src/banneret/TakeDelivery.ts].
+- **Agent decision, pending review.** Starting a task in a new folder under a chosen folder is refused, before
+  the folder is made, when another workspace claims the new path, anything inside it, the chosen folder or its
+  repository, or the nearest claimed folder above. A claim that names any of these through a link counts.
 - Deleting a workspace leaves a tombstone; its projects go to Default, never to another workspace that also
   claims them [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
