@@ -7,12 +7,12 @@ import { groupForwarding } from "../threadGroupWorkspaces.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
 import { peerApprovalHandlers, peerApprovalToolkit } from "../peerApproval.ts";
-import { personaToolVisibility } from "../personas/toolAccess.ts";
 import {
   advertisingServer,
   classifyMcpRegistrations,
   layer,
   outsideToolVisibility,
+  personaToolVisibility,
   pluginRoute,
   sensitiveTools,
   withSkillResources,

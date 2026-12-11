@@ -4,7 +4,6 @@
 import { isPersonaChatThread } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { McpServer } from "effect/ai";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { isReadTool, personaChatOffers, personaOfferedTools } from "./turnGate.ts";
@@ -31,8 +30,6 @@ export const personaToolVisible = Effect.fnUntraced(function* ({
     );
   return true;
 });
-
-export const personaToolVisibility = McpServer.visibility(personaToolVisible, { global: true });
 
 /**
  * What Claude runs for a persona without asking: showing, finding, and the reads its approved

@@ -10,12 +10,7 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
-import {
-  personaPreapproved,
-  personaToolAllowed,
-  personaToolVisibility,
-  personaToolVisible,
-} from "./toolAccess.ts";
+import { personaPreapproved, personaToolAllowed, personaToolVisible } from "./toolAccess.ts";
 import { installPersonaTurnGate, personaTurnRefusal } from "./turnGate.ts";
 
 const chat = ThreadId.make("persona-chat-tools");
@@ -97,6 +92,7 @@ const toolkit = Toolkit.make(
   Tool.make("send_to_user", { success: Schema.String }),
   Tool.make("request_secret", { success: Schema.String }),
 );
+// oxlint-disable-next-line t3code/no-raw-mcp-registration -- Two stand-in tools behind the real filter.
 const server = McpServer.toolkit(toolkit).pipe(
   Layer.provide(
     toolkit.toLayer({
@@ -104,7 +100,7 @@ const server = McpServer.toolkit(toolkit).pipe(
       request_secret: () => Effect.succeed("asked"),
     }),
   ),
-  Layer.merge(personaToolVisibility),
+  Layer.merge(McpServer.visibility(personaToolVisible, { global: true })),
   Layer.provideMerge(McpServer.McpServer.layer),
 );
 const clientInfo = { name: "persona-tools-test", version: "1" };

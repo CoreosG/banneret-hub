@@ -3,6 +3,7 @@ import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
 import { ThreadImportService } from "../../orchestration-v2/ThreadImportService.ts";
 import { GuardedThreadImport } from "../handoffGuard.ts";
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import { personaToolVisible } from "../personas/toolAccess.ts";
 import { personaChatOffers } from "../personas/turnGate.ts";
 import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
 import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
@@ -359,6 +360,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
  * failed would fail the whole list request, so every failure reads as hidden.
  */
 export const outsideToolVisibility = McpServer.visibility(outsideToolVisible, { global: true });
+/** Every tool of the server, not only the Hub's own, is checked for a persona thread. */
+export const personaToolVisibility = McpServer.visibility(personaToolVisible, { global: true });
 
 const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
