@@ -31,6 +31,7 @@ import { loadMoreNeeds } from "./relayFeedStore";
 import { needsFigure } from "./today.logic";
 import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
+import { MovedTaskNeeds } from "./MovedTaskNeeds";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
@@ -123,6 +124,7 @@ export function NeedsPage() {
           <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
+          <MovedTaskNeeds />
         </>
         <QuietLine
           fact="No company here yet."
@@ -165,6 +167,7 @@ export function NeedsPage() {
           <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
+          <MovedTaskNeeds />
           {projectStatuses}
           <RecipeRunNeeds key={relayKey(target)} target={target} />
         </>
@@ -206,6 +209,7 @@ export function NeedsPage() {
       {filter === "All" && (
         <>
           <LocalWorktreeNeeds />
+          <MovedTaskNeeds />
           {projectStatuses}
           <RecipeRunNeeds key={relayKey(target)} target={target} />
         </>

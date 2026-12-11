@@ -42,6 +42,8 @@ import {
   type MovePlace,
   type MoveWorkspace,
 } from "./threadMove.logic";
+import { RoleStaysNote } from "./MoveFollowUps";
+import { useOrchestratorRole } from "./orchestratorSurface/role";
 import {
   askMovePlan,
   closeMovePicker,
@@ -103,6 +105,7 @@ function MovePickerPopup({
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const plans = useMovePicker((state) => state.plans);
+  const role = useOrchestratorRole(threadRef);
 
   const known = (place: MovePlace): ThreadMovePlan | undefined => plans[place.key];
   // A refusal is the whole workspace's when its No project and its first project refuse alike.
@@ -221,6 +224,7 @@ function MovePickerPopup({
         }}
         items={items}
         mode="none"
+        footerTrailing={role?.role === "main" ? <RoleStaysNote /> : null}
         onItemHighlighted={(value) => {
           const key = typeof value === "string" ? value : null;
           setHighlighted(key);

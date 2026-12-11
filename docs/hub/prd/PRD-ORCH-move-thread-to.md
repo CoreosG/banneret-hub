@@ -24,13 +24,21 @@ a new project there (see "Following a move" and "Moving a thread").
   shows it [apps/server/src/banneret/OrchestratorRelay.ts].
 
 A link can have a wake command, offered under a machine that does not answer in **Continue on another machine**
-[map/machines-and-environments.md](../map/machines-and-environments.md), "Linked environments".
+[map/machines-and-environments.md](../map/machines-and-environments.md), "Linked environments". After a move, Needs
+you offers the scheduled tasks left behind to be recreated or deleted, and the old copy can be shown
+[map/orchestrators.md](../map/orchestrators.md), "What a move leaves behind".
 
 ## Requirements
 
 - Agent decision, pending review: the fork has its own wake command until upstream's is released
   (pingdotgg/t3code#47307), kept in a file in the state dir, set only by `t3 environment wake` and run only from
   **Continue on another machine** by a person.
+- Agent decision, pending review: no server change pauses tasks. T3 already switches one off when it next runs
+  against a moved thread, so Needs you lists every task still sending to a moved thread.
+- Agent decision, pending review: the toast after a move appears only when tasks were left behind, so a machine
+  with none behaves as before. It does not claim the orchestrator role moved.
+- Agent decision, pending review: the approved screen's "Your orchestrator role moves too" alert is not shown,
+  because the main role does not follow a move yet.
 - **R3 (ORCH-03, not built yet).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
     designation over their links (a Personal role is refused a move today).

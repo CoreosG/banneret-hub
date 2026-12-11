@@ -279,6 +279,21 @@ picker. The row shows under the thread menu's own conditions: the thread is not 
 move threads over links, and no turn is running. Searching "machine" or "continue" finds it
 [apps/web/src/banneret/ThreadMovePicker.tsx] [apps/web/src/banneret/threadMoveStore.ts].
 
+### What a move leaves behind
+
+T3 hides the old copy from lists and search, opening it jumps to where the thread continues, and a scheduled task
+that sends to it is switched off the next time it runs. On top of that, in the web app:
+
+- **Needs you** lists those tasks under **Paused after a move**, per thread, each with **Recreate on `<machine>`**
+  and **Delete task**. Recreating makes the same task on that machine, sending to the moved thread, then deletes
+  the one here; if it cannot be made there, the row says so and stays. Webhook tasks are not listed
+  [apps/web/src/banneret/MovedTaskNeeds.tsx].
+- When a move the app watched finishes and left such tasks, a toast says how many, with **Review tasks** and **Show
+  old copy**. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
+- A shown old copy stays open instead of jumping, with a notice in place of the composer: **Hide again** and
+  **Open on `<machine>`** [apps/web/src/banneret/oldCopy.tsx].
+- In **Move to…**, the main orchestrator's footer says the thread stays the main orchestrator.
+
 ### Following a move
 
 An orchestrator thread uses the ordinary handoff to another machine. A project role can follow the
