@@ -145,10 +145,7 @@ export function noteMaskedText(masked: string): string {
 }
 
 /** Masks a string so that neither it nor its JSON form matches. `undefined` when it cannot. */
-export function maskSecretString(
-  value: string,
-  scanners: readonly SecretScanner[],
-): string | undefined {
+function maskSecretString(value: string, scanners: readonly SecretScanner[]): string | undefined {
   let safe = value;
   for (const scanner of scanners) {
     const [raw] = scanner.redactAll([safe]) ?? [];
