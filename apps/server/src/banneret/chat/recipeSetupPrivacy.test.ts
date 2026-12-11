@@ -270,30 +270,75 @@ const brokenDatabase = Layer.mergeAll(
   ),
 );
 
+const madePersonaChat = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* personaChatsPath;
+  yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
+  yield* fs.writeFileString(file, '{"chats":{}}');
+});
+
+const otherSessionStatus = (delegatesOf: PersonaDelegates) => (id: string) =>
+  Effect.map(
+    withSetupHttpPrivacy(
+      { url: "/api/orchestration/threads/" + encodeURIComponent(id) },
+      Effect.succeed(false),
+      Effect.succeed(HttpServerResponse.text("messages")),
+      delegatesOf,
+    ),
+    (response) => response.status,
+  );
+
 it.effect.each([false, true])(
-  "with a failing lookup, refuses another session only what could be a persona's (persona chats here: %s)",
+  "with a lookup that never worked, refuses another session on a Hub with persona chats (%s)",
   (personaChats) =>
     Effect.gen(function* () {
-      if (personaChats) {
-        const fs = yield* FileSystem.FileSystem;
-        const file = yield* personaChatsPath;
-        yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, '{"chats":{}}');
-      }
-      const delegatesOf = yield* makePersonaDelegates;
-      const status = (id: string) =>
-        Effect.map(
-          withSetupHttpPrivacy(
-            { url: "/api/orchestration/threads/" + encodeURIComponent(id) },
-            Effect.succeed(false),
-            Effect.succeed(HttpServerResponse.text("messages")),
-            delegatesOf,
-          ),
-          (response) => response.status,
-        );
-      expect(yield* status("00000000-0000-4000-8000-00000000000a")).toBe(200);
-      expect(yield* status("thread:subagent:0123456789abcdef")).toBe(personaChats ? 404 : 200);
+      if (personaChats) yield* madePersonaChat;
+      const status = otherSessionStatus(yield* makePersonaDelegates);
+      const refused = personaChats ? 404 : 200;
+      // An ordinary-looking id could be a fork of a persona's thread.
+      expect(yield* status("00000000-0000-4000-8000-00000000000a")).toBe(refused);
+      expect(yield* status("thread:subagent:0123456789abcdef")).toBe(refused);
     }).pipe(Effect.provide(brokenDatabase)),
+);
+
+it.effect.each([false, true])(
+  "with a lookup that stops working, still knows a persona's forks (persona chats here: %s)",
+  (personaChats) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      if (personaChats) yield* madePersonaChat;
+      const fork = "00000000-0000-4000-8000-00000000000f";
+      for (const [id, rootThreadId] of [
+        [fork, "persona-chat-00000000-0000-4000-8000-000000000001"],
+        ["ordinary-chat", "ordinary-chat"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+             created_at, updated_at, payload_json)
+          VALUES
+            (${id}, 'project', 'Thread', 'codex', 'full-access', 'default', '', '',
+             json_object('lineage', json_object('rootThreadId', ${rootThreadId})))
+        `;
+      }
+      const status = otherSessionStatus(yield* makePersonaDelegates);
+      // Any first lookup reads the list; this one names neither thread.
+      yield* status("another-chat");
+      yield* sql`ALTER TABLE orchestration_v2_projection_threads RENAME TO unreadable_threads`;
+
+      expect(yield* status(fork)).toBe(personaChats ? 404 : 200);
+      expect(yield* status("ordinary-chat")).toBe(200);
+      expect(yield* status("thread:subagent:0123456789abcdef")).toBe(personaChats ? 404 : 200);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerMemory,
+          ServerConfig.layerTest(process.cwd(), { prefix: "banneret-thread-privacy-" }).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    ),
 );
 
 it.effect.each([false, true])(

@@ -73,14 +73,29 @@ const delegatedThreadId = /^thread:(?:subagent|provider|delegated-task):/;
 
 /**
  * For a caller that holds only an id: a delegated thread's lineage says whose rule covers it. A Hub
- * with no persona chat is never asked. A lookup that fails refuses only ids a delegated thread can have.
+ * with no persona chat is never asked. A failed lookup refuses only ids that could be a persona's.
  */
 export const makePersonaDelegates = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const anyPersonaChat = yield* makeAnyPersonaChat;
   // A thread's lineage never changes, so what its row said is kept. A missing row is asked again.
   const known = new Map<string, boolean>();
+  // A fork of a persona's thread has an ordinary id, so a failed lookup needs the list of them. It is
+  // read once: forking a persona's thread is refused, so only delegated ids join it later.
+  let personaThreads: ReadonlySet<string> | undefined;
+  // The range matches every `persona-chat-` root and can use the root thread index.
+  const readPersonaThreads = sql<{ readonly id: string }>`
+    SELECT thread_id AS id FROM orchestration_v2_projection_threads
+    WHERE CASE WHEN json_valid(payload_json)
+        THEN json_extract(payload_json, '$.lineage.rootThreadId') END >= 'persona-chat-'
+      AND CASE WHEN json_valid(payload_json)
+        THEN json_extract(payload_json, '$.lineage.rootThreadId') END < 'persona-chat.'
+  `;
+  // Until that list is read, any id the lookup has not seen could be on it.
+  const couldBePersonas = (id: string) =>
+    delegatedThreadId.test(id) || (personaThreads?.has(id) ?? true);
   const lookUp = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
+    personaThreads ??= new Set((yield* readPersonaThreads).map((row) => row.id));
     const found = new Set(ids.filter((id) => known.get(id)));
     const unknown = ids.filter((id) => !known.has(id));
     // In batches: SQLite limits the parameters of one statement.
@@ -105,7 +120,7 @@ export const makePersonaDelegates = Effect.gen(function* () {
       personas
         ? lookUp(ids).pipe(
             Effect.orElseSucceed(
-              () => new Set(ids.filter((id) => known.get(id) ?? delegatedThreadId.test(id))),
+              () => new Set(ids.filter((id) => known.get(id) ?? couldBePersonas(id))),
             ),
           )
         : Effect.succeed(new Set<string>()),
