@@ -324,9 +324,14 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
+    const self = caller.thread?.threadId === threadId;
     const owner = op !== "command" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    // A thread hidden from every agent (a private chat or one it delegated, or a No project thread
+    // nobody has assigned) still reaches itself.
+    if (self && target?.deletedAt === null && (yield* assigned([target])).length === 0)
+      return target;
     if (target === null) {
       if (!owner) yield* markPeerRefusal(caller, threadId);
       return null;

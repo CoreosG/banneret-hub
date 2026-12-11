@@ -597,7 +597,9 @@ and `copy` as well as `move`, and `banneret_orchestrator` refuses another worksp
 in their own workspace (`<name>`) and No project only." A copy an agent asks for is recorded as made by an agent
 through MCP, not by a person in the app. A person's menu has no such limit. Agent thread lists filter to the
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
-return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
+return the same not-found result as a missing thread. A thread hidden from every agent (a personal persona chat,
+a thread it delegated, or a No project thread nobody has assigned) still reaches itself
+[apps/server/src/banneret/agentWorkspaceThreads.ts].
 
 These limits apply to a tool call over any transport. An HTTP call carries the server's own unlimited services, so
 the Hub gives its limited ones to every call, not only to the tool when it is registered. Upstream's tools get the

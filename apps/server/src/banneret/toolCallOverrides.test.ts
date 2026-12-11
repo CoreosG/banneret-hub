@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  UNASSIGNED_SCRATCH_OWNER,
   type BanneretWorkspace,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -59,10 +60,21 @@ const scratch = ProjectId.make("scratch");
 const environmentId = EnvironmentId.make("local");
 const ownThread = ThreadId.make("own");
 const companyThread = ThreadId.make("company");
-const shells = [ownThread, companyThread].map((id) => ({
-  ...liveThreadShell(id),
-  projectId: scratch,
-}));
+const shellOf = (id: ThreadId) => ({ ...liveThreadShell(id), projectId: scratch });
+const shells = [ownThread, companyThread].map(shellOf);
+/** Threads a thread view hides from everyone else. */
+const personaChat = ThreadId.make("persona-chat-00000000-0000-0000-0000-000000000000");
+const personaChild = ThreadId.make("persona-child");
+const unassigned = ThreadId.make("unassigned");
+const hidden = [
+  shellOf(personaChat),
+  {
+    ...shellOf(personaChild),
+    lineage: { ...shellOf(personaChild).lineage, rootThreadId: personaChat },
+  },
+  shellOf(unassigned),
+];
+const everyShell = [...shells, ...hidden];
 
 const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
   environmentId,
@@ -103,7 +115,7 @@ const makeServices = () => {
   const forwarded: string[] = [];
   const layer = Layer.mergeAll(
     Layer.mock(ThreadManagementService)({
-      getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+      getThreadShell: (id) => Effect.succeed(everyShell.find((shell) => shell.id === id) ?? null),
       getShellSnapshot: () =>
         Effect.succeed({
           schemaVersion: 1,
@@ -113,7 +125,7 @@ const makeServices = () => {
         }),
       getProjectThreadRecords: (input) =>
         Effect.succeed({
-          thread: shells.find((shell) => shell.id === input.threadId)!,
+          thread: everyShell.find((shell) => shell.id === input.threadId)!,
           runtimeRequests: [{ id: "question", kind: "user_input", status: "pending" }],
         } as never),
       dispatch: () => Effect.succeed({ sequence: 0 } as never),
@@ -223,6 +235,7 @@ const setUp = Effect.fn("test.setUp")(function* (shared: boolean) {
   if (shared) {
     yield* put({ workspaces: [company] });
     yield* recordScratchOwner(companyThread, company.id);
+    yield* recordScratchOwner(unassigned, UNASSIGNED_SCRATCH_OWNER);
   }
   // The tables the scoped views read, empty.
   const sql = yield* SqlClient;
@@ -257,6 +270,24 @@ it.live.each(machines)(
         expect(result).toContain("The thread was not found.");
         expect(result).not.toContain("question");
       } else expect(result).toContain('"requestIds":["question"]');
+    }).pipe(overHttp),
+);
+
+it.live.each([personaChat, personaChild, unassigned])(
+  "lets a thread that is hidden from others still act on itself over HTTP (%s)",
+  (self) =>
+    Effect.gen(function* () {
+      yield* setUp(true);
+      const { layer } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+        threadCaller(self),
+        (yield* Layer.build(layer)) as never,
+        false,
+      );
+      expect(yield* call("t3_pending_request", { action: "list", threadId: self })).toContain(
+        '"requestIds":["question"]',
+      );
     }).pipe(overHttp),
 );
 
