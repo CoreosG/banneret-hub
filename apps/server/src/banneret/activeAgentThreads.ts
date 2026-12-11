@@ -11,6 +11,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { publicThread } from "./chat/recipeSetupPrivacy.ts";
+import { reachableByDevice } from "./deviceGate.ts";
 import { readScratchOwners } from "./ScratchOwnership.ts";
 import {
   filterPeerThreadWorkspaces,
@@ -56,6 +57,10 @@ export const readActiveAgentThreads = Effect.fn("BanneretAgentActivity.activeThr
       return active === null ? [] : [{ id: shell.id, projectId: shell.projectId, active }];
     });
     if (input.owner || candidates.length === 0) return candidates.map(({ active }) => active);
+    const reachable = yield* reachableByDevice(candidates, ({ id, projectId }) => ({
+      threadId: id,
+      projectId,
+    }));
     const projects = (yield* Effect.serviceOption(ProjectService)).valueOrUndefined;
     const folders = (yield* Effect.serviceOption(ManagedProjectFolders)).valueOrUndefined;
     if (!projects || !folders) return undefined;
@@ -67,7 +72,7 @@ export const readActiveAgentThreads = Effect.fn("BanneretAgentActivity.activeThr
       projects,
       input.environmentId,
       input.access,
-      candidates,
+      reachable,
     );
     return visible.map(({ active }) => active);
   },

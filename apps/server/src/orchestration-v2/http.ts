@@ -25,6 +25,7 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { visibleProjects } from "../banneret/chat/recipeSetupPrivacy.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -110,7 +111,7 @@ export const layer = HttpApiBuilder.group(
               location: "active",
               ...(threadIds === undefined ? {} : { threadIds }),
             }),
-          listProjects: projectStore.listShells(),
+          listProjects: projectStore.listShells().pipe(Effect.flatMap(visibleProjects)),
           latestSequence: applicationEvents.latestApplicationSequence,
           options,
         });

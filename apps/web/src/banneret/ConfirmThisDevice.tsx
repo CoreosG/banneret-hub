@@ -1,0 +1,48 @@
+// Banneret Hub: Settings → Banneret on a device nobody has confirmed, which gets nothing a company
+// workspace owns until it is (docs/hub/map/safety.md#safeguards).
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useEffect, useState } from "react";
+
+import { useFirstDeviceStatus } from "./firstDeviceStatus";
+import { askDevices } from "./PairedDevices";
+
+export function ConfirmThisDevice({
+  environmentId,
+  workspace,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly workspace: string;
+}) {
+  const status = useFirstDeviceStatus(environmentId);
+  const challenge = status?.challenge;
+  const [loaded, setLoaded] = useState<{ challenge: string; code: string | null } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read this device's code while its challenge is open
+  useEffect(() => {
+    if (!challenge) return;
+    let active = true;
+    void askDevices(environmentId, { action: "list" }).then((reply) => {
+      if (active) setLoaded({ challenge, code: reply?.firstDeviceCode ?? null });
+    });
+    return () => {
+      active = false;
+    };
+  }, [challenge, environmentId]);
+  if (!status?.unconfirmed) return null;
+  const code = challenge && loaded?.challenge === challenge ? loaded.code : null;
+  return (
+    <div role="status" className="rounded-lg border px-3 py-3 text-sm">
+      <p>Confirm this device to open {workspace}</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">
+        {code ? (
+          <>
+            Enter <code className="font-mono font-semibold text-foreground">{code}</code> in the
+            terminal that asked for it.
+          </>
+        ) : (
+          "On a device you already use, open Settings → Sharing & access and confirm this device."
+        )}{" "}
+        Your Personal workspace works on this device without a code.
+      </p>
+    </div>
+  );
+}

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadSearch, ThreadSearchError } from "../../orchestration-v2/ThreadSearch.ts";
-import { isPrivateThread } from "./recipeSetupPrivacy.ts";
+import { visibleByThreadId } from "./recipeSetupPrivacy.ts";
 
 export const layer = Layer.effect(
   ThreadSearch,
@@ -19,10 +19,11 @@ export const layer = Layer.effect(
       T extends { readonly matches: ReadonlyArray<{ readonly threadId: ThreadId }> },
     >(
       result: T,
-    ): T => ({
-      ...result,
-      matches: result.matches.filter((hit) => !isPrivateThread(hit.threadId)),
-    });
+    ) =>
+      Effect.map(
+        visibleByThreadId(result.matches, (hit) => hit.threadId),
+        (matches): T => ({ ...result, matches }),
+      );
     return ThreadSearch.of({
       search: Effect.fn("RecipeSetup.search")((input) =>
         privateIds.pipe(
@@ -33,16 +34,16 @@ export const layer = Layer.effect(
             };
             return search.search(request);
           }),
-          Effect.map(excludeHits),
+          Effect.flatMap(excludeHits),
         ),
       ),
       searchThreads: Effect.fn("RecipeSetup.searchThreads")((input) =>
-        search.searchThreads(input).pipe(Effect.map(excludeHits)),
+        search.searchThreads(input).pipe(Effect.flatMap(excludeHits)),
       ),
       searchOlderSettled: Effect.fn("RecipeSetup.searchOlderSettled")((input) =>
         search
           .searchOlderSettled(input)
-          .pipe(Effect.map((ids) => ids.filter((id) => !isPrivateThread(id)))),
+          .pipe(Effect.flatMap((ids) => visibleByThreadId(ids, (id) => id))),
       ),
     });
   }),

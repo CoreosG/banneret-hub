@@ -13,7 +13,9 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../../config.ts";
-import { isVerifiedPersonSession } from "../personSession.ts";
+import { isUnconfirmedDevice, isVerifiedPersonSession } from "../personSession.ts";
+import { confirmationArrives, reachableByDevice, withheldFromDevice } from "../deviceGate.ts";
+import { withDeviceHttpGate } from "../deviceGateHttp.ts";
 
 export class RecipeSetupOwner extends Context.Reference<Effect.Effect<boolean>>(
   "banneret/RecipeSetupOwner",
@@ -128,35 +130,80 @@ export function setupRpcAccess(method: string, payload: unknown): "public" | "ow
   return "deny";
 }
 
-const publicShellSnapshot = <T extends OrchestrationV2ThreadShellSnapshot>(snapshot: T): T => ({
-  ...snapshot,
-  threads: snapshot.threads.filter(publicThread),
-  archivedThreads: snapshot.archivedThreads.filter(publicThread),
+interface ThreadRow {
+  readonly id: string;
+  readonly projectId?: string | undefined;
+  readonly lineage?: { readonly rootThreadId: string } | undefined;
+}
+
+const threadPlace = ({ id, projectId }: ThreadRow) => ({
+  threadId: id,
+  ...(projectId && { projectId }),
+});
+
+/**
+ * The thread filter every list goes through: a private chat only for its person, and company work
+ * only on a confirmed device.
+ */
+export const visibleThreads = <T extends ThreadRow>(threads: ReadonlyArray<T>, owner: boolean) =>
+  reachableByDevice(owner ? threads : threads.filter(publicThread), threadPlace);
+
+/** The same, for rows that carry only a thread's id. */
+export const visibleByThreadId = <T>(rows: ReadonlyArray<T>, idOf: (row: T) => string) =>
+  reachableByDevice(
+    rows.filter((row) => !isPrivateThread(idOf(row))),
+    (row) => ({ threadId: idOf(row) }),
+  );
+
+export const visibleProjects = <T extends { readonly id: string }>(projects: ReadonlyArray<T>) =>
+  reachableByDevice(projects, (project) => ({ projectId: project.id }));
+
+export const visibleSnapshot = Effect.fnUntraced(function* <
+  T extends {
+    readonly threads: ReadonlyArray<ThreadRow>;
+    readonly archivedThreads?: ReadonlyArray<ThreadRow>;
+    readonly projects?: ReadonlyArray<{ readonly id: string }>;
+  },
+>(snapshot: T, owner: boolean) {
+  return {
+    ...snapshot,
+    threads: yield* visibleThreads(snapshot.threads, owner),
+    ...(snapshot.archivedThreads && {
+      archivedThreads: yield* visibleThreads(snapshot.archivedThreads, owner),
+    }),
+    ...(snapshot.projects && { projects: yield* visibleProjects(snapshot.projects) }),
+  } as T;
 });
 
 function filterSetupShell(
   owner: Effect.Effect<boolean>,
   item: OrchestrationV2ShellStreamItem,
 ): Effect.Effect<ReadonlyArray<OrchestrationV2ShellStreamItem>> {
+  const keep = Effect.fnUntraced(function* (
+    personOnly: boolean,
+    place?: Parameters<typeof withheldFromDevice>[0],
+  ) {
+    if (personOnly && !(yield* owner)) return [];
+    return place && (yield* withheldFromDevice(place)) ? [] : [item];
+  });
   switch (item.kind) {
     case "snapshot":
-      return Effect.map(owner, (verified) => [
-        verified
-          ? item
-          : {
-              ...item,
-              snapshot: publicShellSnapshot(item.snapshot),
-            },
-      ]);
+      return owner.pipe(
+        Effect.flatMap((verified) => visibleSnapshot(item.snapshot, verified)),
+        Effect.map((snapshot) => [{ ...item, snapshot }]),
+      );
     case "thread.updated":
+      return keep(!publicThread(item.thread), threadPlace(item.thread));
+    case "thread.patched":
+      return keep(isPrivateThread(item.threadId), { threadId: item.threadId });
+    case "project.updated":
+      return keep(false, { projectId: item.project.id });
+    // A removal carries only an id, and a removed thread can no longer be placed.
     case "thread.removed":
-      if (
-        item.kind === "thread.updated" ? !publicThread(item.thread) : isPrivateThread(item.threadId)
-      ) {
-        return Effect.map(owner, (verified) => (verified ? [item] : []));
-      }
+      return keep(isPrivateThread(item.threadId));
+    default:
+      return Effect.succeed([item]);
   }
-  return Effect.succeed([item]);
 }
 
 export function guardSetupRpc<A, E, R>(
@@ -182,10 +229,15 @@ export function onlySetupOwnerShell<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
   owner: Effect.Effect<boolean>,
 ) {
-  return stream.pipe(
+  const filtered = stream.pipe(
     Stream.mapEffect((item) => filterSetupShell(owner, item)),
     Stream.flatMap(Stream.fromIterable),
   );
+  // The app reloads its list when told to, which is how company work appears after the code.
+  const reload = Stream.fromEffect(confirmationArrives).pipe(
+    Stream.as({ kind: "snapshot-required" } as const),
+  );
+  return Stream.merge(filtered, reload, { haltStrategy: "left" });
 }
 
 export function onlySetupOwnerSnapshot<
@@ -194,7 +246,7 @@ export function onlySetupOwnerSnapshot<
   if ("resumable" in snapshot) return Effect.succeed(snapshot);
   return Effect.gen(function* () {
     const owner = yield* RecipeSetupOwner;
-    return (yield* owner) ? snapshot : publicShellSnapshot(snapshot);
+    return yield* visibleSnapshot(snapshot, yield* owner);
   });
 }
 
@@ -248,17 +300,19 @@ export const protectSetupHttp = Effect.fnUntraced(function* (
   return (
     request: { readonly url: string },
     session: Parameters<typeof isVerifiedPersonSession>[0],
-  ) =>
-    <E, R>(effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+  ) => {
+    const ask = (check: typeof isVerifiedPersonSession, without: boolean) =>
+      Option.isSome(config)
+        ? check(session, auth).pipe(Effect.provideService(ServerConfig, config.value))
+        : Effect.succeed(without);
+    // Privacy first, so a private chat stays "not found" rather than "confirm this device".
+    return <E, R>(effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
       withSetupHttpPrivacy(
         request,
-        Option.isSome(config)
-          ? isVerifiedPersonSession(session, auth).pipe(
-              Effect.provideService(ServerConfig, config.value),
-            )
-          : Effect.succeed(false),
-        effect,
+        ask(isVerifiedPersonSession, false),
+        withDeviceHttpGate(request, ask(isUnconfirmedDevice, true), effect),
       );
+  };
 });
 
 export const onlySetupOwnerThread =

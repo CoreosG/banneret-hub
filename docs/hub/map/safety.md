@@ -62,11 +62,11 @@ A company sets them per role in Settings → Accounts → Safeguards
 `workflow.safeguards` in the relay's enrolled capabilities. One provider answers every gate
 (`apps/server/src/banneret/safeguards.ts`, asked through `workspacePolicy.ts`).
 
-| Safeguard               | What it turns on                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------ |
-| Approvals               | Listed tools wait for their person's card, for 2, 5, 10 (the default) or 30 minutes  |
-| Device confirmation     | Person-only actions and card decisions need a [confirmed device](#banneret-settings) |
-| Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                |
+| Safeguard               | What it turns on                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| Approvals               | Listed tools wait for their person's card, for 2, 5, 10 (the default) or 30 minutes   |
+| Device confirmation     | Company threads and person-only actions need a [confirmed device](#banneret-settings) |
+| Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                 |
 
 - **Off until a company turns it on.** With no company, or none whose role turns anything on, no card, code or
   confirmation appears, and the check reads no thread, project or repository.
@@ -95,6 +95,28 @@ A company sets them per role in Settings → Accounts → Safeguards
 - **Turning one off** lets a waiting call that no longer needs a card run while its turn is open.
 - **MCP servers that skip the Hub** (the member's own, unless the MCP gateway routes them) cannot be held. The
   Safeguards screen marks them **Can't be enforced**, judged by the admin's own machine.
+
+#### Opening company work from an unconfirmed device
+
+While a workspace asks for device confirmation, a paired phone, browser or linked machine that nobody has
+confirmed gets nothing that workspace owns. Default, Personal and Solo threads work as before. Settings →
+Banneret says **Confirm this device to open <workspace>**, and company threads appear in the list once it is
+confirmed [apps/server/src/banneret/deviceGate.ts].
+
+| Read path                                         | What an unconfirmed device gets                                   |
+| ------------------------------------------------- | ----------------------------------------------------------------- |
+| A WebSocket call naming a thread, project, folder | `device_unconfirmed` when any of it is company work               |
+| A WebSocket call naming nothing                   | Only the handlers listed in `deviceGateWs.ts`; a feed stays quiet |
+| Thread lists and search                           | Company threads and projects left out                             |
+| The signed-in HTTP API                            | `device_unconfirmed` (403); the two thread lists filtered         |
+| A linked machine's thread tools and transcripts   | No company thread, even one it started or was granted             |
+
+- **Closed by default.** A new WebSocket handler or HTTP route gives an unconfirmed device nothing until it is
+  listed as carrying no company data.
+- **Folders.** A call naming a folder is served only inside a known project or worktree, and not when company
+  work lies in it or around it.
+- **Not covered.** Command-line and agent sessions are not devices. A guest's shared thread keeps its own
+  access rules. An attachment link is served by its id, which is only learned by reading the thread.
 
 ### Tool levels
 
@@ -721,8 +743,8 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Known gaps
 
-- Device confirmation does not yet ask when an unconfirmed device opens or reads a company thread
-  ([PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md), H5).
+- An unconfirmed device is told what to do only in Settings → Banneret; an empty company workspace does not
+  say why it is empty.
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The signed machine policy has no relay side yet. Its provider limit does not cover the text generation behind

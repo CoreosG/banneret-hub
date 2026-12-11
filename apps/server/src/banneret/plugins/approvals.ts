@@ -47,6 +47,7 @@ import { rpcResponse } from "./catalog.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
+import { namedPlaces } from "../deviceGate.ts";
 import { wasConfirmedDevice } from "../personSession.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -403,6 +404,16 @@ export function holdWrite(registration: Registration): Registration["handle"] {
   };
 }
 
+/** Whether anything the call names, each id of a batch included, is in a workspace that asks. */
+const anyPlaceAsks = Effect.fnUntraced(function* (args: unknown, environmentId: EnvironmentId) {
+  const places = namedPlaces(args).filter((place) => place.folder === undefined);
+  // Naming nothing could mean any workspace.
+  const found = yield* Effect.findFirst(places.length === 0 ? [{}] : places, (place) =>
+    resolveWorkspacePolicy("deviceConfirmation", { ...place, environmentId }),
+  );
+  return Option.isSome(found);
+});
+
 /** A registration that bypasses the toolkit adapter gets no sensitive dispatch. */
 export const sensitiveMcpDispatch = (server: typeof McpServer) =>
   server.middleware(
@@ -423,10 +434,7 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
         // A linked machine reaches a workspace that asks for device confirmation only once confirmed.
         if (
           scope?.client?.linked &&
-          (yield* resolveWorkspacePolicy("deviceConfirmation", {
-            ...policyTargetOf(args),
-            environmentId: scope.environmentId,
-          })) &&
+          (yield* anyPlaceAsks(args, scope.environmentId)) &&
           !(yield* (
             machines.get(scope.environmentId)?.confirmedDevice(scope.client.sessionId) ??
             Effect.succeed(false)
