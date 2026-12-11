@@ -16,7 +16,9 @@ import {
   type BanneretTeam,
   type BanneretTeamRead,
   type BanneretWorkspace,
+  type TeamPersonAction,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -70,6 +72,40 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("./SandboxControlSettings", { spy: true });
+
+/** What the machine answers for the person panel's own command. Every other command is real. */
+const personMachine = vi.hoisted(() => ({
+  controls: {} as Record<string, object>,
+  woken: [] as Array<{ personId: string; key: string }>,
+  refusal: null as string | null,
+}));
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    createEnvironmentRpcCommand: ((runtime: never, options: { readonly label: string }) =>
+      options.label === "environment-data:company-team-person"
+        ? { teamPerson: true }
+        : real.createEnvironmentRpcCommand(runtime, options as never)) as never,
+    runAtomCommand: (async (...args: Parameters<typeof real.runAtomCommand>) => {
+      if (!(args[1] as { teamPerson?: boolean }).teamPerson) return real.runAtomCommand(...args);
+      const { action } = (args[2] as { readonly input: { readonly action: TeamPersonAction } })
+        .input;
+      if (action.kind === "read")
+        return AsyncResult.success({
+          kind: "controls",
+          canWake: false,
+          ...personMachine.controls[action.personId],
+        });
+      personMachine.woken.push({ personId: action.personId, key: action.key });
+      return AsyncResult.success(
+        personMachine.refusal
+          ? { kind: "refused", message: personMachine.refusal }
+          : { kind: "sent" },
+      );
+    }) as never,
+  };
+});
 
 const LOCAL = EnvironmentId.make("local");
 const WORKSPACE_ID = "ent-0123456789abcdef";
@@ -1673,6 +1709,75 @@ it("shows a person who never set presence as nothing, and a chosen Off as Off, t
   expect(personRow("bo-example")?.textContent).toContain("Off");
   expect(personRow("ada-example")?.textContent).not.toMatch(/Off|Away|Available|Focusing/i);
   expect(personRow("ada-example")?.querySelector('span[class*="size-1.5"]')).toBeNull();
+});
+
+/** bo may be woken and shares usage; nobody else does either. */
+async function openPeople(stack: DisposableStack, refusal: string | null = null) {
+  personMachine.controls = {
+    p_bo: {
+      canWake: true,
+      usage: [
+        { provider: "claude", window: "5h", usedPercent: 42.4, resetsAt: "2026-12-12T13:45:00Z" },
+        { provider: "codex", window: "weekly", usedPercent: 7, resetsAt: null },
+      ],
+    },
+  };
+  personMachine.woken = [];
+  personMachine.refusal = refusal;
+  const opened = await openSeated(stack, "/team?view=list", () => ({}), [
+    ...office.flags,
+    "wake",
+    "usage",
+  ]);
+  await vi.waitFor(() => expect(personRow("cy-example")).not.toBeNull());
+  return opened;
+}
+const openPanel = (login: string) => userEvent.click(personRow(login)!.querySelector("button")!);
+
+it("offers Wake and shows usage only for a person the relay allows it for, with no reset time", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openPeople(stack);
+  await using _screen = screen;
+  await openPanel("bo-example");
+  const panel = page.getByTestId("person-panel");
+  const wake = panel.getByRole("button", { name: "Wake bo-example's orchestrator" });
+  await expect.element(wake).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Usage" })).toBeVisible();
+  await expect
+    .element(panel.getByRole("meter", { name: "Claude · 5-hour usage" }))
+    .toHaveAttribute("aria-valuenow", "42");
+  await expect
+    .element(panel.getByRole("meter", { name: "Codex · Weekly usage" }))
+    .toHaveAttribute("aria-valuenow", "7");
+  expect(panel.element().textContent).not.toMatch(/reset|13:45|Dec 12/i);
+
+  await openPanel("cy-example");
+  await expect.element(panel.getByRole("heading", { name: "cy-example" })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Usage" })).not.toBeInTheDocument();
+  await expect.element(panel.getByRole("button", { name: /^Wake / })).not.toBeInTheDocument();
+});
+
+it("says why a wake was refused, and a retry is the same message", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openPeople(stack, "Their agent is not connected.");
+  await using _screen = screen;
+  await openPanel("bo-example");
+  const panel = page.getByTestId("person-panel");
+  const wake = panel.getByRole("button", { name: "Wake bo-example's orchestrator" });
+  await wake.click();
+  await expect
+    .element(panel.getByText("Their agent is not connected.", { exact: true }))
+    .toBeVisible();
+
+  personMachine.refusal = null;
+  await wake.click();
+  await expect.element(wake).toBeDisabled();
+  expect(wake.element().textContent).toBe("Wake sent");
+  await expect
+    .element(panel.getByText("Their agent is not connected.", { exact: true }))
+    .not.toBeInTheDocument();
+  expect(personMachine.woken.map((w) => w.personId)).toEqual(["p_bo", "p_bo"]);
+  expect(personMachine.woken[1]!.key).toBe(personMachine.woken[0]!.key);
 });
 
 it("ignores a presence filter in the address while the company has presence off", async () => {

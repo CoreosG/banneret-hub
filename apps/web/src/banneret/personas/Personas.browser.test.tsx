@@ -5,6 +5,7 @@ import type {
   PersonaFeature,
   PersonaHubAction,
   PersonaHubResult,
+  PersonaHubSettings,
 } from "@t3tools/contracts";
 import { useSearch } from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
@@ -311,6 +312,124 @@ it("offers no restore for a version the relay will not show", async () => {
   await expect.element(dialog.getByRole("button", { name: "Restore this version" })).toBeDisabled();
 });
 
+it("restores an earlier version from its row", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const bundle = await earlierVersions(resources);
+  await bundle.getByRole("button", { name: "Restore version 1" }).click();
+  await expect
+    .element(bundle.getByText("Version 2 approved · Version 3 ready for review"))
+    .toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect((await stored()).bundle?.instructions).toBe("Review release notes.");
+});
+
+/** The persona's settings as the relay holds them now. */
+async function stored(): Promise<PersonaHubSettings> {
+  const result = (await commands.personas("ada", {
+    kind: "settings",
+    personaId: RELEASE,
+  })) as PersonaHubResult;
+  if (result.kind !== "settings") throw new Error("No settings: " + result.kind);
+  return result.settings;
+}
+
+/** The release persona's settings tab. */
+async function openSettings(resources: AsyncDisposableStack) {
+  const hub = await company(resources);
+  await hub.open(`/personas?persona=${RELEASE}&tab=settings`);
+  await expect.element(main().getByRole("region", { name: "Bundle" })).toBeVisible();
+}
+
+const press = (name: string) => main().getByRole("button", { name, exact: true }).click();
+
+it("adds a tool and bundle settings as a new version, and takes the tool away again", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  await openSettings(resources);
+  await press("Edit bundle");
+  const dialog = page.getByRole("dialog", { name: "Edit bundle" });
+  const save = dialog.getByRole("button", { name: "Save new version" });
+  await dialog.getByRole("button", { name: "Add tool" }).click();
+  // A tool with no name cannot be saved.
+  await expect.element(save).toBeDisabled();
+  await dialog.getByRole("textbox", { name: "Tool 1", exact: true }).fill("banneret_needs_you");
+  await dialog.getByRole("textbox", { name: "Tool 1 permission" }).fill("merge.approve");
+  await dialog.getByRole("checkbox", { name: "Tool 1 works on a repository" }).click();
+  const settings = dialog.getByRole("textbox", { name: "Settings (JSON)" });
+  await settings.fill("not json");
+  await expect.element(dialog.getByText(/Write the settings as one JSON object/)).toBeVisible();
+  await expect.element(save).toBeDisabled();
+  await settings.fill('{ "maxReviewRounds": 2 }');
+  await save.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect
+    .element(main().getByText("Version 1 approved · Version 2 ready for review"))
+    .toBeVisible();
+  const saved = (await stored()).bundle!;
+  expect(saved.tools).toEqual([
+    { name: "banneret_needs_you", repositoryAccess: true, permission: "merge.approve" },
+  ]);
+  expect(JSON.parse(saved.settings)).toEqual({ maxReviewRounds: 2 });
+
+  await press("Edit bundle");
+  await dialog.getByRole("button", { name: "Remove tool 1" }).click();
+  await save.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  const without = (await stored()).bundle!;
+  expect(without.tools).toEqual([]);
+  expect(JSON.parse(without.settings)).toEqual({ maxReviewRounds: 2 });
+});
+
+it("delegates a permission with a condition, and takes it away again", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  await openSettings(resources);
+  await expect.element(main().getByText("The persona grants no permissions.")).toBeVisible();
+  await press("Edit permissions");
+  const dialog = page.getByRole("dialog", { name: "Delegated permissions" });
+  await dialog.getByRole("button", { name: "Add permission" }).click();
+  await dialog.getByRole("textbox", { name: "Permission 1", exact: true }).fill("merge.approve");
+  await dialog.getByRole("checkbox", { name: "Permission 1: Checks pass" }).click();
+  await dialog.getByRole("button", { name: "Save permissions" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(main().getByText(/^merge\.approve · only while /)).toBeVisible();
+  expect((await stored()).delegations).toEqual([
+    { permission: "merge.approve", conditions: [{ kind: "checks_passed" }] },
+  ]);
+
+  await press("Edit permissions");
+  await dialog.getByRole("button", { name: "Remove permission 1" }).click();
+  await dialog.getByRole("button", { name: "Save permissions" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(main().getByText("The persona grants no permissions.")).toBeVisible();
+  expect((await stored()).delegations).toEqual([]);
+});
+
+it("removes one request rule and keeps the other", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  await openSettings(resources);
+  const dialog = page.getByRole("dialog", { name: "Request rules" });
+  for (const type of ["release-review", "docs-review"]) {
+    await press("Edit rules");
+    await dialog.getByRole("textbox", { name: "Request type" }).fill(type);
+    // This company's role list is not readable here, so the role is typed.
+    await dialog.getByRole("textbox", { name: "Requester role" }).fill("staff");
+    await dialog.getByRole("button", { name: "Save rules" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  }
+  const remove = main().getByRole("button", { name: "Remove rule release-review for staff" });
+  await remove.click();
+  await expect.element(remove).not.toBeInTheDocument();
+  await expect
+    .element(main().getByRole("button", { name: "Remove rule docs-review for staff" }))
+    .toBeVisible();
+  expect((await stored()).rules).toEqual([
+    { requestType: "docs-review", role: "staff", handling: "approval" },
+  ]);
+});
+
 it("lists a persona approval once in Needs you, and the first decision wins", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
@@ -487,6 +606,19 @@ forEachViewport("persona approvals in Needs you", async (at) => {
   const approve = approvals.getByRole("button", { name: "Approve grant" });
   await expect.element(approve).toBeVisible();
   expectClickable(approve.element(), "Approve grant");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("persona bundle editor with a tool", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  await openSettings(resources);
+  await press("Edit bundle");
+  const dialog = page.getByRole("dialog", { name: "Edit bundle" });
+  await dialog.getByRole("button", { name: "Add tool" }).click();
+  await dialog.getByRole("textbox", { name: "Tool 1", exact: true }).fill("banneret_needs_you");
+  const save = dialog.getByRole("button", { name: "Save new version" });
+  expectClickable(save.element(), "Save new version");
   expectNoPageScroll();
   await at.screenshot();
 });
