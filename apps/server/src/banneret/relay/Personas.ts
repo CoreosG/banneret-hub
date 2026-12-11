@@ -226,7 +226,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           : Effect.fail(refused({ kind: "unavailable" }));
       }),
     );
-  const proofOf = (personaId: string) => {
+  const proofOf = (personaId: string): Effect.Effect<Session, Refused> => {
     const session = sessions.get(personaId);
     return session ? Effect.succeed(session) : Effect.fail(refused({ kind: "notHolding" }));
   };
@@ -466,10 +466,11 @@ export function makePersonaDesk(relay: PersonaRelay) {
 
   /** The duty session a run was started under, refused once that duty has ended. */
   const sameDuty = (personaId: string, sessionId: string) =>
-    Effect.flatMap(proofOf(personaId), (session) =>
-      session.proof.sessionId === sessionId
-        ? Effect.succeed(session)
-        : Effect.fail(refused({ kind: "notHolding" })),
+    proofOf(personaId).pipe(
+      Effect.filterOrFail(
+        (session) => session.proof.sessionId === sessionId,
+        () => refused({ kind: "notHolding" }),
+      ),
     );
 
   /** The same admission for one run of the duty loop, on the duty session that started it. */

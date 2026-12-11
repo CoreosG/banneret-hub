@@ -293,7 +293,8 @@ const runDutyLoops = Effect.gen(function* () {
       if (!desk) continue;
       let loop = loops.get(desk);
       if (!loop) {
-        loop = makeDutyLoop(desk.duty, threadRunner(origin));
+        // Named, or the types are taken from `start` alone and `stop` can fail in more ways.
+        loop = makeDutyLoop<DutyFailure, DutyServices>(desk.duty, threadRunner(origin));
         loops.set(desk, loop);
         // A released or reassigned duty stops its run at once, not at the next look.
         yield* desk.duty.ended.pipe(
