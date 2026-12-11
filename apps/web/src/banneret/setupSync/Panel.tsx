@@ -39,6 +39,8 @@ const providers = {
   opencode: "OpenCode",
   antigravity: "Antigravity",
 } as const;
+/** A provider only a local adapter knows goes by its own id. */
+export const providerName = (id: string) => providers[id as keyof typeof providers] ?? id;
 const statuses = {
   pending: { icon: ClockIcon, label: "Pending", color: "text-info" },
   syncing: { icon: RefreshCwIcon, label: "Syncing", color: "text-info" },
@@ -81,21 +83,13 @@ export function StatusButton({ view, onClick }: { view: SetupSyncView; onClick: 
   );
 }
 
-function ItemDiff({
-  change,
-  items,
-}: {
-  change: Omit<Change, "provider"> & {
-    provider: SetupSyncView["instructions"][number]["provider"];
-  };
-  items?: readonly string[];
-}) {
+function ItemDiff({ change, items }: { change: Change; items?: readonly string[] }) {
   const action =
     change.after.text === null ? "Remove" : change.before.text === null ? "Add" : "Edit";
   return (
     <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <h3 className="text-sm font-medium">
-        {providers[change.provider]} · {action} ·{" "}
+        {providerName(change.provider)} · {action} ·{" "}
         {(items ?? [change.id]).map((id) => id.replace(":", " ")).join(", ")}
       </h3>
       <code className="block break-all text-xs text-muted-foreground">{change.after.path}</code>
@@ -569,7 +563,7 @@ export function SetupSyncPanel({
                     ))}
                     {view.skips.map((skip) => (
                       <p key={skip.id + skip.provider} className="text-sm">
-                        {providers[skip.provider]} · {skip.id.replace(":", " ")} ·{" "}
+                        {providerName(skip.provider)} · {skip.id.replace(":", " ")} ·{" "}
                         {skip.detail ?? reasons[skip.reason]}
                       </p>
                     ))}
@@ -656,7 +650,7 @@ export function SetupSyncPanel({
                       ].map((hook) => (
                         <SettingsRow
                           key={hook.id + hook.provider}
-                          title={providers[hook.provider]}
+                          title={providerName(hook.provider)}
                           description={
                             approvalItem(hook.id) === "hook"
                               ? "Hook inactive until you approve it."
@@ -682,7 +676,7 @@ export function SetupSyncPanel({
                     {view.skips.map((skip) => (
                       <SettingsRow
                         key={skip.id + skip.provider + skip.reason}
-                        title={`${providers[skip.provider]} · ${skip.id.replace(":", " ")}${skip.server && skip.server !== "*" && skip.id.startsWith("permission:") ? ` · ${skip.server}` : ""}`}
+                        title={`${providerName(skip.provider)} · ${skip.id.replace(":", " ")}${skip.server && skip.server !== "*" && skip.id.startsWith("permission:") ? ` · ${skip.server}` : ""}`}
                         description={skip.detail ?? reasons[skip.reason]}
                         control={
                           skip.source && (

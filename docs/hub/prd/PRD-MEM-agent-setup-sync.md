@@ -6,8 +6,8 @@ Approved PRD · 2026-12-03. Partially built.
 
 - Reference-only machines (R1) are built: the server enforces the mark, and **Settings → Memory** has a
   **Reference only** switch (#694).
-- R8 is built. R12 translates through a plugin manifest for the three built-in providers; an adapter cannot
-  add another provider, so acceptance criterion 11's "another provider" is not met.
+- R8 and R12 are built. A local adapter translates for the built-in providers, and can add another provider by
+  declaring its setup folders (acceptance criterion 11). An added provider takes skills and commands only.
 
 - **Folds into:** [Skills and instructions](../map/skills-and-instructions.md),
   [machines and environments](../map/machines-and-environments.md), [providers](../map/providers.md),
@@ -316,6 +316,12 @@ Which providers are installed and the contents of their personal and project fil
 - Agent decision, pending review: changing the batch wait counts the new length from the latest edit.
 - Agent decision, pending review: a setup adapter's manifest is its own plugin-kit shape with the single
   capability `setupTranslation`, so it is never installed as a tool source.
+- Agent decision, pending review: a provider an adapter adds takes skills and commands only, in folders inside
+  its own dot folder, because the app has no format to check a server or hook file for it.
+- Agent decision, pending review: an added provider is never a source. An item is offered while it has no file
+  by that name, so later edits are not carried over.
+- Agent decision, pending review: the app cannot read the version of a provider it does not run, so it sends
+  none and the adapter checks it. The screens show that provider by its id.
 
 ## Out of scope
 

@@ -27,6 +27,9 @@ export type Portable =
   | { kind: "hook"; event: "SessionStart"; command: string };
 
 export const providers = setupSyncProviders;
+/** False for a provider only a local setup adapter knows. */
+export const isSynced = (provider: string): provider is Provider =>
+  providers.some((each) => each === provider);
 
 export function fingerprint(value: string | Uint8Array) {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");

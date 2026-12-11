@@ -106,6 +106,7 @@
   "apps/web/src/observability/clientTracing.ts :: profile-dir :: \"service.namespace\": \"t3code\",": 1,
   "apps/web/vercel.ts :: official-host :: const NIGHTLY_ORIGIN = \"https://nightly.app.t3.codes\";": 1,
   "apps/web/vite/desktopFrontend.ts :: home-dir :: keyDirectory = NodePath.join(NodeOS.homedir(), \".t3\", \"frontend-keys\"),": 1,
+  "packages/banneret-plugin-kit/src/setupAdapter.ts :: home-dir :: const takenFolders = [\".agents\", \".banneret\", \".claude\", \".codex\", \".cursor\", \".git\", \".t3\"];": 1,
   "packages/client-runtime/src/preview/serverBrowserStream.ts :: cli-name :: return { need: \"sandbox\", command: \"sudo npx t3 browser setup\" };": 1,
   "packages/client-runtime/src/threadRowPreviewThreads.ts :: profile-dir :: project(\"preview-project-app\", \"t3code\", \"T3\", \"blue\"),": 1,
   "packages/client-runtime/src/userMessage.ts :: profile-dir :: ? \"t3code\"": 1,
