@@ -25,12 +25,22 @@ With **Settings → Labs → Thread groups** on, a group stays inside one worksp
 active workspace's groups, and a thread you move or copy to another workspace leaves its group. An agent in a
 company workspace does not group threads on a linked machine.
 
-## A Default thread arriving from a company's machine
+## Moving a thread to another machine
 
-A machine that a company relay lists cannot prove a thread is Default. Into a project, that thread is refused:
-move it into **No project** instead, or move it after it arrives. Into **No project** it arrives **unassigned**:
-hidden from agents, peers and Default lists, and shown in the workspace menu as "Moved here or lost its workspace".
-Its agent does not continue on its own, and the message the sending machine wrote to start it is held, not sent. Choose **Assign…** there to give it a workspace. The dialog then shows the held message in full, quoted and scrollable, with a **Continue** button; the thread shows the same card until it is sent, so closing the dialog loses nothing. Continue sends the digest of the text that was shown, and the Hub refuses if the held message is no longer that one. The message goes to the thread as the other machine's text, not yours: no Auto tool permission applies to its turn, and the agent asks as usual. The release is recorded before the send, and the send is under a fixed command id, so a crash or a failed send keeps the message and the next try sends it once.
+A thread in a repository with a remote goes to the project there with that repository. A thread in a local
+repository with no remote asks you where: any project on the other machine, or its **No project**.
+
+A thread in Default or a Solo workspace is yours: it moves to any project on your other machine that is not a
+company's, or into its **No project**, even when one of the machines has joined a company.
+
+A company's thread moves only into that company's project, or into **No project** on a machine that has joined the
+company, from a machine the company lists. If a move says a company claims the folder the thread comes from, open
+Banneret Hub on the sending machine so its workspaces catch up, then move the thread again.
+
+A thread that an earlier version brought here without a workspace is listed in the workspace menu as "Moved here or
+lost its workspace". Choose **Assign…** there to give it one. The dialog shows any message the other machine wrote
+to start it, with a **Continue** button that sends it as that machine's text, so the agent asks before acting as
+usual.
 
 ## Thread titles
 

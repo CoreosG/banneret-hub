@@ -2,10 +2,11 @@
 // machine's No project by id, so it names a placeholder, and its repository arrives in a folder of
 // its own there: No project is not itself a repository a checkout could be made from.
 import {
+  HANDOFF_NO_PROJECT,
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
   type Project,
-  ProjectId,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -19,8 +20,8 @@ import type { HandoffImport } from "../peer/handoff/HandoffImport.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import type { ProjectService } from "../project/ProjectService.ts";
 
-/** The destination a No project thread names: the receiving machine's own No project. */
-export const SCRATCH_DESTINATION = ProjectId.make("banneret:no-project");
+/** The destination a thread names to land in the receiving machine's own No project. */
+export const SCRATCH_DESTINATION = HANDOFF_NO_PROJECT;
 
 /** The id upstream gives the thread an import of `source` creates, so its folder can be named before it lands. */
 export const importedThreadId = (source: OrchestratorMcpThreadImportInput["source"]) =>
@@ -32,6 +33,22 @@ export const importedThreadId = (source: OrchestratorMcpThreadImportInput["sourc
 // `invalid_request` tells the sender nothing landed, so it releases its thread.
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** Which of `projects` is this machine's No project; undefined when none is, or it cannot be told. */
+export const noProjectAmong = Effect.fn("Banneret.noProjectAmong")(function* (
+  projects: ReadonlyArray<Pick<Project, "id">>,
+) {
+  const folders = yield* Effect.serviceOption(ManagedProjectFolders);
+  if (Option.isNone(folders)) return undefined;
+  for (const { id } of projects) {
+    // A listing never fails over this mark.
+    const scratch = yield* Effect.suspend(() => folders.value.isScratchProject(id)).pipe(
+      Effect.catchCause(() => Effect.succeed(false)),
+    );
+    if (scratch) return id;
+  }
+  return undefined;
+});
 
 /** The project here that a move named. */
 export const handoffDestination = Effect.fn("Banneret.handoffDestination")(function* (

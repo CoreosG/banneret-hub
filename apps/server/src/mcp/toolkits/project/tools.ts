@@ -69,6 +69,8 @@ const ProjectListTool = Tool.make("t3_project_list", {
   success: Schema.Struct({
     projects: Schema.Array(Project),
     nextCursor: Schema.NullOr(NonNegativeInt),
+    /** The project on this page that is No project, which a hand-off names in its own way. */
+    noProjectId: Schema.optionalKey(ProjectId),
   }),
 })
   .annotate(Tool.Readonly, true)

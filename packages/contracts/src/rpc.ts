@@ -1030,7 +1030,8 @@ const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStora
 const ThreadHandoffProjectChoice = Schema.Struct({
   id: Project.fields.id,
   title: Project.fields.title,
-  workspaceRoot: Project.fields.workspaceRoot,
+  /** Absent for a destination that is no existing folder there, such as No project. */
+  workspaceRoot: Schema.optionalKey(Project.fields.workspaceRoot),
 });
 export type ThreadHandoffProjectChoice = typeof ThreadHandoffProjectChoice.Type;
 

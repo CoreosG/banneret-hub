@@ -10,7 +10,6 @@ import {
   UNASSIGNED_SCRATCH_OWNER,
   scratchThreadWorkspaceId,
 } from "@t3tools/contracts";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -174,12 +173,6 @@ export const clearScratchOwner = (threadId: ThreadId) =>
     }),
   );
 
-/**
- * One import of a thread at a time, so a failed attempt never settles another's reservation. Held
- * around the whole reserve, import and settle sequence; the owners lock below is taken inside it.
- */
-const importLocks = Effect.runSync(KeyedLock.make<ThreadId>());
-export const withImportLock = importLocks.withLock;
 /** Threads whose import has reserved an unassigned mark and not yet settled. */
 const reserved = new Set<string>();
 /** Counts reservations and settlements, so a sweep can tell an import ran while it looked. */

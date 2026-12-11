@@ -1,9 +1,11 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  OrchestrationV2TurnItem,
+import {
+  HANDOFF_NO_PROJECT,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+  type OrchestrationV2TurnItem,
+  type ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
@@ -98,3 +100,17 @@ export const handoffRequestTarget = <
       option.environmentId === wanted &&
       (option.reason === null || option.projectSelectionRequired),
   );
+
+/**
+ * The projects offered on the machine a thread moves to: the ones that machine listed, then any
+ * others this client knows there. A list that holds No project is that machine's whole list, so
+ * nothing is added: this client's copy may be stale, and holds No project under its own id.
+ */
+export const handoffProjectCandidates = <Known extends ThreadHandoffProjectChoice>(
+  listed: ReadonlyArray<ThreadHandoffProjectChoice> | undefined,
+  known: ReadonlyArray<Known>,
+): ReadonlyArray<ThreadHandoffProjectChoice> => {
+  if (listed === undefined) return known;
+  if (listed.some((project) => project.id === HANDOFF_NO_PROJECT)) return listed;
+  return [...listed, ...known.filter((project) => !listed.some(({ id }) => id === project.id))];
+};

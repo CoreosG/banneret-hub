@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  type BanneretWorkspace,
   CommandId,
   EnvironmentId,
   EventId,
@@ -32,12 +33,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { overridingCalls } from "../../banneret/callOverrides.ts";
-import { importLayer } from "../../banneret/handoffGuard.ts";
+import { departureForwarding, importLayer } from "../../banneret/handoffGuard.ts";
+import { bindPeerLinkEnvironment } from "../../banneret/peerLinkEnvironment.ts";
+import * as BanneretEnrolment from "../../banneret/relay/Enrolment.ts";
+import { projectPathKey } from "../../banneret/relay/Facts.ts";
+import * as Workspaces from "../../banneret/Workspaces.ts";
 import { attemptRefusedHandoff, refusalCases } from "../../banneret/handoffRefusal.testkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -59,6 +65,7 @@ import {
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -164,6 +171,7 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
         getShell: (id: ProjectId) =>
           Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
+        listShells: () => Effect.succeed(projects),
         listPage: () =>
           Effect.forEach(projects, (project) =>
             identities
@@ -243,6 +251,8 @@ const serveBox = (
   descriptor = box,
   // Set for a box that runs the Hub's import checks and has a No project.
   noProject?: ManagedProjectFolders.ManagedProjectFolders["Service"],
+  // The machines its company's relay lists.
+  companyMachines: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -287,6 +297,21 @@ const serveBox = (
         ? registrations
         : registrations.pipe(
             Layer.provide(overridingCalls(importLayer)),
+            Layer.provide(
+              Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
+                ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
+                relay: () =>
+                  Effect.succeed({
+                    signedGet: () =>
+                      Effect.succeed({
+                        status: 200,
+                        body: {
+                          items: companyMachines.map((environmentId) => ({ environmentId })),
+                        },
+                      }),
+                  } as never),
+              }),
+            ),
             Layer.provide(Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, noProject)),
             Layer.provide(
               Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -313,6 +338,7 @@ const serveBox = (
     );
     return {
       ...served,
+      core,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       settings: Context.get(core, ServerSettings.ServerSettingsService),
     };
@@ -329,6 +355,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // Set for a laptop that sends as the Hub does, saying whose each thread is, with these workspaces.
+  hubWorkspaces?: ReadonlyArray<BanneretWorkspace>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -376,6 +404,24 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
+    if (hubWorkspaces !== undefined)
+      yield* Workspaces.put({ workspaces: hubWorkspaces }).pipe(Effect.provideContext(core));
+    const sending =
+      hubWorkspaces === undefined
+        ? forwarding
+        : departureForwarding.pipe(
+            Layer.provide(forwarding),
+            Layer.provide(
+              Layer.effect(
+                ProjectEnrichmentService.ProjectEnrichmentService,
+                Effect.map(RepositoryIdentityResolver.RepositoryIdentityResolver, (identities) =>
+                  ProjectEnrichmentService.ProjectEnrichmentService.of({
+                    readRepositoryIdentity: identities.resolve,
+                  } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
+                ),
+              ).pipe(Layer.provide(RepositoryIdentityResolver.layer)),
+            ),
+          );
     const handoffGit =
       pauseFirstPack === undefined
         ? HandoffGit.layer
@@ -419,7 +465,7 @@ const makeLaptop = (
             }),
           ).pipe(Layer.provide(Layer.succeedContext(core)));
     const layerHere = ThreadHandoff.layer.pipe(
-      Layer.provideMerge(forwarding),
+      Layer.provideMerge(sending),
       Layer.provide(handoffGit),
       Layer.provide(
         Layer.mock(TaskFolders.TaskFolders)({
@@ -940,6 +986,70 @@ it.live("a No project thread arrives in the other machine's No project with its 
       );
       expect(yield* git(cwd, ["branch", "--show-current"])).toBe("main\n");
       expect(yield* git(cwd, ["status", "--porcelain"])).toBe(" M app.ts\n");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  { where: "a project there", pick: "project:box" },
+  { where: "its No project", pick: "banneret:no-project" },
+])("a thread with no remote picks from the other machine's list, and moves to $where", ({ pick }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      yield* git(laptopRepo, ["remote", "remove", "origin"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      const boxScratch = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(boxScratch);
+      const scratchId = ProjectId.make("project:box-scratch");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        [projectAt("project:box", boxRepo), projectAt(scratchId, boxScratch)],
+        box,
+        {
+          namedProjectsRoot: path.join(root, "box-projects"),
+          ensureScratchProject: Effect.succeed({ projectId: scratchId }),
+          isScratchProject: (id: ProjectId) => Effect.succeed(id === scratchId),
+          folderForThread: () => {
+            const folder = path.join(boxScratch, "moved-thread");
+            return fileSystem
+              .makeDirectory(folder)
+              .pipe(Effect.as(Option.some(folder)), Effect.orDie);
+          },
+        } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"],
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      // The laptop knows nothing of the box's projects: the box lists them, No project once.
+      const [offered] = yield* a.handoff.options(threadId);
+      expect(offered).toMatchObject({ projectId: null, projectSelectionRequired: true });
+      expect(offered?.projectChoices?.map((choice) => choice.id)).toEqual([
+        "project:box",
+        "banneret:no-project",
+      ]);
+
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make(pick),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved).toMatchObject({ state: "departed" });
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(
+        yield* fileSystem.readFileString(path.join(there.thread.worktreePath!, "app.ts")),
+      ).toBe("export const version = 2;\n");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1890,6 +2000,111 @@ it.live("a thread waiting on its move card says it needs the user, after its tur
       if (card === undefined) return yield* Effect.die("No move card");
       yield* a.handoff.cancel({ threadId, turnItemId: card.id });
       expect(yield* waiting).toBeNull();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+const companyId = "ent-0000000000000002";
+
+/** The person's workspaces as both machines hold them: a company, and a test one they left. */
+const synced = (companyFolders: ReadonlyArray<string> = []): ReadonlyArray<BanneretWorkspace> =>
+  [
+    { id: "ent-0000000000000001", name: "Left Test Co", deleted: true, projectKeys: [] },
+    { id: companyId, name: "Acme", projectKeys: [...companyFolders] },
+  ].map((workspace) => ({
+    ...workspace,
+    kind: "enterprise" as const,
+    relay: { origin: `https://${workspace.id}.example.test`, displayName: workspace.name },
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  }));
+
+/** The laptop, a member of the company, moves its thread to the box, which is not joined. */
+const moveFromMember = (options: {
+  readonly companyThread?: boolean;
+  readonly saysWhose?: boolean;
+  readonly linkNamesMachine?: boolean;
+}) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { root, laptopRepo, boxRepo } = yield* makeRepos;
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const b = yield* serveBox(
+      boxRepo,
+      path.join(root, "box-state"),
+      turns,
+      undefined,
+      box,
+      {
+        namedProjectsRoot: path.join(root, "box-projects"),
+        isScratchProject: () => Effect.succeed(false),
+      } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"],
+      [laptop.environmentId],
+    );
+    const workspaces = synced(
+      options.companyThread ? [projectPathKey(laptop.environmentId, laptopRepo)] : [],
+    );
+    yield* Workspaces.put({ workspaces }).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, b.config),
+    );
+    const a = yield* makeLaptop(
+      laptopRepo,
+      turns,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options.saysWhose === false ? undefined : workspaces,
+    );
+    yield* linkTo(a.links, b, "full-access");
+    if (options.linkNamesMachine) {
+      const [session] = yield* b.linkedSessions;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+          issued_at, expires_at) VALUES (${session!.sessionId}, 'mcp-client', '',
+          'bearer-access-token', 'T3 Code', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+        yield* bindPeerLinkEnvironment(session!.sessionId, {
+          peerLink: true,
+          redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${laptop.environmentId}`,
+        });
+      }).pipe(Effect.provideContext(b.core));
+    }
+    yield* seedThread(a, laptopRepo);
+    return yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+  });
+
+it.live.each([
+  ["names the member's machine", true],
+  ["records no machine", false],
+] as const)(
+  "a person's own thread moves off a company member's machine over a link that %s",
+  ([, linkNamesMachine]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const moved = yield* moveFromMember({ linkNamesMachine });
+        expect(moved.state).toBe("departed");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  [
+    "a company's thread does not land in a project the company does not own",
+    { companyThread: true, linkNamesMachine: true },
+    "This thread belongs to a company workspace and cannot land in this project.",
+  ],
+  [
+    "a move that does not say whose the thread is does not land where there is a company",
+    { saysWhose: false, linkNamesMachine: true },
+    "This move does not say whose the thread is.",
+  ],
+] as const)("%s", ([, options, message]) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const failed = yield* moveFromMember(options).pipe(Effect.flip);
+      expect(failed.message).toContain(message);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

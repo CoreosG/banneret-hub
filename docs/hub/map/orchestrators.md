@@ -298,6 +298,10 @@ my main orchestrator** on the destination.
   one per name unless two of that name can both take the thread. While it waits, the thread shows that it needs
   the user [apps/web/src/components/chat/HandoffRequestCard.tsx]
   [apps/server/src/orchestration-v2/ProjectionStore.ts].
+- **Which project.** A thread with a Git remote goes to the project there with the same repository. A thread
+  with none offers every project on the other machine and its No project, asked of that machine, whether or not
+  this app has seen them. A thread in a project may continue in No project, unless it is a Solo workspace's
+  [apps/server/src/peer/handoff/ThreadHandoff.ts] [packages/client-runtime/src/handoffRequest.ts].
 - **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
   when the relay's record names it. The Hub
@@ -306,6 +310,13 @@ my main orchestrator** on the destination.
   is refused ("An orchestrator in the Default workspace can't move to another machine yet…"). A company thread keeps to its
   workspace (the existing rule). A No project thread offers the other machine's No project as its one
   destination, in the same workspace.
+- **Whose the thread is.** The sending machine decides it from the workspace claims as the move is sent: a
+  company's, or the person's own (Default or Solo). A thread whose owner cannot be told stays. A company's thread
+  lands only in that company's project or No project, from a machine its relay lists. The person's own thread
+  lands in any project that no company owns, or in No project, whatever companies either machine has joined, and
+  over a link that records no machine. The receiver refuses it when its copy of the claims says a company owns
+  the folder or repository it comes from. A move that names no owner is refused on a machine with a company
+  workspace. A workspace the person left counts for nothing.
 - **On arrival.** The machine the thread lands on checks the sender against its own record of the link, never the
   payload's claim; with no record of the sending machine no role follows and a company's thread is refused. It
   reads the relay record for the project role and checks the destination repository. After the

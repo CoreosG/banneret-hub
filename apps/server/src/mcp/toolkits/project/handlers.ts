@@ -24,7 +24,11 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import { prepareMcpThreadLaunch } from "../../../banneret/mcpProjectLaunch.ts";
-import { handoffCheckout, handoffDestination } from "../../../banneret/handoffDestination.ts";
+import {
+  handoffCheckout,
+  handoffDestination,
+  noProjectAmong,
+} from "../../../banneret/handoffDestination.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -712,7 +716,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const noProjectId = yield* noProjectAmong(page.projects);
+      return {
+        ...page,
+        projects: page.projects.map(yield* withSavedProjectSettings),
+        ...(noProjectId === undefined ? {} : { noProjectId }),
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

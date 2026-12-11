@@ -9,6 +9,8 @@ and disabled reasons, is folded into “Moving a thread” on that page. A compa
 its follow of a move to another machine are built (ORCH-03 in
 [ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there; R3 below
 is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
+A hand-off to another machine decides whose the thread is on the machine it leaves, and a thread with no Git
+remote picks its destination from the other machine's list (see "Following a move" and "Moving a thread").
 
 ## Current behaviour
 
@@ -40,6 +42,14 @@ is what is left. A move to a project's root inside the thread's workspace runs o
 
 ## Agent decisions (pending approval)
 
+- Agent decision, pending review: only a company's thread carries a company's rules on a hand-off. The sending
+  machine decides whose it is; a Default or Solo thread moves between the person's machines even when one has
+  joined a company, and a move that names no owner is refused on a machine with a company workspace that has not
+  been left. Nothing arrives unassigned from a hand-off any more.
+- Agent decision, pending review: a thread in a project may continue in the other machine's No project; a Solo
+  workspace's may not, because No project there would drop its workspace.
+- Agent decision, pending review: a destination that is not an existing folder is a reserved project id with no
+  folder path (No project today), so a "New project" choice can join the same list the same way.
 - Agent decision, pending review: the worktree on a move follows the project's own new-thread workspace setting,
   with no separate flag; if it cannot be created, the move is refused rather than landing in the checkout.
 - Agent decision, pending review: a move's new worktree does not run the project's setup script, because running

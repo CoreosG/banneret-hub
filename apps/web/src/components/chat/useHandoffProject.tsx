@@ -1,8 +1,10 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadHandoffProjectChoice,
+import { handoffProjectCandidates } from "@t3tools/client-runtime/handoff-request";
+import {
+  HANDOFF_NO_PROJECT,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -31,13 +33,9 @@ export function useHandoffProject(
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
+  const candidates = handoffProjectCandidates(needsProject ? projectChoices : undefined, synced);
+  const titleOf = (candidate: ThreadHandoffProjectChoice) =>
+    candidate.id === HANDOFF_NO_PROJECT ? gt`No project` : candidate.title;
   const key = source?.repositoryIdentity?.canonicalKey;
   const matches =
     key && !projectChoices
@@ -75,12 +73,14 @@ export function useHandoffProject(
           }}
         >
           <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
-            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
+            <SelectValue>{project ? titleOf(project) : gt`Choose a project`}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             {candidates.map((candidate) => (
               <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
+                {candidate.workspaceRoot === undefined
+                  ? titleOf(candidate)
+                  : `${titleOf(candidate)} · ${candidate.workspaceRoot}`}
               </SelectItem>
             ))}
           </SelectPopup>
