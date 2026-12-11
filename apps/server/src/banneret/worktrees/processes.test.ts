@@ -109,6 +109,19 @@ describe("processes inside a folder on macOS", () => {
     ).toEqual({ kind: "inside", detail: "node, pid 42" });
   });
 
+  // A Windows folder name cannot hold a backslash.
+  it.skipIf(host === "win32")("reads the bytes and backslashes lsof escapes", async () => {
+    await using area = await temporary();
+    const folder = NodePath.join(area.folder, "ação \\ b");
+    await NodeFSP.mkdir(folder);
+    // As macOS prints that name in the C locale.
+    const printed = `${area.folder}/${String.raw`a\xc3\xa7\xc3\xa3o \\ b`}`;
+    expect(await processInside(folder, "darwin", { lsof: async () => listing(printed) })).toEqual({
+      kind: "inside",
+      detail: "node, pid 42",
+    });
+  });
+
   it("finds nothing when every listed file is outside", async () => {
     await using area = await temporary();
     expect(
