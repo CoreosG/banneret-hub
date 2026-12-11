@@ -166,7 +166,7 @@ const makeServices = () => {
 
 /** Serves `registrations` over HTTP and returns a way to call their tools as `scope`. */
 const serve = Effect.fn("test.serve")(function* (
-  registrations: Layer.Layer<never, unknown, unknown>,
+  registrations: Layer.Layer<never>,
   scope: McpInvocationScope,
   services: Context.Context<never>,
   policy: boolean,
@@ -347,10 +347,10 @@ const probe = Toolkit.make(
 );
 
 it.live.each([
-  ["upstream's", (r: never) => withThreadScope(withUpstreamOverrides(r)), []],
+  ["upstream's", (r: Layer.Layer<never>) => withThreadScope(withUpstreamOverrides(r)), []],
   [
     "the Hub's",
-    (r: never) => withThreadScope(r),
+    (r: Layer.Layer<never>) => withThreadScope(r),
     // Hub tools get the thread scope only; they read the rest of the machine on purpose.
     [
       ScheduledTaskService.key,
@@ -368,14 +368,11 @@ it.live.each([
       probe,
       McpToolAccess.toLayer(probe, {
         t3_thread_search: McpToolAccess.reads(() =>
-          Effect.gen(function* () {
-            const seen: string[] = [];
-            for (const service of services) {
-              const used = yield* service as Context.Service<never, unknown>;
-              if (used === Context.getUnsafe(raw, service as never)) seen.push(service.key);
-            }
-            return { unscoped: seen };
-          }),
+          Effect.map(Effect.context<never>(), (during) => ({
+            unscoped: services
+              .map((service) => service.key)
+              .filter((key) => during.mapUnsafe.get(key) === raw.mapUnsafe.get(key)),
+          })),
         ),
       }),
     );

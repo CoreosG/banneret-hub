@@ -82,10 +82,7 @@ export const advertisingServer = Effect.fn("Banneret.advertisingServer")(functio
         handle: holdWrite({
           ...options,
           // The Hub's overrides go over the call's own services, which would otherwise win.
-          handle: (args) =>
-            Effect.updateContext(options.handle(args), (call: Context.Context<never>) =>
-              Context.merge(call, overrides),
-            ),
+          handle: (args) => Effect.provideContext(options.handle(args), overrides),
         }),
         tool: new McpSchema.Tool({
           ...options.tool,
