@@ -95,11 +95,18 @@ const linkStorageFailure = (error: PeerLinkError) =>
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
   environmentId === scope.environmentId ? undefined : environmentId;
 
-// Older peers reject beforePosition during parameter validation.
-const BEFORE_POSITION_REFUSAL =
-  /^Invalid parameters for tool 't3_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
+/** An older peer whose tool lacks an argument rejects it during parameter validation. */
+export const refusesArgument = (
+  failure: { readonly code: string; readonly message: string },
+  tool: string,
+  argument: string,
+) =>
+  failure.code === "invalid_request" &&
+  new RegExp(
+    `^Invalid parameters for tool '${tool}': Unknown arguments? (?:"[^"]+", )*"${argument}"(?:, "[^"]+")*\\. Accepted arguments: `,
+  ).test(failure.message);
 const refusesBeforePosition = (failure: { readonly code: string; readonly message: string }) =>
-  failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
+  refusesArgument(failure, "t3_thread_read", "beforePosition");
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
 const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
