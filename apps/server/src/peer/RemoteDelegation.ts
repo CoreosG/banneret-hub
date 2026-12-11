@@ -723,7 +723,7 @@ const make = Effect.gen(function* () {
           afterPosition,
         })
         .pipe(
-          Effect.map(Option.some),
+          Effect.asSome,
           Effect.catchIf(
             (error) => activity && isLockedMcpResult(error),
             () => Effect.succeedNone,
