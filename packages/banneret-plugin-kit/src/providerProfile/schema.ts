@@ -355,7 +355,11 @@ const trustRules = z.array(z.enum(["folderForAllHooks", "folderForProjectHooks",
 
 const inputField = text.optional();
 
+// A system path per operating system.
+const perSystem = z.strictObject({ linux: text, macos: text, windows: text });
+
 const hooks = z.strictObject({
+  managedFiles: fact(perSystem, "The hooks file an organization installs, per system.").optional(),
   model: fact(
     z.enum(["entries", "extension", "none"]),
     "Hook entries in a config file, a code extension, or no hooks.",
@@ -469,6 +473,20 @@ const skills = z.strictObject({
   sharedAgentsFolder: fact(z.boolean(), "Whether it reads the shared .agents/skills folder."),
 });
 
+const commands = z.strictObject({
+  locations: fact(
+    z.array(location).min(1),
+    "Folders of the person's own commands, one Markdown file each.",
+  ),
+});
+
+const permissions = z.strictObject({
+  files: fact(
+    z.array(location).min(1),
+    "Files apart from the hook and config files that limit what the agent may do.",
+  ),
+});
+
 const agents = z.strictObject({
   locations: fact(
     z.array(location.extend({ format: z.enum(["markdown", "toml", "json"]) })).min(1),
@@ -513,6 +531,8 @@ export const providerProfileSchema = z.strictObject({
   memory,
   hooks,
   skills,
+  commands: commands.optional(),
+  permissions: permissions.optional(),
   agents,
   mcp,
   hubNotes: fact(

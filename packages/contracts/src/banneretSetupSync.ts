@@ -48,7 +48,8 @@ const Skip = Schema.Struct({
   server: Schema.optional(Schema.String),
 });
 const InstructionNotice = Schema.Struct({
-  provider: Provider,
+  // Instructions are also compared for providers sync does not copy between.
+  provider: Schema.Literals([...setupSyncProviders, "opencode", "antigravity"]),
   source: Version,
   canonical: Version,
 });

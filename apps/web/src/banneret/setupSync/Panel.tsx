@@ -32,7 +32,13 @@ type DialogMode =
   | { kind: "proposal"; skip: Skip }
   | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
 
-const providers = { claudeCode: "Claude Code", codex: "Codex", cursor: "Cursor" } as const;
+const providers = {
+  claudeCode: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+} as const;
 const statuses = {
   pending: { icon: ClockIcon, label: "Pending", color: "text-info" },
   syncing: { icon: RefreshCwIcon, label: "Syncing", color: "text-info" },
@@ -75,7 +81,15 @@ export function StatusButton({ view, onClick }: { view: SetupSyncView; onClick: 
   );
 }
 
-function ItemDiff({ change, items }: { change: Change; items?: readonly string[] }) {
+function ItemDiff({
+  change,
+  items,
+}: {
+  change: Omit<Change, "provider"> & {
+    provider: SetupSyncView["instructions"][number]["provider"];
+  };
+  items?: readonly string[];
+}) {
   const action =
     change.after.text === null ? "Remove" : change.before.text === null ? "Add" : "Edit";
   return (

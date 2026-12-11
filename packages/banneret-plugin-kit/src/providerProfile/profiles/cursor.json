@@ -2,6 +2,20 @@
   "id": "cursor",
   "name": "Cursor",
   "sources": {
+    "skills-page": {
+      "url": "https://docs.grok.com/build/agents-window/skills",
+      "checked": "2026-12-11"
+    },
+    "permissions-page": {
+      "url": "https://docs.grok.com/build/agents-window/reference/permissions",
+      "checked": "2026-12-11"
+    },
+    "setup-sync": {
+      "code": "apps/server/src/banneret/setupSync/adapters.ts",
+      "symbol": "adapters",
+      "commit": "4775a2af7a",
+      "checked": "2026-12-11"
+    },
     "rules": {
       "url": "https://docs.grok.com/build/agents-window/rules",
       "checked": "2026-12-10"
@@ -255,7 +269,20 @@
       "note": "The native client reads hook files. The Hub session adapter does not install these hooks."
     },
     "configFiles": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": [
+        { "level": "user", "path": "~/.cursor/hooks.json" },
+        { "level": "project", "path": ".cursor/hooks.json" }
+      ],
+      "from": ["hooks"],
+      "note": "From the docs for Cursor's own app. The Hub's SDK sessions were not measured."
+    },
+    "managedFiles": {
+      "value": {
+        "linux": "/etc/cursor/hooks.json",
+        "macos": "/Library/Application Support/Cursor/hooks.json",
+        "windows": "C:\\ProgramData\\Cursor\\hooks.json"
+      },
+      "from": ["hooks"]
     },
     "handlers": {
       "unknown": "The local SDK does not document this behavior."
@@ -425,13 +452,42 @@
   },
   "skills": {
     "locations": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": [
+        { "level": "user", "path": "~/.cursor/skills" },
+        { "level": "user", "path": "~/.agents/skills" },
+        { "level": "project", "path": ".cursor/skills" },
+        { "level": "project", "path": ".agents/skills" }
+      ],
+      "from": ["skills-page"],
+      "note": "From the docs for Cursor's own app. The Hub's SDK sessions were not measured."
     },
     "entryFile": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": "SKILL.md",
+      "from": ["skills-page"]
     },
     "sharedAgentsFolder": {
       "unknown": "The local SDK does not document this behavior."
+    }
+  },
+  "commands": {
+    "locations": {
+      "value": [
+        { "level": "user", "path": "~/.cursor/commands" },
+        { "level": "project", "path": ".cursor/commands" }
+      ],
+      "from": ["setup-sync"],
+      "note": "The docs name user and workspace commands but not their folder."
+    }
+  },
+  "permissions": {
+    "files": {
+      "value": [
+        { "level": "user", "path": "~/.cursor/cli-config.json" },
+        { "level": "user", "path": "~/.cursor/permissions.json" },
+        { "level": "project", "path": ".cursor/cli.json" }
+      ],
+      "from": ["permissions-page", "setup-sync"],
+      "note": "The page names permissions.json. The two CLI files are the ones the Hub already read."
     }
   },
   "agents": {

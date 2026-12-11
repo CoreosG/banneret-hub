@@ -20,6 +20,7 @@ import {
   type SetupFile,
   type SetupReader,
 } from "./adapters.ts";
+import { managedHooksFile, sharedSettings } from "./profilePaths.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import {
   classifyWrite,
@@ -160,27 +161,28 @@ async function scanAdapter(
     [
       paths.servers,
       adapter.provider === "codex" ? ["server", "permission"] : ["server"],
-      (text: string) => {
+      (text: string, path: string) => {
         const { servers, permissions } = adapter.readMcp(text);
         serverNames.push(
           ...[...servers.keys()].filter((name) => safeName(name) && !secrets.has(name)),
         );
-        collect("server", paths.servers, servers);
-        collect("permission", paths.servers, permissions);
+        collect("server", path, servers);
+        collect("permission", path, permissions);
       },
     ],
     [
       paths.hooks,
       adapter.provider === "claudeCode" ? ["hook", "permission"] : ["hook"],
-      (text: string) => {
-        collect("hook", paths.hooks, adapter.readHooks(text));
+      (text: string, path: string) => {
+        collect("hook", path, adapter.readHooks(text));
       },
     ],
   ] as const) {
     try {
+      if (!path) throw new Error("unsupported");
       const text = await read(path);
       docs.set(path, text);
-      if (text !== null) extract(text);
+      if (text !== null) extract(text, path);
     } catch (error) {
       for (const kind of kinds) {
         blocked.add(kind);
@@ -190,23 +192,17 @@ async function scanAdapter(
   }
 
   if (adapter.provider === "cursor") {
-    for (const [scope, path] of [
+    // A file that could restrict a server and has no known path counts as one that could not be checked.
+    const policies: Array<readonly [string, string | null]> = [
       [project ? "project" : "personal", paths.hooks],
-      ["personal", project ? adapter.paths(home, null).hooks : null],
-      [
-        "enterprise",
-        platform === "linux"
-          ? "/etc/cursor/hooks.json"
-          : platform === "darwin"
-            ? "/Library/Application Support/Cursor/hooks.json"
-            : platform === "win32"
-              ? "C:\\ProgramData\\Cursor\\hooks.json"
-              : null,
-      ],
-    ] as const) {
-      if (!path) continue;
+    ];
+    if (project) policies.push(["personal", adapter.paths(home, null).hooks]);
+    if (platform === "linux" || platform === "darwin" || platform === "win32")
+      policies.push(["enterprise", managedHooksFile("cursor", platform)]);
+    for (const [scope, path] of policies) {
       const id = `permission:cursor-${scope}-hooks`;
       try {
+        if (!path) throw new Error("unsupported");
         const text = docs.has(path)
           ? docs.get(path)!
           : ((await snapshot(path, { allowTracked: true }))?.text ?? null);
@@ -239,6 +235,10 @@ async function scanAdapter(
     }
   }
 
+  if (paths.permissions === null) {
+    blocked.add("permission");
+    items.set("permission", { reason: "unsupported", paths: [] });
+  }
   for (const path of paths.permissions ?? []) {
     const name = NodePath.basename(path);
     try {
@@ -255,12 +255,11 @@ async function scanAdapter(
     }
   }
 
-  const shared =
-    project && adapter.provider === "claudeCode"
-      ? NodePath.join(project, ".claude", "settings.json")
-      : null;
-  if (shared) {
+  const sharing = project !== null && adapter.provider === "claudeCode";
+  const shared = sharing ? sharedSettings(adapter.provider, home, project) : null;
+  if (sharing) {
     try {
+      if (!shared) throw new Error("unsupported");
       docs.set(shared, (await snapshot(shared, { allowTracked: true }))?.text ?? null);
     } catch (error) {
       blocked.add("permission");
@@ -269,7 +268,8 @@ async function scanAdapter(
   }
 
   function collectClaudePermissions(inventory: readonly string[]) {
-    for (const path of shared ? [paths.hooks, shared] : [paths.hooks]) {
+    for (const path of [paths.hooks, shared]) {
+      if (!path) continue;
       const text = docs.get(path);
       if (text == null) continue;
       try {
@@ -378,6 +378,7 @@ export function declaredPath(path: string, home: string, project: string | null)
     if (allowed.prompts && NodePath.dirname(path) === allowed.prompts) {
       return NodePath.basename(path).endsWith(".md") && safeName(NodePath.basename(path));
     }
+    if (!allowed.skills) return false;
     const parts = NodePath.relative(allowed.skills, path).split(NodePath.sep);
     return (
       parts.length >= 2 &&
@@ -667,7 +668,8 @@ export function planSetup(
       });
       if (change.approval !== "hook") afterByPath.set(path, after);
     }
-    if (kind === "server") {
+    const permissionPath = to === "claudeCode" ? paths.hooks : paths.servers;
+    if (kind === "server" && paths.servers) {
       const path = paths.servers;
       const before = afterByPath.get(path) ?? docs.get(path) ?? null;
       const detail = serverRestriction(snapshot, from, to, name, !source);
@@ -688,21 +690,20 @@ export function planSetup(
         if (reason === "format") rejectedPaths.add(path);
         skips.push({ id, provider: to, reason });
       }
-    } else if (kind === "permission") {
+    } else if (kind === "permission" && permissionPath) {
       if (source?.kind !== "permission" || !permissionTranslatable(snapshot, from, to, id)) {
         skips.push({ id, provider: to, reason: "unsupported" });
         return;
       }
-      const path = to === "claudeCode" ? paths.hooks : paths.servers;
-      const before = afterByPath.get(path) ?? docs.get(path) ?? null;
+      const before = afterByPath.get(permissionPath) ?? docs.get(permissionPath) ?? null;
       try {
-        add(path, adapter.renderPermission(before, source));
+        add(permissionPath, adapter.renderPermission(before, source));
       } catch (error) {
         const reason = refusal(error);
-        if (reason === "format") rejectedPaths.add(path);
+        if (reason === "format") rejectedPaths.add(permissionPath);
         skips.push({ id, provider: to, reason });
       }
-    } else if (source?.kind === "hook") {
+    } else if (source?.kind === "hook" && paths.hooks) {
       const path = paths.hooks;
       try {
         add(path, adapter.renderHook(docs.get(path) ?? null, source));
@@ -717,7 +718,7 @@ export function planSetup(
       } catch (error) {
         skips.push({ id, provider: to, reason: refusal(error) });
       }
-    } else if (kind === "skill") {
+    } else if (kind === "skill" && paths.skills) {
       const files = source?.kind === "skill" ? source.files : {};
       const previous = destination?.kind === "skill" ? destination.files : {};
       try {
@@ -857,11 +858,16 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
     const path = NodePath.join(target.paths.prompts, name + ".md");
     return [file(path, item.text, "prompt")];
   }
-  if (kind === "skill" && Object.keys(item).length === 1 && typeof item.text === "string") {
+  if (
+    kind === "skill" &&
+    target.paths.skills &&
+    Object.keys(item).length === 1 &&
+    typeof item.text === "string"
+  ) {
     const path = NodePath.join(target.paths.skills, name, "SKILL.md");
     return [file(path, item.text, "skill")];
   }
-  if (kind === "server" && !Object.hasOwn(item, "disabled_tools")) {
+  if (kind === "server" && target.paths.servers && !Object.hasOwn(item, "disabled_tools")) {
     if (
       !snapshot.inventory.includes(name) ||
       snapshot.active.some(
@@ -879,7 +885,12 @@ export function planProposal(snapshot: ScanResult, id: string, provider: Provide
     if (after === null) throw new Error("unsupported");
     return [file(path, after, "server")];
   }
-  if (kind === "hook" && item.event === "SessionStart" && Object.keys(item).length === 2) {
+  if (
+    kind === "hook" &&
+    target.paths.hooks &&
+    item.event === "SessionStart" &&
+    Object.keys(item).length === 2
+  ) {
     const native = JSON.stringify({
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: item.command }] }] },
     });

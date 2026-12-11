@@ -15,7 +15,9 @@ integrated.
   registration, so the thread explains which approvals Cursor handles.
 - The hook translator and the checker's "same verdict through the adapter" check cover the one
   shipped guard, the read-only turn.
-- Memory reminders and the own-copy check take provider file paths from profiles.
+- Memory reminders, the own-copy check and agent setup sync take provider file paths from profiles. Setup sync
+  copies between Claude Code, Codex and Cursor, and compares the instruction files of all five providers with the
+  shared `AGENTS.md`.
 - When the Hub cannot look up a thread's workspace, company sources or company feature policy, the agent session
   gets a company's limits and none of the person's MCP servers ([plugins map](../map/plugins-and-capabilities.md)).
 - A company lock or the person's own switch that turns plugins or provider integrations off applies when a
@@ -24,9 +26,10 @@ integrated.
   ([safety map](../map/safety.md)).
 - The [providers map](../map/providers.md) describes the shipped integration.
 
-Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); setup sync,
-which still names its own provider paths (R5); unloading a copy that Antigravity loads from its own
-config (R4); and a run of the OpenCode and Antigravity integrations against the real agents.
+Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); the provider memory
+files the Hub links and matches, which are still named in code for Claude and Codex (R5); unloading a copy
+that Antigravity loads from its own config (R4); and a run of the OpenCode and Antigravity integrations
+against the real agents.
 
 ## Agent decisions
 
@@ -53,9 +56,16 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - Agent decision, pending review: while a company policy cannot be read, every tool call the company could have turned off is refused, because which ones it turned off is unknown; where an approval list exists the call asks first, as before.
 - Agent decision, pending review: the runtime builds the one feature service and the routes use it, so everything that asks about a switch gets the saved answer, including the scheduled release of held messages.
 - Agent decision, pending review: a settings change refused because the company policy cannot be read gives the same message as a refused tool call, also for a thread whose workspace is unknown and may be personal.
+- Agent decision, pending review: setup sync skips an item for a provider whose profile leaves its path unknown, and never reads that as a deleted file; the three profiles it copies between name every path today.
+- Agent decision, pending review: when the unknown path is one sync only reads for restrictions (Cursor's permission and managed hooks files, Claude's shared project settings), the changes that check guards are refused.
+- Agent decision, pending review: setup sync copies nothing to OpenCode or Antigravity, because their profiles do not describe a server or hook format to write and another provider in the sync screens needs a design; only their instruction files are compared.
+- Agent decision, pending review: the instruction comparison leaves out files meant to differ from the shared one (`.local.md`, `.override.md`) and fallback names.
+- Agent decision, pending review: the Cursor profile takes its commands folder and its two CLI permission files from the Hub's earlier code, because the pages read do not name them.
+- Agent decision, pending review: setup sync still uses each provider's usual home folder and does not follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, as before.
 
 ## For the security review:
 
+- Which files setup sync may read and write now comes from the built-in profile data. A profile change moves them; a test pins them for Claude Code, Codex and Cursor.
 - agy asking before each MCP call and each write in its default mode is taken from its docs. No real run has shown it, and the refusal of a copy's calls and the read-only turn both depend on it.
 - A copy in agy's own config is still loaded. A saved permission rule that allows it would run it without asking. Versions before 1.5.8 name no server in some requests.
 - A project's own `.agents/hooks.json` and `.agents/mcp_config.json` load in a read-only turn.

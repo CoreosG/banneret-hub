@@ -366,7 +366,13 @@ in v1 because the native app has no setup diff and executable approval surface.
 | ----------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Claude Code | `~/.claude/skills/`, `~/.claude/commands/`, `~/.claude/settings.json` hooks, `~/.claude.json` MCP inventory | `.claude/skills/`, `.claude/commands/`, `.claude/settings.local.json` hooks, `.mcp.json` |
 | Codex       | `~/.agents/skills/`, `~/.codex/prompts/`, `~/.codex/hooks.json`, `~/.codex/config.toml` MCP table           | `.agents/skills/`, `.codex/hooks.json`, `.codex/config.toml` MCP table                   |
-| Cursor      | No adapter                                                                                                  | No adapter                                                                               |
+| Cursor      | `~/.cursor/skills/`, `~/.cursor/commands/`, `~/.cursor/hooks.json`, `~/.cursor/mcp.json`                    | `.cursor/skills/`, `.cursor/commands/`, `.cursor/hooks.json`, `.cursor/mcp.json`         |
+
+The folders and files come from each provider's [profile](../../banneret/provider-profiles.md). A path a
+profile leaves unknown is skipped for that provider, and its absence is never copied as a deletion. Where the
+unknown path is one sync reads for restrictions, the changes it guards are refused. Cursor is included when it
+is installed; its permission files are read for restrictions and never written. Nothing is copied to OpenCode
+or Antigravity.
 
 The first preview lists each item, its provider, the destination file and its sanitized whole-file before and after text. Cancelling leaves the scope off. If the providers disagree, the review preselects **Keep both
 versions separate**. That choice leaves both files in place and keeps the item outside subsequent batches.
@@ -438,7 +444,8 @@ validates the item and derives its destination. The normal preview and guarded a
 any proposed hook requires its own approval.
 
 **Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
-setup sync is off. The comparison reads instruction files on settings open or explicit refresh. Both
+setup sync is off. It covers the instruction files the profiles name for Claude Code, Codex, Cursor, OpenCode
+and Antigravity, except those meant to differ (`.local.md` and `.override.md`). The comparison reads instruction files on settings open or explicit refresh. Both
 switches off leaves no setup polling active. Personal differences appear as proposals for review and project differences as
 read-only notices. Neither flow writes an instruction file or copies the text to a provider; the personal merge
 is [one instructions file](#one-instructions-file).
@@ -449,10 +456,11 @@ A local adapter can supplement a built-in target's translation. The operator reg
 `POST /translate` on IPv4 loopback, only for an item kind the manifest declares. The adapter answers with a
 `proposal` JSON object or a `refusal` reason, which the item shows. A proposal goes through the same preview
 and apply path as an agent proposal. The adapter receives the scope kind without a path. Missing or
-incompatible registrations produce a reason without a write. Provider paths come from the built-in adapters,
-so a manifest cannot add a provider.
+incompatible registrations produce a reason without a write. Provider paths come from the built-in profiles
+and the file formats from the built-in adapters, so a manifest cannot add a provider.
 
 Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
 [native files](../../../apps/server/src/banneret/setupSync/files.ts),
 [provider adapters](../../../apps/server/src/banneret/setupSync/adapters.ts),
+[paths from profiles](../../../apps/server/src/banneret/setupSync/profilePaths.ts),
 [local translation](../../../apps/server/src/banneret/setupSync/localAdapters.ts).
