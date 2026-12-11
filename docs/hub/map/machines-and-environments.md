@@ -77,6 +77,10 @@ succeeds [apps/web/src/banneret/MachinesDialog.tsx]. Until then no other machine
 behind on the company's policy keeps its badge without the "when it's back online" note
 [apps/web/src/banneret/machinePolicy.logic.ts, `machinePolicyRow`].
 
+When the relay refuses or does not allow the machine, or the machine's clock is off, the rows keep the values they
+had and a line above the list says why it can't be listed or updated
+[apps/web/src/banneret/enterprise.logic.ts, `machineListBlock`].
+
 | Status (UI text)                        | Condition                                                                                                                               | Stored where             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | Connected                               | not revoked, and last heard less than 90 s ago [relay internal/hub/enrolment/machines.go:92; relay internal/hub/store/relay_team.go:18] | derived on each read     |

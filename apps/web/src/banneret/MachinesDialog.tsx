@@ -32,6 +32,7 @@ import {
   differingRelayLabel,
   forgetNotice,
   machineEnrolment,
+  machineListBlock,
   machineStatus,
   peerUpdateMessage,
 } from "./enterprise.logic";
@@ -207,6 +208,8 @@ function CompanyMachines(props: {
   // True from the moment the relay drops until a list read after it came back has landed.
   const [outdated, setOutdated] = useState(false);
   if (unreachable && !outdated) setOutdated(true);
+  // An unreachable relay has its own words, in the rows and in place of the list.
+  const refusal = unreachable ? null : machineListBlock(view?.health);
 
   const showFirstPage = (result: Awaited<ReturnType<typeof enrolmentRpc.machines>>) => {
     if (result.ok) {
@@ -261,12 +264,20 @@ function CompanyMachines(props: {
           {error}
         </p>
       ) : null}
-      {items === null ? (
-        <p className="text-muted-foreground text-sm">
-          {unreachable
-            ? "The relay is unreachable. The list loads when it answers again."
-            : "Loading…"}
+      {refusal ? (
+        <p role="status" className="mb-2 text-muted-foreground text-sm">
+          {items === null ? "Company machines can't be listed" : "This list can't be updated"}:{" "}
+          {refusal.reason}.
         </p>
+      ) : null}
+      {items === null ? (
+        refusal ? null : (
+          <p className="text-muted-foreground text-sm">
+            {unreachable
+              ? "The relay is unreachable. The list loads when it answers again."
+              : "Loading…"}
+          </p>
+        )
       ) : (
         <ul aria-label="Machines" className="flex flex-col rounded-md border">
           {items

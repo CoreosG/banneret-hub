@@ -19,6 +19,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { useEnrolmentView } from "../enrolmentStore";
+import { machineListBlock } from "../enterprise.logic";
 import { useCanChangeUsageGuard } from "../usageGuard/store";
 import {
   ACCESS_GROUPS,
@@ -144,10 +145,10 @@ export function SetupLists(props: {
   // any other session regardless, so nothing is read, and nothing is drawn, for it.
   const person = useCanChangeUsageGuard(threadRef.environmentId);
   const relay = useEnrolmentView(threadRef.environmentId, props.relayOrigin || null);
-  const { tab, busy, error, remove, relayOutdated } = useSetupTab(
+  const { tab, busy, error, remove, relayBlock } = useSetupTab(
     { environmentId: threadRef.environmentId, scope: workspaceId, threadId: threadRef.threadId },
     operate && person,
-    relay?.health === "unreachable",
+    machineListBlock(relay?.health),
   );
   const [source, setSource] = useState<SetupRule["source"] | null>(null);
   // The entry a person is asked to confirm removing, by its ref.
@@ -168,16 +169,16 @@ export function SetupLists(props: {
 
   return (
     <>
-      {relayOutdated ? (
+      {relayBlock ? (
         <SurfaceSection
           id="machines"
           title="Machines"
-          summary="Relay unreachable"
+          summary={relayBlock.summary}
           warn
           folded={folded("machines")}
           onToggle={toggle("machines")}
         >
-          <SurfaceNote icon>Company machines can't be listed: relay unreachable.</SurfaceNote>
+          <SurfaceNote icon>Company machines can't be listed: {relayBlock.reason}.</SurfaceNote>
         </SurfaceSection>
       ) : tab.machines.length > 0 ? (
         <SurfaceSection
