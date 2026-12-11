@@ -212,8 +212,9 @@ reading, leaves saved grants out and keeps only the Hub's tool servers
 the person's own. A copy of a company server from T3's settings is left out. `agy` starts the ones in its own
 `mcp_config.json` and plugins whatever the session says, so the Hub refuses their calls when `agy` asks and the card
 says the copy is still on. If the config cannot be read, the chat does not start. A read-only turn runs in `agy`'s
-default mode, where it asks before anything but reading; in a company workspace no approval can last past one call
-[apps/server/src/banneret/plugins/antigravity.ts].
+default mode, where it asks before anything but reading; in a company workspace, or when the Hub cannot tell who
+owns the thread, no approval can last past one call
+[apps/server/src/banneret/plugins/antigravity.ts; apps/server/src/banneret/plugins/session.ts].
 
 ### Source control hosts and issue trackers
 

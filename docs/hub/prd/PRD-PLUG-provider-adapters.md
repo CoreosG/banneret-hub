@@ -16,6 +16,8 @@ integrated.
 - The hook translator and the checker's "same verdict through the adapter" check cover the one
   shipped guard, the read-only turn.
 - Memory reminders and the own-copy check take provider file paths from profiles.
+- When the Hub cannot look up a thread's workspace or company sources, the agent session gets a company's limits
+  and none of the person's MCP servers ([plugins map](../map/plugins-and-capabilities.md)).
 - The [providers map](../map/providers.md) describes the shipped integration.
 
 Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); setup sync,
@@ -39,6 +41,10 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - Agent decision, pending review: in a company workspace Antigravity approvals are one call only, because agy would remember "Allow for this thread" into a read-only turn.
 - Agent decision, pending review: a read-only turn on Antigravity asks before anything but reading, as the other providers do, and does not deny outright.
 - Agent decision, pending review: the Antigravity profile leaves the project root, the load order and learned memory unknown, because the pages read do not say.
+- Agent decision, pending review: when the company lookup fails, the chat starts with all of the person's MCP servers off, instead of not starting, because without the company's addresses no copy can be told apart.
+- Agent decision, pending review: that includes a personal chat when the Hub cannot read the file that says whether it is personal.
+- Agent decision, pending review: a thread whose owner cannot be told, such as one two workspaces claim, counts as company-owned for Antigravity approvals, as it already did for Cursor, but keeps the person's servers.
+- Agent decision, pending review: a broken orchestrator file does not count as a failed lookup, because it says nothing about who owns a thread.
 
 ## For the security review:
 
@@ -46,6 +52,8 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - A copy in agy's own config is still loaded. A saved permission rule that allows it would run it without asking. Versions before 1.5.8 name no server in some requests.
 - A project's own `.agents/hooks.json` and `.agents/mcp_config.json` load in a read-only turn.
 - The Hub's server headers reach agy over ACP, like T3's own.
+- A failed company lookup relies on Claude's `--strict-mcp-config` (or `managed-mcp.json`) to keep settings, plugin and connector servers out. No real run has shown it. Servers that Codex plugins add are not covered, and OpenCode 1.x on a shared server switches none off.
+- A company feature policy the Hub cannot parse turns every feature off, company sources included, so no copy is switched off. It is not treated as a failed lookup.
 
 ## Requirements
 

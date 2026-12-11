@@ -31,7 +31,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as Infrastructure from "../../provider/ProviderOrchestrationAdapterInfrastructure.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
-import { environmentId, inThread, makeHub } from "./company.testkit.ts";
+import { breakFile, environmentId, inThread, makeHub } from "./company.testkit.ts";
 import { claudeGuard } from "./ownCopyGuards.ts";
 import { signInRows } from "./signInHandlers.ts";
 
@@ -298,6 +298,57 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       ),
     );
 
+    /** The chat's next agent session, issued while the company's servers cannot be looked up. */
+    const loseCompanyServers = Effect.fn("Test.loseCompanyServers")(function* (
+      issueConfig: Effect.Success<ReturnType<typeof codexChat>>["issueConfig"],
+    ) {
+      yield* breakFile("company servers");
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({ ...(yield* issueConfig), environmentId });
+    });
+
+    it.live("switches all their servers off when the company's cannot be looked up", () =>
+      run(
+        Effect.gen(function* () {
+          const chat = yield* codexChat();
+          yield* loseCompanyServers(chat.issueConfig);
+          chat.codex.own({
+            "fixture-direct": { url: COMPANY },
+            mine: { command: "x" },
+            already: { command: "x", enabled: false },
+          });
+
+          const providerThread = yield* chat.start;
+          yield* chat.resume(providerThread);
+
+          for (const method of ["thread/start", "thread/resume"]) {
+            const [config] = chat.codex.configs(method);
+            expect(mcpKeys(config!)).toEqual([
+              "mcp_servers.fixture-direct.enabled",
+              "mcp_servers.mine.enabled",
+            ]);
+            expect(config!["mcp_servers.fixture-direct.enabled"]).toBe(false);
+            expect(config!["mcp_servers.mine.enabled"]).toBe(false);
+            expect(config).toHaveProperty(["mcp_servers.t3-code"]);
+          }
+        }),
+      ),
+    );
+
+    it.live("does not start such a thread over a server it cannot switch off", () =>
+      run(
+        Effect.gen(function* () {
+          const chat = yield* codexChat();
+          yield* loseCompanyServers(chat.issueConfig);
+          chat.codex.own({ "my.server": { command: "x" } });
+
+          yield* chat.start.pipe(Effect.flip);
+
+          expect(chat.codex.configs("thread/start")).toEqual([]);
+        }),
+      ),
+    );
+
     it.live("does not start a company thread when Codex cannot say what it would load", () =>
       run(
         Effect.gen(function* () {
@@ -464,6 +515,34 @@ describe("a Claude launch in a company chat", () => {
 
         expect(options.settings).toBe("/somewhere/settings.json");
         expect(yield* ownCopy).toEqual({ settings: "Claude", off: false });
+      }),
+    ),
+  );
+
+  it.live("gives only T3's server when the company's cannot be looked up", () =>
+    inThread(
+      threadId,
+      Effect.gen(function* () {
+        const { issueConfig } = yield* companyThread(threadId);
+        yield* breakFile("company servers");
+        const settings = yield* readOnlySettings(false);
+
+        const options = yield* launch(
+          {
+            ...(yield* issueConfig),
+            // A server from T3's settings, which may be a copy too.
+            tools: {
+              servers: [{ name: "copy", transport: { type: "http", url: COMPANY, headers: [] } }],
+              disabledSkills: [],
+              fingerprint: "test",
+            },
+          },
+          { cwd: settings.cwd, env: settings.env },
+        );
+
+        expect(Object.keys(options.mcpServers!)).toEqual(["t3-code"]);
+        expect(options.strictMcpConfig).toBe(true);
+        expect(options.env).toEqual({ ...settings.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
       }),
     ),
   );

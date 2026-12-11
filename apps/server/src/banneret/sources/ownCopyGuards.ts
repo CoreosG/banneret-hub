@@ -7,13 +7,19 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as CodexClient from "effect-codex-app-server/client";
+import * as CodexErrors from "effect-codex-app-server/errors";
 
 import claude from "../../../../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json" with { type: "json" };
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as PortScanner from "../../preview/PortScanner.ts";
+import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   hasCompanyEntry,
+  isT3Server,
+  isUnchecked,
   recordLaunch,
+  switchOffAllInCodex,
   switchOffInClaude,
   switchOffInCodex,
   type OwnServer,
@@ -34,7 +40,8 @@ interface CodexLaunch {
 /**
  * Every Codex thread start, resume and fork. Codex's own config read says what the person has for that
  * folder, so the Hub never opens Codex's files. A read that fails also fails the launch: a company chat
- * must not start with a copy that was never looked for.
+ * must not start with a copy that was never looked for. When the company's servers could not be looked
+ * up, all of the person's are switched off.
  */
 const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
   /** A resume can name no folder. Codex then loads the servers of the thread's own saved folder. */
@@ -49,13 +56,25 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
     Effect.suspend(() => {
       const { threadId, cwd, config } = params as CodexLaunch;
       const company = hasCompanyEntry(config);
-      if (!config || !company) return send(params as never);
+      // One app-server serves many threads; the config names the one this launch is for.
+      const unchecked = isUnchecked(
+        config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`],
+      );
+      if (!config || (!company && !unchecked)) return send(params as never);
       return Effect.gen(function* () {
         const folder = cwd || (threadId ? yield* savedFolder(threadId) : undefined);
         const read = yield* client.request("config/read", {
           ...(folder === undefined ? {} : { cwd: folder }),
           includeLayers: false,
         });
+        if (!company) {
+          const off = switchOffAllInCodex(config, read.config.mcp_servers);
+          if (off.stillOn.length)
+            return yield* CodexErrors.CodexAppServerRequestError.internalError(
+              `This chat did not start: the Hub could not check your company's servers, and cannot switch off these MCP servers of yours: ${off.stillOn.join(", ")}. Try again, or rename them.`,
+            );
+          return yield* send({ ...(params as object), config: off.config } as never);
+        }
         const plan = switchOffInCodex(config, read.config.mcp_servers);
         const response = yield* send({ ...(params as object), config: plan.config } as never);
         recordLaunch(company.threadId, "Codex", plan.copies, plan.renamed);
@@ -131,6 +150,23 @@ export const claudeGuard = Layer.effect(
       input: Parameters<typeof runner.open>[0],
     ) {
       const { options } = input;
+      // The company's servers could not be looked up: only T3's own server, and none from a
+      // settings file, plugin or claude.ai connector. managed-mcp.json already shuts those out,
+      // and Claude refuses the flag beside it.
+      if (isUnchecked(input.threadId)) {
+        const managed = yield* hasClaudeManagedMcpConfig().pipe(Effect.provideContext(services));
+        return yield* runner.open({
+          ...input,
+          options: {
+            ...options,
+            mcpServers: Object.fromEntries(
+              Object.entries(options.mcpServers ?? {}).filter(([name]) => isT3Server(name)),
+            ),
+            ...(managed ? {} : { strictMcpConfig: true }),
+            env: { ...(options.env ?? hostEnvironment), ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+          },
+        });
+      }
       if (!hasCompanyEntry(options.mcpServers)) return yield* runner.open(input);
       const own = yield* readClaudeServers(options.env ?? hostEnvironment, options.cwd).pipe(
         Effect.provideContext(services),

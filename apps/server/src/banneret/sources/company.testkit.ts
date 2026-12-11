@@ -15,6 +15,8 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import { layerMemory } from "../../persistence/Sqlite.ts";
@@ -35,9 +37,9 @@ import { pluginRoute } from "../plugins/proxy.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
-import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { layer as featureLayer } from "../Features.ts";
-import { put } from "../Workspaces.ts";
+import { put, workspacesFilePath } from "../Workspaces.ts";
 import { writeSavedOwnership, type SavedSource } from "./ownership.ts";
 
 export const environmentId = EnvironmentId.make("sources-test");
@@ -133,6 +135,22 @@ const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
     }),
     ServerConfig.layerTest(process.cwd(), { prefix: "sources-" }),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
+
+/** Damages one of the Hub's saved files, so that reading it fails. */
+export const breakFile = Effect.fn("Test.breakFile")(function* (
+  file: "workspaces" | "company servers" | "orchestrators",
+) {
+  const path = yield* Path.Path;
+  const name = {
+    workspaces: "workspaces.json",
+    "company servers": path.join("capability-owners", `${relayHash(ORIGIN)}.json`),
+    orchestrators: "orchestrators.json",
+  }[file];
+  yield* (yield* FileSystem.FileSystem).writeFileString(
+    path.join(path.dirname(yield* workspacesFilePath), name),
+    "{ not json",
+  );
+});
 
 export const external = (source: string) =>
   ({ owner: "external", source, title: "Example gateway", prefix: "fixture_" }) as const;

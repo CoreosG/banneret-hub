@@ -17,18 +17,20 @@ import { isOutsideThread } from "../sandbox/OutsideThread.ts";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
-import { threadWorkspace } from "./workspace.ts";
+import { threadOwner, threadWorkspace } from "./workspace.ts";
 import { readPlugins } from "./registry.ts";
 import {
+  everyOwnName,
   forgetLaunch,
   hasCompanyEntry,
   markCompanyEntry,
+  markUnchecked,
   ownAntigravityCopies,
   ownOpenCodeCopies,
   recordLaunch,
   type OwnServer,
 } from "../sources/ownCopies.ts";
-import { sourcesFor, type ThreadSource } from "../sources/ThreadSources.ts";
+import { loadSourcesFor, sourcesFor, type ThreadSource } from "../sources/ThreadSources.ts";
 
 export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
   threadId: ThreadId,
@@ -42,7 +44,9 @@ export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
   const available =
     (yield* featureEnabled("plugins", origin, owner?.id)) &&
     (origin === undefined || (yield* featureEnabled("providerIntegrations", origin)));
-  const plugins: ReadonlyArray<ThreadPlugin> = available ? yield* pluginsForOwner(owner) : [];
+  const plugins: ReadonlyArray<ThreadPlugin> = available
+    ? yield* pluginsForOwner(owner, sourcesFor)
+    : [];
   return { owner, available, plugins };
 });
 /** A Solo plugin, or with `company` set, a company source of an Enterprise workspace. */
@@ -52,11 +56,14 @@ export type ThreadPlugin =
 const offersPlugins = (thread: OrchestrationV2AppThread) =>
   !thread.guestShare && !isLinkedThread(thread) && !thread.deletedAt && !thread.archivedAt;
 
-const pluginsForOwner = Effect.fn(function* (owner: BanneretWorkspace | undefined) {
+const pluginsForOwner = Effect.fn(function* <E, R>(
+  owner: BanneretWorkspace | undefined,
+  companyServers: (relayOrigin: string) => Effect.Effect<ReadonlyArray<ThreadSource>, E, R>,
+) {
   if (!(yield* featureEnabled("plugins", owner?.relay?.origin, owner?.id))) return [];
   if (owner?.kind === "solo") return yield* readPlugins(owner.id);
   if (owner?.relay && (yield* featureEnabled("providerIntegrations", owner.relay.origin)))
-    return yield* sourcesFor(owner.relay.origin);
+    return yield* companyServers(owner.relay.origin);
   return [];
 });
 
@@ -66,21 +73,27 @@ export const pluginsForThread = Effect.fn(function* (
 ) {
   if (!thread || !offersPlugins(thread)) return [] as ReadonlyArray<ThreadPlugin>;
   const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
-  const plugins: ReadonlyArray<ThreadPlugin> = yield* pluginsForOwner(workspace?.owner);
+  const plugins: ReadonlyArray<ThreadPlugin> = yield* pluginsForOwner(workspace?.owner, sourcesFor);
   return plugins;
 });
 
+/**
+ * What a new agent session gets. `company` is true for a company workspace and for a thread whose
+ * owner cannot be told. Fails when that company's servers cannot be looked up.
+ */
 const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: EnvironmentId) {
   const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
-  const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
-  const plugins: ReadonlyArray<ThreadPlugin> = offersPlugins(thread)
-    ? yield* pluginsForOwner(workspace?.owner).pipe(Effect.orElseSucceed(() => []))
-    : [];
-  return {
-    companyWorkspace: workspace === null || workspace.owner?.kind === "enterprise",
-    companyOwned: workspace?.owner?.kind === "enterprise",
-    plugins,
-  };
+  // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
+  const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
+  const company = found === null || found.owner?.kind === "enterprise";
+  const lookup = offersPlugins(thread)
+    ? pluginsForOwner(found?.owner, loadSourcesFor)
+    : Effect.succeed([]);
+  // A personal chat goes on without plugins that cannot be read.
+  const plugins: ReadonlyArray<ThreadPlugin> = yield* company
+    ? lookup
+    : lookup.pipe(Effect.orElseSucceed(() => []));
+  return { company, plugins, unchecked: false };
 });
 
 export const revokeInstance = (
@@ -118,7 +131,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
       const issued = yield* issue(request);
       if (isOutsideThread(request.threadId)) return issued;
       const session = issued.config;
-      const { companyWorkspace, companyOwned, plugins } = yield* sessionPlugins(
+      const { company, plugins, unchecked } = yield* sessionPlugins(
         request.threadId,
         session.environmentId,
       ).pipe(
@@ -127,9 +140,17 @@ export const McpSessionRegistry = Effect.gen(function* () {
         Effect.provideService(Path.Path, path.value),
         Effect.provideService(SecureRandom.SecureRandom, random.value),
         Effect.provideContext(services),
-        Effect.orElseSucceed(() => ({ companyWorkspace: true, companyOwned: false, plugins: [] })),
+        // Fails closed: a thread that cannot be looked up gets a company's limits, and since no
+        // copy of a company server can be told apart, none of the person's servers.
+        Effect.catch((error) =>
+          Effect.logWarning(
+            "Could not look up a thread's company servers, so its agent starts with company limits and without the person's MCP servers",
+            { threadId: request.threadId, error },
+          ).pipe(Effect.as({ company: true, plugins: [], unchecked: true })),
+        ),
       );
       forgetLaunch(request.threadId);
+      if (unchecked) markUnchecked(request.threadId);
       const servers = plugins.map(({ manifest, company }) => {
         const url = new URL("/banneret/plugins/" + manifest.source, session.endpoint).href;
         const headers = { Authorization: session.authorizationHeader };
@@ -159,29 +180,42 @@ export const McpSessionRegistry = Effect.gen(function* () {
             pluginCursor: claude,
             pluginOpenCode: claude,
             pluginAntigravity: claude,
-            companyWorkspace,
-            companyOwned,
-            ...(hasCompanyEntry(claude)
+            companyWorkspace: company,
+            companyOwned: company,
+            ...(unchecked
               ? {
-                  switchOffInOpenCode: (own: ReadonlyArray<OwnServer>, canSwitchOff: boolean) => {
-                    const found = ownOpenCodeCopies(claude, own);
-                    recordLaunch(
-                      request.threadId,
-                      "OpenCode",
-                      found.copies.map((copy) => ({ ...copy, off: canSwitchOff })),
-                    );
-                    return canSwitchOff ? found.names : [];
-                  },
+                  switchOffInOpenCode: (own: ReadonlyArray<OwnServer>, canSwitchOff: boolean) =>
+                    canSwitchOff ? everyOwnName(own) : [],
                   switchOffInAntigravity: (
                     declared: ReadonlyArray<OwnServer>,
                     loaded: ReadonlyArray<OwnServer>,
-                  ) => {
-                    const found = ownAntigravityCopies(claude, declared, loaded);
-                    recordLaunch(request.threadId, "Antigravity", found.copies, found.renamed);
-                    return found;
-                  },
+                  ) => ({
+                    servers: {},
+                    leaveOut: everyOwnName(declared),
+                    refuse: everyOwnName(loaded),
+                  }),
                 }
-              : {}),
+              : hasCompanyEntry(claude)
+                ? {
+                    switchOffInOpenCode: (own: ReadonlyArray<OwnServer>, canSwitchOff: boolean) => {
+                      const found = ownOpenCodeCopies(claude, own);
+                      recordLaunch(
+                        request.threadId,
+                        "OpenCode",
+                        found.copies.map((copy) => ({ ...copy, off: canSwitchOff })),
+                      );
+                      return canSwitchOff ? found.names : [];
+                    },
+                    switchOffInAntigravity: (
+                      declared: ReadonlyArray<OwnServer>,
+                      loaded: ReadonlyArray<OwnServer>,
+                    ) => {
+                      const found = ownAntigravityCopies(claude, declared, loaded);
+                      recordLaunch(request.threadId, "Antigravity", found.copies, found.renamed);
+                      return found;
+                    },
+                  }
+                : {}),
           },
         },
       };
