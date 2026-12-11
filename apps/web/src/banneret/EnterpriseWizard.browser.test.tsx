@@ -795,6 +795,31 @@ describe("EnterpriseWizard", () => {
     await expect.element(row("Not heard from")).toBeVisible();
   });
 
+  it("says why a relay that refuses this machine lists no machines", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    server.spies.machines.mockResolvedValue({ ok: false, message: "Refused." });
+    await using _screen = await render(<Harness />);
+    server.serverWritesWorkspace();
+    await server.setView({
+      state: "configured",
+      workspaceId: WORKSPACE_ID,
+      relayOrigin: ORIGIN,
+      displayName: "Example Company",
+      machineId: "m_1",
+      label: "Ada laptop",
+      health: "refused",
+    });
+    await act(() => openWorkspaceDialog({ kind: "machines", origin: ORIGIN }));
+    await expect
+      .element(page.getByText("Company machines can't be listed: the relay refused this machine."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("dialog").getByText("Loading…", { exact: true }))
+      .not.toBeInTheDocument();
+  });
+
   it("lets a stuck setup be cancelled or forgotten, and shows why it is stuck", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
