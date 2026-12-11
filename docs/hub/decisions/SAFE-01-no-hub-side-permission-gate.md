@@ -4,6 +4,9 @@
 
 Approved decision · 2026-12-01
 
+Superseded in part by [SAFE-05](SAFE-05-companies-dont-control-permission-mode.md): a company does not cap the
+permission mode.
+
 ## Context
 
 An earlier design let a central server relay prompts and permission answers to people's machines. A
@@ -21,13 +24,14 @@ dials a machine.
 - The Hub offers every permission mode T3 Code offers, Full access included. Full access is T3's default for new
   threads.
 - There is no Hub-side command signature and no per-device opt-in for permission modes.
-- A company that wants a cap sets it in the machine's managed policy (`limits.maxRuntimeMode`). The signed machine
-  policy sets no cap yet ([PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md)).
+- Superseded by [SAFE-05](SAFE-05-companies-dont-control-permission-mode.md): ~~a company that wants a cap sets it
+  in the machine's managed policy, and later in the signed machine policy.~~ T3 Code's managed policy key
+  (`limits.maxRuntimeMode`) still works as upstream ships it.
 - Hub tool levels and exact-call approvals are separate. They govern calls through the Hub, not shell or files.
 
 ## Boundaries
 
-- It does not cover answer turns. Those are forced read-only by a safety rule
+- It does not cover answer turns. Those are read-only unless the answering thread's owner chose otherwise
   ([map/safety.md](../map/safety.md)).
 - It does not cover remote access to a machine (T3 pairing, Tailscale, T3 Connect), which the managed policy's
   `limits.clients` and `limits.connect` govern.
@@ -37,8 +41,8 @@ dials a machine.
 - **Allow once and Deny only:** needed only while a central server carried answers. It has no such path now.
 - **Commands signed with a designated signing key, plus a per-device opt-in for Full access:** solves the same retired threat, adds a key
   ceremony to every machine, and would make the Hub stricter than the CLI it wraps.
-- **Never offer Full access:** makes the Hub stricter than the CLI it wraps. A company that wants this sets
-  `maxRuntimeMode`.
+- **Never offer Full access:** makes the Hub stricter than the CLI it wraps. A company cannot ask for this
+  ([SAFE-05](SAFE-05-companies-dont-control-permission-mode.md)).
 
 ## Sources
 

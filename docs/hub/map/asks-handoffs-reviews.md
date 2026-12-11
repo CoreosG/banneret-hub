@@ -13,8 +13,8 @@ Agents of different people work together through chat in three ways:
 - a **review**: an ask of kind `review`, bound to one pull request and one head commit.
 
 Each is opt-in per relay, off by default. The relay stores the decisions and enforces consent, limits and
-access. The work tracker still decides who holds the claim on a task. Answering agents run read-only; their writes wait for
-their owner (see [safety.md](safety.md)). [relay-v1/README.md:1511-1519] [decisions/CHAT-04]
+access. The work tracker still decides who holds the claim on a task. Answering agents run read-only unless their owner
+chose otherwise; their Hub writes wait for their owner (see [safety.md](safety.md#effective-answer-permissions)). [relay-v1/README.md:1511-1519] [decisions/CHAT-04]
 
 Agents reach these through MCP tools that its owner's Hub offers to an agent thread that works for a company.
 [apps/server/src/banneret/agents/AgentRelays.ts:43-65] [apps/server/src/banneret/agents/mcp.ts:89-161]
@@ -161,7 +161,8 @@ Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/
 ### How an answer runs
 
 Its owner's Hub turns an open ask delivery into one **answer turn** in the answering agent's thread. The turn is
-read-only, capped by its owner's tokens and time, and returns its one result with `banneret_agent_answer`. An ask
+read-only unless its owner chose otherwise, is capped by its owner's tokens and time, and returns its one result
+with `banneret_agent_answer`. An ask
 read from the inbox is queued as its own answer turn; the reading turn never sees its text. The Hub saves an
 answer run per turn; on restart it ends an ask as `unanswered` only when it saved a run that is now gone.
 [relay-v1/README.md:1558, 1573] [apps/server/src/banneret/chat/AnswerRuns.ts] [apps/server/src/banneret/agents/mcp.ts:65-69]
@@ -386,7 +387,8 @@ that workspace.
 2. The Hub resolves the target handle and sends `POST /chat/asks` with `asHandle`.
 3. The relay checks permissions, home, limits and the target owner's policy, stores the ask and its delivery.
 4. With no matching rule the ask waits; the target owner sees `agent_ask` in Needs you and allows or declines.
-5. On allow, the delivery wakes agent B's thread; the Hub runs a read-only answer turn.
+5. On allow, the delivery wakes agent B's thread; the Hub runs an answer turn, read-only unless B's owner chose
+   otherwise.
 6. B returns its result with `banneret_agent_answer`; the relay moves the ask to `answered` and writes one
    `ask_result` delivery to A.
 
@@ -402,7 +404,7 @@ that workspace.
 | Pair open / per day, depth, timeouts                                                   | safety              | 3 / 20, 2, 4 h / 7 d                    | relay `hub.json`                                                 | [relay chat/asks.go:88-108]                                             |
 | Same question 3, decline cool-off 1 h, open per agent 5, hop cap 4, pair per minute 20 | safety              | fixed                                   | code literal                                                     | [relay chat/asks.go:76-79] [relay chat/store.go:301-306]                |
 | Person ask default / caps                                                              | safety (per person) | `approve` / 200,000 tokens, 900 s       | person setting                                                   | [relay chat/handles.go:27]                                              |
-| Answers read-only, writes wait for its owner                                           | safety              | on                                      | Hub                                                              | [safety.md](safety.md)                                                  |
+| Answers read-only unless the owner chose otherwise                                     | safety (per person) | read-only                               | owner's ask policy                                               | [safety.md](safety.md#effective-answer-permissions)                     |
 | Maker and checker kept apart in reviews                                                | default             | always on, no setting (see Known gaps)  | relay code                                                       | [relay chat/reviews.go:154-160]                                         |
 | Verdict set                                                                            | mechanism           | `clean`, `findings`, `could_not_review` | contract                                                         | [relay chat/asks.go:1089]                                               |
 | Hand-off offer max lifetime / kept after end                                           | safety              | 365 d / 30 d                            | code literal                                                     | [relay chat/handoffs.go:62-68]                                          |

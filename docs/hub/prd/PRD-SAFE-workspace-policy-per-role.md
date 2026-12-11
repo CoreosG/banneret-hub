@@ -38,29 +38,30 @@ Nobody does anything new on their own machine unless their company turned someth
      another workspace on the same machine.
 - **Approval list keys.** One key per entry:
 
-  | Key | Matches | Example |
-  | --- | --- | --- |
-  | a built-in tool name | that Hub tool, as an agent calls it | `banneret_thread_move` |
-  | `mcp:<server>` | every tool of that MCP server | `mcp:tracker` |
-  | `mcp:<server>/<tool>` | one tool of that MCP server | `mcp:tracker/create_issue` |
+  | Key                   | Matches                             | Example                    |
+  | --------------------- | ----------------------------------- | -------------------------- |
+  | a built-in tool name  | that Hub tool, as an agent calls it | `banneret_thread_move`     |
+  | `mcp:<server>`        | every tool of that MCP server       | `mcp:tracker`              |
+  | `mcp:<server>/<tool>` | one tool of that MCP server         | `mcp:tracker/create_issue` |
 
   `<server>` is the server's name as the Hub lists it (a plugin source or an upstream gateway server). The most
   specific key wins: `mcp:<server>/<tool>`, then `mcp:<server>`, then nothing. A tool that matches no key runs on
   its own, so a new or unknown tool runs on its own until an admin lists it.
+
 - **Gates mapped onto the list.**
 
-  | Existing gate | After this PRD |
-  | --- | --- |
-  | Exact-call hold of built-in Hub writes (`holdWrite`) | Held only when the tool's key resolves to Asks first |
-  | Plugin proxy and upstream MCP gateway tools | Held only when `mcp:<server>` or `mcp:<server>/<tool>` resolves to Asks first |
-  | "Sensitive tools always ask" | Replaced by the list. A sensitive tool runs on its own unless listed |
-  | Gateway **Allow Auto for this server** (member toggle) | Removed. The admin's `mcp:<server>` entry decides |
-  | `workflow.toolPolicy` Auto and Ask values | Replaced by the list. `off` stays as the company way to refuse a tool |
-  | Linked-write proofs | The receiving Hub resolves the tool against its owner's role; Asks first issues the proof only after its person approves |
-  | Thread move, hand-off import, recipe publish by an agent | Their tool names (`banneret_thread_move` and so on) on the list |
-  | Held call bounds | Expiry from the role (2, 5, 10 or 30 minutes, default 10), or the turn's end if sooner; at most 20 waiting per thread (fixed rule) |
-  | Person's own Banneret settings rows | A person may make a tool ask in their own threads; never make an Asks first tool run. Always allow never applies to a listed Asks first tool |
-  | Person authority | Folded into device confirmation |
+  | Existing gate                                            | After this PRD                                                                                                                               |
+  | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Exact-call hold of built-in Hub writes (`holdWrite`)     | Held only when the tool's key resolves to Asks first                                                                                         |
+  | Plugin proxy and upstream MCP gateway tools              | Held only when `mcp:<server>` or `mcp:<server>/<tool>` resolves to Asks first                                                                |
+  | "Sensitive tools always ask"                             | Replaced by the list. A sensitive tool runs on its own unless listed                                                                         |
+  | Gateway **Allow Auto for this server** (member toggle)   | Removed. The admin's `mcp:<server>` entry decides                                                                                            |
+  | `workflow.toolPolicy` Auto and Ask values                | Replaced by the list. `off` stays as the company way to refuse a tool                                                                        |
+  | Linked-write proofs                                      | The receiving Hub resolves the tool against its owner's role; Asks first issues the proof only after its person approves                     |
+  | Thread move, hand-off import, recipe publish by an agent | Their tool names (`banneret_thread_move` and so on) on the list                                                                              |
+  | Held call bounds                                         | Expiry from the role (2, 5, 10 or 30 minutes, default 10), or the turn's end if sooner; at most 20 waiting per thread (fixed rule)           |
+  | Person's own Banneret settings rows                      | A person may make a tool ask in their own threads; never make an Asks first tool run. Always allow never applies to a listed Asks first tool |
+  | Person authority                                         | Folded into device confirmation                                                                                                              |
 
 ## Wire shapes
 
@@ -212,7 +213,8 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
 
 ## Open points
 
-| # | Question | Agent's default |
-| - | --- | --- |
-| 1 | An MCP server is matched by the name the Hub lists it under; two members may name the same server differently. | Match by name. Company servers served through the relay's gateway have one name for everyone. |
-| 2 | A call whose arguments held a masked secret asks today whatever the rows say. | Keep that as a safety limit outside the list. |
+| #   | Question                                                                                                       | Agent's default                                                                                                                                                                                                         |
+| --- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | An MCP server is matched by the name the Hub lists it under; two members may name the same server differently. | Match by name. Company servers served through the relay's gateway have one name for everyone.                                                                                                                           |
+| 2   | A call whose arguments held a masked secret asks today whatever the rows say.                                  | Keep that as a safety limit outside the list.                                                                                                                                                                           |
+| 3   | Does a safeguard still ask in a Full access thread?                                                            | Agent decision, pending review: a role-forced 'ask' safeguard still shows its approval card in Full access (the mode covers the agent's own permission prompts; safeguards are company approval cards for named tools). |
