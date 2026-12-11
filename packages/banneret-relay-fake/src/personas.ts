@@ -19,6 +19,7 @@ type AgentSession = {
   secretDigest: Buffer;
 };
 type Audit = Output<"recorded">["audit"];
+type Delegations = NonNullable<Input<"put_bundle">["bundle"]["delegatePermissions"]>;
 type ErrorCode =
   | "malformed"
   | "forbidden"
@@ -241,7 +242,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     if (Date.parse(input.expiresAt) <= now())
       access.fail("persona_grant_condition_failed", "The grant has expired.");
     // Only the approved bundle delegates; a version still waiting for approval changes nothing.
-    const delegated = (p.approvedHash && p.bundles.get(p.approvedHash)?.delegatePermissions) || {};
+    const approved = p.approvedHash ? p.bundles.get(p.approvedHash) : undefined;
+    const delegated = approved?.delegatePermissions ?? ({} as Delegations);
     const companyConditions = Object.hasOwn(delegated, input.permission)
       ? delegated[input.permission]
       : undefined;
