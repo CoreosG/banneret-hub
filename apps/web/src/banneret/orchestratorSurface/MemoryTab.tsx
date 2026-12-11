@@ -36,7 +36,7 @@ export function MemoryTab(props: {
     <div data-testid="memory-tab" className="text-sm">
       {view.error && (
         <p role="alert" className="px-3 py-2">
-          Could not load memory.
+          {view.off ?? "Could not load memory."}
         </p>
       )}
       {props.main ? (

@@ -412,7 +412,7 @@ export function MemoryPage(props: {
           </select>
         )}
       </div>
-      {view.error && <p role="alert">Could not load notes.</p>}
+      {view.error && <p role="alert">{view.off ?? "Could not load notes."}</p>}
       {error && <p role="alert">Could not delete the note. It may have changed.</p>}
       <div
         role="radiogroup"

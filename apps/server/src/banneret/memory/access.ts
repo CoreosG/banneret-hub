@@ -48,11 +48,13 @@ export const unavailable = () =>
     code: "capability_denied",
     message: "Private memory is unavailable for this thread.",
   });
-const featureOff = () =>
-  new OrchestratorMcpFailure({
-    code: "feature_unavailable",
-    message: "This feature is off in this workspace.",
-  });
+const featureOff = (message = "This feature is off in this workspace.") =>
+  new OrchestratorMcpFailure({ code: "feature_unavailable", message });
+/** Memory needs this computer's switch and the workspace's feature; each says which one is off. */
+const machineMemoryOff = () =>
+  featureOff('Memory is off on this computer. Turn on "Use Banneret memory" in Settings → Memory.');
+const workspaceMemoryOff = () =>
+  featureOff("Memory is off in this workspace. Turn it on in Settings → Banneret.");
 
 const hasPluginCapability = (
   owner: { kind: string; id: string } | undefined,
@@ -164,7 +166,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     environment: EnvironmentId,
     capability: "memory" | "skills" | "search" = "memory",
   ) {
-    if (capability === "memory" && !(yield* memoryEnabled)) return yield* featureOff();
+    if (capability === "memory" && !(yield* memoryEnabled)) return yield* machineMemoryOff();
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
     if (isLinkedThread(thread) || thread.guestShare || thread.deletedAt || thread.archivedAt)
       return yield* unavailable();
@@ -184,8 +186,15 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       origin,
       owner?.id,
     );
-    if (!(yield* featureAvailable)) return yield* featureOff();
+    if (!(yield* featureAvailable))
+      return yield* capability === "memory" ? workspaceMemoryOff() : featureOff();
     const settingContext = yield* Effect.context<Effect.Services<typeof memoryEnabled>>();
+    /** Why `available` said no, read again: either switch may have changed since. */
+    const whyOff = Effect.gen(function* () {
+      if (capability !== "memory") return featureOff();
+      const on = yield* memoryEnabled.pipe(Effect.provideContext(settingContext));
+      return on ? workspaceMemoryOff() : machineMemoryOff();
+    });
     const available =
       capability === "memory"
         ? memoryEnabled.pipe(
@@ -270,7 +279,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     };
     const open = Effect.fn("BanneretMemory.open")(
       function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher", scope?: NoteScope) {
-        if (!(yield* available)) return yield* featureOff();
+        if (!(yield* available)) return yield* yield* whyOff;
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         // A locked store is looked at again on the next open.
         if (capability === "memory")
@@ -306,7 +315,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     // relay login. It is opened with no copy hooks, so no relay or company copy can reach it.
     const openPersonal = Effect.fn("BanneretMemory.openPersonal")(
       function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher", agent = true) {
-        if (!(yield* available)) return yield* featureOff();
+        if (!(yield* available)) return yield* yield* whyOff;
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         const now = yield* Clock.currentTimeMillis;
         const scan = yield* secretScan;
