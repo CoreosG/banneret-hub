@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Implementation in review for #206, including the approved grouped proposal card and its six-size layout tests.
+Approved PRD · 2026-12-01. Partly built, including the approved grouped proposal card and its six-size layout tests.
 
 The section "Memory scopes and memory models" is an approved direction, 2026-12-06. The map describes the
 [memory boxes](../map/memory.md#memory-boxes), [proposal funnel](../map/memory.md#the-proposal-funnel),
@@ -18,6 +18,19 @@ are on the main orchestrator's Memory page.
 
 - Agent decision, pending review: the screens sit on the Memory page opened from the orchestrator, not in Settings,
   because the provider-file call needs an orchestrator chat.
+
+The provider files that matching and the reminder watcher read come from the provider profiles.
+
+- Agent decision, pending review: no learned memory is read for Cursor, OpenCode or Antigravity, because their
+  profiles do not say where it is.
+- Agent decision, pending review: the Codex profile takes the files inside its memory folders, and the size of the
+  summary Codex loads, from the Hub's earlier code, because the pages read name only the folders.
+- Agent decision, pending review: the provider-file list now also shows `MEMORY.md` in Codex's `memories_v2/`
+  folder, which reminders already read. It never holds a note back.
+- Agent decision, pending review: matching, links and import still cover only Claude and Codex, the two whose
+  account home folder the Hub works out.
+- Agent decision, pending review: where Codex's profile says it takes the first instruction file with content, the
+  list still takes the first that exists, as before.
 
 The one card that moves notes about the person from a company workspace to Personal is built
 ([notes about you](../map/memory.md#notes-about-you)).
