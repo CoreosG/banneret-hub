@@ -221,7 +221,8 @@ The Git copy skips a matching note and reports the refusal.
 ### Provider files
 
 Claude and Codex keep instructions and learned memory in files of their own. Memory reads them and never writes
-them. Other providers get every note. One person-only call, `memory.providerFiles`, serves all of it from an
+them. Which files, and how much of each a session loads, comes from the provider's
+[profile](../../banneret/provider-profiles.md). Other providers get every note. One person-only call, `memory.providerFiles`, serves all of it from an
 orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/src/banneret/memory/providerLinks.ts].
 
 **On screen.** The Memory page opened from the main orchestrator's Memory tab [apps/web/src/banneret/MemoryFiles.tsx:64]:
@@ -238,13 +239,13 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
 is left out of that provider's index and path delivery, and still goes to every other provider. Search and read
 still find it [apps/server/src/banneret/memory/providerMatch.ts].
 
-| File                                                                                      | Claude | Codex | Holds a note back                  |
-| ----------------------------------------------------------------------------------------- | ------ | ----- | ---------------------------------- |
-| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` in the project; `~/.claude/CLAUDE.md` | reads  |       | always                             |
-| `AGENTS.md` (or `AGENTS.override.md`) in the project and in `~/.codex`                    |        | reads | always                             |
-| Claude memory `MEMORY.md`, first 200 lines                                                | reads  |       | only in a session launched Layered |
-| Codex `memories/memory_summary.md`                                                        |        | reads | only in a session launched Layered |
-| Claude memory topic files; Codex `memories/MEMORY.md` (read on demand)                    | reads  | reads | never; they can be imported        |
+| File                                                                                           | Claude | Codex | Holds a note back                  |
+| ---------------------------------------------------------------------------------------------- | ------ | ----- | ---------------------------------- |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` in the project; `~/.claude/CLAUDE.md`      | reads  |       | always                             |
+| `AGENTS.md` (or `AGENTS.override.md`) in the project and in `~/.codex`                         |        | reads | always                             |
+| Claude memory `MEMORY.md`, first 200 lines                                                     | reads  |       | only in a session launched Layered |
+| Codex `memories/memory_summary.md`                                                             |        | reads | only in a session launched Layered |
+| Claude memory topic files; Codex `MEMORY.md` in `memories/` or `memories_v2/` (read on demand) | reads  | reads | never; they can be imported        |
 
 An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
 or personal file, and never more than the first 64 KiB.
@@ -636,9 +637,12 @@ A reminder is posted into the running turn as "Rule reminder [key] … Acknowled
 contest with banneret_memory_flag." [apps/server/src/banneret/memory/reminders.ts:219-221],
 [apps/server/src/banneret/memory/watcher.ts:199-221].
 
-Provider files read for contradictions [apps/server/src/banneret/memory/providerRules.ts:23-31]: the
-repository's `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`; `~/.claude/CLAUDE.md`; `~/.codex/AGENTS.md`;
-`~/.codex/memories/MEMORY.md`; Claude's project memory `MEMORY.md` and up to 12 topic files. The project
+Provider files read for contradictions [apps/server/src/banneret/memory/providerRules.ts] come from the
+[provider profiles](../../banneret/provider-profiles.md): every instruction file they name, in the repository and
+in each provider's home folder, and the learned memory of each provider whose profile says where it is. That is
+Claude's project memory `MEMORY.md` with up to 12 topic files, and Codex's `MEMORY.md` in `memories/` and
+`memories_v2/`. The profiles for Cursor, OpenCode and Antigravity say nothing about a learned memory, so none of
+theirs is read. The project
 folder and a provider's home may be reached through a symlink; nothing inside them is followed through one. It
 reads at most 64 KiB per file and lines of at most 512 characters.
 
@@ -915,9 +919,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Known gaps
 
-- The reminder watcher's rule reader takes instruction files from provider profiles, but still reads learned
-  memory only in Claude's and Codex's layouts [apps/server/src/banneret/memory/providerRules.ts]. Owned by
-  [providers](providers.md).
 - The reference relay does not publish `feedback.url` yet, so its members get the default issues page.
   [PRD-MEM-workflow-review-feedback-url](../prd/PRD-MEM-workflow-review-feedback-url.md).
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.

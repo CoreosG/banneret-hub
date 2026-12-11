@@ -275,6 +275,16 @@
       "from": ["memory-page"],
       "note": "The autoMemoryDirectory setting moves it. MEMORY.md is read at start, up to 200 lines or 25KB."
     },
+    "files": {
+      "value": [
+        {
+          "path": "~/.claude/projects/<project>/memory/MEMORY.md",
+          "atStart": { "bytes": 25000, "lines": 200 }
+        },
+        { "path": "~/.claude/projects/<project>/memory/*.md" }
+      ],
+      "from": ["memory-page"]
+    },
     "offAtLaunch": {
       "value": {
         "possible": true,

@@ -178,7 +178,7 @@ Rules:
 - Every fact is either `{value, from}` or `{unknown, from}`; each `from` id names a dated documentation source or a Hub file and commit. An empty list or `null` is a claim [docs/banneret/provider-profiles.md:37-55].
 - A profile rejects unknown keys; the plugin manifest ignores them [docs/banneret/provider-profiles.md:70].
 - `providerProfile(driverId)` returns the built-in profile, or the `unknown` profile under the driver's own id. It never borrows another provider's facts [docs/banneret/provider-profiles.md:35].
-- The Hub takes from the profiles the instruction and memory files its reminders read, the Claude and Cursor MCP files its own-copy check reads, and every file [Agent setup sync](skills-and-instructions.md#agent-setup-sync) reads or writes.
+- The Hub takes from the profiles the instruction and memory files its reminders read, those memory links and matches, the Claude and Cursor MCP files its own-copy check reads, and every file [Agent setup sync](skills-and-instructions.md#agent-setup-sync) reads or writes.
 - The Hub uses profiles in the **switch notice**. When a chat moves to another provider, the composer says whether the next message starts or resumes a session, and a card lists the instruction file names each profile says the provider looks for. A provider without a built-in profile is shown as "`<name>` isn't fully integrated: the Hub does not know which files it reads." [docs/banneret/provider-profiles.md:7-19; apps/web/src/banneret/ProviderSwitchNotice.tsx:72-73].
 - The new agent gets a short note naming the earlier provider; in orchestrator threads it is told to read `banneret://join` [docs/banneret/provider-profiles.md:19].
 - Memory behaviour of profiles is MEM's: see [memory](memory.md).
@@ -319,7 +319,7 @@ forgotten; restart loads from the store [relay cmd/hub/repoaccess.go:13-40].
 ## Known gaps
 
 - The reference relay's config requires built-in owners for identity and repository access. [relay internal/hub/config/config.go:400-410] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
-- The Antigravity integration has not run against a real `agy`. A thread does not say which guards the provider's own permissions hold. The provider memory files the Hub links and matches are still named in code for Claude and Codex. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- The Antigravity integration has not run against a real `agy`. A thread does not say which guards the provider's own permissions hold. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
 
