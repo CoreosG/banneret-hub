@@ -32,6 +32,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { SCRATCH_DESTINATION } from "../../banneret/handoffDestination.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -681,6 +682,7 @@ const make = Effect.gen(function* () {
                 outDir: tempDir,
                 trackedFolders,
                 extras: requested,
+                selfContained: projectId === SCRATCH_DESTINATION,
               })
               .pipe(
                 // A folder outside git is refused too: moving only the conversation leaves its files behind.
