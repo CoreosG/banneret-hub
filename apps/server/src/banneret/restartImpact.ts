@@ -218,9 +218,9 @@ const makeCount = Effect.gen(function* () {
       );
       return scopedOtherProcesses(members.flat(), spawners);
     }
-    // The tree cannot tell a session's CLI from one the server runs to check its provider, which
-    // starts processes of its own. With no session open there are only those.
-    if (!(yield* sessions.anyLive)) return [];
+    // The tree cannot tell which thread a process serves, nor a provider check's CLI from a
+    // session's. With no turn open, what runs below them is no thread's work.
+    if (!(yield* sessions.anyTurnOpen)) return [];
     const snapshot = yield* telemetry.refresh;
     const { status } = snapshot.health.native;
     if (status !== "healthy" && status !== "degraded") {

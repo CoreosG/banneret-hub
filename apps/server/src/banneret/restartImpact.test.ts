@@ -70,9 +70,9 @@ const idle = {
   activityRunStatus: null,
 };
 
-const machine = (monitor: "healthy" | "unavailable", terminalListTakes = 0, sessionOpen = true) =>
+const machine = (monitor: "healthy" | "unavailable", terminalListTakes = 0, turnOpen = true) =>
   Layer.mergeAll(
-    Layer.mock(ProviderSessionManagerV2)({ anyLive: Effect.succeed(sessionOpen) }),
+    Layer.mock(ProviderSessionManagerV2)({ anyTurnOpen: Effect.succeed(turnOpen) }),
     Layer.mock(ThreadManagementService)({
       listActiveShellIndex: () => Effect.succeed([{ id: working.id, mayBeLive: true }] as never),
       getShellSnapshot: () => Effect.succeed({ threads: [working, idle] } as never),
@@ -114,15 +114,19 @@ it.effect("counts turns, terminal commands and processes, per restart path", () 
   ),
 );
 
-it.effect("leaves out what the server runs to check a provider when no session is open", () =>
-  Effect.gen(function* () {
-    const { here } = yield* makeRestartImpact;
-    // The same processes as above, and the terminal command still counts.
-    expect(yield* here("restart")).toMatchObject({ terminalCommands: 1, otherProcesses: 0 });
-  }).pipe(
-    Effect.provide(machine("healthy", 0, false)),
-    Effect.provideService(HostProcess.Platform, "win32"),
-  ),
+// Without agent scopes (macOS, Windows): a provider check's CLI, or a finished thread's idle
+// session with its helpers, such as its own caffeinate, is not work a restart ends.
+it.effect.each(["darwin", "win32"] as const)(
+  "leaves out an idle session's processes when no turn is open on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      const { here } = yield* makeRestartImpact;
+      // The same processes as above, and the terminal command still counts.
+      expect(yield* here("restart")).toMatchObject({ terminalCommands: 1, otherProcesses: 0 });
+    }).pipe(
+      Effect.provide(machine("healthy", 0, false)),
+      Effect.provideService(HostProcess.Platform, platform),
+    ),
 );
 
 it.effect("still counts when listing background jobs uses up its own time limit", () =>

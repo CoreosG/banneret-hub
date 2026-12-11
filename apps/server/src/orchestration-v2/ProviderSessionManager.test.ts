@@ -1759,6 +1759,8 @@ it.effect(
             nativeThreadId: `native-${threadId}`,
           });
         const runId = idAllocator.derive.run({ threadId: sibling, ordinal: 1 });
+        // A live session with no turn running is idle: a restart ends no work there.
+        assert.isFalse(yield* manager.anyTurnOpen);
         yield* runtime.startTurn({
           appThread: (yield* projectionStore.getThreadProjection(sibling)).thread,
           threadId: sibling,
@@ -1786,6 +1788,7 @@ it.effect(
             reason: "manual_shutdown",
           });
 
+        assert.isTrue(yield* manager.anyTurnOpen);
         assert.isFalse(yield* release(stopping));
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.isTrue(yield* release(sibling));

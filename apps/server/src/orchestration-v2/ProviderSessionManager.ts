@@ -288,8 +288,8 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
-  /** Whether any session is live. A provider CLI that runs without one is not a thread's. */
-  readonly anyLive: Effect.Effect<boolean>;
+  /** Whether any session has a turn open. An idle session's CLI and helpers are not work. */
+  readonly anyTurnOpen: Effect.Effect<boolean>;
   /**
    * Whether the session is live and the provider has not ended this turn. A Stop it only
    * accepted leaves the turn open after the run already reads interrupted.
@@ -3908,7 +3908,9 @@ export const layerWithOptions = (
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
-        anyLive: Ref.get(sessions).pipe(Effect.map((current) => current.size > 0)),
+        anyTurnOpen: Ref.get(sessions).pipe(
+          Effect.map((current) => [...current.values()].some((entry) => entry.busyTurns.size > 0)),
+        ),
         isTurnOpen: ({ providerSessionId, providerThreadId, runOrdinal }) =>
           Ref.get(sessions).pipe(
             Effect.map(
