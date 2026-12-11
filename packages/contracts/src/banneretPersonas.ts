@@ -36,6 +36,8 @@ const attribution = { operator: person, requester: person };
 export const PersonaCapability = Schema.Struct({
   version: Schema.Literal(1),
   dutyTimeoutSeconds: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** The relay takes `tool_used` with `callId` and `calledAt`, also after its session ended. */
+  lateToolCalls: Schema.optionalKey(Schema.Boolean),
 });
 const condition = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
@@ -153,6 +155,8 @@ const audit = Schema.Struct({
   action: text,
   ...attribution,
   at: timestamp,
+  /** When a tool call ran, by the client's clock; `at` is when the relay recorded it. */
+  calledAt: Schema.optionalKey(timestamp),
   requestId: Schema.optionalKey(id),
   target: Schema.optionalKey(target),
 }).annotate({ identifier: "PersonaAudit" });
@@ -193,7 +197,11 @@ export const PersonaCommand = Schema.Union([
   acting("report", { requestId: Schema.optionalKey(id), text }),
   command("reports", {}),
   command("audit", {}),
-  acting("tool_used", { tool: text }),
+  acting("tool_used", {
+    tool: text,
+    callId: Schema.optionalKey(id),
+    calledAt: Schema.optionalKey(timestamp),
+  }),
   acting("propose_memory", { text }),
   command("memory_proposals", {}),
   command("decide_memory", { memoryId: id, ...decisionInput }),

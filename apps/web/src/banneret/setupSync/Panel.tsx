@@ -18,6 +18,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { Switch } from "../../components/ui/switch";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 
+import { providerName, providers } from "./labels.logic";
 import { openSettingsProjectPicker } from "./projectPicker";
 
 type Action = SetupSyncInput["action"];
@@ -32,15 +33,6 @@ type DialogMode =
   | { kind: "proposal"; skip: Skip }
   | { kind: "instructions"; notice: SetupSyncView["instructions"][number] };
 
-const providers = {
-  claudeCode: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
-} as const;
-/** A provider only a local adapter knows goes by its own id. */
-export const providerName = (id: string) => providers[id as keyof typeof providers] ?? id;
 const statuses = {
   pending: { icon: ClockIcon, label: "Pending", color: "text-info" },
   syncing: { icon: RefreshCwIcon, label: "Syncing", color: "text-info" },

@@ -90,15 +90,11 @@ const host = {
   policy: { ...example.hosts[0]!.policy!, control: ["inside", "outside"] as const },
 };
 
-const fixture = (
-  state: "online" | "offline" | "removed",
-  signInsUnavailable = true,
-): typeof PersonalPoolStatus.Type => ({
+const fixture = (state: "online" | "offline" | "removed"): typeof PersonalPoolStatus.Type => ({
   configured: true,
   registered: state !== "removed",
   removed: state === "removed",
   allowlist: ["10.0.0.9/32", "192.168.10.0/24"],
-  signInsUnavailable,
   pool: {
     ...example,
     personal: "on",
@@ -170,7 +166,7 @@ async function open(
   return { router, screen: await render(<RouterProvider router={router} />, { router: false }) };
 }
 
-it("selects the safe mode before launching against Personal Pool", async () => {
+it("launches against Personal Pool in the only mode the host offers", async () => {
   using stack = new DisposableStack();
   const booking = vi.spyOn(enrolmentRpc, "personalBooking").mockResolvedValue({
     ok: true,
@@ -187,12 +183,18 @@ it("selects the safe mode before launching against Personal Pool", async () => {
     },
   });
   const relay = vi.spyOn(enrolmentRpc, "sandbox");
-  const { screen } = await open(stack, fixture("online"));
+  const status = fixture("online");
+  const { screen } = await open(stack, {
+    ...status,
+    pool: {
+      ...status.pool!,
+      hosts: [{ ...host, policy: { ...host.policy, control: ["outside"] as const } }],
+    },
+  });
   await using _screen = screen;
   await expect
     .element(page.getByRole("combobox", { name: "Control mode" }))
     .toHaveTextContent("From this machine");
-  await expect.element(page.getByText(/cannot safely mount sign-ins/)).toBeVisible();
   await page.getByRole("button", { name: "Book sandbox" }).click();
   await expect.element(page.getByText("Sandbox on Linux desktop: running")).toBeVisible();
   expect(booking).toHaveBeenCalledWith(
@@ -204,7 +206,7 @@ it("selects the safe mode before launching against Personal Pool", async () => {
 
 it("opens the allowlist setting and preselects the person's mode when both are offered", async () => {
   using stack = new DisposableStack();
-  const { router, screen } = await open(stack, fixture("online", false));
+  const { router, screen } = await open(stack, fixture("online"));
   await using _screen = screen;
   const select = page.getByRole("combobox", { name: "Control mode" });
   await expect.element(select).toHaveTextContent("From this machine");
@@ -303,7 +305,7 @@ it("keeps company Settings separate while enrolment, Pool and runtime readings a
     .not.toBeInTheDocument();
   runtime.resolve({
     ok: true,
-    value: { hostId: companyHostId, allowlist: ["10.1.1.1/32"], signInsUnavailable: true },
+    value: { hostId: companyHostId, allowlist: ["10.1.1.1/32"] },
   });
   await expect
     .element(page.getByRole("textbox", { name: "Network allowlist" }))

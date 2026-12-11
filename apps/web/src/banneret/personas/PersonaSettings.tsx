@@ -18,12 +18,14 @@ import { QuietLine } from "../ui/QuietLine";
 import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
 import {
+  BundleContent,
   BundleDialog,
   DelegationDialog,
   ModelsDialog,
   NameDialog,
   RulesDialog,
   ScopeDialog,
+  VersionDialog,
   type RoleChoice,
 } from "./PersonaDialogs";
 import {
@@ -35,7 +37,6 @@ import {
   refusalMessage,
   tierChoices,
   tierLabel,
-  toolText,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
 
@@ -79,6 +80,10 @@ export function PersonaSettingsView(props: {
     "name" | "models" | "bundle" | "scope" | "rules" | "delegations" | null
   >(null);
   const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
+  // The earlier version being read.
+  const [viewing, setViewing] = useState<PersonaHubSettings["earlierVersions"][number] | null>(
+    null,
+  );
   const [decided, setDecided] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this persona's settings from the relay while shown
   useEffect(() => {
@@ -125,6 +130,7 @@ export function PersonaSettingsView(props: {
   };
   const { bundle, pending } = settings;
   const delegations = bundle?.delegations ?? [];
+  const restore = (bundleHash: string) => apply({ kind: "restoreBundle", personaId, bundleHash });
   const roleName = (role: string) => roles.find(({ id }) => id === role)?.name ?? role;
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -136,32 +142,8 @@ export function PersonaSettingsView(props: {
               <summary className="cursor-pointer font-medium">
                 Instructions, skills and tools
               </summary>
-              <div className="flex flex-col gap-3 pt-2">
-                <p className="whitespace-pre-wrap break-words">{bundle.instructions}</p>
-                {bundle.skills.map((skill) => (
-                  <div key={skill.name} className="flex flex-col">
-                    <span className="font-medium">Skill: {skill.name}</span>
-                    <span className="whitespace-pre-wrap break-words text-muted-foreground">
-                      {skill.text}
-                    </span>
-                  </div>
-                ))}
-                {bundle.tools.length === 0 ? (
-                  <p className="text-muted-foreground">No extra tools.</p>
-                ) : (
-                  <ul aria-label="Tools" className="text-muted-foreground">
-                    {bundle.tools.map((tool) => (
-                      <li key={tool.name} className="break-words">
-                        {toolText(tool)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {bundle.settings && (
-                  <pre className="overflow-x-auto text-muted-foreground text-xs">
-                    {bundle.settings}
-                  </pre>
-                )}
+              <div className="pt-2">
+                <BundleContent bundle={bundle} />
               </div>
             </details>
           )}
@@ -181,21 +163,25 @@ export function PersonaSettingsView(props: {
                       Version {earlier.version} · <RelativeTime at={earlier.createdAt} />
                       {earlier.version === settings.approvedVersion && " · approved"}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      aria-label={`Restore version ${earlier.version}`}
-                      onClick={() =>
-                        void apply({
-                          kind: "restoreBundle",
-                          personaId,
-                          bundleHash: earlier.bundleHash,
-                        })
-                      }
-                    >
-                      Restore this version
-                    </Button>
+                    <div className="ml-auto flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`View version ${earlier.version}`}
+                        onClick={() => setViewing(earlier)}
+                      >
+                        View
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`Restore version ${earlier.version}`}
+                        onClick={() => void restore(earlier.bundleHash)}
+                      >
+                        Restore this version
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -438,6 +424,21 @@ export function PersonaSettingsView(props: {
           </ul>
         )}
       </Section>
+      {viewing && (
+        <VersionDialog
+          target={props.target}
+          personaId={personaId}
+          bundleHash={viewing.bundleHash}
+          version={viewing.version}
+          roleName={roleName}
+          onClose={() => setViewing(null)}
+          onRestore={async () => {
+            const result = await restore(viewing.bundleHash);
+            if (result.kind === "settings") setViewing(null);
+            return result;
+          }}
+        />
+      )}
       {dialog === "name" && (
         <NameDialog
           name={settings.name}

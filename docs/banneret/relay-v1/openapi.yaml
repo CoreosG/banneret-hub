@@ -8335,6 +8335,8 @@ components:
       - type: object
         properties:
           tool: {type: string, minLength: 1}
+          callId: {$ref: '#/components/schemas/Id'}
+          calledAt: {$ref: '#/components/schemas/Timestamp'}
           proof: {$ref: '#/components/schemas/PersonaProof'}
           op: {type: string, enum: [tool_used]}
         required: [tool, proof, op]
@@ -8487,6 +8489,7 @@ components:
         operator: {$ref: '#/components/schemas/PersonRef'}
         requester: {$ref: '#/components/schemas/PersonRef'}
         at: {$ref: '#/components/schemas/Timestamp'}
+        calledAt: {$ref: '#/components/schemas/Timestamp'}
         requestId: {$ref: '#/components/schemas/Id'}
         target: {$ref: '#/components/schemas/PersonaTarget'}
       required: [id, action, operator, requester, at]
@@ -8632,6 +8635,7 @@ components:
       properties:
         version: {type: number, enum: [1]}
         dutyTimeoutSeconds: {type: integer, maximum: 9007199254740991, exclusiveMinimum: 0}
+        lateToolCalls: {type: boolean}
       required: [version, dutyTimeoutSeconds]
       additionalProperties: false
     PersonaCatalog:

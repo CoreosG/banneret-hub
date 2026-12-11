@@ -2,6 +2,7 @@
 // note while on duty and at release, the reason for a decline, and a manager's edits.
 import type {
   PersonaHubAction,
+  PersonaHubBundle,
   PersonaHubItem,
   PersonaHubModel,
   PersonaHubNote,
@@ -33,6 +34,7 @@ import {
   CHANGE_CONDITIONS,
   delegationDraft,
   delegationsFrom,
+  delegationText,
   EMPTY_NOTE,
   handlingLabel,
   isBundleSettings,
@@ -44,6 +46,7 @@ import {
   refusalMessage,
   repositoryLines,
   requestTypeId,
+  toolText,
   type DelegationDraft,
   type ModelChoice,
   type ToolDraft,
@@ -444,6 +447,112 @@ export function ModelsDialog(props: {
 }
 
 type BundleEdit = Extract<PersonaHubAction, { kind: "saveBundle" }>;
+
+/** What one bundle version holds, read only. */
+export function BundleContent({ bundle }: { readonly bundle: PersonaHubBundle }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3 text-sm">
+      <p className="whitespace-pre-wrap break-words">{bundle.instructions}</p>
+      {bundle.skills.map((skill) => (
+        <div key={skill.name} className="flex flex-col">
+          <span className="font-medium">Skill: {skill.name}</span>
+          <span className="whitespace-pre-wrap break-words text-muted-foreground">
+            {skill.text}
+          </span>
+        </div>
+      ))}
+      {bundle.tools.length === 0 ? (
+        <p className="text-muted-foreground">No extra tools.</p>
+      ) : (
+        <ul aria-label="Tools" className="text-muted-foreground">
+          {bundle.tools.map((tool) => (
+            <li key={tool.name} className="break-words">
+              {toolText(tool)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {bundle.settings && (
+        <pre className="overflow-x-auto text-muted-foreground text-xs">{bundle.settings}</pre>
+      )}
+    </div>
+  );
+}
+
+/** An earlier version, to read before restoring it. */
+export function VersionDialog(props: {
+  readonly target: RelayTarget;
+  readonly personaId: string;
+  readonly bundleHash: string;
+  readonly version: number;
+  readonly roleName: (id: string) => string;
+  readonly onClose: () => void;
+  readonly onRestore: () => Promise<PersonaHubResult>;
+}) {
+  const { environmentId, relayOrigin } = props.target;
+  const { personaId, bundleHash } = props;
+  const [read, setRead] = useState<PersonaHubResult | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this version from the relay when the dialog opens
+  useEffect(() => {
+    let current = true;
+    void runPersonaAction(
+      { environmentId, relayOrigin },
+      { kind: "bundleVersion", personaId, bundleHash },
+    ).then((result) => {
+      if (current) setRead(result);
+    });
+    return () => {
+      current = false;
+    };
+  }, [environmentId, relayOrigin, personaId, bundleHash]);
+  const bundle = read?.kind === "bundleVersion" ? read.bundle : null;
+  const { pending, problem, submit } = useSubmit(props.onRestore);
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Version {props.version}</DialogTitle>
+          <DialogDescription>
+            Restoring copies it into a new version, which waits for approval.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            {bundle ? (
+              <>
+                <BundleContent bundle={bundle} />
+                {bundle.delegations.length === 0 ? (
+                  <p className="text-muted-foreground text-sm">Delegates no permissions.</p>
+                ) : (
+                  <ul aria-label="Delegated permissions" className="text-muted-foreground text-sm">
+                    {bundle.delegations.map((delegation) => (
+                      <li key={delegation.permission} className="break-words">
+                        {delegationText(delegation, props.roleName)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : read ? (
+              <Problem text={refusalMessage(read)} />
+            ) : (
+              <p className="text-muted-foreground text-sm">Loading…</p>
+            )}
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || !bundle}>
+            Restore this version
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
 
 /** A key for a new row of an editable list, unused by the rows there. */
 const nextKey = (rows: ReadonlyArray<{ readonly key: number }>) =>

@@ -10,7 +10,8 @@ import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
-import { fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { storeEnrolmentView, useEnrolmentStore } from "../enrolmentStore";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { thread } from "./surface.testkit";
 import {
@@ -250,6 +251,41 @@ it("draws no guessed sections when the machine cannot be read", async () => {
   await using screen = await mount();
   await expect.element(screen.getByTestId("orchestrator-setup")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /^Machines/ })).not.toBeInTheDocument();
+});
+
+it("says the company's machines can't be listed while its relay is unreachable", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  using stack = new DisposableStack();
+  const enrolments = useEnrolmentStore.getState();
+  stack.defer(() => useEnrolmentStore.setState(enrolments));
+  const relay = (health: "healthy" | "unreachable") =>
+    act(() =>
+      storeEnrolmentView(thread.environmentId, {
+        state: "configured",
+        workspaceId: "company",
+        relayOrigin: "https://relay.test",
+        health,
+      }),
+    );
+  const setup = arrange();
+  await using screen = await mount();
+  await expect.element(screen.getByText("Build machine 1")).toBeVisible();
+
+  await relay("unreachable");
+  const notice = screen.getByText("Company machines can't be listed: relay unreachable.");
+  await expect.element(notice).toBeVisible();
+  await expect.element(screen.getByText("Build machine 1")).not.toBeInTheDocument();
+
+  // The relay answers again: the notice stays until a new read has landed.
+  setup.holdReads();
+  const before = setup.reads.length;
+  await relay("healthy");
+  await expect.poll(() => setup.reads.length).toBeGreaterThan(before);
+  await expect.element(notice).toBeVisible();
+  setup.release();
+  await expect.element(screen.getByText("Build machine 1")).toBeVisible();
+  await expect.element(notice).not.toBeInTheDocument();
 });
 
 it("folds a section through the panel's own memory", async () => {

@@ -743,6 +743,58 @@ describe("EnterpriseWizard", () => {
     expect(fetched.filter((name) => name.endsWith("/x"))).toEqual([]);
   });
 
+  it("reads the machine list again once an unreachable relay answers", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    await using _screen = await render(<Harness />);
+    server.serverWritesWorkspace();
+    const configured: BanneretEnrolmentView = {
+      state: "configured",
+      workspaceId: WORKSPACE_ID,
+      relayOrigin: ORIGIN,
+      displayName: "Example Company",
+      machineId: "m_1",
+      label: "Ada laptop",
+      me: {
+        login: "ada-example",
+        id: "p_me",
+        permissions: ["relay.admin"],
+        role: { id: "founder", name: "Founder" },
+        admission: "member" as const,
+      },
+      health: "healthy",
+    };
+    await server.setView(configured);
+    await act(() => openWorkspaceDialog({ kind: "machines", origin: ORIGIN }));
+    const list = page.getByRole("list", { name: "Machines", exact: true });
+    const row = (status: string) => list.getByText(`ada-example · laptop · ada · ${status}`);
+    await expect.element(row("Connected")).toBeVisible();
+
+    await server.setView({ ...configured, health: "unreachable" });
+    await expect.element(row("Unknown: relay unreachable")).toBeVisible();
+
+    const before = await enrolmentRpc.machines(TARGET);
+    if (!before.ok) throw new Error(before.message);
+    const next = Promise.withResolvers<typeof before>();
+    server.spies.machines.mockClear().mockImplementation(() => next.promise);
+    await server.setView(configured);
+    await vi.waitFor(() => expect(server.spies.machines).toHaveBeenCalledWith(TARGET));
+    // The relay answers again, but the list from before the outage is still not current.
+    await expect.element(row("Unknown: relay unreachable")).toBeVisible();
+
+    await act(async () =>
+      next.resolve({
+        ok: true,
+        value: {
+          ...before.value,
+          items: before.value.items.map((machine) => ({ ...machine, connected: false })),
+        },
+      }),
+    );
+    await expect.element(row("Not heard from")).toBeVisible();
+  });
+
   it("lets a stuck setup be cancelled or forgotten, and shows why it is stuck", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

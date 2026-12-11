@@ -6,6 +6,7 @@ import { MemoryContradictionCard } from "./MemoryContradictionCard";
 import { PromoteNotes } from "./PromoteNotes";
 import { memoryCountsLabel } from "./memoryCounts";
 import { MemoryPreferences } from "./MemoryPreferences";
+import { ChatFollows } from "./ChatFollows";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type MemoryReviewNote,
@@ -491,6 +492,7 @@ export function useMemoryStrip(
                   canRestore
                 />
               )}
+              {writable && <ChatFollows key={`follows-${scope}`} {...ref} working={working} />}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
               {((loadedNotes?.length ?? 0) > 0 || canUndo) && (
                 <MemoryNotes

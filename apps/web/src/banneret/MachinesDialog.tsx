@@ -306,7 +306,11 @@ function CompanyMachines(props: {
                       .filter((part) => part !== "")
                       .join(" \u00b7 ")}
                   </p>
-                  <MachinePolicyNote machine={machine} own={view?.machinePolicy} />
+                  <MachinePolicyNote
+                    machine={machine}
+                    own={view?.machinePolicy}
+                    relayOutdated={outdated}
+                  />
                   {confirming === machine.id && machine.revokedAt === undefined ? (
                     <HeldOrchestrators
                       roles={roles.filter((role) => role.machineId === machine.id)}

@@ -1182,7 +1182,7 @@ See [request](examples/approval-request.json), [Needs item](examples/approval-re
 ## Personas
 
 A company persona uses a versioned bundle and relay-owned state. An enrolled, signed `GET /capabilities`
-can include `personas: {version: 1, dutyTimeoutSeconds}`. The attribute is absent by default and absent from the
+can include `personas: {version: 1, dutyTimeoutSeconds, lateToolCalls?}`. The attribute is absent by default and absent from the
 public document. While absent, persona routes return `404 not_found` to an authenticated caller. Enabling the
 capability on a fresh relay starts with an empty catalog. Templates belong to the picker and create no rows.
 
@@ -1233,10 +1233,21 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 - A persona has its own identity from the identity provider. The relay records operator and requester separately,
   resolves the requester from the accepted request, and records the operator as requester for self-directed work.
   Neither comes from client-supplied attribution. Audit is on by default and covers tool calls in both modes.
-- `tool_used {proof, tool}` records one tool call the session's own agent made on the operator's machine. It
-  carries the tool's name only, never its arguments or output. It is a record, not an admission: the name need
-  not be in the bundle, and the relay writes an audit entry with `target {kind: "tool", name}`. The operator is
-  recorded as the requester.
+- `tool_used {proof, tool, callId?, calledAt?}` records one tool call the session's own agent made on the operator's
+  machine. It carries the tool's name only, never its arguments or output. It is a record, not an admission: the
+  name need not be in the bundle, and the relay writes an audit entry with `target {kind: "tool", name}`. The
+  operator is recorded as the requester.
+- A relay that takes tool calls late advertises `personas.lateToolCalls: true`. A client sends `callId` and
+  `calledAt` only to such a relay. Without the flag, `tool_used {proof, tool}` is taken only while the session can
+  act, and a repeat writes a second entry. With it:
+  - A `tool_used` may arrive late, after an outage or a restart, because it records what already happened. The
+    relay takes it from the device and operator that started the session, while they hold the session mode's
+    permission, even after the session ended, lost duty, or its bundle version or model stopped being allowed. It
+    changes nothing about the session.
+  - A `callId` already recorded for that session writes nothing and answers with the first entry, so a client that
+    got no reply sends the same one again.
+  - The relay stores `calledAt`, when sent, on the audit entry: the client's time for the call. `at` stays the
+    relay's own time.
 - Channel posts require channel access and duty. Persona DMs are refused with `403 chat_dm_restricted`. A
   channel mention uses `@persona/<personaId>`, contributes its message once to the queue and wakes nothing.
   The relay derives the mention from the stored message. Any requester text is data and does not change the bundle.

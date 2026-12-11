@@ -73,7 +73,9 @@ sending it.
 The relay derives a machine's status; the app shows it [apps/web/src/banneret/enterprise.logic.ts, `machineStatus`].
 While the Hub reading the list cannot reach the relay, what it read before is not shown as current: every machine that
 was not removed reads Unknown. The list is read again when the relay answers, and rows stay Unknown until that read
-succeeds [apps/web/src/banneret/MachinesDialog.tsx].
+succeeds [apps/web/src/banneret/MachinesDialog.tsx]. Until then no other machine is called offline either: a row
+behind on the company's policy keeps its badge without the "when it's back online" note
+[apps/web/src/banneret/machinePolicy.logic.ts, `machinePolicyRow`].
 
 | Status (UI text)                        | Condition                                                                                                                               | Stored where             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
@@ -160,7 +162,9 @@ One reading and one judgement serve the sidebar warning and the Machines dialog
   person's own slice warns only against a pool's thresholds.
 - macOS and Windows have no cgroup limits; the dialog shows the host's memory, disk and CPU cores instead. On Windows,
   a field with no reading says "Not available on Windows". Memory, CPU and I/O pressure are among them, so only disk
-  space can warn there. **Show largest folders** is disabled there and says the same.
+  space can warn there.
+- Only Linux sizes folders, so **Show largest folders** is disabled on macOS and Windows and says it is not available
+  there.
 
 Shared-machine pressure and quotas are POOL's [pool-and-shared-machines.md](pool-and-shared-machines.md).
 
