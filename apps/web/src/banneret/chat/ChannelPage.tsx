@@ -563,7 +563,7 @@ function composerRestriction(channel: ChatConversation) {
     channel.kind === "channel" &&
     channel.access.post === "roles" &&
     channel.access.postRoles?.join(",") === "founder"
-      ? "Only founders can post here."
+      ? "Only people with the Founder role can post here."
       : channel.kind === "channel" && channel.access.post === "managers"
         ? "Only managers can post here."
         : "This conversation is read-only.";

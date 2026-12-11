@@ -819,8 +819,8 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
           mode === "hidden"
             ? "This channel is no longer available to you."
             : mode === "reply"
-              ? "Only founders can post here. You can reply in threads."
-              : "Only founders can post here.",
+              ? "Only people with the Founder role can post here. You can reply in threads."
+              : "Only people with the Founder role can post here.",
           { exact: true },
         ),
       )
