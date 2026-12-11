@@ -9,7 +9,7 @@ import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
 import { useWorkspacesStore } from "./workspacesStore";
 import { page } from "vite-plus/test/browser";
 import { searchSettings, settingsNavGroups } from "../components/settings/settingsSearch";
-import { models, roundup } from "./memoryChip/fixtures.testkit";
+import { learning, models, roundup } from "./memoryChip/fixtures.testkit";
 import { MemoryPreferences, MemorySettings } from "./MemorySettings";
 import {
   expectNoOverlap,
@@ -299,7 +299,8 @@ forEachViewport("Personal Settings Memory", async (at) => {
       return { _tag: "Success", value: environmentId === "local" && enabled };
     if (tag === "memory.setSetting") return { _tag: "Success", value: (enabled = input.enabled) };
     if (tag === "server.banneretMemoryModels") return { _tag: "Success", value: models() };
-    if (tag === "server.banneretMemoryRoundup") return { _tag: "Success", value: roundup() };
+    if (tag === "server.banneretMemoryRoundup")
+      return { _tag: "Success", value: roundup({ learning: learning() }) };
     if (tag === "memory.personalNotes") {
       let deleted = null;
       if (input.kind === "add")
@@ -342,7 +343,14 @@ forEachViewport("Personal Settings Memory", async (at) => {
   const enable = machine.getByRole("switch", { name: "Use Banneret memory on Local" });
   await expect.element(machine.getByText(/Memory is off on this machine/)).toBeVisible();
   await expect.element(machine.getByRole("button", { name: "New note" })).not.toBeInTheDocument();
+  const idle = machine.getByRole("switch", { name: "Learn from idle chats on Local" });
+  await expect.element(idle).not.toBeInTheDocument();
   await enable.click();
+  // The learning rows come with Hub memory, and idle learning is off until the person says so.
+  await expect.element(idle).not.toBeChecked();
+  await expect
+    .element(machine.getByRole("spinbutton", { name: "Notes: stale after (days)" }))
+    .toHaveValue(45);
   const add = machine.getByRole("button", { name: "New note" });
   await add.click();
   await page.getByRole("textbox", { name: "Note", exact: true }).fill("Prefer short recaps.");
