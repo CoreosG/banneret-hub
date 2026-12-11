@@ -1001,6 +1001,31 @@ nobody can use it before a manager has read it. The Code reviewer template's set
 findings and hand over to a human approver after 2 review rounds
 [apps/server/src/banneret/personas/templates.ts].
 
+### The duty loop
+
+**Off unless the machine's owner starts the Hub with `BANNERET_PERSONA_DUTY_LOOP=1`.** There is no switch in the app
+yet. With it on, once a minute the Hub reads the queue of each persona this machine holds, and gives one request at a
+time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
+
+| State   | Event                                                              | Next                                            |
+| ------- | ------------------------------------------------------------------ | ----------------------------------------------- |
+| idle    | the queue holds a request the persona must judge                   | judging: a run decides, with a reason           |
+| idle    | the queue holds an accepted request                                | working: a run does it                          |
+| judging | the run answers accept or refuse                                   | idle; the relay records the decision            |
+| working | the run answers with a report                                      | idle; the report is posted and the request done |
+| either  | the run is still going, or waits for the holder                    | the same                                        |
+| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later             |
+| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder       |
+| any     | the duty ends                                                      | idle; the relay queues unfinished work again    |
+| any     | the Hub restarts                                                   | idle; skipped requests are tried again          |
+
+Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
+audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
+supervised, so risky steps wait for the holder's approval. The prompt carries the hand-off note and the request as
+data. Reading the queue and posting go through the Hub, which takes the answer from the run's last message: a
+short JSON verdict when it judges, the report itself when it works. **Share to persona reports** is not offered in a
+run.
+
 ### Personal persona sessions
 
 A person with `persona.use` starts a personal chat from the persona's page and picks the model. It is an ordinary
@@ -1116,8 +1141,11 @@ Besides "Moving a thread", what ships:
   folder, and a move's new worktree does not run the project's setup script → no PRD.
 - Mobile has no orchestrator, setup card or Move to… item.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
-- No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
-  posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
+  does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
+  or sandboxes → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
+- A duty run that ends its turn before the work is done, such as to wait for something in the background, posts what
+  it had written as the report → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
   remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.

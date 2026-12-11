@@ -47,24 +47,29 @@ export function usePersonaChat(thread: ScopedThreadRef) {
     footer: (
       <p className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
         <LockIcon aria-hidden className="size-3.5 shrink-0" />
-        {mine ? `Personal session with ${mine.personaName}` : "Personal persona session"} · Only you
-        can read this chat
+        {!mine
+          ? "Persona session"
+          : mine.duty
+            ? `Duty run for ${mine.personaName}`
+            : `Personal session with ${mine.personaName}`}{" "}
+        · Only you can read this chat
       </p>
     ),
-    cards: mine
-      ? [...replies].map(([turn, messageId]): TimelineCard => ({
-          turn,
-          content: (
-            <ShareReply
-              key={messageId}
-              thread={thread}
-              messageId={messageId}
-              shared={mine.shared.includes(messageId)}
-              onShared={setChat}
-            />
-          ),
-        }))
-      : [],
+    cards:
+      mine && !mine.duty
+        ? [...replies].map(([turn, messageId]): TimelineCard => ({
+            turn,
+            content: (
+              <ShareReply
+                key={messageId}
+                thread={thread}
+                messageId={messageId}
+                shared={mine.shared.includes(messageId)}
+                onShared={setChat}
+              />
+            ),
+          }))
+        : [],
   };
 }
 

@@ -131,6 +131,8 @@ export const PersonaHubChat = Schema.Struct({
   personaName: Schema.String,
   /** The replies the person has shared to the persona's reports. */
   shared: Schema.Array(Schema.String),
+  /** A run of the duty loop: it reports by itself, so no reply is shared from it. */
+  duty: Schema.optionalKey(Schema.Boolean),
 });
 export type PersonaHubChat = typeof PersonaHubChat.Type;
 

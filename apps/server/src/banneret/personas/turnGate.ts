@@ -10,6 +10,8 @@ export interface PersonaTurn {
 
 /** What the relay last admitted for a chat. */
 export interface AdmittedPersona {
+  /** A run of the duty loop rather than a personal chat. */
+  readonly duty?: boolean;
   readonly personaName: string;
   readonly bundleHash: string;
   /** The tool names the approved bundle lists. */
@@ -62,7 +64,7 @@ export function personaReminder(threadId: string, updatedAt: string) {
   return [
     {
       key: `banneret_persona_${version}`,
-      text: `This chat is a personal session with the company persona "${persona.personaName}". Its approved instructions (version ${version}) are in AGENTS.md in your working folder. Read and follow them.`,
+      text: `This chat is ${persona.duty ? "a duty run for" : "a personal session with"} the company persona "${persona.personaName}". Its approved instructions (version ${version}) are in AGENTS.md in your working folder. Read and follow them.`,
       updatedAt,
     },
   ];
