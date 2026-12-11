@@ -375,6 +375,6 @@ For changes, pass `--task-id` for a task with an open change request that has at
 
 For identity, seed at least one member. The checker follows every page, expects `member: true` for a listed person and `member: false` for an unknown id, and reads that person's second factor.
 
-For repository access, pass `--person-id` for a person who cannot read the first listed repository. If your server lists both `repoaccess_grant` and `repoaccess_revoke`, the checker grants that person access, revokes it and repeats the grant with its first `idempotencyKey`, which must grant nothing. Optional tools may be absent.
+For repository access, pass `--person-id` for a person who cannot read the first listed repository. If your server lists both `repoaccess_grant` and `repoaccess_revoke`, the checker grants that person access, revokes it and repeats the grant with its first `idempotencyKey`, which must grant nothing. If it lists `repoaccess_is_private`, the checker asks about the first listed repository, and expects `private: null` for an address on a host that cannot be yours. Optional tools may be absent.
 
 A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without behaviour cases show as skipped. A pass requires at least one tested provider contract.
