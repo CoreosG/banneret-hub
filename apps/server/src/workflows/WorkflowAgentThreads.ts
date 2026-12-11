@@ -43,6 +43,7 @@ import {
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
+import { HeldOriginals, OUTPUT_NOT_KEPT } from "../banneret/safety/heldOriginals.ts";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
@@ -67,6 +68,7 @@ const failed = (reason: string) => (cause: unknown) =>
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const originals = yield* HeldOriginals;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
@@ -337,11 +339,14 @@ const make = Effect.gen(function* () {
             providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
+        const output = originals.runOutput(run);
+        if (output?.kept === false)
+          return { ending: "failed" as const, detail: OUTPUT_NOT_KEPT, reply: "" };
         return {
           ending: "completed" as const,
           detail: "",
           reply: subagentResultForRun(records, run).text,
-          ...(run.output === undefined ? {} : { output: run.output.value }),
+          ...(output === null ? {} : { output: output.value }),
         };
       }
     }),

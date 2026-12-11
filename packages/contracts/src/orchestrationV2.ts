@@ -910,6 +910,8 @@ export const OrchestrationV2RunOutput = Schema.Struct({
   value: Schema.Json,
   // A string, not a DateTime: the run's JSON form only converts its own top-level dates.
   submittedAt: IsoDateTime,
+  /** A secret was masked in the stored value, so it is not what the run returned. */
+  masked: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 

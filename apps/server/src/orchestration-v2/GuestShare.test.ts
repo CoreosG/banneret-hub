@@ -14,11 +14,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+import { SentMessages } from "../banneret/safety/sentMessages.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { decideGuestMessageSend, GUEST_TEXT_NOT_KEPT } from "./GuestShareDecider.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -150,6 +153,58 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     // A second owner device clicking Send must not start another turn.
     assert.isTrue(Exit.isFailure(yield* Effect.exit(sendGuestMessage(orchestrator, "send-2"))));
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stores a guest's secret masked and gives the agent what the guest wrote", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    // Built from parts, so a patch of this file matches no pattern. It is not a real secret.
+    const token = ["gh", "p_", "Z".repeat(36)].join("");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem"),
+      threadId,
+      shareId,
+      guestName: "Sam",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-message.submit",
+      commandId: CommandId.make("submit"),
+      threadId,
+      shareId,
+      guestMessageId,
+      text: `Push with ${token} please.`,
+    });
+    const waiting = yield* projections.getThread(threadId);
+    assert.equal(waiting.guestShare?.messages[0]?.text, "Push with [redacted] please.");
+
+    // After a restart the agent would get the stored words, and none at all if nothing was left.
+    const restarted = decideGuestMessageSend({
+      thread: waiting,
+      guestMessageId,
+      now: yield* DateTime.now,
+    });
+    assert.include(Result.getOrThrow(restarted).text, "Push with [redacted] please.");
+    const share = waiting.guestShare!;
+    assert.deepEqual(
+      decideGuestMessageSend({
+        thread: {
+          ...waiting,
+          guestShare: { ...share, messages: [{ ...share.messages[0]!, text: "[redacted]" }] },
+        },
+        guestMessageId,
+        now: yield* DateTime.now,
+      }),
+      Result.fail(GUEST_TEXT_NOT_KEPT),
+    );
+
+    yield* sendGuestMessage(orchestrator, "send");
+    const projection = yield* projections.getThreadProjection(threadId);
+    const stored = projection.messages.find((message) => message.id === MessageId.make("send"))!;
+    assert.notInclude(JSON.stringify([stored, projection.thread.guestShare]), token);
+    assert.include((yield* SentMessages).asSent(stored).text, `Push with ${token} please.`);
   }).pipe(Effect.provide(layerTest)),
 );
 

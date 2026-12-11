@@ -98,17 +98,27 @@ content and keeps what it had already stored. `t3_thread_send` and `banneret_age
 to the sender when their text was masked.
 
 The same masking covers the other stored records with free text: sent messages and what is attached to them,
-replies, delegated tasks, plans, answers to questions, thread titles, and error and status text. While a
-company policy is unavailable, such a record keeps the text already stored for it, and new text becomes the
-“could not check” line. Some text is stored as written, because the server sends it to a provider or returns it
-as data: a guest's waiting message, the history handed to another provider, a provider's goal, and a run's
-structured output.
+replies, delegated tasks, plans, answers to questions (also while one still waits to reach the provider),
+thread titles, error and status text, a guest's waiting message, the history handed to another provider, a
+provider's goal, and a run's structured result. While a company policy is unavailable, such a record keeps the
+text already stored for it, and new text becomes the “could not check” line.
 
 The agent still gets a sent message as it was sent. The Hub server holds the original in memory only, for the
 last 200 messages it had to mask or withhold. A message still waiting when the Hub restarts reaches the agent
 as stored, with the matching part masked. If nothing of it is left, its turn fails and asks the sender to send
 it again. Editing or resending a masked message starts from the masked text; an unchanged part is still
 delivered as sent while the Hub holds it.
+
+The Hub holds the originals of the rest the same way, 200 of each kind: people read the masked text, and the
+agent, workflow or recipe that asked gets what was written. After a Hub restart:
+
+- A waiting guest message reaches the agent as stored. If nothing of it is left, Send is refused and says to
+  dismiss it and ask the guest to send it again.
+- Handed-over history and a goal reach the provider as stored. A Codex goal that was paused until a wake does
+  not resume on its own, and a Claude goal's check count stops until Claude reports the goal again.
+- A run's result that had a part masked is not returned. Every thread wait that lands on that turn fails, as
+  does a workflow step, and a recipe run ends without a result. Each says why.
+- An undelivered answer is dropped, as every undelivered answer is on a restart.
 
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
 above the 1 MiB size budget or the scanner's match budget is replaced with a fixed notice. Provider event

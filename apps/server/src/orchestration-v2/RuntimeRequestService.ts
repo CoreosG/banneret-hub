@@ -22,6 +22,7 @@ export class RuntimeRequestResponseExecutionError extends Schema.TaggedError<Run
       "request-not-ready",
       "request-not-resumable",
       "provider-session-not-active",
+      "answer-not-kept",
       "unexpected-failure",
     ]),
     threadId: ThreadId,
@@ -40,6 +41,8 @@ export class RuntimeRequestResponseExecutionError extends Schema.TaggedError<Run
         return `Runtime request ${this.requestId} on thread ${this.threadId} is not resumable on provider session ${this.providerSessionId}.`;
       case "provider-session-not-active":
         return `Provider session ${this.providerSessionId} is not active for runtime request ${this.requestId} on thread ${this.threadId}.`;
+      case "answer-not-kept":
+        return `The answer to runtime request ${this.requestId} on thread ${this.threadId} held or may have held a secret, so it was not kept.`;
       case "unexpected-failure":
         return `Failed to respond to runtime request ${this.requestId} on thread ${this.threadId} via provider session ${this.providerSessionId}.`;
     }

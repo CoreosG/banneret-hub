@@ -13,6 +13,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
+import {
+  noteMaskedText,
+  REDACTED,
+  UNCHECKED_NOTICE,
+  WITHHELD_NOTICE,
+} from "../banneret/safety/localSecretPolicy.ts";
+
 export type GuestShareCommand = Extract<
   OrchestrationV2ServerCommand,
   {
@@ -193,6 +200,15 @@ export function decideGuestShareCommand(input: {
   }
 }
 
+export const GUEST_TEXT_NOT_KEPT =
+  "The Hub did not keep this guest message's text, because it held or may have held a secret. Dismiss it and ask the guest to send it again.";
+
+// Nothing is left of the text to give an agent.
+const textNotKept = (text: string) =>
+  text === WITHHELD_NOTICE ||
+  text === UNCHECKED_NOTICE ||
+  (text.includes(REDACTED) && noteMaskedText(text) === WITHHELD_NOTICE);
+
 /**
  * Marks a guest message sent. `text` is what the agent receives: it names the guest so the agent
  * does not mistake it for the owner's words, and so a guest cannot start a slash command.
@@ -215,7 +231,9 @@ export function decideGuestMessageSend(input: {
   const message = share.messages.find((candidate) => candidate.id === input.guestMessageId);
   const name = share.guestName ?? "Guest";
   const guestText = message?.text ?? "";
-  return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
+  const sent = resolveMessage(share, input.guestMessageId, "sent");
+  if (Result.isSuccess(sent) && textNotKept(guestText)) return Result.fail(GUEST_TEXT_NOT_KEPT);
+  return Result.map(sent, (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },
     text: `Message from guest ${name}, sent by the owner:\n\n${guestText}`,
     guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },

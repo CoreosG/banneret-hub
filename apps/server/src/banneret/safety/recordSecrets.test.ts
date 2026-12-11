@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  CheckpointId,
-  CheckpointScopeId,
   CommandId,
   ContextHandoffId,
   ContextTransferId,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   NodeId,
   OrchestrationV2DomainEvent,
@@ -18,6 +18,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
@@ -33,7 +34,7 @@ import {
   UNCHECKED_NOTICE,
   WITHHELD_NOTICE,
 } from "./localSecretPolicy.ts";
-import { redactRecordEvent } from "./recordSecrets.ts";
+import { redactRecordEvent, redactResponse } from "./recordSecrets.ts";
 import { builtInSecrets, compileSecretPatterns } from "./secretScan.ts";
 import { makeToolActivityRedactor } from "./toolActivitySecrets.ts";
 
@@ -76,6 +77,21 @@ const thread = (text: string): OrchestrationV2AppThread => ({
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
   forkedFrom: null,
   rollbackFailure: { requestId: CommandId.make("command"), message: text },
+  guestShare: {
+    id: GuestShareId.make("share"),
+    host: "env.t3.test",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2026-01-02T00:00:00.000Z",
+    guestName: "Guest",
+    messages: [
+      {
+        id: GuestMessageId.make("guest-message"),
+        text,
+        status: "pending",
+        submittedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  },
   createdAt: now,
   updatedAt: now,
   archivedAt: null,
@@ -150,7 +166,7 @@ const providerThread = (text: string) => ({
   pendingBackgroundTasks: [{ kind: "command", taskId: "task", description: text }],
   contextUsage: null,
   nativeMetadata: { title: text },
-  goal: null,
+  goal: { objective: text, status: "active", lastCheck: text },
   createdAt: now,
   updatedAt: now,
 });
@@ -172,6 +188,38 @@ const transfer = (text: string) => ({
   createdAt: now,
   updatedAt: now,
   consumedAt: null,
+});
+
+const handoff = (text: string) => ({
+  id: ContextHandoffId.make("handoff"),
+  threadId,
+  targetRunId: runId,
+  fromProviderThreadIds: [],
+  toProviderThreadId: ProviderThreadId.make("provider-thread"),
+  coveredRunOrdinals: { from: 1, to: 1 },
+  strategy: "full_thread_summary",
+  status: "ready",
+  summaryMessageId: null,
+  summaryText: text,
+  history: {
+    messages: [
+      {
+        role: "user",
+        text,
+        threadId,
+        runId,
+        itemId: TurnItemId.make("item"),
+        providerThreadId: null,
+        status: "completed",
+        kind: "user_message",
+      },
+    ],
+    coverage: "Run 1.",
+    omittedItems: 0,
+  },
+  createdByProviderInstanceId: null,
+  createdAt: now,
+  updatedAt: now,
 });
 
 const plan = {
@@ -337,6 +385,7 @@ const covered: ReadonlyArray<
   ["provider-thread.updated", (text) => event("provider-thread.updated", providerThread(text))],
   ["context-transfer.created", (text) => event("context-transfer.created", transfer(text))],
   ["context-transfer.updated", (text) => event("context-transfer.updated", transfer(text))],
+  ["context-handoff.updated", (text) => event("context-handoff.updated", handoff(text))],
 ];
 
 const isEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -415,40 +464,49 @@ describe("stored events with something that looks like a secret", () => {
     assert.strictEqual(redactRecordEvent(asked, scanners), asked);
   });
 
-  it("leaves what the server sends back to a provider, or returns as data, as written", () => {
-    const events = [
-      event("thread.metadata-updated", {
-        ...thread("Fix the test."),
-        rollbackFailure: null,
-        guestShare: { messages: [{ text: secret }] },
-      }),
-      event("run.updated", {
-        ...run("Run the tests."),
-        output: { value: { answer: secret }, submittedAt: "2026-01-01T00:00:00.000Z" },
-      }),
-      event("run.output-submitted", {
-        runId,
-        output: { value: { answer: secret }, submittedAt: "2026-01-01T00:00:00.000Z" },
-      }),
-      event("provider-thread.updated", {
-        ...providerThread("Run the tests."),
-        goal: { objective: secret, status: "active" },
-      }),
-      event("context-handoff.updated", {
-        id: ContextHandoffId.make("handoff"),
-        summaryText: secret,
-      }),
-      event("checkpoint.captured", {
-        id: CheckpointId.make("checkpoint"),
-        scopeId: CheckpointScopeId.make("scope"),
-      }),
-    ];
-    for (const written of events) {
-      assert.strictEqual(redactRecordEvent(written, scanners), written, written.type);
-      // Also while nothing can be checked, though a thread's title or a task label is withheld.
-      if (JSON.stringify(written).includes(token))
-        assert.include(JSON.stringify(redactRecordEvent(written, undefined)), token, written.type);
-    }
+  const returned = (value: unknown, notAsReturned?: true) =>
+    event("run.output-submitted", {
+      runId,
+      output: {
+        value,
+        submittedAt: "2026-01-01T00:00:00.000Z",
+        ...(notAsReturned ? { masked: true } : {}),
+      },
+    });
+
+  it("masks a run's result in place, keeps its shape and marks it", () => {
+    const result = (text: string) => ({ steps: [text, "done"], passed: true, count: 2 });
+    assert.deepEqual(
+      redactRecordEvent(returned(result(secret)), scanners),
+      returned(result(masked), true),
+    );
+  });
+
+  it("leaves a run's result alone when nothing matches", () => {
+    const clean = returned({ steps: ["done"], passed: true, next: null });
+    assert.strictEqual(redactRecordEvent(clean, scanners), clean);
+  });
+
+  it("withholds a run's result while nothing can be checked", () => {
+    assert.deepEqual(
+      redactRecordEvent(returned({ answer: secret }), undefined),
+      returned(UNCHECKED_NOTICE, true),
+    );
+  });
+
+  it("masks an answer on its way to the provider", () => {
+    // Unchecked, every answer becomes the notice, whatever shape it had.
+    const answer = (text: string): { feedback: string; answers: Record<string, unknown> } => ({
+      feedback: text,
+      answers: { first: text, second: [text] },
+    });
+    assert.deepEqual(redactResponse(answer(secret), scanners), answer(masked));
+    assert.deepEqual(redactResponse(answer(secret), undefined), {
+      feedback: UNCHECKED_NOTICE,
+      answers: { first: UNCHECKED_NOTICE, second: UNCHECKED_NOTICE },
+    });
+    const clean = answer("Yes.");
+    assert.strictEqual(redactResponse(clean, scanners), clean);
   });
 
   it("gives a list entry the stored text of that entry only", () => {

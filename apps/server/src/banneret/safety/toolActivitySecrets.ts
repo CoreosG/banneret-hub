@@ -18,8 +18,10 @@ import {
 } from "./localSecretPolicy.ts";
 import { redactRecordEvent, storedRecords } from "./recordSecrets.ts";
 import { SentMessages } from "./sentMessages.ts";
+import { HeldOriginals } from "./heldOriginals.ts";
 import type { SecretScanner } from "./secretScan.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import type { PendingOrchestrationEffectV2 } from "../../orchestration-v2/EffectOutbox.ts";
 
 const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 
@@ -154,6 +156,7 @@ function maskedItem(
 export const makeToolActivityRedactor = Effect.gen(function* () {
   const secrets = yield* LocalSecretPolicy;
   const sentMessages = yield* SentMessages;
+  const originals = yield* HeldOriginals;
   const beforeCreation = yield* makeScratchCreation;
   // Never drops an item: it is stored as it was, masked, or as a notice that says why not.
   const item = (original: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
@@ -186,6 +189,10 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
   return {
     item,
     events,
+    effects: (pending: ReadonlyArray<PendingOrchestrationEffectV2>) => {
+      const scanners = secrets.scanners();
+      return pending.map((effect) => originals.holdResponse(effect, scanners));
+    },
     normalizeEvents: <A, E, R>(
       incoming: ReadonlyArray<OrchestrationV2DomainEvent>,
       normalize: (event: OrchestrationV2DomainEvent) => Effect.Effect<A, E, R>,
@@ -206,6 +213,7 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
           const safe = events(incoming, checked);
           incoming.forEach((event, index) => {
             const stored = safe[index]!;
+            originals.hold(event, stored);
             if (event.type === "thread.deleted") sentMessages.forget(event.threadId);
             else if (
               event.type === "message.updated" &&
