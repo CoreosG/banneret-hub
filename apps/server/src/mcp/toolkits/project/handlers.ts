@@ -56,6 +56,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -741,7 +742,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, ...input }, check) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
@@ -792,6 +793,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
         const commandId = yield* newCommandId();
+        // Adding an archived project's folder again brings it back, as in the app and the CLI. A
+        // folder that cannot be read is left for the create to report.
+        const existing = yield* projects
+          .getByWorkspaceRoot(workspaceRoot)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(existing) && existing.value.archivedAt != null) {
+          // It changes a project already here, which a linked caller may not.
+          yield* assertNotLinked(yield* check, "unarchive a project here");
+          const unarchived = yield* projects
+            .update({ projectId: existing.value.id, archived: false, commandId })
+            .pipe(Effect.mapError(projectFailure));
+          return (yield* withSavedProjectSettingsAfterCreate)(unarchived);
+        }
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
           .pipe(Effect.mapError(projectFailure));

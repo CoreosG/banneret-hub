@@ -278,6 +278,7 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import * as Palette from "../banneret/workspacePaletteItems";
+import { findArchivedProjectOfRepository } from "../banneret/projectLifecycle";
 import { claimNewProject } from "../banneret/claimNewProject";
 import { useWorkspacesStore } from "../banneret/workspacesStore";
 import {
@@ -2660,6 +2661,22 @@ function OpenCommandPaletteDialog(props: {
       browseEnvironmentPlatform,
     );
     if (destinationPath.length === 0) {
+      return;
+    }
+
+    // Adding an archived project's repository again brings that project back, with no second clone.
+    const archived = findArchivedProjectOfRepository(
+      projects,
+      addProjectCloneFlow.environmentId,
+      addProjectCloneFlow.remoteUrl,
+    );
+    if (archived) {
+      await handleAddProjectForEnvironment({
+        rawCwd: archived.workspaceRoot,
+        environmentId: archived.environmentId,
+        platform: browseEnvironmentPlatform,
+        currentProjectCwd: currentProjectCwdForBrowse,
+      });
       return;
     }
 

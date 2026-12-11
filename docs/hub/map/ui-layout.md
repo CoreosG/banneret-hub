@@ -180,8 +180,21 @@ reconciliation loop per relay when the switch is on.
   project [apps/web/src/banneret/sidebarQuietProjects.tsx].
 - _Agent decision, pending review:_ a project also keeps its folder while the sidebar is filtered to it, while
   its orchestrator is active, or while one of its threads is pinned or snoozed. A pinned project with nothing
-  active hides like any other. An archived project stays hidden, eye on or off, unless the sidebar is filtered
-  to it or its orchestrator is still active [apps/web/src/banneret/projectOrchestrators.ts].
+  active hides like any other.
+- **Owner decision 2026-12-11: a project can be archived or removed from its menu, and archived means out of the
+  sidebar.** Right-clicking a project folder offers **Archive project** and **Remove project…**. Archiving keeps
+  the project's threads and files and takes the project out of the sidebar, eye on or off, and out of the
+  pickers. Removing deletes the project entry and its threads after a confirm that says files on disk are not
+  touched. Both are the actions in Project settings. Adding an archived project's folder again, or cloning its
+  repository again, brings that project back instead of making a second one
+  [apps/web/src/banneret/projectLifecycle.ts] [apps/web/src/hooks/useRemoveProject.ts].
+- _Agent decision, pending review:_ an archived project's threads leave every sidebar list, sidebar search
+  included. There is no "archived" filter; Settings → Projects is where a project is unarchived.
+- _Agent decision, pending review:_ **No project** has neither menu item, and **Archive project** shows only
+  where the project's machine supports it and the person may operate it.
+- _Agent decision, pending review:_ "the same repository" means cloning it again from the app. Adding a different
+  local folder of that repository still makes its own project. Agent calls that create a project on an archived
+  folder unarchive it too, except from a linked machine [apps/server/src/mcp/toolkits/project/handlers.ts].
 - **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, then the other machines,

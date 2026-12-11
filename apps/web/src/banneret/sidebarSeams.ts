@@ -6,7 +6,9 @@ export { useWorkspaceScopeProjectKeys as useScope } from "./useWorkspaceScopedTh
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
 export { projectMenu } from "./projectOfferMenu";
 export { useProjectMoveMenu } from "./moveToWorkspaceMenu";
+export { useProjectLifecycleMenu } from "./projectLifecycle";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useWithoutArchivedProjects } from "./projectLifecycle";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { useWorkspaceScopedThreads as useScopedThreads } from "./useWorkspaceScopedThreads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -21,11 +23,14 @@ export function useStartFolderThread(handleNewThread: NewThreadHandler) {
 
 export { useSidebarDraftWorkspaceFilter } from "./useWorkspaceScopedThreads";
 
-/** The sidebar's threads: the workspace's own, without the main orchestrator its row above shows. */
+/**
+ * The sidebar's threads: the workspace's own, without archived projects' and without the main
+ * orchestrator its row above shows.
+ */
 export function useWorkspaceScopedThreads<T extends EnvironmentThreadShell>(
   threads: ReadonlyArray<T>,
 ): ReadonlyArray<T> {
-  return useWithoutShownOrchestrators(useScopedThreads(threads));
+  return useWithoutArchivedProjects(useWithoutShownOrchestrators(useScopedThreads(threads)));
 }
 export { QuietProjectsButton, useKeepSidebarFolder } from "./sidebarQuietProjects";
 export { useWorkspaceBinding } from "./workspaceScope";

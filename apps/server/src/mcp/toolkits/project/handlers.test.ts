@@ -1038,6 +1038,50 @@ const deletedProject = (id: ProjectId) => ({
   deletedAt: "2026-01-01T00:00:00.000Z",
 });
 
+it.effect("creating a project at an archived project's folder unarchives it", () =>
+  Effect.gen(function* () {
+    const updated: Array<unknown> = [];
+    let created = 0;
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const archived = {
+      ...deletedProject(harness.projectId),
+      deletedAt: null,
+      archivedAt: "2026-01-02T00:00:00.000Z",
+    };
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(Project.ProjectService)({
+          getByWorkspaceRoot: () => Effect.succeed(Option.some(archived)),
+          update: (input) =>
+            Effect.sync(() => {
+              updated.push({ projectId: input.projectId, archived: input.archived });
+              return { ...archived, archivedAt: null };
+            }),
+          create: () =>
+            Effect.sync(() => {
+              created += 1;
+              return archived;
+            }),
+        }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const result = yield* toolkit
+      .handle("t3_project_create", { title: "Again", workspaceRoot: archived.workspaceRoot })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId });
+    expect(updated).toEqual([{ projectId: harness.projectId, archived: false }]);
+    expect(created).toBe(0);
+  }),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.gen(function* () {
     const deleted: Array<ProjectId> = [];

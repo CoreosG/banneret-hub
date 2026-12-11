@@ -1312,6 +1312,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void startFolderThread(group, scopeProjectRef(target.environmentId, target.id));
   });
   const projectMoveMenu = Banneret.useProjectMoveMenu();
+  const projectLifecycleMenu = Banneret.useProjectLifecycleMenu();
   const keepSidebarFolder = Banneret.useKeepSidebarFolder();
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -1323,7 +1324,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (!api) return;
       void (async () => {
         const clicked = await settlePromise(() =>
-          Banneret.projectMenu(projectMoveMenu(api, group), group, router.navigate)(
+          Banneret.projectMenu(
+            projectMoveMenu(projectLifecycleMenu(api, group), group),
+            group,
+            router.navigate,
+          )(
             [
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },
@@ -1407,8 +1412,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+        ? scopeGroups
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group, elsewhere) =>

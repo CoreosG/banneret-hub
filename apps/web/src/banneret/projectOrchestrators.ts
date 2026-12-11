@@ -30,13 +30,11 @@ export function designationOf(
 }
 
 /**
- * Whether a project may keep its folder with no active thread; never true for No project. An
- * archived project may only while the sidebar is filtered to it, or while its orchestrator is its
- * only thread and the row needs the folder. `sidebarQuietProjects.tsx` decides what the eye shows.
+ * Whether a project may keep its folder with no active thread: never No project, and never an
+ * archived project. `sidebarQuietProjects.tsx` decides what the eye shows.
  */
-export function keepEmptyFolder(group: SidebarProjectSnapshot, scoped: boolean) {
-  if (group.isScratch) return false;
-  return scoped || !group.archived || hasActiveOrchestrator(group);
+export function keepEmptyFolder(group: SidebarProjectSnapshot) {
+  return !group.isScratch && !group.archived;
 }
 
 export function hasActiveOrchestrator(group: SidebarProjectSnapshot) {

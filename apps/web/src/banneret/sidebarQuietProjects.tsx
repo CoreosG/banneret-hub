@@ -9,7 +9,11 @@ import { SidebarHeaderIconButton } from "../components/sidebar/SidebarThreadHead
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { hasActiveOrchestrator, keepEmptyFolder } from "./projectOrchestrators";
-import { effectiveWorkspaceId, isOwnershipUnclear, type ActiveWorkspaceId } from "./workspaces.logic";
+import {
+  effectiveWorkspaceId,
+  isOwnershipUnclear,
+  type ActiveWorkspaceId,
+} from "./workspaces.logic";
 import { useScopedWorkspaceChoice } from "./workspaceScope";
 import { useWorkspaces } from "./workspacesStore";
 
@@ -43,8 +47,8 @@ export function keepSidebarFolder(
 ) {
   // No project has nothing but its threads to show: only the eye keeps an empty heading.
   if (group.isScratch) return view.showQuiet;
-  // An archived project hides whatever the eye says.
-  if (!keepEmptyFolder(group, view.scoped)) return false;
+  // An archived project is out of the sidebar, eye on or off.
+  if (!keepEmptyFolder(group)) return false;
   return (
     view.scoped ||
     view.showQuiet ||

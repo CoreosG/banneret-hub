@@ -97,9 +97,7 @@ function Folder(props: { collapsed: boolean; threads: ReadonlyArray<Shell> }) {
 function Folders(props: { threads: ReadonlyArray<Shell> }) {
   const [collapsed, setCollapsed] = useState(true);
   const listed = useWithoutShownOrchestrators(props.threads);
-  const folders = groupSidebarThreadsByProject([group], listed, (candidate) =>
-    keepEmptyFolder(candidate, false),
-  );
+  const folders = groupSidebarThreadsByProject([group], listed, keepEmptyFolder);
   return (
     <SidebarProvider>
       <button type="button" onClick={() => setCollapsed(false)}>
