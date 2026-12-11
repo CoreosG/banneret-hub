@@ -479,8 +479,8 @@ workspace switcher has one [apps/web/src/banneret/tabs/NarrowSwitcher.browser.te
   sidebar and settings [apps/web/src/banneret/EnterpriseFeed.browser.test.tsx:285]
   [apps/web/src/banneret/TeamPage.browser.test.tsx:430] [apps/web/src/banneret/tabs/TabsLayout.browser.test.tsx:447].
 
-The mobile app has its own layered layout rule (router, workspace shell, feature screens, design system, native;
-a feature screen never asks its width or platform). It is T3's and covers no Banneret page
+On a phone, Banneret pages are the web UI in a browser. The [native phone apps](desktop-service-cli.md#phones) are
+out of scope; their layout rule is T3's and covers no Banneret page
 [docs/internals/11_mobile-layout.md:1-44] [docs/internals/12_mobile-navigation.md:1-20].
 
 ### Design mockups (development only)

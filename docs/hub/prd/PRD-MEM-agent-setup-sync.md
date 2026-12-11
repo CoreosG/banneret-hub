@@ -310,8 +310,7 @@ Which providers are installed and the contents of their personal and project fil
 
 - Read instruction files when the setup sync settings page opens or the person selects **Refresh
   instructions**. This detects R11 differences with both scopes off without background polling.
-- Setup sync is not supported on mobile in v1. The native app has no setup review surface for
-  inspecting whole-file diffs and approving executable changes.
+- The [native phone apps](../map/desktop-service-cli.md#phones) get no setup sync: they are out of scope.
 - Agent decision, pending review: reference only is one mark per machine, kept as a marker file and set
   through the settings-write RPC; an unreadable marker counts as marked.
 - Agent decision, pending review: changing the batch wait counts the new length from the latest edit.

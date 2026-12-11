@@ -22,12 +22,16 @@ Approved PRD · 2026-12-01. Partly built.
 - R22 is partly built: a person [proposes a memory note](../map/orchestrators.md#proposed-memory) from a personal
   chat, and a persona manager decides it in Needs you. The agent does not propose notes by itself.
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
-- The web persona screens have a layout for narrow windows. The mobile app has no persona screens.
+- The web persona screens have a layout for narrow windows. It is built, and it is the mobile story.
+  Owner decision, 2026-12-11: no Hub work targets the [native phone apps](../map/desktop-service-cli.md#phones), and
+  mobile means Banneret Hub's web UI in a phone browser.
+  [Issue #367](https://github.com/CoreosG/banneret-hub/issues/367), persona screens in the mobile app, was closed
+  as not planned under this decision.
 
 ## Agent decisions, pending review
 
-- Agent decision, pending review: the mobile app gets persona screens only after a mockup for them is approved.
-  The approved mockup is a web design, so only its narrow-window rules are applied, to the web screens.
+- Agent decision, pending review: the approved mockup is a web design, so only its narrow-window rules are applied,
+  to the web screens.
 - Agent decision, pending review: a personal chat receives the bundle as `AGENTS.md`, `CLAUDE.md` and skill files in
   its own folder, plus one pointer line, so it works with every provider without changing a system prompt.
 - Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.
