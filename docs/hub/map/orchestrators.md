@@ -1308,12 +1308,14 @@ have [apps/server/src/banneret/personas/narrowing.ts].
   empty folder in the Hub's state, so none of the person's config, command rules or `AGENTS.md` is read. A
   `codex login` is kept in the person's own folder, so there Codex runs from it
   [apps/server/src/banneret/sources/ownCopyGuards.ts].
-- **OpenCode** starts one server for each persona session, with its home and config folders in the Hub's state. It
-  keeps the person's data folder, which holds the sign-in, and is given the instructions and skills of the chat's
-  folder only. A server the person runs keeps its own settings
-  [packages/provider-opencode/src/server/ownSettings.ts].
-- The Hub never writes to the person's own provider settings. A model or provider they defined only there is not
-  available to a persona that runs without them.
+- **OpenCode** starts one server for each persona session, with its home and config folders in the Hub's state,
+  removed when the session ends. It is given the instructions and skills of the chat's folder only. A server the
+  person runs keeps its own settings [packages/provider-opencode/src/server/ownSettings.ts].
+- The Hub writes none of the person's provider settings. OpenCode does keep using their data folder, which holds the
+  sign-in: a persona's sessions and logs are saved there, as any chat's are. So is a persona's Codex history when it
+  runs from their own folder.
+- A model or provider the person defined only in their settings is not available to a persona that runs without
+  them.
 - **Cursor and Grok Build** run on one SDK, which reads `mcp.json` only with its project or user settings source. A
   persona gets neither, and is sent the instruction file from its own folder only. The SDK cannot ask the person
   before it acts, so a persona there gets the reading tools and no command or file change.

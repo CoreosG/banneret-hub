@@ -8,6 +8,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
@@ -48,7 +49,8 @@ describe("OpenCode without the person's settings", () => {
       ownSettingsEnvironment({
         environment,
         personHome: "/home/dev",
-        home: "/state/persona-home",
+        home: "/state/persona-home/session-1",
+        cache: "/state/persona-home/cache",
         folder: "/state/chat",
         path,
       }),
@@ -67,10 +69,10 @@ describe("OpenCode without the person's settings", () => {
 
       expect(environment).toMatchObject({
         PATH: "/usr/bin",
-        HOME: "/state/persona-home",
-        USERPROFILE: "/state/persona-home",
-        XDG_CONFIG_HOME: "/state/persona-home/.config",
-        XDG_STATE_HOME: "/state/persona-home/state",
+        HOME: "/state/persona-home/session-1",
+        USERPROFILE: "/state/persona-home/session-1",
+        XDG_CONFIG_HOME: "/state/persona-home/session-1/.config",
+        XDG_STATE_HOME: "/state/persona-home/session-1/state",
         XDG_CACHE_HOME: "/state/persona-home/cache",
         XDG_DATA_HOME: "/home/dev/.local/share",
         MISE_CONFIG_DIR: "/home/dev/cfg/mise",
@@ -127,14 +129,18 @@ describe("an OpenCode session that asks for its own settings", () => {
           })
           .pipe(Effect.scoped, Effect.flip);
       const fromHub = () =>
-        starts.filter((environment) => environment.HOME?.endsWith("persona-home"));
+        starts.filter((environment) => environment.HOME?.includes("persona-home"));
 
       yield* open(false);
       expect(fromHub()).toEqual([]);
 
       yield* open(true);
-      expect(fromHub()).toHaveLength(1);
-      expect(fromHub()[0]!.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+      yield* open(true);
+      const [first, second] = fromHub();
+      expect(first!.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+      // Each session has a home to itself, which goes when it ends.
+      expect(second!.HOME).not.toBe(first!.HOME);
+      expect(yield* (yield* FileSystem.FileSystem).exists(first!.HOME!)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(openCode(version, starts)));
   });
 });

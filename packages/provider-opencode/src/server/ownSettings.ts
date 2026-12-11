@@ -22,9 +22,6 @@ import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
 
-/** Where OpenCode looks for settings, under its home. Emptied before each session. */
-const SETTINGS_FOLDERS = [".config", ".opencode", ".claude", ".agents"];
-
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** The server's environment: the person's own, with every place settings come from moved. */
@@ -32,11 +29,13 @@ export function ownSettingsEnvironment(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly personHome: string;
   readonly home: string;
+  /** Downloads, which every session can share. */
+  readonly cache: string;
   /** The session's folder. Its instructions and skills are the only ones OpenCode is given. */
   readonly folder: string;
   readonly path: Path.Path;
 }): NodeJS.ProcessEnv {
-  const { environment, personHome, home, folder, path } = input;
+  const { environment, personHome, home, cache, folder, path } = input;
   const { OPENCODE_CONFIG: _file, OPENCODE_CONFIG_DIR: _dir, ...kept } = environment;
   const config = path.join(home, ".config");
   return {
@@ -45,7 +44,7 @@ export function ownSettingsEnvironment(input: {
     USERPROFILE: home,
     XDG_CONFIG_HOME: config,
     XDG_STATE_HOME: path.join(home, "state"),
-    XDG_CACHE_HOME: path.join(home, "cache"),
+    XDG_CACHE_HOME: cache,
     XDG_DATA_HOME: environment.XDG_DATA_HOME || path.join(personHome, ".local", "share"),
     // An `opencode` that mise installed is found through the person's mise config.
     MISE_CONFIG_DIR:
@@ -93,7 +92,7 @@ export const withOwnSettings = Effect.fn("OpenCodeDriver.withOwnSettings")(funct
         OpenCode2Server.OpenCode2Server
       >
   >();
-  const home = path.join(
+  const homes = path.join(
     host.paths.stateDir,
     "providers",
     "opencode",
@@ -102,14 +101,17 @@ export const withOwnSettings = Effect.fn("OpenCodeDriver.withOwnSettings")(funct
   );
 
   const adapterFor = Effect.fnUntraced(function* (folder: string) {
-    yield* Effect.forEach(SETTINGS_FOLDERS, (name) =>
-      fileSystem.remove(path.join(home, name), { recursive: true, force: true }),
-    );
-    yield* fileSystem.makeDirectory(home, { recursive: true, mode: 0o700 });
+    yield* fileSystem.makeDirectory(homes, { recursive: true, mode: 0o700 });
+    // A home for this session alone: empty at the start, and removed when the session ends.
+    const home = yield* fileSystem.makeTempDirectoryScoped({
+      directory: homes,
+      prefix: "session-",
+    });
     const environment = ownSettingsEnvironment({
       environment: input.environment,
       personHome,
       home,
+      cache: path.join(homes, "cache"),
       folder,
       path,
     });
@@ -124,7 +126,8 @@ export const withOwnSettings = Effect.fn("OpenCodeDriver.withOwnSettings")(funct
     const server = yield* OpenCode2Server.make({
       binaryPath: input.settings.binaryPath,
       serverUrl: "",
-      serverPassword: input.settings.serverPassword,
+      // A server the Hub starts gets a password of its own.
+      serverPassword: "",
       directory: host.paths.cwd,
       environment,
     }).pipe(Effect.provideService(OpenCode2Client.OpenCode2Client, client));
