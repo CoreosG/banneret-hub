@@ -179,9 +179,11 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   result: PersonaHubResult,
 }) {}
 const refused = (result: PersonaHubResult) => new Refused({ result });
-/** For what a manager typed: the relay refusing it as such is worth saying. */
-const typed = (error: PersonaCallError): PersonaHubResult =>
-  error.status === 400 ? { kind: "invalid" } : refusal(error);
+/** For what a person typed: the relay refusing it as such is worth saying. */
+const typed = (error: PersonaCallError): PersonaHubResult => {
+  if (error.code === "secret_detected") return { kind: "secret" };
+  return error.status === 400 ? { kind: "invalid" } : refusal(error);
+};
 
 export function makePersonaDesk(relay: PersonaRelay) {
   let feature: PersonaFeature | null = null;
@@ -702,6 +704,29 @@ export function makePersonaDesk(relay: PersonaRelay) {
     } as const;
   });
 
+  /** The notes waiting for a decision. Nothing without `persona.manage`, which the relay checks. */
+  const memoryProposals = Effect.gen(function* () {
+    if (!feature?.permissions.includes("manage"))
+      return { kind: "memoryProposals", items: [] } as const;
+    const personas = yield* catalog;
+    const lists = yield* Effect.forEach(personas, (entry) =>
+      send(entry.id, { op: "memory_proposals" }, "memory_proposals").pipe(
+        Effect.map((reply) =>
+          reply.items.map(({ id, text, operator }) => ({
+            personaId: entry.id,
+            personaName: entry.name,
+            id,
+            text,
+            proposedBy: person(operator),
+          })),
+        ),
+        // A persona the relay will not answer for does not hide the others' notes.
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    return { kind: "memoryProposals", items: lists.flat() } as const;
+  });
+
   const judge = (
     personaId: string,
     proof: Proof,
@@ -874,9 +899,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
       case "startChat":
       case "chat":
       case "shareReply":
+      case "proposeMemory":
       case "templates":
       case "useTemplate":
         return Effect.succeed({ kind: "unavailable" });
+      case "memoryProposals":
+        return memoryProposals;
       case "settings":
         return settings(action.personaId);
       case "saveSettings":
@@ -963,6 +991,17 @@ export function makePersonaDesk(relay: PersonaRelay) {
         ? lockFor("chat:" + chatId).withPermits(1)(openChat(chatId, personaId, model))
         : off(),
     );
+  /** Admits the chat now and answers with the proof its next command acts under. */
+  const chatProof = Effect.fnUntraced(function* (
+    chatId: string,
+    personaId: string,
+    model: PersonaHubModel,
+  ) {
+    yield* open(chatId, personaId, model);
+    const chat = chats.get(chatId);
+    if (!chat) return yield* refused({ kind: "unavailable" });
+    return chat.proof;
+  });
   /** Personal chats: the server's side of `persona.use`. Refusals fail with the screen's result. */
   const personal = {
     open,
@@ -973,10 +1012,18 @@ export function makePersonaDesk(relay: PersonaRelay) {
       model: PersonaHubModel,
       text: string,
     ) {
-      yield* open(chatId, personaId, model);
-      const chat = chats.get(chatId);
-      if (!chat) return yield* refused({ kind: "unavailable" });
-      yield* send(personaId, { op: "report", proof: chat.proof, text }, "report");
+      const proof = yield* chatProof(chatId, personaId, model);
+      yield* send(personaId, { op: "report", proof, text }, "report");
+    }),
+    /** Proposes a note for the persona's shared memory. A manager decides whether it is shared. */
+    propose: Effect.fn("BanneretPersonas.proposeMemory")(function* (
+      chatId: string,
+      personaId: string,
+      model: PersonaHubModel,
+      text: string,
+    ) {
+      const proof = yield* chatProof(chatId, personaId, model);
+      yield* send(personaId, { op: "propose_memory", proof, text }, "memory", typed);
     }),
     /** Records one tool call in the persona's audit log, by name only. */
     toolUsed: (chatId: string, tool: string) =>

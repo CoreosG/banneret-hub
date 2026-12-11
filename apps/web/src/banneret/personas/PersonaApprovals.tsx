@@ -1,12 +1,14 @@
 // Banneret Hub: company persona approvals in Needs you: requests and grants for someone with the
-// approve permission, and this machine's duty reports for their holder to post or discard. The
-// relay's generic Needs item for the same request is left out, so each approval shows once.
+// approve permission, proposed memory notes for someone who manages personas, and this machine's
+// duty reports for their holder to post or discard. The relay's generic Needs item for the same
+// request is left out, so each approval shows once.
 import type {
   PersonaFeature,
   PersonaHubAction,
   PersonaHubApprovals,
   PersonaHubGrant,
   PersonaHubHeldReport,
+  PersonaHubMemoryProposal,
   PersonaHubRequest,
   PersonaHubResult,
 } from "@t3tools/contracts";
@@ -34,6 +36,8 @@ export interface PersonaApprovalsState {
   readonly lists: ReadonlyArray<PersonaHubApprovals>;
   /** Duty reports waiting on this machine. */
   readonly reports: ReadonlyArray<PersonaHubHeldReport>;
+  /** Memory notes waiting for a decision. */
+  readonly memory: ReadonlyArray<PersonaHubMemoryProposal>;
   /** When the lists were read, for the grants' time left. */
   readonly readAt: number;
   /** The request ids shown here, to leave out of the generic Needs you list. */
@@ -49,11 +53,13 @@ export function usePersonaApprovals(
 ): PersonaApprovalsState {
   const canApprove = personaAbilities(feature)?.approve === true;
   const canHold = personaAbilities(feature)?.assume === true;
+  const canManage = personaAbilities(feature)?.manage === true;
   const [{ lists, readAt }, setLists] = useState<{
     lists: ReadonlyArray<PersonaHubApprovals>;
     readAt: number;
   }>({ lists: [], readAt: 0 });
   const [reports, setReports] = useState<ReadonlyArray<PersonaHubHeldReport>>([]);
+  const [memory, setMemory] = useState<ReadonlyArray<PersonaHubMemoryProposal>>([]);
   const [reloads, setReloads] = useState(0);
   const environmentId = target?.environmentId;
   const relayOrigin = target?.relayOrigin;
@@ -72,17 +78,22 @@ export function usePersonaApprovals(
         void personaRpc.run(target, { kind: "heldReports" }).then((result) => {
           if (current && result.kind === "heldReports") setReports(result.items);
         });
+      if (canManage)
+        void personaRpc.run(target, { kind: "memoryProposals" }).then((result) => {
+          if (current && result.kind === "memoryProposals") setMemory(result.items);
+        });
       return () => {
         current = false;
       };
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A moved feed revision or a decision here means the approvals changed.
-    [environmentId, relayOrigin, canApprove, canHold, revision, reloads],
+    [environmentId, relayOrigin, canApprove, canHold, canManage, revision, reloads],
   );
   const shown = target !== null && canApprove ? lists : [];
   return {
     lists: shown,
     reports: target !== null && canHold ? reports : [],
+    memory: target !== null && canManage ? memory : [],
     readAt,
     ids: new Set(shown.flatMap(({ requests }) => requests.map(({ id }) => id))),
     reload: () => setReloads((n) => n + 1),
@@ -94,7 +105,12 @@ type Decision =
   | { readonly kind: "grant"; readonly personaId: string; readonly item: PersonaHubGrant };
 type Pending =
   | Decision
-  | { readonly kind: "report"; readonly personaId: string; readonly item: PersonaHubHeldReport };
+  | { readonly kind: "report"; readonly personaId: string; readonly item: PersonaHubHeldReport }
+  | {
+      readonly kind: "memory";
+      readonly personaId: string;
+      readonly item: PersonaHubMemoryProposal;
+    };
 
 export function PersonaApprovals(props: {
   readonly target: RelayTarget;
@@ -106,6 +122,12 @@ export function PersonaApprovals(props: {
   const rows = [
     ...props.state.reports.map((item) => ({
       kind: "report" as const,
+      personaId: item.personaId,
+      personaName: item.personaName,
+      item,
+    })),
+    ...props.state.memory.map((item) => ({
+      kind: "memory" as const,
       personaId: item.personaId,
       personaName: item.personaName,
       item,
@@ -144,6 +166,8 @@ export function PersonaApprovals(props: {
     );
   const decideReport = (kind: "postReport" | "discardReport", report: PersonaHubHeldReport) =>
     send({ kind, personaId: report.personaId, requestId: report.requestId });
+  const decideMemory = (note: PersonaHubMemoryProposal, decision: "accept" | "refuse") =>
+    send({ kind: "decideMemory", personaId: note.personaId, memoryId: note.id, decision });
   return (
     <Section title="Persona approvals" icon={BotIcon} count={rows.length}>
       {problem && (
@@ -160,13 +184,17 @@ export function PersonaApprovals(props: {
             onApprove={() =>
               void (row.kind === "report"
                 ? decideReport("postReport", row.item)
-                : decide(row, "accept", APPROVE_REASON))
+                : row.kind === "memory"
+                  ? decideMemory(row.item, "accept")
+                  : decide(row, "accept", APPROVE_REASON))
             }
             readAt={props.state.readAt}
             onDecline={() =>
               row.kind === "report"
                 ? void decideReport("discardReport", row.item)
-                : setDeclining(row)
+                : row.kind === "memory"
+                  ? void decideMemory(row.item, "refuse")
+                  : setDeclining(row)
             }
           />
         ))}
@@ -201,7 +229,9 @@ function ApprovalRow(props: {
       ? row.item.text
       : row.kind === "report"
         ? `Report to post: ${row.item.request}`
-        : `${permissionLabel(row.item.permission)} for an agent`;
+        : row.kind === "memory"
+          ? `Memory note: ${row.item.text}`
+          : `${permissionLabel(row.item.permission)} for an agent`;
   return (
     <li className="flex flex-col">
       <SectionRow onSelect={() => setOpen(!open)} aria-expanded={open}>
@@ -209,17 +239,23 @@ function ApprovalRow(props: {
           {/* Opened, it shows in full: nothing else on the row repeats the request. */}
           <span className={open ? "whitespace-pre-wrap break-words" : "truncate"}>{title}</span>
           <span className={cn("text-muted-foreground text-xs", open ? "break-words" : "truncate")}>
-            {row.personaName} · Requested by {row.item.requester.login}
+            {row.personaName} ·{" "}
+            {row.kind === "memory"
+              ? `Proposed by ${row.item.proposedBy.login}`
+              : `Requested by ${row.item.requester.login}`}
             {row.kind === "grant" ? ` · Run by ${row.item.operator.login}` : null}
           </span>
         </span>
-        <span className="shrink-0 text-muted-foreground text-xs">
-          {row.kind === "grant" ? (
-            expiryText(row.item.expiresAt, props.readAt)
-          ) : (
-            <RelativeTime at={row.kind === "report" ? row.item.at : row.item.createdAt} />
-          )}
-        </span>
+        {/* The relay does not say when a note was proposed. */}
+        {row.kind !== "memory" && (
+          <span className="shrink-0 text-muted-foreground text-xs">
+            {row.kind === "grant" ? (
+              expiryText(row.item.expiresAt, props.readAt)
+            ) : (
+              <RelativeTime at={row.kind === "report" ? row.item.at : row.item.createdAt} />
+            )}
+          </span>
+        )}
       </SectionRow>
       {open && (
         <div className="flex flex-col gap-2 px-2.5 pt-1 pb-3 text-sm">
@@ -227,6 +263,10 @@ function ApprovalRow(props: {
             // The whole report, as it will be posted.
             <p className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words">
               {row.item.text}
+            </p>
+          ) : row.kind === "memory" ? (
+            <p className="text-muted-foreground">
+              Approving gives this note to everyone's sessions with the persona.
             </p>
           ) : row.kind === "request" ? (
             <p className="text-muted-foreground">
@@ -248,10 +288,16 @@ function ApprovalRow(props: {
                 ? "Approve grant"
                 : row.kind === "report"
                   ? "Post report"
-                  : "Approve"}
+                  : row.kind === "memory"
+                    ? "Add to shared memory"
+                    : "Approve"}
             </Button>
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDecline}>
-              {row.kind === "report" ? "Discard" : "Decline"}
+              {row.kind === "report"
+                ? "Discard"
+                : row.kind === "memory"
+                  ? "Keep private"
+                  : "Decline"}
             </Button>
           </div>
         </div>

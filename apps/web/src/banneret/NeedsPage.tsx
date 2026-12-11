@@ -149,7 +149,10 @@ export function NeedsPage() {
       </ul>
     </Section>
   );
-  const personaItems = personaApprovals.lists.length + personaApprovals.reports.length;
+  const personaItems =
+    personaApprovals.lists.length +
+    personaApprovals.reports.length +
+    personaApprovals.memory.length;
   const offersApprovals = feed.approvalRequests || personaItems > 0;
   const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
   const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");

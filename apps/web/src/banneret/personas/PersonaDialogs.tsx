@@ -198,6 +198,49 @@ export function ShareDialog(props: {
   );
 }
 
+/** A note the person wants the persona to remember for everyone, once a manager approves it. */
+export function MemoryDialog(props: {
+  readonly onClose: () => void;
+  readonly onPropose: (text: string) => Promise<PersonaHubResult>;
+}) {
+  const [text, setText] = useState("");
+  const id = useId();
+  const { pending, problem, submit } = useSubmit(() => props.onPropose(text));
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Propose a memory note</DialogTitle>
+          <DialogDescription>
+            A persona manager sees the note and your name, and decides whether everyone gets it.
+            Until then, and if they keep it private, only your own chats use it.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={id}>Note</Label>
+            <Textarea
+              id={id}
+              value={text}
+              maxLength={4000}
+              onChange={(event) => setText(event.target.value)}
+            />
+            {problem && <Problem text={problem} />}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || !text.trim()}>
+            Propose note
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
 /** Editing the note on duty, or reviewing it at release: the next holder starts from it. */
 export function NoteDialog(props: {
   readonly release: boolean;

@@ -1027,7 +1027,8 @@ or its held reports
   rules**: Human approval, Persona judges or Accept automatically), buffering requests while on duty, and showing
   the holder's usage percentage. Each save changes only what was edited. A model list shorter than the minimum tier
   is refused.
-- **Memory proposals**: **Add to shared memory** or **Keep private**.
+- **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
+  [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
 
 **Manage personas** in the catalog (**Browse templates** while there are none) lists the built-in templates:
@@ -1092,6 +1093,7 @@ starts with `persona-chat-`, a namespace only the server creates
 | open  | a turn is refused, or the relay cannot be asked            | open; the turn does not start and the chat says why         |
 | open  | a new version is approved                                  | open; the next turn starts a relay session on that version  |
 | open  | **Share to persona reports** under a reply, then confirmed | open; the relay holds that reply as a report, marked shared |
+| open  | **Propose a memory note**, written and confirmed           | open; the note waits for a persona manager                  |
 | open  | the Hub restarts                                           | open; the next turn starts a new relay session              |
 
 - **Bundle.** The Hub accepts a bundle only if the SHA-256 of its canonical JSON is the approved hash. It writes
@@ -1107,6 +1109,21 @@ starts with `persona-chat-`, a namespace only the server creates
 - **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output.
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
+
+### Proposed memory
+
+**Propose a memory note**, beside the chat's privacy line, sends the text the person wrote to the relay as a
+proposal. A duty run has no such link, and the server refuses one from it. The relay refuses a note that looks like
+it holds a secret.
+
+| State   | Event                                              | Next    | Who gets the note in a session                 |
+| ------- | -------------------------------------------------- | ------- | ---------------------------------------------- |
+| none    | a person proposes it from their personal chat      | waiting | only the proposer, in their own personal chats |
+| waiting | a persona manager chooses **Add to shared memory** | shared  | everyone, in every session with the persona    |
+| waiting | a persona manager chooses **Keep private**         | private | only the proposer, in their own personal chats |
+
+Waiting notes show in **Needs you**, under Persona approvals, to a person with `persona.manage`, and on the
+persona's company settings. Holding the duty does not by itself let a person decide.
 
 ### Tools a persona may use
 
@@ -1224,7 +1241,9 @@ Besides "Moving a thread", what ships:
 - A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
-- Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- A proposed memory note raises no notification or Needs you badge, so a manager sees it when they open Needs
+  you or the persona's settings; its proposer is not told the decision, and the agent cannot propose one itself
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R22.
 - Company settings cannot edit a persona's tools, bundle settings or delegated permissions, remove a request
   rule, or go back to an earlier version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R2, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a

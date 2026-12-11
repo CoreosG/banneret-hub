@@ -1,6 +1,6 @@
 // Banneret Hub: personal chats with a company persona. A chat is an ordinary thread in its own No
 // project folder, in the reserved `persona-chat-` id namespace that only this file creates. The relay
-// admits every turn; nothing of the conversation leaves the machine except a reply the person shares.
+// admits every turn; only a reply the person shares or a memory note they write leaves the machine.
 // States: docs/hub/map/orchestrators.md, "Personal persona sessions".
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
@@ -345,6 +345,21 @@ const share = Effect.fn("PersonaChats.share")(function* (threadId: string, messa
   return { kind: "shared", chat: view(threadId, saved) } as const;
 });
 
+/** Proposes the note the person wrote. Nothing is shared until a persona manager accepts it. */
+const propose = Effect.fn("PersonaChats.propose")(function* (threadId: string, text: string) {
+  const chat = yield* chatOf(threadId);
+  // A duty run works unattended on what someone else wrote; only a person's own chat proposes.
+  if (!chat || chat.duty) return UNAVAILABLE;
+  const shell = yield* (yield* ThreadManagementService).getThreadShell(ThreadId.make(threadId));
+  if (!shell) return UNAVAILABLE;
+  const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
+  if (!desk) return { kind: "off" } as const;
+  const model = yield* modelOf(shell.modelSelection);
+  if (!model) return { kind: "modelNotAllowed" } as const;
+  yield* desk.personal.propose(threadId, chat.personaId, model, text.trim());
+  return { kind: "proposed" } as const;
+});
+
 /** A chat knows its own relay, so the screens name only the thread. */
 const info = Effect.fn("PersonaChats.info")(function* (threadId: string) {
   const chat = yield* chatOf(threadId);
@@ -368,7 +383,8 @@ const useTemplate = Effect.fn("PersonaChats.useTemplate")(function* (
 
 /**
  * The actions that only read; every other one needs the person, never an agent. A persona's
- * settings are not here: they hold the instructions and the audit log.
+ * settings are not here: they hold the instructions and the audit log. Nor are proposed memory
+ * notes, which people write in their private chats.
  */
 const READS: ReadonlySet<PersonaHubAction["kind"]> = new Set([
   "catalog",
@@ -398,6 +414,8 @@ export const personaRpcHandlers = (person: Effect.Effect<boolean>) => ({
           return yield* info(action.threadId);
         case "shareReply":
           return yield* share(action.threadId, action.messageId);
+        case "proposeMemory":
+          return yield* propose(action.threadId, action.text);
         case "templates":
           return TEMPLATES;
         case "useTemplate":
