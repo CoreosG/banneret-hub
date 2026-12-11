@@ -72,8 +72,9 @@ export const runSchedule = Effect.fn("BanneretProvenance.runSchedule")(function*
   );
 });
 
+// The list stream re-reads on its own reader connection, so notify only after the commit.
 export const enableScheduleAsCaller =
-  (sql: SqlClient.SqlClient) =>
+  (sql: SqlClient.SqlClient, notifyChanged: Effect.Effect<void>) =>
   <I extends { readonly id: ScheduledTaskId; readonly enabled: boolean }, R>(
     operation: (input: I) => Effect.Effect<{ task: ScheduledTask }, ScheduledTaskError, R>,
   ) =>
@@ -97,6 +98,7 @@ export const enableScheduleAsCaller =
         }),
       )
       .pipe(
+        Effect.tap(() => notifyChanged),
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
@@ -149,7 +151,7 @@ export const moveSchedulesAsCaller =
       );
 
 export const saveScheduleAsCaller =
-  (sql: SqlClient.SqlClient) =>
+  (sql: SqlClient.SqlClient, notifyChanged: Effect.Effect<void>) =>
   <I extends ReadonlyArray<unknown>, A extends { task: ScheduledTask }, R>(
     save: (...args: I) => Effect.Effect<A, ScheduledTaskError, R>,
   ) =>
@@ -166,6 +168,7 @@ export const saveScheduleAsCaller =
         }),
       )
       .pipe(
+        Effect.tap(() => notifyChanged),
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
