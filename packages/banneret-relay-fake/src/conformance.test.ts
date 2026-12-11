@@ -11270,6 +11270,30 @@ describe("chat contract", () => {
     expect(await meIn(reader, id)).toMatchObject({ muted: true, mentions: 1 });
   });
 
+  it("takes logins with a dot or an underscore and mentions those people", async () => {
+    const dotted = await enrol({ login: newLogin() + ".example" }),
+      scored = await enrol({ login: newLogin() + "_example" });
+    const id = await teamChannel(dotted),
+      dottedId = await personOf(dotted),
+      scoredId = await personOf(scored);
+    await call(scored, "PUT", "/relay/v1/chat/conversations/" + id + "/members/" + scoredId);
+    for (const [from, to, toId] of [
+      [dotted, scored, scoredId],
+      [scored, dotted, dottedId],
+    ] as const) {
+      const posted = await call(from, "POST", "/relay/v1/chat/messages", {
+        conversationId: id,
+        key: randomText(5),
+        text: "Over to @" + to.login + ".",
+      });
+      expectSchema("ChatMessage", posted.body);
+      expect(posted.body).toMatchObject({
+        author: { login: from.login },
+        mentions: [{ kind: "person", id: toId }],
+      });
+    }
+  });
+
   it("counts a mention in a reply thread as a mention of the conversation, and no unread message", async () => {
     const creator = await enrol(),
       reader = await enrol();

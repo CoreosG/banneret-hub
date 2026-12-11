@@ -1,6 +1,12 @@
+import {
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { budget, entry, LIMITS, models } from "./fixtures.testkit";
 import {
+  addModelChoices,
   barShape,
   boxLabel,
   budgetLabel,
@@ -15,6 +21,8 @@ import {
   percentLabel,
   problemText,
   roundupModeText,
+  shippedAnswering,
+  shippedModels,
   tokensLabel,
   waitingLine,
 } from "./logic";
@@ -133,4 +141,57 @@ it("accepts only fade days and idle minutes the server would keep", () => {
     expect(noteFadeFrom({ ...typed, ...bad })).toBeNull();
   expect(["5", "30", "10080"].map(idleMinutesFrom)).toEqual([5, 30, 10080]);
   expect(["4", "10081", ""].map(idleMinutesFrom)).toEqual([null, null, null]);
+});
+
+const provider = (
+  id: string,
+  driver: string,
+  extra: { enabled?: boolean; installed?: boolean; models?: ReadonlyArray<[string, string]> } = {},
+) => ({
+  instanceId: ProviderInstanceId.make(id),
+  driver: ProviderDriverKind.make(driver),
+  displayName: id,
+  enabled: extra.enabled ?? true,
+  installed: extra.installed ?? true,
+  models: (extra.models ?? []).map(([slug, name]) => ({
+    slug,
+    name,
+    isCustom: false,
+    capabilities: null,
+  })),
+});
+const small = (driver: string) =>
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make(driver)]!;
+
+it("names the shipped model of each provider that is on", () => {
+  const shipped = shippedModels([
+    provider("Claude", "claudeAgent", { models: [[small("claudeAgent"), "Haiku"]] }),
+    // Its model list has not arrived, so the model is named by its id.
+    provider("Codex", "codex"),
+    provider("Ollama", "ollama"),
+    provider("Off", "codex", { enabled: false }),
+    provider("Missing", "cursor", { installed: false }),
+  ]);
+  expect(shipped.map(({ provider, model }) => [provider, model])).toEqual([
+    ["Claude", "Haiku"],
+    ["Codex", small("codex")],
+    ["Ollama", null],
+  ]);
+  expect(shippedAnswering(shipped)).toBe("The chat provider's small model");
+  expect(shippedAnswering(shipped.slice(0, 1))).toBe("Haiku");
+  expect(shippedAnswering(shipped.slice(2))).toBe("No model");
+});
+
+it("offers the enabled model APIs in Add model, apart from the providers", () => {
+  const choices = addModelChoices(
+    [
+      provider("claude", "claudeAgent"),
+      provider("signed-out", "codex", { installed: false }),
+      provider("openrouter", "openrouter"),
+      provider("paused-api", "openai", { enabled: false }),
+    ],
+    { openrouter: {}, "paused-api": {} },
+  );
+  expect(choices.providers.map((entry) => entry.instanceId)).toEqual(["claude"]);
+  expect(choices.modelApis.map((entry) => entry.instanceId)).toEqual(["openrouter"]);
 });

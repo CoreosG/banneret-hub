@@ -1645,6 +1645,8 @@ client accepts new values. Request bodies are closed.
 - Every id is an opaque string matching `^[A-Za-z0-9_-]{1,64}$` (T3's `environmentId` allows up to 128). Clients
   never parse ids.
 - No GitHub numeric id leaves the relay's GitHub adapter; people are `id` plus a display `login`.
+- A `login` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, so it can hold dots and underscores. In message text
+  `@<login>` mentions that person, and a `.` after it is punctuation.
 - Timestamps are RFC 3339 in UTC, ending in `Z`.
 
 ## Contract boundaries
@@ -3136,7 +3138,7 @@ The tools the source check looks for:
 | `tasks` | `tasks_list_boards`, `tasks_list_tasks`, `tasks_read`, `tasks_claim`, `tasks_release` | none |
 | `changes` | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none |
 | `identity` | `identity_list_members`, `identity_is_member`, `identity_second_factor` | none |
-| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_grant`, `repoaccess_revoke` |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_is_private`, `repoaccess_grant`, `repoaccess_revoke` |
 
 The other capabilities keep the tool sets the Hub's plugin kit documents.
 

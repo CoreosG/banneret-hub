@@ -348,6 +348,13 @@ describe("relay v1 contract", () => {
       expect(spec.check("ChatMessage", { ...line, detail })).not.toBeNull();
   });
 
+  it("takes a login with dots or underscores, and no separator a claim line uses", () => {
+    for (const login of ["ada.example", "ada_example", "a".repeat(100)])
+      expect(spec.check("Login", login), login).toBeNull();
+    for (const login of [".ada", "_ada", "ada example", "ada/hub", "@ada", "a".repeat(101)])
+      expect(spec.check("Login", login), login).not.toBeNull();
+  });
+
   it("compiles every schema", () => {
     const components = readOpenApi().components as { schemas: Record<string, unknown> };
     expect(spec.schemaNames.toSorted()).toEqual(Object.keys(components.schemas).toSorted());

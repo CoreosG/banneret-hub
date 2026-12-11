@@ -27,7 +27,7 @@ export const OpenToken = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
 
 const BoardCardKind = OpenToken;
 
-const Login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/);
+const Login = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
 
 const PersonRef = z.object({
   id: Id,

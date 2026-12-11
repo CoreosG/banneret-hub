@@ -8,11 +8,13 @@ import {
   type CompanyMemoryPolicy,
   type CompanyToolPolicy,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
@@ -20,7 +22,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
-import { BanneretEnrolment, enterpriseWorkspaceId } from "./relay/Enrolment.ts";
+import {
+  BanneretEnrolment,
+  configuredPoolHostId,
+  enterpriseWorkspaceId,
+  poolResources,
+} from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { retryLockedRename } from "./retryLockedRename.ts";
 
@@ -49,12 +56,10 @@ export interface FeatureService {
     localWorkspaceId?: string,
   ) => Effect.Effect<CompanyMemoryPolicy | null | undefined>;
   /**
-   * The companies this machine has joined, including a join in repair that still holds a policy and a
-   * damaged saved join, whose relay origin is unknown.
+   * Whether the company that provides this pool host leaves the feature unlocked. That company is the
+   * one joined company whose relay lists this host in its pool; without exactly one, the answer is no.
    */
-  readonly joinedCompanies: Effect.Effect<
-    ReadonlyArray<{ readonly relayOrigin?: string; readonly workspaceId: string }>
-  >;
+  readonly hostAllows: (feature: BanneretFeature) => Effect.Effect<boolean>;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
   readonly changes: Stream.Stream<void>;
@@ -65,7 +70,7 @@ export class Features extends Context.Reference<FeatureService>("t3/banneret/Fea
     enabled: (feature) => Effect.succeed(banneretFeatureEnabled(feature, () => undefined)),
     toolPolicy: () => Effect.undefined,
     memoryPolicy: () => Effect.undefined,
-    joinedCompanies: Effect.succeed([]),
+    hostAllows: () => Effect.succeed(false),
     set: () =>
       Effect.fail(new BanneretFeatureError({ message: "Feature settings are unavailable." })),
     watch: Stream.make({ choices: [] }),
@@ -232,21 +237,62 @@ export const layer = Layer.effect(
       readCompanyPolicy(origin, localWorkspaceId).pipe(
         Effect.provideService(BanneretEnrolment, enrolment),
       );
+    // The shared hosts each relay's pool listed when last read. A relay that cannot be read keeps
+    // its last answer; one never read lists nothing.
+    const pools = new Map<string, { hosts: ReadonlySet<string>; staleAt: number }>();
+    const firstRead = yield* Semaphore.make(1);
+    const scope = yield* Effect.scope;
+    const readPool = Effect.fnUntraced(function* (relayOrigin: string) {
+      const read = yield* poolResources({ relayOrigin }).pipe(
+        Effect.provideService(BanneretEnrolment, enrolment),
+        Effect.timeout("10 seconds"),
+        Effect.option,
+      );
+      const hosts = Option.match(read, {
+        onNone: () => pools.get(relayOrigin)?.hosts ?? new Set<string>(),
+        onSome: (pool) =>
+          new Set(pool.hosts.flatMap((host) => (host.kind === "personal" ? [] : [host.hostId]))),
+      });
+      const staleAt = (yield* Clock.currentTimeMillis) + (Option.isSome(read) ? 300_000 : 30_000);
+      pools.set(relayOrigin, { hosts, staleAt });
+      return hosts;
+    });
+    // Every file a pool host sends asks this, so only the first read of a relay is waited for. A
+    // stale answer is given at once and read again behind it.
+    const poolHosts = Effect.fnUntraced(function* (relayOrigin: string) {
+      const known = pools.get(relayOrigin);
+      if (known === undefined)
+        return yield* firstRead.withPermits(1)(
+          Effect.suspend(() => {
+            const read = pools.get(relayOrigin);
+            return read ? Effect.succeed(read.hosts) : readPool(relayOrigin);
+          }),
+        );
+      const now = yield* Clock.currentTimeMillis;
+      if (now >= known.staleAt) {
+        // Marked first, so one request starts the read.
+        pools.set(relayOrigin, { hosts: known.hosts, staleAt: now + 30_000 });
+        yield* readPool(relayOrigin).pipe(Effect.forkIn(scope, { startImmediately: true }));
+      }
+      return known.hosts;
+    });
     const service = {
-      joinedCompanies: Effect.zipWith(
-        enrolment.list,
-        enrolment.unreadableWorkspaces,
-        (views, damaged) => {
-          const joined = views.filter(
-            (view) => view.state === "configured" || view.featurePolicy !== undefined,
-          );
-          const known = new Set(joined.map((view) => view.workspaceId));
-          return [
-            ...joined,
-            ...damaged.filter((id) => !known.has(id)).map((workspaceId) => ({ workspaceId })),
-          ];
-        },
-      ),
+      hostAllows: Effect.fn("BanneretFeatures.hostAllows")(function* (feature) {
+        const hostId = configuredPoolHostId();
+        if (hostId === undefined) return false;
+        // A join in repair still counts while it holds a policy.
+        const joined = (yield* enrolment.list).filter(
+          (view) => view.state === "configured" || view.featurePolicy !== undefined,
+        );
+        const [provider, ...others] = yield* Effect.filter(joined, (view) =>
+          Effect.map(poolHosts(view.relayOrigin), (hosts) => hosts.has(hostId)),
+        );
+        if (provider === undefined || others.length > 0) return false;
+        const { policy } = yield* companyPolicy(undefined, provider.workspaceId);
+        return banneretFeatureEnabled(feature, (key) =>
+          banneretFeatureValue(key, policy, undefined),
+        );
+      }),
       toolPolicy: Effect.fn("BanneretFeatures.toolPolicy")(function* (origin, localWorkspaceId) {
         const { policy } = yield* companyPolicy(origin, localWorkspaceId);
         return policy === null ? null : policy?.tools;

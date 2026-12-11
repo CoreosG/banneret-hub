@@ -9,6 +9,7 @@ The section "Memory scopes and memory models" is an approved direction, 2026-12-
 [Memory page](../map/memory.md#change-memory-page-edits-and-undo-state-tables), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
+The memory models settings name the shipped model while the list is empty and offer model APIs in **Add model**.
 Chat summaries, rule reminders and note capture (R4) run on the memory models list (S15, S18). Idle learning (S36) and settable
 fade times (S37) are built, with their rows in Settings → Memory. The remaining memory behavior is specified below
 and tracked in the map's [known gaps](../map/memory.md#known-gaps).
@@ -404,6 +405,8 @@ Each recommendation is an agent decision.
 - Agent decision, pending review: "Same provider only" is judged against the provider whose turns are read, so a summary refreshed at a switch stays with the provider before it.
 - Agent decision, pending review: with "Same provider only" on, reminders leave another provider's home-folder rule files out; files in the project count as shared.
 - Agent decision, pending review: a model API entry counts as remote even when its address is on this machine, so it needs "Same provider only" off.
+- Agent decision, pending review: **Add model** offers the enabled model APIs set up in Settings → Providers, and says a picked one is used only while "Same provider only" is off.
+- Agent decision, pending review: while the list is empty, settings name the shipped model of every provider that is on, because which one runs depends on the chat.
 - Agent decision, pending review: a reminder check on running work gets 20 seconds, one at a time per chat; the check before a turn keeps 1.5 seconds.
 - Agent decision, pending review: idle learning ships off, with 30 minutes as the idle time. The person turns it
   on in Settings → Memory, which writes `memory-capture.json`.

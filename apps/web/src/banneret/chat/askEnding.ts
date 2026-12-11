@@ -104,13 +104,17 @@ export function handoffStatus(h: HandoffFacts, holder?: string) {
   return { text: words[h.state](), code: part ? `${h.state}: ${part}` : h.state };
 }
 
-/** Why an offer the receiver's own rule covers is still open; null for every other offer. */
-export function handoffWaiting(h: Pick<Handoff, "state" | "waitsForOrchestrator">) {
-  return h.state === "offered" && h.waitsForOrchestrator
-    ? {
-        text: "No orchestrator is set up, so this hand-off waits for you to accept it.",
-        code: "no_orchestrator",
-      }
+/** Why a hand-off the Hub would carry on by itself still waits; null for every other one. */
+export function handoffWaiting(h: Pick<Handoff, "state" | "step" | "waitsForOrchestrator">) {
+  if (!h.waitsForOrchestrator) return null;
+  const next =
+    h.state === "offered"
+      ? "waits for you to accept it."
+      : h.state === "accepted" && h.step === "waiting_take"
+        ? "waits. Your Hub takes the task once you set one up."
+        : null;
+  return next
+    ? { text: `No orchestrator is set up, so this hand-off ${next}`, code: "no_orchestrator" }
     : null;
 }
 

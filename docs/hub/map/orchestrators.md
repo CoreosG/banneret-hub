@@ -257,6 +257,23 @@ empty and the thread inside the workspace, nothing is asked.
 
 Settle and Delete are T3's own thread actions. Settle, Archive and Delete end the role through the cleaner above.
 
+### Project orchestrator offers
+
+The main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
+project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
+requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
+offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
+the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
+project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
+the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
+day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
+orchestrator again**. The server's list also gives each project orchestrator's status,
+running agents and last report (the newest open item it raised, tagged with its project) and suggests demoting
+one after 14 days with no agents and no report. The main orchestrator's chat shows each suggestion as a card with
+the reasons, **Demote** and **Keep**. Demote leaves the thread an ordinary thread; Keep asks again after another
+14 quiet days ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39)
+[apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
+
 ### Moving a thread
 
 The thread menu's **Move to…**, the `thread.move` shortcut (mod+alt+m) and the command palette's **Move thread to…**
@@ -1149,8 +1166,9 @@ run.
   allows once the old hold times out, they are back, and none is posted until they choose **Post report**.
 - **A report is posted once.** Before posting, the Hub asks the relay whether the request still waits for a report,
   so a post whose answer was lost is not sent again [apps/server/src/banneret/relay/Personas.ts].
-- **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
-  and it is off again at the next duty.
+- **Auto-post** is off. The holder turns it on with **Auto-post reports** in the Duty card of the persona's page,
+  shown only on the machine that holds the duty [apps/web/src/banneret/personas/PersonasPage.tsx]. Later reports are
+  then posted at once; reports already waiting still wait. It is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed
   sentence unless auto-post is on, so no text a run wrote leaves the machine before the holder releases it.
 
@@ -1250,8 +1268,13 @@ A hand-off that the receiver's own rule covers is checked before it is accepted.
 send it to, nothing is accepted or claimed: the offer waits for a click, its card says "No orchestrator is set up, so
 this hand-off waits for you to accept it.", and the receiver's Needs you item for it says the same. **Start working
 here** and **Just claim it** still work on the click. Once there is an orchestrator, the next check accepts the offer.
-Each machine works this out for itself and keeps it in memory
-[apps/server/src/banneret/chat/Handoffs.ts] [apps/web/src/banneret/chat/HandoffCards.tsx].
+
+A hand-off already accepted for **Send to my orchestrator**, by rule or by click, whose orchestrator is gone before the
+take, waits too, with nothing claimed. Its card says "No orchestrator is set up, so this hand-off waits. Your Hub takes
+the task once you set one up.", and **Take now** answers "Nothing was taken. No orchestrator is set up." with the **Set
+up orchestrator** action. Once the relay lists it as stalled, that Needs you item gives the reason as well. Each machine
+works this out for itself and keeps it in memory [apps/server/src/banneret/chat/Handoffs.ts]
+[apps/web/src/banneret/chat/HandoffCards.tsx].
 
 `banneret_route_task` tells the main orchestrator to find the project orchestrator here or on a linked machine,
 and, if none exists, to agree with the person where to create one and ask the person to mark it
@@ -1303,9 +1326,9 @@ Besides "Moving a thread", what ships:
 
 ## Known gaps
 
-- A hand-off already accepted, whose orchestrator is gone before the take, waits with nothing taken and the Hub only
-  logs it. **Take now** on its card then shows the notice titled "Taken. No orchestrator to send it to.", although
-  nothing was taken → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R50.
+- An accepted hand-off that waits for an orchestrator is not in Needs you until the relay lists it as stalled, and its
+  card gives the reason only when read through the machine chosen to take the task →
+  [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R50.
 - Default designation is per machine: a person with three machines can have three Default mains, and a Default
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
   that nobody took over from each other, set before the relay held them, are both left alone.
@@ -1321,9 +1344,10 @@ Besides "Moving a thread", what ships:
 - A duty run that ends its turn while a command or monitor it left in the background is still going makes what it
   had written the report, and a run still going when the Hub restarts is started again
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- Auto-post has no switch on any screen, Needs you shows a newly held report only when it is next opened or the
-  company feed changes, and a held report is lost when its duty ends. The switch needs an approved mockup
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- Needs you shows a newly held report only when it is next opened or the company feed changes, and a held report is
+  lost when its duty ends → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- **Auto-post reports** has no approved mockup, and it also shows on a machine whose duty loop is off, where it
+  changes nothing → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
@@ -1337,19 +1361,6 @@ Besides "Moving a thread", what ships:
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
   R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
-- Project orchestrator offer: the main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
-  project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
-  requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
-  offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
-  the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
-  project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
-  the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
-  day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-  orchestrator again**. The server's list also gives each project orchestrator's status,
-  running agents and last report (the newest open item it raised, tagged with its project) and suggests Demote or
-  Keep after 14 days with no agents and no report; no screen shows that suggestion yet
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39
-  [apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
 
 ## Decisions
 
