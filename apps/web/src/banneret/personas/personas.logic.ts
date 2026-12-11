@@ -1,17 +1,21 @@
 // Banneret Hub: company persona screens as pure functions. `personaAbilities` is the one place the
 // screens decide what a person may do; the relay stays authoritative and refuses anything else.
-import type {
-  PersonaFeature,
-  PersonaHubGrant,
-  PersonaHubItem,
-  PersonaHubModel,
-  PersonaHubNote,
-  PersonaHubRequest,
-  PersonaHubResult,
-  PersonaHubRule,
-  PersonaHubSettings,
-  ServerProvider,
+import {
+  PersonaHubBundleSettings,
+  type PersonaFeature,
+  type PersonaHubGrant,
+  type PersonaHubItem,
+  type PersonaHubModel,
+  type PersonaHubNote,
+  type PersonaHubRequest,
+  type PersonaHubResult,
+  type PersonaHubRule,
+  type PersonaHubSettings,
+  type PersonaHubTool,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface PersonaAbilities {
   /** Chat with a persona privately, on one's own usage. */
@@ -247,6 +251,43 @@ export function modelLines(text: string): ReadonlyArray<PersonaHubModel> | null 
   }
   return [...models.values()];
 }
+
+/** A tool of the bundle as one row of the editor holds it. */
+export interface ToolDraft {
+  readonly name: string;
+  readonly repositoryAccess: boolean;
+  readonly permission: string;
+}
+
+/** The tools as typed, or null while one has no name or two share one. */
+export function bundleTools(
+  drafts: ReadonlyArray<ToolDraft>,
+): ReadonlyArray<PersonaHubTool> | null {
+  const tools = new Map<string, PersonaHubTool>();
+  for (const draft of drafts) {
+    const name = draft.name.trim();
+    if (!name || tools.has(name)) return null;
+    const permission = draft.permission.trim();
+    tools.set(name, {
+      name,
+      repositoryAccess: draft.repositoryAccess,
+      ...(permission && { permission }),
+    });
+  }
+  return [...tools.values()];
+}
+
+/** One tool as a manager reviews it, with what the relay asks before admitting a call to it. */
+export const toolText = ({ name, repositoryAccess, permission }: PersonaHubTool) =>
+  [name, repositoryAccess && "works on a repository", permission && `needs ${permission}`]
+    .filter(Boolean)
+    .join(" · ");
+
+const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings);
+
+/** Whether the typed settings can be saved: nothing, or one JSON object. */
+export const isBundleSettings = (text: string) =>
+  !text.trim() || Option.isSome(decodeBundleSettings(text));
 
 /** "Version 7 approved · Version 8 ready for review". */
 export function bundleStatus(settings: PersonaHubSettings): string {
