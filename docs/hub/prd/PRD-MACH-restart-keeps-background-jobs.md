@@ -2,13 +2,17 @@
 
 ## Status
 
-Approved PRD · 2026-12-02. Partly built.
+Approved PRD · 2026-12-02. Partly built: R5's counts can be read; nothing shows them yet (R6).
 
 ## Current behaviour
 
 - R1 to R4 on Linux, macOS and Windows, and R7, are in the code
   ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Jobs").
-- Not built: R5 and R6.
+- R5's counts are in the code as one server read, `server.banneretRestartImpact`, which also asks linked machines
+  ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "What a restart would stop").
+- Not built: R6. No confirmation, in the app or on the command line, shows the counts or changes its default. The
+  sidebar's totals and its default are worked out in code that no dialog calls yet
+  [apps/web/src/components/sidebar/updateEverything.logic.ts].
 - No test runs criterion 1 or 2 through a restart of a real service. A test stops an agent slice beside a running
   job instead [apps/server/src/banneret/jobs/Jobs.test.ts].
 - Criterion 5 was run once by hand on macOS 26.6 with a stand-in launchd agent in place of the service: after its
@@ -92,7 +96,7 @@ ending the task ends the processes it started has no test. The launcher's swap s
 server's own process-tree kill uses `taskkill /T /F`
 [packages/provider-acp/src/server/AcpSessionRuntime.ts:1045-1062]. No scopes exist.
 
-**What a person is told:** `banneret update` says that a restart "interrupts anything running in it: agent turns,
+**What a person is told** (before the read above existed, and still): `banneret update` says that a restart "interrupts anything running in it: agent turns,
 terminals, remote clients", and asks once [apps/server/src/cli/update.ts:478-490]. It names no count.
 `banneret service restart` asks nothing [apps/server/src/cli/service.ts:295-312]. The sidebar's Update everything and
 the desktop app's reinstall restart every server they host without naming what is running
@@ -264,6 +268,19 @@ makes a restart end jobs.
   hash.
 - **Counts come from the machine that restarts.** A remote machine's server counts its own processes, because only
   it can see them; the client asks when the confirmation opens. Basis: counts go stale in seconds.
+
+- Agent decision, pending review: the read counts what R5 lists plus kept jobs; scheduled runs that are due are not
+  counted, because the restart mockup does not list them.
+- Agent decision, pending review: the read also names up to ten thread titles of the machine that answers (never a
+  command line); a linked machine sends counts only.
+- Agent decision, pending review: besides the client reading each machine over its own connection (R6), the server
+  asks its linked machines for them, only for a person's session, and gives each one 3 s before calling it unknown.
+- Agent decision, pending review: any current peer link may read the counts, whatever its access level, because
+  they are numbers only.
+- Agent decision, pending review: the confirmation (it waits for its mockup's approval) and the command line's
+  prompts (criteria 9 to 11, which need no mockup) come after the read, so this step changes nothing a person sees.
+- Agent decision, pending review: "other processes" leaves out each agent's own CLI, terminal shells, the preview
+  browser and the server's helpers; without agent scopes it is what runs below a CLI known by name.
 
 ## Folds into
 

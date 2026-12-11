@@ -335,6 +335,27 @@ On Windows:
 
 `banneret service uninstall` and `banneret uninstall` leave jobs running and say how many.
 
+### What a restart would stop
+
+One read, `server.banneretRestartImpact`, counts what a restart or update would end. Nothing shows it yet.
+[apps/server/src/banneret/restartImpact.ts] [apps/server/src/banneret/linkedRestartImpact.ts]
+
+| Count             | What it is                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------------- |
+| Replies           | threads with a turn running or waiting                                                             |
+| Terminal commands | terminals with a command running                                                                   |
+| Other processes   | on Linux with agent scopes, their members less each agent's CLI; otherwise what runs below the CLI |
+| Threads           | threads the three counts above belong to                                                           |
+| Kept jobs         | running `banneret job run` jobs                                                                    |
+
+- The dialog that will show them reads each machine over its own connection, without the linked ones.
+- The caller says `update` or `restart`. An update under the background service swaps the server, so without agent
+  scopes it counts no other processes, except on Windows.
+- This machine's reply also names up to ten of those threads. No reply carries a command line.
+- For a person's session it also asks each linked machine, all at once, over `GET /api/links/restart-impact`.
+  A linked machine sends counts only, with no titles, and only while linked environments are on there.
+- A count that fails, and a linked machine that does not answer within 3 s, is unknown, never zero.
+
 ### CLI
 
 `banneret` keeps every upstream command [apps/server/src/binCli.ts:72-121]:
@@ -495,9 +516,14 @@ pairs, opens a company project thread, sends a message and answers a provider re
 - Background processes that agents start from a thread (`tmux`, `nohup`, shells left running) end or survive by how
   the server stops. A unit restart ends them on macOS and on Linux without agent scopes; with scopes the next server
   start stops them. A launcher swap (an update handoff, a crash restart) leaves processes outside the server's tree
-  running on macOS and on Linux without scopes. The warning before an update or restart names no count.
-  Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. `banneret service restart` asks nothing. A
-  command started with `banneret job run` survives. No test runs a Windows job against a real Task Scheduler.
+  running on macOS and on Linux without scopes.
+  Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. A command started with `banneret job run`
+  survives. No test runs a Windows job against a real Task Scheduler.
+- No warning before an update or restart shows the counts yet: Update everything, the desktop reinstall and
+  `banneret update` name none, and `banneret service restart` and `service stop` ask nothing.
+- The count of other processes includes servers an idle agent session keeps running, such as MCP servers. Without
+  agent scopes it names no thread for them, and knows only the Codex, Claude, Cursor, OpenCode, Grok and
+  Antigravity CLIs by name, so it misses what other providers' agents start. No test reads a real agent scope.
   → [PRD-MACH-restart-keeps-background-jobs](../prd/PRD-MACH-restart-keeps-background-jobs.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,
   telemetry on and T3 Connect recommended.
