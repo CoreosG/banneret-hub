@@ -1,4 +1,9 @@
-import { hasWorkspacePolicy, resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { installStoredWorkspacePolicy } from "./safeguards.ts";
+import {
+  hasWorkspacePolicy,
+  resolveWorkspacePolicy,
+  anyWorkspacePolicy,
+} from "./workspacePolicy.ts";
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` only
 // records a request that a confirmed device signs in the app (personRequests.ts), and no MCP tool grants.
 // `revoke` removes access at once and says whether the grant authority recorded it.
@@ -93,11 +98,13 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
       quietLogs: true,
     });
     return yield* Effect.gen(function* () {
+      yield* installStoredWorkspacePolicy(config.stateDir);
       const grants = yield* crossWorkspaceGrants;
       const requests = yield* personRequests;
       if (yield* hasWorkspacePolicy) yield* requests.ready;
       return yield* run(grants, yield* linkSessions, requests, config);
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
       ),
@@ -456,8 +463,7 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
         );
         const linked = yield* Effect.filter(inspected.links, grantsOnFor);
         const grantsEnabled =
-          (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
-          local.length + linked.length > 0;
+          (yield* anyWorkspacePolicy("crossWorkspaceGrants")) || local.length + linked.length > 0;
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
         if (!grantsEnabled)

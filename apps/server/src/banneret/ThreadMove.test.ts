@@ -95,8 +95,8 @@ import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
+  deviceConfirmation: true,
 }));
 
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
@@ -1254,7 +1254,7 @@ it.effect("an agent's orchestrator tool acts in its own workspace, named by its 
       expect(
         yield* Effect.flip(asCompany({ action: "set", workspace: companyWorkspaceId })),
       ).toMatchObject({
-        message: "Ask your person to make this main orchestrator change.",
+        message: "Only a confirmed device of the person can change the main orchestrator.",
       });
       expect(
         yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }),
@@ -1737,7 +1737,10 @@ it.effect(
               }),
             ),
           ),
-        ).toHaveProperty("message", "Ask your person to make this main orchestrator change.");
+        ).toHaveProperty(
+          "message",
+          "Only a confirmed device of the person can change the main orchestrator.",
+        );
         expect(
           yield* Effect.flip(moveThread({ threadId: id("in-personal"), projectId: company })),
         ).toHaveProperty("message", "This session cannot move threads between those workspaces.");
@@ -2504,3 +2507,4 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   });
 });
 import { BANNERET_THREAD_MOVE_WS_METHODS } from "@t3tools/contracts";
+import { everyToolAsks } from "./safeguards.testkit.ts";

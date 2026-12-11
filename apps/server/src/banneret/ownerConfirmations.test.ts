@@ -29,7 +29,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
-import { bindDeviceIdentity } from "./personDeviceIdentity.ts";
+import { proveDeviceIdentity } from "./personDeviceIdentity.ts";
 import { EnvironmentAuth, layerRuntime } from "../auth/EnvironmentAuth.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
@@ -93,13 +93,13 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
     scopes,
     ...(ownerKey && { proofKeyThumbprint: ownerKey }),
   });
-  const signPairing = Effect.fnUntraced(function* (origin: string) {
+  const signPairing = Effect.fnUntraced(function* (origin: string, audience: EnvironmentId) {
     const proof = yield* pairingRedirect(
       "http://127.0.0.1/t3code-peer-link",
       { getDescriptor: Effect.succeed(descriptor) },
       Context.get(context, ServerSecretStore),
       Effect.fail,
-    )(origin);
+    )(origin, audience);
     const challenge = Base64Url.encode(
       yield* Context.get(context, Digest.Digest)
         .digest(Digest.sha256, new TextEncoder().encode(proof.verifier))
@@ -222,7 +222,7 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
       bindPeerLinkEnvironment(
         sessionId,
         { peerLink: true, redirectUri, resource, codeChallenge },
-        verifier,
+        { verifier, audience: id },
       ).pipe(Effect.provideContext(context)),
     signPairing,
     shellKey: ownerShellKey.pipe(Effect.provideContext(context)),
@@ -260,7 +260,7 @@ type Host = Effect.Success<ReturnType<typeof host>>;
 const connect = Effect.fnUntraced(function* (from: Host, to: Host) {
   const session = yield* to.issueLink(from.id);
   const resource = `${to.origin}/mcp`;
-  const proof = yield* from.signPairing(to.origin);
+  const proof = yield* from.signPairing(to.origin, to.id);
   yield* to.bindLink(
     session.sessionId,
     proof.redirectUri,
@@ -449,7 +449,7 @@ it.live(
       yield* receiver.confirm(genuine);
       const fake = yield* receiver.issueLink(sender.id);
       const resource = `${receiver.origin}/mcp`;
-      const copied = yield* sender.signPairing(receiver.origin);
+      const copied = yield* sender.signPairing(receiver.origin, receiver.id);
       yield* receiver.bindLink(
         fake.sessionId,
         copied.redirectUri,
@@ -469,6 +469,33 @@ it.live(
         true,
       );
     }).pipe(withCompanyPolicy),
+);
+
+it.live("a pairing proof made for one host proves nothing to another it is replayed to", () =>
+  Effect.gen(function* () {
+    const sender = yield* host("sender");
+    const first = yield* host("first");
+    const second = yield* host("second");
+    // `first` receives the whole proof, then replays it to `second` under its own address, which
+    // is the one `second` reads from a request that names it.
+    const proof = yield* sender.signPairing(first.origin, first.id);
+    const present = (receiver: typeof first) =>
+      Effect.gen(function* () {
+        const session = yield* receiver.issueLink(sender.id);
+        yield* receiver.bindLink(
+          session.sessionId,
+          proof.redirectUri,
+          `${first.origin}/mcp`,
+          proof.challenge,
+          proof.verifier,
+        );
+        return yield* hasVerifiedPeerKey(session.sessionId).pipe(
+          Effect.provideContext(receiver.context),
+        );
+      });
+    expect(yield* present(second)).toBe(false);
+    expect(yield* present(first)).toBe(true);
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("withdraws a signing key before checking the next record in the batch", () =>
@@ -502,6 +529,63 @@ it.live("a withdrawal is terminal even when the owner signs a newer grant", () =
     expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
   }).pipe(withCompanyPolicy),
 );
+
+it.live("a withdrawal reaches a pairing that only later says which device it is", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const phone = makeDpopKey();
+    const receiver = yield* host("receiver", owner.thumbprint);
+    const pairing = yield* receiver.pairDevice();
+    yield* receiver.confirm(pairing.sessionId);
+    const at = yield* now;
+    const identity = `device:${phone.thumbprint}`;
+    const grant = decisionFor(receiver, owner, identity, true, at);
+    const withdrawal = decisionFor(receiver, owner, identity, false, at);
+    expect(yield* ingest(receiver, [withdrawal])).toEqual([withdrawal]);
+    expect((yield* receiver.record)?.confirmed).toContain(pairing.sessionId);
+
+    yield* personDevicesHandler(
+      { sessionId: pairing.sessionId, scopes },
+      receiver.auth,
+    )({
+      action: "identify",
+      proof: phone.sign({
+        method: "POST",
+        url: personDeviceIdentityUrl(receiver.id, pairing.sessionId),
+        token: "unused",
+        iat: Math.floor(at / 1000),
+      }),
+    }).pipe(Effect.provideContext(receiver.context));
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+
+    // The older grant, replayed by any route, brings nothing back.
+    yield* receiver.apply(grant);
+    expect(yield* ingest(receiver, [grant])).toEqual([]);
+    expect(yield* Effect.flip(receiver.confirm(pairing.sessionId))).toMatchObject({
+      code: "withdrawn",
+    });
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+  }).pipe(withCompanyPolicy),
+);
+
+it("hands a decision store larger than the request limit to a peer in pages that fit it", () => {
+  const gossip = makeOwnerGossip();
+  // The largest record the schema takes, with characters that double when the envelope escapes them.
+  const records = Array.from({ length: 300 }, (_, index): SignedOwnerConfirmation => ({
+    payload: `${index}`.padEnd(2048, '"'),
+    signature: "s".repeat(4096),
+    signer: "device",
+  }));
+  gossip.refresh(records, []);
+  const received: SignedOwnerConfirmation[] = [];
+  let page = gossip.page();
+  while (page.decisions.length > 0) {
+    expect(JSON.stringify(JSON.stringify(page)).length).toBeLessThan(1024 * 1024);
+    received.push(...page.decisions);
+    page = gossip.page(page.cursor);
+  }
+  expect(received).toEqual(records);
+});
 
 it.live(
   "carries shell withdrawals in both directions over a one-way link after owner authorization",
@@ -588,7 +672,12 @@ it.live(
           iat,
         });
       const bind = (attestation: string) =>
-        bindDeviceIdentity(pairing.sessionId, attestation).pipe(Effect.provideContext(b.context));
+        proveDeviceIdentity(pairing.sessionId, attestation).pipe(
+          Effect.flatMap((identity) =>
+            identity ? identity.adopt.pipe(Effect.as(true)) : Effect.succeed(false),
+          ),
+          Effect.provideContext(b.context),
+        );
       expect(yield* bind(proof(a))).toBe(false);
       expect(yield* bind(proof(b))).toBe(true);
       expect(yield* bind(proof(b, makeDpopKey()))).toBe(false);
@@ -600,7 +689,7 @@ it.live("asks for proof of a pairing's key only where device confirmation is on"
     const sender = yield* host("sender");
     const receiver = yield* host("receiver");
     const unproven = yield* receiver.issueLink(sender.id);
-    const pairing = yield* sender.signPairing(receiver.origin);
+    const pairing = yield* sender.signPairing(receiver.origin, receiver.id);
     // An older host names its key but signs no challenge.
     yield* receiver.bindLink(
       unproven.sessionId,

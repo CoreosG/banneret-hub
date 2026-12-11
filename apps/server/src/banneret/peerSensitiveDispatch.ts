@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { toolAsksFirst } from "./workspacePolicy.ts";
 import { OrchestratorMcpFailure, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -73,10 +73,10 @@ const guardPeerDispatch =
           code: "capability_denied",
           message: sensitiveApprovalRequired,
         });
-      const sourceRequiresApproval = yield* resolveWorkspacePolicy("approvals", {
-        environmentId: here,
-        ...(input.sender && { threadId: input.sender.threadId }),
-      });
+      const sourceRequiresApproval = yield* toolAsksFirst(
+        { tool: input.tool },
+        { environmentId: here, ...(input.sender && { threadId: input.sender.threadId }) },
+      );
       const args = structuredClone(input.arguments);
       const limits = { ...input.limits };
       const { tool, environmentId } = input;

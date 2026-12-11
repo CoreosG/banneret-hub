@@ -43,8 +43,16 @@ export const ownerShellKey = Effect.map(
   hostPublicKey,
 );
 
-const pairingPayload = (environmentId: string, key: string, resource: string, challenge: string) =>
-  JSON.stringify(["banneret-peer-pairing", environmentId, key, resource, challenge]);
+// `audience` is the environment being paired with. `resource` alone does not name it: a receiver reads
+// its own address from the request, so a host that was handed this proof could replay it with that address.
+const pairingPayload = (
+  audience: string,
+  environmentId: string,
+  key: string,
+  resource: string,
+  challenge: string,
+) =>
+  JSON.stringify(["banneret-peer-pairing-v2", audience, environmentId, key, resource, challenge]);
 
 export const pairingRedirect = <E, R>(
   redirectUri: string,
@@ -52,7 +60,7 @@ export const pairingRedirect = <E, R>(
   secrets: ServerSecretStore["Service"],
   failStorage: (error: Effect.Error<ReturnType<typeof signingSeed>>) => Effect.Effect<never, E, R>,
 ) =>
-  Effect.fn("Banneret.pairingRedirect")(function* (origin: string) {
+  Effect.fn("Banneret.pairingRedirect")(function* (origin: string, audience: EnvironmentId) {
     const seed = yield* signingSeed(secrets).pipe(Effect.catch(failStorage));
     const url = new URL(redirectUri);
     const { environmentId } = yield* environment.getDescriptor;
@@ -60,7 +68,9 @@ export const pairingRedirect = <E, R>(
     const nonce = NodeCrypto.randomBytes(16);
     const signature = NodeCrypto.sign(
       null,
-      Buffer.from(pairingPayload(environmentId, key, `${origin}/mcp`, nonce.toString("base64url"))),
+      Buffer.from(
+        pairingPayload(audience, environmentId, key, `${origin}/mcp`, nonce.toString("base64url")),
+      ),
       privateKey(seed),
     );
     // PKCE commits the recipient's single-use OAuth code to this private proof.
@@ -81,9 +91,11 @@ export const verifiedPairingKey = (
   resource: string | undefined,
   challenge: string | undefined,
   verifier: string | undefined,
+  audience: EnvironmentId | undefined,
 ) => {
   const key = URL.parse(redirectUri)?.searchParams.get("orchestratorKey");
   if (
+    !audience ||
     !resource ||
     !challenge ||
     !key ||
@@ -96,7 +108,13 @@ export const verifiedPairingKey = (
   const proof = Buffer.from(verifier, "base64url");
   if (proof.toString("base64url") !== verifier) return;
   return verifyHostPayload(
-    pairingPayload(environmentId, key, resource, proof.subarray(0, 16).toString("base64url")),
+    pairingPayload(
+      audience,
+      environmentId,
+      key,
+      resource,
+      proof.subarray(0, 16).toString("base64url"),
+    ),
     proof.subarray(16).toString("base64url"),
     key,
   )

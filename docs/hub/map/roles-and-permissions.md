@@ -28,6 +28,7 @@ relay's: see [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 | Role calls         | relay `enrolment/roles.go:36-115`                                                                                                                   | `GET /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}`, `POST /roles/{id}/reset`, `PUT /staff/{personId}/role` |
 | Roles screen       | web `apps/web/src/banneret/chat/Roles.tsx`, `PermissionControls.tsx`, shown in Settings → Accounts [apps/web/src/banneret/AccountsSettings.tsx:117] | List, edit, duplicate, reset, delete and assign roles                                                         |
 | Permission checks  | relay `chat/**`, `enrolment/**`                                                                                                                     | `Role.Has(key)` at each action                                                                                |
+| Safeguards screen  | web `apps/web/src/banneret/Safeguards.tsx`, wire shapes `packages/contracts/src/banneretSafeguards.ts`                                              | Sets a role's `safeguards`; tells a member what their role turns on                                           |
 
 ## Behaviour
 
@@ -218,6 +219,25 @@ See Known gaps.
   [apps/web/src/banneret/chat/Roles.tsx:49, 64-66, 90]
 - With no company joined, the section offers **Join**. [apps/web/src/banneret/chat/Roles.tsx:114-132]
 
+### Safeguards
+
+A role may carry `safeguards`: tools and MCP servers that ask first (with how long a card waits), device
+confirmation, and reach across workspaces. Absent means off.
+[packages/contracts/src/banneretSafeguards.ts]
+
+- Settings → Accounts shows **Safeguards** below Roles, only in a company workspace and only to a holder of
+  `relay.admin` on a connection with the maintain scope. [apps/web/src/banneret/Safeguards.tsx]
+- Each change saves at once through `PUT /roles/{id}`, on top of the role as the relay holds it then. The screen
+  sends the whole `safeguards` object, or `{}` when no tool is listed and both switches are off.
+- A save without `safeguards` keeps the stored value, so the Roles screen never sends it.
+- The Add list offers the Hub's write tools, the company's MCP servers (keyed `mcp:<id>`) and this machine's own.
+  One whose calls skip the Hub is marked **Can't be enforced**. What a member's Hub does with the list is on
+  [safety](safety.md#safeguards).
+- A relay that refuses the field, or accepts the save and returns something else, gets an error that nothing
+  changed.
+- Settings → Banneret shows a member one line naming what their role turns on, for the company workspace that is
+  picked. With nothing on, there is no line. [apps/web/src/banneret/FeatureSettings.tsx]
+
 ## Interactions
 
 - `GET /roles` → role details with live member counts, and optionally the permission catalog.
@@ -242,6 +262,8 @@ See Known gaps.
 
 ## Known gaps
 
+- Device confirmation does not yet ask when an unconfirmed device opens or reads a company thread. →
+  [PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md) H5
 - A connection without the maintain scope, to a person who holds `relay.admin`, gets a blank Roles section; so does a relay that does not offer the `roles` section.
   [apps/web/src/banneret/chat/Roles.tsx:50, 91] → no PRD.
 - New members get `staff`, which sees more than public things; there is no public-only Member role. →

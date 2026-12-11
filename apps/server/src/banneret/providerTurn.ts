@@ -9,18 +9,15 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { currentWorkAuthority, effectiveWorkAuthor, openWorkAuthority } from "./workAuthority.ts";
+import { effectiveWorkAuthor, openWorkAuthority } from "./workAuthority.ts";
 
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { ServerConfig } from "../config.ts";
 import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type { ProviderAuthService } from "../provider/ProviderAuthService.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
-import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
 
 type Auth = ProviderAuthService["Service"];
 
@@ -40,7 +37,7 @@ export const personProviderAuth = Effect.fn("Banneret.personProviderAuth")(funct
     ) =>
     (input: I, ...args: Args) =>
       Effect.gen(function* () {
-        const gated = yield* resolveWorkspacePolicy("personAuthority", {
+        const gated = yield* resolveWorkspacePolicy("deviceConfirmation", {
           sessionId: session.sessionId,
         });
         return !gated || (yield* person);
@@ -84,7 +81,6 @@ export const guardTurnStart = <E>(
 
 export const providerPromptAuthority = Effect.gen(function* () {
   const database = yield* Effect.serviceOption(SqlClient.SqlClient);
-  const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
   const registry = yield* Effect.serviceOption(ProviderInstanceRegistry);
   if (Option.isSome(database)) {
     yield* openWorkAuthority().pipe(Effect.provideService(SqlClient.SqlClient, database.value));
@@ -105,48 +101,19 @@ export const providerPromptAuthority = Effect.gen(function* () {
       message.context?.guest
     )
       return false;
-    if (!(yield* resolveWorkspacePolicy("personAuthority", { threadId: run.threadId })))
+    if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { threadId: run.threadId })))
       return true;
-    if (instanceId === undefined) {
-      return (
-        (yield* effectiveWorkAuthor(run.threadId, run.id).pipe(
-          Effect.provideService(SqlClient.SqlClient, database.value),
-          Effect.orElseSucceed(() => "agent" as const),
-        )) !== "agent"
-      );
+    // Of the sign-in commands a prompt can carry, only a person's own logout runs.
+    if (instanceId !== undefined) {
+      if (!message.text || Option.isNone(registry)) return false;
+      const instance = yield* registry.value.getInstance(instanceId);
+      if (!instance?.auth?.isLogoutPrompt?.(message.text, false)) return false;
     }
-    if (!message.text || Option.isNone(identity) || Option.isNone(registry)) return false;
-    const instance = yield* registry.value.getInstance(instanceId);
-    if (!instance?.auth?.isLogoutPrompt?.(message.text, false)) return false;
-    const authority = currentWorkAuthority(run.threadId, run.id).pipe(
-      Effect.provideService(SqlClient.SqlClient, database.value),
-      Effect.orElseSucceed(() => undefined),
+    return (
+      (yield* effectiveWorkAuthor(run.threadId, run.id).pipe(
+        Effect.provideService(SqlClient.SqlClient, database.value),
+        Effect.orElseSucceed(() => "agent" as const),
+      )) !== "agent"
     );
-    const opening = yield* authority;
-    const answer = yield* Deferred.make<boolean>();
-    const raised = yield* raiseSensitiveCard(yield* identity.value.getEnvironmentId, {
-      key: sensitiveCardKey("provider.auth.logout", run.id, instanceId, opening?.revision ?? 0),
-      threadId: run.threadId,
-      name: "provider.auth.logout",
-      surface: "ws",
-      run: run.id,
-      target: { instanceId, runId: run.id },
-      approve: Effect.gen(function* () {
-        const current = yield* authority;
-        const latest = yield* registry.value.getInstance(instanceId);
-        const exact = latest?.auth === instance.auth && current?.revision === opening?.revision;
-        yield* Deferred.succeed(answer, exact);
-        return exact;
-      }),
-      refuse: Deferred.succeed(answer, false).pipe(Effect.asVoid),
-    });
-    return raised
-      ? yield* Deferred.await(answer).pipe(
-          Effect.timeoutOrElse({
-            duration: "60 seconds",
-            orElse: () => Effect.succeed(false),
-          }),
-        )
-      : false;
   });
 });

@@ -1,8 +1,4 @@
-import {
-  policyTargetOf,
-  resolveWorkspacePolicy,
-  WorkspacePolicyContext,
-} from "./workspacePolicy.ts";
+import { policyTargetOf, WorkspacePolicyContext, toolAsksFirst } from "./workspacePolicy.ts";
 import {
   inputAuthor,
   VerifiedInputAuthor,
@@ -370,7 +366,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
         ? "person"
         : "agent";
   if (input.action === "configure" && asker !== "person") return yield* configureRefusal();
-  const gated = yield* resolveWorkspacePolicy("approvals", target);
+  const asksFirst = yield* toolAsksFirst({ tool: "banneret_orchestrator" }, target);
   if (
     asker === "agent" &&
     input.action !== "get" &&
@@ -379,7 +375,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       (yield* ConfirmedMainChange) !== (input.threadId === null ? "clear" : "set"))
   )
     return yield* unavailable(yield* mainOrchestratorRequestRequired(target));
-  if (gated && asker === "agent" && input.action === "set" && projectId !== undefined) {
+  if (asksFirst && asker === "agent" && input.action === "set" && projectId !== undefined) {
     const approval = yield* SensitiveCallApproval;
     if (
       approval?.name !== "banneret_orchestrator" ||
@@ -392,7 +388,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       return yield* unavailable(sensitiveApprovalRequired);
   }
   if (
-    gated &&
+    asksFirst &&
     asker === "agent" &&
     input.action === "set" &&
     projectId !== undefined &&

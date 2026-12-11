@@ -1,5 +1,6 @@
 import { staleIdentityLine } from "./enterprise.logic";
 import { WorkspaceRoles } from "./chat/Roles";
+import { WorkspaceSafeguards } from "./Safeguards";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
@@ -122,6 +123,7 @@ export function AccountsSettings({
       <SettingsSearchTarget {...setting("account-roles")}>
         <WorkspaceRoles />
       </SettingsSearchTarget>
+      <WorkspaceSafeguards />
       {machines.map((machine, index) => (
         <MachineAccounts
           key={machine.environmentId}

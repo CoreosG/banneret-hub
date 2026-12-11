@@ -8,13 +8,9 @@ import {
   PERSON_DEVICE_RPC_AGGREGATES,
   setupSyncMethod,
   servedSkillsMethod,
-  mcpAutoMethod,
-  mcpAutoStatusMethod,
 } from "@t3tools/contracts";
 
 export const rpcAggregates = {
-  [mcpAutoMethod]: "server",
-  [mcpAutoStatusMethod]: "server",
   "workspaceFiles.move": "workspace",
   "workspaceFiles.delete": "workspace",
   "workspaceFiles.makeDirectory": "workspace",

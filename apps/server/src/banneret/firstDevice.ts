@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { anyWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - generates the local confirmation challenge.
 import * as NodeCrypto from "node:crypto";
 import { AuthAccessReadScope, type AuthClientSession } from "@t3tools/contracts";
@@ -42,7 +42,7 @@ const eligible = (row: AuthClientSession) =>
 export const terminalDevices = Effect.fn("Banneret.terminalDevices")(function* <E, R>(
   sessions: Sessions<E, R>,
 ) {
-  if (!(yield* resolveWorkspacePolicy("deviceConfirmation")))
+  if (!(yield* anyWorkspacePolicy("deviceConfirmation")))
     return (yield* sessions).filter(eligible).map((row) => ({ row, counts: true }));
   return yield* updatePersonDevices((state) =>
     Effect.map(sessions, (rows) => {

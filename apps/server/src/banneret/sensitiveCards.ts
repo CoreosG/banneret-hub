@@ -1,7 +1,7 @@
-import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
+import { approvalWaitMs, toolAsksFirst, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - A fresh approval has a unique, opaque card ID.
 import * as NodeCrypto from "node:crypto";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, type SafeguardedTool, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
@@ -19,8 +19,8 @@ const encodeKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
 );
 export const sensitiveCardKey = (...parts: readonly (string | number)[]) => encodeKey(parts);
-export const approvalWaitLimitMs = 10 * 60 * 1000;
-export const approvalWaitTimeoutMessage = "Waiting for approval timed out after 10 minutes.";
+export const approvalTimeoutMessage = (waitMs: number) =>
+  `Waiting for approval timed out after ${Math.round(waitMs / 60_000)} minutes.`;
 
 export const makeSensitiveCompletion = Effect.gen(function* () {
   const result = yield* Deferred.make<string | null>();
@@ -49,10 +49,10 @@ export const makeSensitiveCompletion = Effect.gen(function* () {
 
 class ApprovalWaitTimedOut extends Schema.TaggedError<ApprovalWaitTimedOut>()(
   "ApprovalWaitTimedOut",
-  {},
+  { waitMs: Schema.Number },
 ) {
   override get message() {
-    return approvalWaitTimeoutMessage;
+    return approvalTimeoutMessage(this.waitMs);
   }
 }
 
@@ -71,6 +71,9 @@ export interface SensitiveCard {
   readonly stillCurrent?: Effect.Effect<boolean>;
   readonly completion?: Effect.Effect<string | null>;
   readonly waitEnded?: Effect.Effect<string>;
+  readonly waitMs?: number;
+  readonly tool?: SafeguardedTool;
+  readonly always?: true;
 }
 
 type OpenCard = (card: SensitiveCard) => Effect.Effect<boolean>;
@@ -97,9 +100,11 @@ export const raiseSensitiveCard = Effect.fn("Banneret.dispatchSensitiveCard")(fu
     !sensitiveAction({ surface, name: card.name, args: card.target })
   )
     return false;
-  if (!(yield* resolveWorkspacePolicy("approvals", { environmentId, threadId: card.threadId })))
+  const target = { environmentId, threadId: card.threadId };
+  if (!(yield* toolAsksFirst(card.tool ?? { tool: card.name }, target)))
     return (yield* card.stillCurrent ?? Effect.succeed(true)) && (yield* card.approve);
-  return yield* machines.get(environmentId)?.(card) ?? Effect.succeed(false);
+  const waitMs = yield* approvalWaitMs(target);
+  return yield* machines.get(environmentId)?.({ ...card, waitMs }) ?? Effect.succeed(false);
 });
 
 /** Holds one dispatch while its exact snapshot is on the person's card. */
@@ -113,17 +118,21 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
     readonly policyTarget?: WorkspacePolicyTarget;
     readonly target: Readonly<Record<string, unknown>>;
     readonly completion?: Effect.Effect<string | null>;
+    /** The list entry that decides this dispatch, when it is not the tool named `name`. */
+    readonly tool?: SafeguardedTool;
+    /** Asks whatever the list says: a safety limit, or the person's own setting. */
+    readonly always?: true;
   },
 ) {
   if (action.surface !== "upstream" && !knownDispatch(action.surface, action.name)) return false;
-  if (
-    !(yield* resolveWorkspacePolicy("approvals", {
-      environmentId,
-      ...(action.threadId && { threadId: action.threadId }),
-      ...action.policyTarget,
-    }))
-  )
+  const target = {
+    environmentId,
+    ...(action.threadId && { threadId: action.threadId }),
+    ...action.policyTarget,
+  };
+  if (!action.always && !(yield* toolAsksFirst(action.tool ?? { tool: action.name }, target)))
     return true;
+  const waitMs = yield* approvalWaitMs(target);
   const decision = yield* Deferred.make<boolean, ApprovalWaitTimedOut>();
   const ended = yield* Deferred.make<string>();
   const stillCurrent = Deferred.isDone(decision).pipe(Effect.map((done) => !done));
@@ -133,6 +142,7 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
   if (!open) return false;
   return yield* open({
     ...action,
+    waitMs,
     threadId: action.threadId ?? ThreadId.make("approval-background"),
     ...(action.threadId === undefined ? { standalone: true } : {}),
     key: sensitiveCardKey(action.surface, action.name, hash, id),
@@ -144,13 +154,13 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
   }).pipe(
     Effect.flatMap((pending) => (pending ? Deferred.await(decision) : Effect.succeed(false))),
     Effect.timeoutOrElse({
-      duration: approvalWaitLimitMs,
+      duration: waitMs,
       orElse: () =>
-        Deferred.fail(decision, new ApprovalWaitTimedOut()).pipe(
+        Deferred.fail(decision, new ApprovalWaitTimedOut({ waitMs })).pipe(
           Effect.andThen(Deferred.await(decision)),
         ),
     }),
-    Effect.tapError(() => Deferred.succeed(ended, approvalWaitTimeoutMessage)),
+    Effect.tapError((failure) => Deferred.succeed(ended, failure.message)),
     Effect.ensuring(
       Deferred.succeed(decision, false).pipe(
         Effect.andThen(Deferred.succeed(ended, "The original action is no longer available.")),

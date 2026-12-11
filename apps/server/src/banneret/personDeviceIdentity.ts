@@ -26,13 +26,14 @@ export const deviceIdentityChallenge = Effect.fn("BanneretPersonDevices.identity
 
 // A bearer session adopts a key only once. The proof covers the exact session and server, so
 // observing a key or copying another session's proof does not let a pairing claim that identity.
-export const bindDeviceIdentity = Effect.fn("BanneretPersonDevices.bindIdentity")(function* (
+// Nothing is stored until the caller runs `adopt`.
+export const proveDeviceIdentity = Effect.fn("BanneretPersonDevices.proveIdentity")(function* (
   sessionId: AuthSessionId,
   proof: string,
 ) {
   const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
   const environment = (yield* Effect.serviceOption(ServerEnvironmentIdentity)).valueOrUndefined;
-  if (!sql || !environment || !(yield* deviceIdentityChallenge(sessionId))) return false;
+  if (!sql || !environment || !(yield* deviceIdentityChallenge(sessionId))) return undefined;
   const url = personDeviceIdentityUrl(yield* environment.getEnvironmentId, sessionId);
   const verified = verifyDpopProof({
     proof,
@@ -40,11 +41,10 @@ export const bindDeviceIdentity = Effect.fn("BanneretPersonDevices.bindIdentity"
     url,
     nowEpochSeconds: Math.floor((yield* Clock.currentTimeMillis) / 1000),
   });
-  if (!verified.ok) return false;
-  const stored =
-    yield* sql`INSERT OR IGNORE INTO banneret_person_device_keys (session_id, thumbprint)
-    SELECT session_id, ${verified.thumbprint} FROM auth_sessions
-    WHERE session_id = ${sessionId} AND revoked_at IS NULL AND proof_key_thumbprint IS NULL
-    RETURNING session_id`;
-  return stored.length > 0;
+  if (!verified.ok) return undefined;
+  const { thumbprint } = verified;
+  const adopt = sql`INSERT OR IGNORE INTO banneret_person_device_keys (session_id, thumbprint)
+    SELECT session_id, ${thumbprint} FROM auth_sessions
+    WHERE session_id = ${sessionId} AND revoked_at IS NULL AND proof_key_thumbprint IS NULL`;
+  return { thumbprint, adopt: Effect.asVoid(adopt) };
 });
