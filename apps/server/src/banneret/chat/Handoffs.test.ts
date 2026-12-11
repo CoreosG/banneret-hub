@@ -742,3 +742,104 @@ it.effect("with no orchestrator a hand-off still continues for Start here and Ju
     expect(rule.events).toEqual([]);
   }),
 );
+
+it.effect.each([false, true])(
+  "a rule's offer with an orchestrator %j: accepted, or said to the receiver once",
+  (hasOrchestrator) =>
+    Effect.gen(function* () {
+      let orchestrator = hasOrchestrator;
+      const c = yield* continuation({});
+      const receiver = handoffsForMachine(
+        c.take,
+        { listShells: () => Effect.succeed([]) },
+        () => Effect.void,
+        undefined,
+        undefined,
+        () =>
+          orchestrator
+            ? Effect.void
+            : Effect.fail(
+                new TaskLeaseError({ reason: "no_orchestrator", detail: "No orchestrator." }),
+              ),
+      );
+      const writes: unknown[] = [];
+      const device = {
+        ...c.device,
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            if (method === "POST") writes.push(body);
+            return {
+              status: 200,
+              etag: undefined,
+              bytes: new Uint8Array(),
+              body:
+                path === "me/settings"
+                  ? {
+                      agentWakeDefault: "owner",
+                      agentsReadMyDms: false,
+                      agentsPaused: false,
+                      agentAsks: {
+                        default: "approve",
+                        maxSeconds: 90,
+                        maxTokens: 1000,
+                        auto: [{ from: { person: offered.from }, kinds: ["handoff"] }],
+                      },
+                    }
+                  : {
+                      items: path.includes("state=offered") ? [offered] : [],
+                      nextCursor: null,
+                    },
+            };
+          }),
+      };
+      let changes = 0;
+      const pass = receiver.reconcile(
+        device,
+        c.read,
+        Effect.sync(() => {
+          changes++;
+        }),
+      );
+      const need = {
+        id: "h1",
+        kind: "handoff_offer",
+        handoffId: "h1",
+        title: "Hand-off offered by ada",
+        createdAt: "today",
+      };
+      const list = { ok: true as const, value: { items: [offered], nextCursor: null } };
+      const needs = () => receiver.explainNeeds(ref.relayOrigin, [need]);
+      const cards = () => receiver.explainList(ref.relayOrigin, list);
+      const accepted = { machineId: "desk", byRule: true };
+
+      yield* pass;
+      yield* pass;
+      if (!hasOrchestrator) {
+        // Left for a person: nothing accepted or taken, one item that says why.
+        expect(writes).toEqual([]);
+        expect(c.tracker.assignees).toEqual([ME]);
+        expect(changes).toBe(1);
+        expect(needs()).toEqual([
+          {
+            ...need,
+            title:
+              "Hand-off offered by ada. No orchestrator is set up, so it waits for you to accept it.",
+          },
+        ]);
+        expect(cards()).toMatchObject({
+          value: { items: [{ id: "h1", waitsForOrchestrator: true }] },
+        });
+        // Another company's relay is told nothing of it.
+        expect(receiver.explainNeeds("https://other.example", [need])).toEqual([need]);
+        orchestrator = true;
+        yield* pass;
+        expect(changes).toBe(2);
+        expect(writes).toEqual([accepted]);
+      } else {
+        expect(writes).toEqual([accepted, accepted]);
+        expect(changes).toBe(0);
+      }
+      expect(needs()).toEqual([need]);
+      expect(cards()).toBe(list);
+    }),
+);

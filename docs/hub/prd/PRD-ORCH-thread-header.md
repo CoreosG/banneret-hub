@@ -10,6 +10,10 @@ when this pull request merges. Its defaults and the choices under "Open question
 built is described in [orchestrators](../map/orchestrators.md), including R2's agents list from the subagent tree
 (2026-12-10).
 
+A hand-off a rule covers, with no orchestrator to send it to (R50): built (2026-12-11). The offer stays open, and
+its card and Needs you item say why. Agent decision, pending review: the reason goes on the Needs you item the relay
+already lists for the offer, not on a second item or an open item, which only an orchestrator thread shows.
+
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
 suggestion has no screen yet.
 
