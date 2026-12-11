@@ -9,8 +9,8 @@ Approved PRD · 2026-12-01. Partly built.
 - R1 to R5 are in the code ([map/machines-and-environments.md](../map/machines-and-environments.md),
   "Worktrees").
 - Not shown yet: criterion 7 and R4 on Windows. No test reads worktree disk use there.
-- On macOS the cleanup, janitor and disk tests run on a real Mac in the **Banneret macOS tests** workflow, when
-  worktree cleanup code changes [.github/workflows/banneret-macos-tests.yml].
+- On macOS the cleanup, janitor and disk tests run on a real Mac in the **Banneret macOS tests** workflow, which
+  runs on demand only [.github/workflows/banneret-macos-tests.yml].
 - macOS deletes a file that is open, so the running-process check (`lsof`, with no off switch) is what keeps a
   worktree in use, from automatic cleanup and from **Archive patch** and **Delete**
   [apps/server/src/banneret/worktrees/openFiles.macos.test.ts]
@@ -90,8 +90,8 @@ changes it: dirty or unpushed work is never removed automatically.
   than first moving the folder to see whether Windows allows it. Ignored files already deleted are not recovered.
 - Agent decision, pending review: after **Archive patch** or **Delete** stops partway, the worktree is left at its
   last commit; the saved changes stay in the patch and are not applied again.
-- Agent decision, pending review: the macOS tests run only when worktree cleanup code changes, not the whole server
-  suite on every pull request.
+- Agent decision, pending review: the macOS job is manual-only (Actions minutes); Linux CI covers the lsof decoding
+  through the escaped-output test.
 - A squash-merged pull request whose remote branch was deleted leaves branch commits that no remote-tracking ref
   holds, so R2 keeps that worktree and R3 asks about it. Whether R5 may treat a merged pull request's commits as
   pushed is open.

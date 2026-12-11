@@ -2,21 +2,9 @@
 # processes with `lsof`. Linux runs them in banneret-server-tests.yml.
 name: Banneret macOS tests
 
+# Manual only, like windows-tests.yml: hosted macOS minutes cost 10x against a fixed monthly Actions budget.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - apps/server/src/banneret/worktrees/**
-      - apps/server/src/storageCleanup*
-      - apps/server/src/vcs/worktreeRemoval*
-      - .github/workflows/banneret-macos-tests.yml
-  push:
-    branches: [main]
-    paths:
-      - apps/server/src/banneret/worktrees/**
-      - apps/server/src/storageCleanup*
-      - apps/server/src/vcs/worktreeRemoval*
-      - .github/workflows/banneret-macos-tests.yml
+  workflow_dispatch:
 
 concurrency:
   group: banneret-macos-tests-${{ github.ref }}

@@ -429,8 +429,9 @@ Remove flow:
 - In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
 - No test reads worktree disk use on macOS or Windows, and no automatic CI job runs the worktree tests there:
-  Windows has only the manual **Windows Tests** workflow. The macOS process check runs against real processes only
-  where the tests run on a Mac. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
+  there are only the manual **Banneret macOS tests** and **Windows Tests** workflows. The macOS process check runs
+  against real processes only where the tests run on a Mac.
+  → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
 - The Windows running-process check is off by default and never sees open files, so automatic cleanup there can
   delete the ignored files of a worktree a program is still using before an open file stops it. A task folder's
   checkouts are not put back after such a stop.
