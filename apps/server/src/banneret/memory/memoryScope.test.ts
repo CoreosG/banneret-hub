@@ -1341,7 +1341,9 @@ it.effect("never offers or allows the move to Personal outside a company workspa
     yield* access.open((s) =>
       s.addNote({ key: "mine", kind: "feedback", scope: "workspace", text: "Answer briefly." }),
     );
-    expect((yield* rpcHandlers["memory.summary"]({ threadId }))?.promote).toBeUndefined();
+    const summary = yield* rpcHandlers["memory.summary"]({ threadId });
+    expect(summary).toMatchObject({ main: true });
+    expect(summary).not.toHaveProperty("promote");
     const [note] = yield* access.open((s) => s.promote.candidates());
     const refused = yield* Effect.flip(
       rpcHandlers["memory.retarget"]({ threadId, kind: "toPersonal", notes: [note!] }),
