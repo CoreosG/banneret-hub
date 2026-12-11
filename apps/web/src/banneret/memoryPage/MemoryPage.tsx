@@ -6,6 +6,7 @@ import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
+import { toastManager } from "../../components/ui/toast";
 import {
   Dialog,
   DialogFooter,
@@ -167,6 +168,8 @@ function Row(props: {
   readonly remove: () => void;
   readonly busy: boolean;
   readonly extra: ReactNode;
+  /** Set on a note about the person that sits in a company workspace. */
+  readonly toPersonal: (() => Promise<void>) | undefined;
 }) {
   const { note } = props;
   const [editing, setEditing] = useState(false);
@@ -177,6 +180,14 @@ function Row(props: {
     try {
       await props.apply(note, action);
       setEditing(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+  async function move() {
+    setFailed(false);
+    try {
+      await props.toPersonal?.();
     } catch {
       setFailed(true);
     }
@@ -237,6 +248,16 @@ function Row(props: {
               >
                 Edit
               </Button>
+              {props.toPersonal && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  aria-label={`Move ${note.key} to Personal`}
+                  onClick={() => void move()}
+                >
+                  Move to Personal
+                </Button>
+              )}
               <Button
                 size="xs"
                 variant="outline"
@@ -268,7 +289,8 @@ export function MemoryPage(props: {
   readonly view: Pick<
     MemoryView,
     "notes" | "chat" | "error" | "writable" | "apply" | "add" | "remove" | "undo"
-  >;
+  > &
+    Partial<Pick<MemoryView, "counts" | "toPersonal" | "fromPersonal">>;
   readonly layers?: readonly NewNote["scope"][];
   readonly title?: string;
   readonly back?: (() => void) | undefined;
@@ -294,6 +316,25 @@ export function MemoryPage(props: {
     );
     return () => window.clearTimeout(timer);
   }, [deleted]);
+  // Once the card offering the move is answered, a note about the person can still be moved here.
+  const promote = view.counts?.promote;
+  const movable = new Set(promote && !promote.offer ? promote.notes.map((note) => note.key) : []);
+  async function toPersonal(note: MemoryReviewNote) {
+    await view.toPersonal?.(note);
+    const id = toastManager.add({
+      type: "success",
+      title: "Note moved to Personal.",
+      actionProps: {
+        children: "Undo",
+        onClick: () => {
+          toastManager.close(id);
+          view
+            .fromPersonal?.(note.key)
+            .catch(() => toastManager.add({ type: "error", title: "The note stays in Personal." }));
+        },
+      },
+    });
+  }
   // A page lists notes that are settled; proposals wait in To review.
   const settled = view.notes.filter((note) => note.trust !== "proposed");
   const shown = settled.filter(
@@ -427,6 +468,11 @@ export function MemoryPage(props: {
                 busy={busy}
                 remove={() => void remove(note)}
                 extra={props.noteExtra?.(note)}
+                toPersonal={
+                  note.scope !== "personal" && movable.has(note.key)
+                    ? () => toPersonal(note)
+                    : undefined
+                }
               />
             ))}
           </ul>

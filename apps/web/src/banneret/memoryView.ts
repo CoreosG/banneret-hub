@@ -149,6 +149,26 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
       refresh();
       if (result._tag !== "Success") throw new Error("Could not change the layer.");
     },
+    /** Moves a note about the person out of a company workspace. Throws if it stayed. */
+    async toPersonal({ key: k, version }: Pick<MemoryReviewNote, "key" | "version">) {
+      const result = await runAtomCommand(appAtomRegistry, retargetNote, {
+        environmentId,
+        input: { threadId, kind: "toPersonal", notes: [{ key: k, version }] },
+      });
+      refresh();
+      if (result._tag !== "Success" || result.value.failed.length)
+        throw new Error("Could not move the note.");
+    },
+    /** Undo of `toPersonal`. Throws if the note stays in Personal. */
+    async fromPersonal(k: string) {
+      const result = await runAtomCommand(appAtomRegistry, retargetNote, {
+        environmentId,
+        input: { threadId, kind: "undo", keys: [k] },
+      });
+      refresh();
+      if (result._tag !== "Success" || result.value.failed.length)
+        throw new Error("Could not move the note back.");
+    },
     async add(note: NewNote) {
       const result = await runAtomCommand(appAtomRegistry, addNote, {
         environmentId,

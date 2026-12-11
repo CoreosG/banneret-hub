@@ -3,6 +3,7 @@ import { WorkflowReview, workflowAction } from "./WorkflowReview";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { MemoryContradictionCard } from "./MemoryContradictionCard";
+import { PromoteNotes } from "./PromoteNotes";
 import { memoryCountsLabel } from "./memoryCounts";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -390,6 +391,14 @@ export function useMemoryStrip(
             apply={(action) => apply(c.a, action)}
           />
         ))}
+      {main && writable && (
+        <PromoteNotes
+          key={scope}
+          threadRef={ref}
+          promote={counts?.promote}
+          refresh={() => refresh((n) => n + 1)}
+        />
+      )}
       {(!expanded || !visible) && modeNotice}
       {!expanded && workflow}
       {allowed && counts?.cardsOnly && <SentToOrchestrator sent={counts.sent} />}
