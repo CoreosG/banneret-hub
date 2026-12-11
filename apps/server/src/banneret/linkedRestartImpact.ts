@@ -1,9 +1,12 @@
-// Banneret Hub: the restart counts of linked machines. Each machine counts its own processes and
-// sends numbers only. One that does not answer in time is unknown and holds nothing else up.
+// Banneret Hub: the restart counts of linked machines, and the HTTP reads of this machine's own.
+// Each machine counts its own processes and sends numbers only. One that does not answer in time is
+// unknown and holds nothing else up.
 import {
+  AuthOrchestrationReadScope,
   BANNERET_RESTART_IMPACT_WS_METHOD,
   BanneretRestartImpact,
   BanneretRestartKind,
+  type BanneretRestartImpactResult,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
@@ -24,15 +27,45 @@ import {
 import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { linkedRestartImpactPath } from "./httpDispatchCatalog.ts";
+import { linkedRestartImpactPath, restartImpactPath } from "./httpDispatchCatalog.ts";
 import { RestartImpact } from "./restartImpact.ts";
 
 const PEER_TIMEOUT = "3 seconds";
 const noStore = { "cache-control": "no-store" };
 const denied = HttpServerResponse.empty({ status: 403, headers: noStore });
-const Reply = Schema.Struct({ impact: Schema.NullOr(BanneretRestartImpact) });
-const decodeReply = Schema.decodeUnknownEffect(Reply);
+export const RestartImpactReply = Schema.Struct({
+  impact: Schema.NullOr(BanneretRestartImpact),
+});
+const decodeReply = Schema.decodeUnknownEffect(RestartImpactReply);
 const decodeKind = Schema.decodeUnknownOption(BanneretRestartKind);
+
+// Thread titles stay in the app.
+const countsOnly = (here: BanneretRestartImpactResult["here"]) =>
+  here && {
+    replies: here.replies,
+    terminalCommands: here.terminalCommands,
+    otherProcesses: here.otherProcesses,
+    threads: here.threads,
+    keptJobs: here.keptJobs,
+  };
+
+/** What `service restart` and `update` read from the server they are about to restart. */
+export const restartImpactRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const counter = yield* RestartImpact;
+    return HttpRouter.add(
+      "GET",
+      restartImpactPath,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const session = yield* (yield* EnvironmentAuth).authenticateHttpRequest(request);
+        if (!session.scopes.includes(AuthOrchestrationReadScope)) return denied;
+        const impact = countsOnly(yield* counter.here("restart"));
+        return HttpServerResponse.jsonUnsafe({ impact }, { headers: noStore });
+      }).pipe(Effect.orElseSucceed(() => denied)),
+    );
+  }),
+);
 
 export const linkedRestartImpactRoute = Layer.unwrap(
   Effect.gen(function* () {
@@ -53,15 +86,7 @@ export const linkedRestartImpactRoute = Layer.unwrap(
         if (Option.isNone(restart)) {
           return HttpServerResponse.empty({ status: 400, headers: noStore });
         }
-        const here = yield* counter.here(restart.value);
-        // Thread titles stay on this machine.
-        const impact = here && {
-          replies: here.replies,
-          terminalCommands: here.terminalCommands,
-          otherProcesses: here.otherProcesses,
-          threads: here.threads,
-          keptJobs: here.keptJobs,
-        };
+        const impact = countsOnly(yield* counter.here(restart.value));
         return HttpServerResponse.jsonUnsafe({ impact }, { headers: noStore });
       }).pipe(Effect.orElseSucceed(() => denied)),
     );

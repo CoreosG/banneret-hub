@@ -343,10 +343,9 @@ On Windows:
 
 ### What a restart would stop
 
-One read, `server.banneretRestartImpact`, counts what a restart or update would end. The app shows it before it
-restarts anything; the command line does not yet.
-[apps/server/src/banneret/restartImpact.ts] [apps/server/src/banneret/linkedRestartImpact.ts]
-[apps/web/src/banneret/RestartImpact.tsx]
+One count says what a restart or update would end. The app and the command line show it before they restart
+anything. [apps/server/src/banneret/restartImpact.ts] [apps/server/src/banneret/linkedRestartImpact.ts]
+[apps/web/src/banneret/RestartImpact.tsx] [apps/server/src/banneret/restartConfirm.ts]
 
 | Count             | What it is                                                                                         |
 | ----------------- | -------------------------------------------------------------------------------------------------- |
@@ -356,6 +355,21 @@ restarts anything; the command line does not yet.
 | Threads           | threads the three counts above belong to                                                           |
 | Kept jobs         | running `banneret job run` jobs                                                                    |
 
+**On the command line**, `banneret service restart`, `banneret service stop` and a `banneret update` that restarts
+the service read the count from the service's running server over `GET /api/banneret/restart-impact`, signed in for
+two minutes with read access only.
+
+- When something would stop, they say what, for example "This stops 1 agent turn running, 1 other process in 1
+  thread.", with the number of jobs that keep running, and ask. The answer defaults to no.
+- Without a terminal, `service restart` and `service stop` change nothing and exit non-zero unless `--yes` is
+  passed. `update` already restarts nothing without a terminal or `--yes`.
+- A server that cannot be read, which includes one older than this read, shows "Count unavailable" and is asked
+  about the same way.
+- With every count at zero, or no server of the service running, nothing new is asked. A server run by hand is not
+  counted, because the service's restart does not stop it.
+
+**In the app:**
+
 - The update dialog (Update everything, an update-track switch and a reinstall) reads each machine that restarts
   over its own connection, without the linked ones, each time it opens, and gives it 3 s. One that does not answer,
   is disconnected or is too old to count shows "Count unavailable".
@@ -364,6 +378,10 @@ restarts anything; the command line does not yet.
   waits while counting, focus starts on Cancel, and only ticked machines count.
 - A reinstall of the desktop app with nothing to stop asks the same question as before.
   [apps/web/src/banneret/useReinstallConfirm.tsx]
+- The app reads the count with `server.banneretRestartImpact`.
+
+**The count:**
+
 - The caller says `update` or `restart`. An update under the background service swaps the server, so without agent
   scopes it counts no other processes, except on Windows.
 - This machine's reply also names up to ten of those threads. No reply carries a command line.
@@ -520,6 +538,7 @@ pairs, opens a company project thread, sends a message and answers a provider re
 | The desktop app never stops a server it did not start | safety     | always                                                                      | code                                | [serviceAttach.ts, `primary`]                         |
 | PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no; asked once per home    | installer, first run                | [pathOffer.ts:1-4, 18-19]                             |
 | T3 Connect                                            | fixed rule | off in releases                                                                | build env                           | [banneret-release.yml:104-107]                        |
+| Ask before a restart or stop that ends running work   | safety     | always; `--yes` answers it                                                     | code                                | [restartConfirm.ts]                                   |
 
 ## Known gaps
 
@@ -540,8 +559,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
   running on macOS and on Linux without scopes.
   Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. A command started with `banneret job run`
   survives. No test runs a Windows job against a real Task Scheduler.
-- The command line shows no counts yet: `banneret update` names none, and `banneret service restart` and
-  `service stop` ask nothing.
+- `banneret up`, `banneret service install` and `banneret service uninstall` can restart or stop the service
+  without showing the count. No test runs a restart or stop of a real service through the question.
 - The count of other processes includes servers an idle agent session keeps running, such as MCP servers. Without
   agent scopes it names no thread for them, and knows only the Codex, Claude, Cursor, OpenCode, Grok and
   Antigravity CLIs by name, so it misses what other providers' agents start. No test reads a real agent scope.

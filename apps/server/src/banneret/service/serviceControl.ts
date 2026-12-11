@@ -22,6 +22,7 @@ import * as ServiceProtection from "../../cloud/serviceProtection.ts";
 import { acquireServiceSelectionLock } from "../../cloud/serviceSelectionLock.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import { confirmServiceStop, yesFlag } from "../restartConfirm.ts";
 import { isServerOwnershipHeld } from "../../serverOwnership.ts";
 import { readLiveServerRuntimeState } from "../../serverRuntimeState.ts";
 import {
@@ -302,10 +303,15 @@ export const serviceStatusReport = Effect.fn("banneret.serviceControl.statusRepo
   return [upstream(), ...serverLines].join("\n");
 });
 
-export const controlService = Effect.fn("banneret.serviceControl.control")(function* (
+export const controlService = Effect.fn("banneret.serviceControl.control")(function* <
+  E = never,
+  R = never,
+>(
   action: "stop" | "start",
   format: FormatStatus,
   baseDirFlag: Option.Option<string>,
+  /** Asked before a stop that is about to happen; false leaves the service running. */
+  confirmStop?: Effect.Effect<boolean, E, R>,
 ) {
   const service = yield* BootService.BootService;
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -329,6 +335,9 @@ export const controlService = Effect.fn("banneret.serviceControl.control")(funct
   }
   const manager = yield* makeManager(status);
   if (action === "stop") {
+    if (confirmStop !== undefined && !(yield* confirmStop)) {
+      return yield* Console.log("Left running.");
+    }
     if (manager.insideService) {
       // Printed first: the stop ends this session.
       yield* Console.log(
@@ -372,11 +381,31 @@ const runWithService = Effect.fn("banneret.serviceControl.run")(function* <A, E,
   );
 });
 
-const makeControlCommand = (action: "stop" | "start", description: string, format: FormatStatus) =>
-  Command.make(action, projectLocationFlags).pipe(
-    Command.withDescription(description),
+const makeStopCommand = (format: FormatStatus) =>
+  Command.make("stop", { ...projectLocationFlags, yes: yesFlag }).pipe(
+    Command.withDescription(
+      "Stop the T3 Code background service. It stays installed and starts again at your next login or boot.",
+    ),
     Command.withHandler((flags) =>
-      runWithService(flags, controlService(action, format, flags.baseDir)),
+      runWithService(
+        flags,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          controlService(
+            "stop",
+            format,
+            flags.baseDir,
+            confirmServiceStop({ config, assumeYes: flags.yes, question: "Stop anyway?" }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+const makeStartCommand = (format: FormatStatus) =>
+  Command.make("start", projectLocationFlags).pipe(
+    Command.withDescription("Start the installed T3 Code background service."),
+    Command.withHandler((flags) =>
+      runWithService(flags, controlService("start", format, flags.baseDir)),
     ),
   );
 
@@ -386,12 +415,8 @@ export function serviceControlCommands<Name extends string, Input, ContextInput,
   format: FormatStatus,
 ) {
   return [
-    makeControlCommand(
-      "stop",
-      "Stop the T3 Code background service. It stays installed and starts again at your next login or boot.",
-      format,
-    ),
-    makeControlCommand("start", "Start the installed T3 Code background service.", format),
+    makeStopCommand(format),
+    makeStartCommand(format),
     statusCommand.pipe(
       Command.withHandler((input) => {
         const flags = input as unknown as LocationFlags;

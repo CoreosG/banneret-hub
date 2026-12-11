@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-02. Partly built: the app shows R5's counts before it restarts anything (R6); the command
-line does not yet.
+Approved PRD · 2026-12-02. Built: R1 to R7. Not yet run on real machines: criteria 1, 2 and 6, and criteria 9 to
+11 against a real service.
 
 ## Current behaviour
 
@@ -13,8 +13,9 @@ line does not yet.
   ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "What a restart would stop").
 - R6 is in the app: Update everything, an update-track switch and the desktop reinstall show each restarting
   machine's counts and default to cancel (criteria 15 to 17), covered by unit tests of the logic only.
-- Not built: R6 on the command line. `service restart`, `service stop` and `update` show no counts (criteria 9
-  to 11).
+- R6 is on the command line: `service restart`, `service stop` and an `update` that restarts the service show the
+  counts and default to no (criteria 9 to 12). Tests cover the question and the read from a server's real route; none
+  restarts a real service [apps/server/src/banneret/restartConfirm.test.ts].
 - No test runs criterion 1 or 2 through a restart of a real service. A test stops an agent slice beside a running
   job instead [apps/server/src/banneret/jobs/Jobs.test.ts].
 - Criterion 5 was run once by hand on macOS 26.6 with a stand-in launchd agent in place of the service: after its
@@ -98,10 +99,10 @@ ending the task ends the processes it started has no test. The launcher's swap s
 server's own process-tree kill uses `taskkill /T /F`
 [packages/provider-acp/src/server/AcpSessionRuntime.ts:1045-1062]. No scopes exist.
 
-**What a person is told** (before the read above existed; the command line still says this): `banneret update` says that a restart "interrupts anything running in it: agent turns,
-terminals, remote clients", and asks once [apps/server/src/cli/update.ts:478-490]. It names no count.
-`banneret service restart` asks nothing [apps/server/src/cli/service.ts:295-312]. The sidebar's Update everything and
-the desktop app's reinstall restart every server they host without naming what is running
+**What a person was told** before R6: `banneret update` said that a restart "interrupts anything running in it: agent turns,
+terminals, remote clients", and asked once [apps/server/src/cli/update.ts:478-490]. It named no count.
+`banneret service restart` asked nothing [apps/server/src/cli/service.ts:295-312]. The sidebar's Update everything and
+the desktop app's reinstall restarted every server they host without naming what is running
 [apps/web/src/components/sidebar/updateEverything.logic.ts:42-51, 271-274].
 
 ## Requirements
@@ -286,6 +287,13 @@ makes a restart end jobs.
 - Agent decision, pending review: an update-track switch uses the update's "Stop work and update" label.
 - Agent decision, pending review: "other processes" leaves out each agent's own CLI, terminal shells, the preview
   browser and the server's helpers; without agent scopes it is what runs below a CLI known by name.
+- Agent decision, pending review: the command line reads the counts from the running server over
+  `GET /api/banneret/restart-impact`, which answers any session that may read threads and sends numbers only.
+- Agent decision, pending review: a count the command line cannot read is asked about like one above zero, as R6
+  says for the app, so the first restart onto a server older than this read needs a yes.
+- Agent decision, pending review: `update --yes` prints the counts and restarts.
+- Agent decision, pending review: `banneret up`, `service install` and `service uninstall` ask nothing new,
+  because R6 does not name them.
 
 ## Folds into
 

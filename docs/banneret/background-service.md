@@ -15,6 +15,10 @@ is open. Install it with `banneret service install`.
 `stop` and `start` can be run twice. Run from a thread inside the service, `stop` ends that
 thread's session; start the service again from a terminal.
 
+When agents or terminals are working, `stop`, `restart` and an `update` that restarts the service
+say how much would end and ask first. In a script or from a thread, add `--yes` to go ahead;
+without it `stop` and `restart` change nothing.
+
 On Windows, `stop` turns the scheduled task off, because the task would otherwise start the
 service again within a minute. It also adds a one-time entry under your user's `RunOnce` key that
 turns the task on again at your next sign-in. Windows removes that entry before it runs it. When

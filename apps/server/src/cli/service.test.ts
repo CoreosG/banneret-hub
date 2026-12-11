@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -12,6 +13,9 @@ import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
+import { persistServerRuntimeState } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
 
@@ -59,7 +63,9 @@ function makeTestService(
   return { service, installOptions, restarts, uninstalls };
 }
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
+const layerTest = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+
+it.layer(layerTest)("service commands", (it) => {
   it.effect.each(
     (["install", "update"] as const).flatMap((command) => [
       {
@@ -130,11 +136,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         Layer.succeed(BootService.BootService, service),
       );
 
-      const [lines, up] = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-        "install",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
+      const [lines, up] = yield* Command.runWith(serviceCommand, {
+        version: packageJson.version,
+      })(["install", "--base-dir", baseDir]).pipe(
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
@@ -150,6 +154,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       expect(lines.map(String).filter((line) => line.includes("other devices"))).toEqual(
         input.installed ? [] : [`Run \`${up.command}\` to choose how your other devices reach it.`],
       );
+    }),
+  );
+
+  it.effect("restart needs --yes without a terminal while the service may have work", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      const { serverRuntimeStatePath, stateDir } = yield* ServerConfig.deriveServerPaths(
+        baseDir,
+        undefined,
+        {},
+      );
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      // The service's server holds the home but cannot be reached, so its count is unknown.
+      yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath);
+      yield* persistServerRuntimeState({
+        path: serverRuntimeStatePath,
+        state: {
+          version: 1,
+          pid: process.pid,
+          port: 1,
+          origin: "http://127.0.0.1:1",
+          startedAt: "2026-12-01T00:00:00.000Z",
+          serviceManaged: true,
+        },
+      });
+      const { service, restarts } = makeTestService({ ...status, installedBaseDir: baseDir });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+      const restart = (...flags: ReadonlyArray<string>) =>
+        Command.runWith(serviceCommand, { version: packageJson.version })([
+          "restart",
+          "--base-dir",
+          baseDir,
+          ...flags,
+        ]).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+
+      const refused = yield* Effect.flip(restart());
+      expect(refused).toMatchObject({ _tag: "BanneretRestartNotConfirmedError" });
+      expect(restarts).toEqual([]);
+
+      yield* restart("--yes");
+      expect(restarts).toEqual([true]);
     }),
   );
 

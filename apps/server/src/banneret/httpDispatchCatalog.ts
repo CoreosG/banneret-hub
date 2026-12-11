@@ -1,6 +1,7 @@
 export const ownerConfirmationsPath = "/api/links/owner-confirmations";
 export const linkedAgentActivityPath = "/api/links/agent-activity";
 export const linkedRestartImpactPath = "/api/links/restart-impact";
+export const restartImpactPath = "/api/banneret/restart-impact";
 export const peerPairingPath = "/api/peer-link/client-pairing";
 export const peerPairingApprovalPath = `${peerPairingPath}/approval`;
 export const peerPairingDispatch = `POST ${peerPairingPath}`;
@@ -15,6 +16,7 @@ export const httpRead = [
   "GET /.well-known/t3/environment",
   "GET /api/assets/*",
   "GET /api/auth/session",
+  `GET ${restartImpactPath}`,
   "GET /api/connect/link-state",
   "GET /api/guest/attachment",
   "GET /api/guest/command-output",
