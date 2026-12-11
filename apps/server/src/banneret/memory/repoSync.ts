@@ -17,8 +17,8 @@ import {
   heldCopyKey,
   readCopyMarker,
   resealCopy,
+  remoteVerifier,
   syncCopy,
-  verifyRemote,
   type CopyContext,
   type CopyKeys,
   type VerifyRemote,
@@ -87,7 +87,7 @@ export function repoCommands(
     delay: (signal: AbortSignal) => Promise<void>;
     enabled?: () => Promise<boolean>;
   },
-  verify: VerifyRemote = verifyRemote,
+  verify: VerifyRemote = remoteVerifier(ctx),
 ) {
   const open = <T>(f: Parameters<typeof withNotes<T>>[3]) =>
     withNotes(ctx.file, ctx.project, ctx.now(), f);

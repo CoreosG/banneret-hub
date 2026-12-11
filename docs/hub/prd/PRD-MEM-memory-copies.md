@@ -2,11 +2,11 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built: R1, R2, R4, and R3's confirmation step. Open: a privacy check offered by a
-provider plugin.
+Approved PRD · 2026-12-01. Built: R1 to R4.
 
 - Agent decision, pending review: only HTTPS and SSH addresses are accepted, and `github.com` over SSH is refused so the GitHub check cannot be skipped.
-- Agent decision, pending review: in a company workspace the person's confirmation is enough for a non-GitHub remote; the company's switch stays `memory.personalRepo`.
+- Agent decision, pending review: in a company workspace with no plugin answer, the person's confirmation is enough for a non-GitHub remote; the company's switch stays `memory.personalRepo`.
+- Agent decision, pending review: the plugin check is the optional repository access tool `repoaccess_is_private`. A "not private" answer refuses the remote even after a confirmation. A Solo workspace has no such plugin.
 - Agent decision, pending review: the confirmation uses the app's existing confirm dialog and is kept per exact address.
 - Agent decision, pending review: no separate feature flag; nothing changes until a person saves a non-GitHub address and confirms it.
 - Agent decision, pending review: a Git copy interrupted by a restart resumes when its project next opens memory, not at server start, because a sync needs that thread's workspace and login.
@@ -18,7 +18,8 @@ copy. The local store also works independently of recovery-phrase encryption for
 
 - The relay copy is built: see the [map](../map/memory-copies-and-knowledge.md#relay-copy).
 - The Git copy takes any HTTPS or SSH remote: see the [map](../map/memory-copies-and-knowledge.md#git-copy).
-  A GitHub repository is checked through the GitHub API; any other asks for the person's confirmation.
+  A GitHub repository is checked through the GitHub API; any other by the company's repository access plugin,
+  or by the person's confirmation when it gives no answer.
 
 ## Requirements
 
