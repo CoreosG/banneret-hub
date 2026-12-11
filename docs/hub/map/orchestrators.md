@@ -1107,10 +1107,10 @@ or its held reports
   (each with a name, whether it works on a repository, and an optional permission the person running the persona
   must hold) and the settings, typed as one JSON object. Saving makes a new version that waits for approval. An edit
   that started from an older version than the newest is refused, and so is putting back the exact content of an
-  earlier version, which the relay would not store again. **Restore this version**, under **Earlier versions**,
-  copies that version into a new one that waits for approval; every earlier version stays. Because the relay stores
-  nothing new for content it already has, the copy's settings also record `restoredFromVersion` and
-  `restoredOverVersion`.
+  earlier version, which the relay would not store again. Under **Earlier versions**, **View** shows a version's
+  instructions, skills, tools and settings, read only. **Restore this version**, there or in the list, copies it
+  into a new version that waits for approval; every earlier version stays. Because the relay stores nothing new for
+  content it already has, the copy's settings also record `restoredFromVersion` and `restoredOverVersion`.
 - **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
   `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
   in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
@@ -1399,8 +1399,6 @@ Besides "Moving a thread", what ships:
   R1, R26.
 - A change to delegated permissions needs no second approval, because the relay keeps them in the persona's
   settings, not in a bundle version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R26, R27.
-- An earlier version cannot be read before it is restored; the copy shows in full before anyone approves it
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R2.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A persona tool call is still missing from the audit log if the Hub stops before saving it, if the relay refuses
