@@ -400,6 +400,8 @@ it.effect("no chat text goes to a provider the company's signed policy refuses",
     ]);
     expect(view.lastFallback).toBeNull();
 
+    // A model on this machine is not exempt.
+    state.local = new Set(["b"]);
     refused.add("b");
     expect(yield* askFor(thread)).toBeUndefined();
     // Work that names no chat is held to it too.
