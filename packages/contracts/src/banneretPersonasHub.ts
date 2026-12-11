@@ -220,6 +220,9 @@ const activity = Schema.Struct({
 });
 
 /** One persona's settings screen. Only `persona.manage` reads it. */
+/** The places the settings screen offers for a persona's work. */
+const dutyRunsOn = ["any", "shared", "sandbox"] as const;
+
 export const PersonaHubSettings = Schema.Struct({
   personaId,
   name: Schema.String,
@@ -236,7 +239,20 @@ export const PersonaHubSettings = Schema.Struct({
   /** A newer version than the approved one, waiting for review. */
   pending: Schema.NullOr(bundleRef),
   /** What the newest version holds: the one a manager would approve. */
-  bundle: Schema.NullOr(PersonaHubBundle),
+  bundle: Schema.NullOr(
+    Schema.Struct({
+      ...PersonaHubBundle.fields,
+      /** Present only on a Hub whose duty loop is on. */
+      duty: Schema.optionalKey(
+        Schema.Struct({
+          /** Minutes between scheduled checks; null runs none. */
+          watchMinutes: Schema.NullOr(Schema.Number),
+          /** "nowhere" is a stored value no Hub knows, so the work waits. */
+          runsOn: Schema.Literals([...dutyRunsOn, "nowhere"]),
+        }),
+      ),
+    }),
+  ),
   /** Every version before the newest one, newest first. */
   earlierVersions: Schema.Array(Schema.Struct({ ...bundleRef.fields, createdAt: Schema.String })),
   proposals: Schema.Array(proposal),
@@ -341,6 +357,17 @@ export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("bundleVersion"), ...on, bundleHash: id }),
   /** Copies an earlier version into a new one, which waits for approval. History stays. */
   Schema.Struct({ kind: Schema.Literal("restoreBundle"), ...on, bundleHash: id }),
+  /**
+   * Stores a new version with these duty loop settings, keeping everything else. It waits for
+   * approval like any other. `baseHash` is the version the edit started from.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("saveDutySettings"),
+    ...on,
+    baseHash: id,
+    watchMinutes: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(15))),
+    runsOn: Schema.Literals(dutyRunsOn),
+  }),
   Schema.Struct({ kind: Schema.Literal("decideMemory"), ...on, memoryId: id, decision }),
   Schema.Struct({ kind: Schema.Literal("templates") }),
   /** Creates a persona from a built-in template, with its first version waiting for review. */
