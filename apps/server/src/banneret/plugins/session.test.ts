@@ -6,7 +6,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import { McpServer } from "effect/ai";
 
-import { Features } from "../Features.ts";
 import {
   breakFile,
   companyPolicy,
@@ -79,21 +78,6 @@ it.live.each(unreadablePolicies)("fails closed and logs once when $problem", ({ 
   ),
 );
 
-// The running server provides `Features` above the layer that issues sessions.
-it.live.each(unreadablePolicies)(
-  "fails closed without the feature service when $problem",
-  ({ state }) =>
-    inThread(
-      threadId,
-      Effect.gen(function* () {
-        const { issue } = yield* hub;
-        yield* companyPolicy(state);
-
-        yield* expectFailedClosed(issue);
-      }).pipe(Effect.provideService(Features, Features.defaultValue())),
-    ),
-);
-
 it.live("keeps the person's servers when a readable policy turns plugins off", () =>
   inThread(
     threadId,
@@ -103,7 +87,8 @@ it.live("keeps the person's servers when a readable policy turns plugins off", (
 
       const plugins = (yield* issue)!;
 
-      expect(plugins).toMatchObject({ companyOwned: true, pluginOpenCode: {} });
+      expect(plugins.companyOwned).toBe(true);
+      expect(plugins.pluginOpenCode).toEqual({});
       expect(plugins.switchOffInOpenCode).toBeUndefined();
       expect(isUnchecked(threadId)).toBe(false);
     }),

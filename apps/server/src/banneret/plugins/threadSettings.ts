@@ -695,10 +695,11 @@ const ownerPolicyUnreadable = Effect.fn("ThreadSettings.ownerPolicyUnreadable")(
 );
 
 /**
- * Whether the company turns this tool off here, or may have: while its policy cannot be read every
- * tool is refused. That holds with or without an approval list.
+ * What to tell the agent when the company turns this tool off here, or may have: while its policy
+ * cannot be read every tool is refused. That holds with or without an approval list. Undefined when
+ * the company does not refuse it.
  */
-export const companyRefuses = Effect.fn("ThreadSettings.companyRefuses")(function* (
+export const companyRefusal = Effect.fn("ThreadSettings.companyRefusal")(function* (
   threads: Threads,
   threadId: ThreadId,
   source: string,
@@ -709,11 +710,14 @@ export const companyRefuses = Effect.fn("ThreadSettings.companyRefuses")(functio
   const unreadable =
     views.some((view) => view.featurePolicy === null) ||
     (yield* enrolment.unreadableWorkspaces).length > 0;
-  if (unreadable && (yield* ownerPolicyUnreadable(threads, threadId))) return true;
+  if (unreadable && (yield* ownerPolicyUnreadable(threads, threadId)))
+    return unreadablePolicyMessage;
   // No company turns this tool off: nothing about the thread needs reading.
-  if (!views.some((view) => view.featurePolicy?.tools?.[name] !== undefined)) return false;
+  if (!views.some((view) => view.featurePolicy?.tools?.[name] !== undefined)) return undefined;
   const row = yield* callSetting(threads, threadId, source, name);
-  return row.value === "off" && (row.source === "lock" || row.source === "company");
+  return row.value === "off" && (row.source === "lock" || row.source === "company")
+    ? offMessage(name)
+    : undefined;
 });
 
 export const personTurnRevision = Effect.fn("ThreadSettings.personTurnRevision")(function* (
@@ -754,6 +758,10 @@ export const personStartedTurn = (threads: Threads, threadId: ThreadId, turn?: R
   personTurnRevision(threads, threadId, turn).pipe(
     Effect.map((revision) => revision !== undefined),
   );
+
+/** What the agent and the person hear while the company's policy cannot be read. */
+const unreadablePolicyMessage =
+  "Your company's settings couldn't be read, so this is blocked until they can. Try again shortly or ask an admin.";
 
 /** What an Off row tells the agent. */
 export const offMessage = (name: string) =>
@@ -854,7 +862,9 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
       }
       const current = (yield* stateFor(target)).rows.find((row) => row.id === id);
       if (!current) return yield* unavailable();
-      if (current.source === "lock" || current.source === "unavailable")
+      if (current.source === "unavailable")
+        return yield* new BanneretSettingsError({ message: unreadablePolicyMessage });
+      if (current.source === "lock")
         return yield* new BanneretSettingsError({
           message: "Set by your company. Ask a workspace admin to change it.",
         });

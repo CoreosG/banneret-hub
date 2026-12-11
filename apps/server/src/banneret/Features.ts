@@ -232,7 +232,7 @@ export const layer = Layer.effect(
       readCompanyPolicy(origin, localWorkspaceId).pipe(
         Effect.provideService(BanneretEnrolment, enrolment),
       );
-    return {
+    const service = {
       joinedCompanies: Effect.zipWith(
         enrolment.list,
         enrolment.unreadableWorkspaces,
@@ -339,6 +339,13 @@ export const layer = Layer.effect(
       ),
       changes: Stream.merge(changes, policyChanges),
     } satisfies FeatureService;
+    // Each enrolment asks before it sends usage or board tasks to its relay, and until it is handed
+    // this it sends them regardless. The relay feed hands it over too, but only once the routes start.
+    for (const view of yield* enrolment.list) {
+      const relay = yield* enrolment.relay(view.relayOrigin);
+      if (relay?.installFeatureChoices) yield* relay.installFeatureChoices(service.enabled);
+    }
+    return service;
   }),
 );
 

@@ -1,13 +1,11 @@
 import { featureEnabled, readCompanyPolicy } from "../Features.ts";
 import { isLinkedThread } from "../linkedThread.ts";
-import {
-  banneretFeatureEnabled,
-  banneretFeatureValue,
-  type BanneretWorkspace,
-  type OrchestrationV2AppThread,
-  type EnvironmentId,
-  type ThreadId,
-  type ProviderInstanceId,
+import type {
+  BanneretWorkspace,
+  OrchestrationV2AppThread,
+  EnvironmentId,
+  ThreadId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import { isPersonaChatThread } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -87,20 +85,17 @@ class CompanyPolicyUnreadable extends Schema.TaggedError<CompanyPolicyUnreadable
 ) {}
 
 /**
- * Whether the company's locks leave its servers on for a new session. Fails when its feature policy
- * cannot be read. Reads the enrolment, because `Features` is provided above the layer that issues
- * sessions; so a person's own feature switches do not apply here.
+ * Fails when the company's feature policy cannot be read: it did not parse or verify, or the saved
+ * join that holds it is damaged. The feature switches alone would only turn the company's servers
+ * off, and leave the person's copies on.
  */
-const companyAllowsServers = Effect.fn(function* (relayOrigin: string) {
+const requireCompanyPolicy = Effect.fn(function* (relayOrigin: string) {
   const { damaged, policy } = yield* readCompanyPolicy(relayOrigin);
   if (policy === null)
     return yield* new CompanyPolicyUnreadable({
       relayOrigin,
       unreadable: damaged ? "savedJoin" : "featurePolicy",
     });
-  return (["plugins", "providerIntegrations"] as const).every((feature) =>
-    banneretFeatureEnabled(feature, (key) => banneretFeatureValue(key, policy, undefined)),
-  );
 });
 
 /**
@@ -116,9 +111,10 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
   const company = found === null || found.owner?.kind === "enterprise";
   const relay = found?.owner?.relay;
-  const offered =
-    offersPlugins(thread) && (relay === undefined || (yield* companyAllowsServers(relay.origin)));
-  const lookup = offered ? pluginsForOwner(found?.owner, loadSourcesFor) : Effect.succeed([]);
+  if (relay && offersPlugins(thread)) yield* requireCompanyPolicy(relay.origin);
+  const lookup = offersPlugins(thread)
+    ? pluginsForOwner(found?.owner, loadSourcesFor)
+    : Effect.succeed([]);
   // A personal chat goes on without plugins that cannot be read.
   const plugins: ReadonlyArray<ThreadPlugin> = yield* company
     ? lookup

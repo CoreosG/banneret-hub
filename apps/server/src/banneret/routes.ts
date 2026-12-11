@@ -98,7 +98,6 @@ const services = Layer.mergeAll(
   // Below both: the feed writes each relay's workflow document, take and release read it.
   Layer.provideMerge(WorkflowDocument.layer),
   Layer.provideMerge(WorktreeJanitor.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
-  Layer.provideMerge(Features.layer),
   // Last, so every service above finds trackers; its default finds none.
   Layer.provide(ReviewHosts.layer),
   Layer.provideMerge(Trackers.layer),
