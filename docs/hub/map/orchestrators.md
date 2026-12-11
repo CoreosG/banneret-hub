@@ -1005,8 +1005,9 @@ time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
 Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
 audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
 supervised, so risky steps wait for the holder's approval. The prompt carries the hand-off note and the request as
-data. Reading the queue and posting go through the Hub; the run only returns its answer. **Share to persona
-reports** is not offered in a run.
+data. Reading the queue and posting go through the Hub, which takes the answer from the run's last message: a
+short JSON verdict when it judges, the report itself when it works. **Share to persona reports** is not offered in a
+run.
 
 ### Personal persona sessions
 

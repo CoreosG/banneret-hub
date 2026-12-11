@@ -1203,6 +1203,7 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 - `bundles` lists every bundle stored for the persona, oldest first, as `{bundleHash, version, createdAt}`.
   Versions count from 1 in the order their content was first stored; storing the same content again adds none.
   The catalog's `approvedHash` says which one is approved.
+- `configure` returns `400 malformed` for a `minimumTier` above the number of listed models.
 - A bundle contains instructions, skills, a tool list and settings. The relay computes its lowercase SHA-256 hash
   over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
 - A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model

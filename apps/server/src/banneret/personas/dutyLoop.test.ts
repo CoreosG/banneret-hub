@@ -5,19 +5,19 @@ import {
   PERSONA_ID,
   startPersonaCompany,
 } from "../../../../../scripts/banneret/personas-browser.mjs";
-import { type DutyTask, makeDutyLoop } from "./dutyLoop.ts";
+import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 
 const model = { provider: "codex", id: "release-model" };
 
 /** Agent runs the test ends by hand. */
 const fakeRunner = () => {
   const tasks: DutyTask[] = [];
-  const results = new Map<string, { ended: boolean; output?: unknown }>();
+  const results = new Map<string, { ended: boolean; reply?: string }>();
   return {
     tasks,
-    /** Ends the newest run, with what it submitted. */
-    end: (output?: unknown) =>
-      results.set(`run-${tasks.length}`, { ended: true, ...(output !== undefined && { output }) }),
+    /** Ends the newest run, with its last message. */
+    end: (reply?: string) =>
+      results.set(`run-${tasks.length}`, { ended: true, ...(reply !== undefined && { reply }) }),
     runner: {
       start: (task: DutyTask) => Effect.sync(() => `run-${tasks.push(task)}`),
       read: (runId: string) => Effect.sync(() => results.get(runId) ?? { ended: false }),
@@ -61,12 +61,12 @@ describe("the duty loop", () => {
       yield* loop.tick;
       expect(tasks).toHaveLength(1);
 
-      end({ decision: "accept", reason: "In scope." });
+      end('```json\n{"decision": "accept", "reason": "In scope."}\n```');
       yield* loop.tick;
       yield* loop.tick;
       expect(tasks.map(({ phase }) => phase)).toEqual(["judge", "work"]);
 
-      end({ report: "The notes match the release." });
+      end("The notes match the release.");
       yield* loop.tick;
       expect(yield* reports).toMatchObject({
         kind: "reports",
@@ -95,6 +95,29 @@ describe("the duty loop", () => {
       ]);
     }),
   );
+
+  it("reads the answer from the last message of the run it asked for", () => {
+    const run = (status: string) => [
+      { id: "later", ordinal: 2, status: "running" },
+      { id: "asked", ordinal: 1, status },
+    ];
+    const message = (runId: string, role: string, text: string) => ({
+      runId,
+      role,
+      text,
+      streaming: false,
+    });
+    const messages = [
+      message("asked", "user", "Check the release notes."),
+      message("asked", "assistant", "Reading them."),
+      message("asked", "assistant", "They match."),
+      message("later", "assistant", "Something the holder asked afterwards."),
+    ];
+    expect(dutyRunState(run("running"), messages)).toEqual({ ended: false });
+    expect(dutyRunState(run("completed"), messages)).toEqual({ ended: true, reply: "They match." });
+    // A run that failed or was stopped has no answer, whatever it had written.
+    expect(dutyRunState(run("interrupted"), messages)).toEqual({ ended: true });
+  });
 
   it.effect("starts nothing once the duty is released", () =>
     Effect.gen(function* () {

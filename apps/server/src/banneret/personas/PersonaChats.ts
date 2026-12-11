@@ -35,7 +35,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
-import { type DutyTask, makeDutyLoop } from "./dutyLoop.ts";
+import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
@@ -233,7 +233,7 @@ class DutyRunError extends Schema.TaggedError<DutyRunError>()("DutyRunError", {
   reason: Schema.String,
 }) {}
 
-/** Duty runs as threads: one new thread for each, asked to answer as data. */
+/** Duty runs as threads: one new thread for each. */
 const threadRunner = (relayOrigin: string) => ({
   start: Effect.fn("PersonaChats.startDutyRun")(function* (task: DutyTask) {
     const thread = yield* openThread(relayOrigin, task.personaId, task.model, {
@@ -248,7 +248,6 @@ const threadRunner = (relayOrigin: string) => ({
       commandId: CommandId.make(key),
       messageId: MessageId.make(key),
       text: task.prompt,
-      outputSchema: task.outputSchema,
       attachments: [],
       mode: "queue",
       createdBy: "agent",
@@ -260,22 +259,13 @@ const threadRunner = (relayOrigin: string) => ({
     const threads = yield* ThreadManagementService;
     // A run the holder deleted is over, with nothing to send.
     if (!(yield* threads.getThreadShell(ThreadId.make(threadId)))) return { ended: true };
-    const { runs } = yield* threads.getThreadRecords(ThreadId.make(threadId), ["runs"]);
-    const asked = runs
-      .filter((run) => run.outputSchema !== undefined)
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    if (!asked || !ENDED.has(asked.status)) return { ended: false };
-    return { ended: true, ...(asked.output && { output: asked.output.value }) };
+    const { runs, messages } = yield* threads.getThreadRecords(ThreadId.make(threadId), [
+      "runs",
+      "messages",
+    ]);
+    return dutyRunState(runs, messages);
   }),
 });
-
-const ENDED: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-  "rolled_back",
-]);
 
 /**
  * Runs the duty loop for every company this machine joined. Off unless the machine's owner turns it
