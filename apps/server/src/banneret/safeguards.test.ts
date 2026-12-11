@@ -12,7 +12,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -85,8 +84,7 @@ const withJoins = <A, E, R>(
           ),
       }),
       Layer.mock(ProjectService)({
-        getShell: (id) =>
-          Effect.succeed(Option.some({ id, workspaceRoot: `/work/${id}` } as never)),
+        getShell: (id) => Effect.succeedSome({ id, workspaceRoot: `/work/${id}` } as never),
       }),
       Layer.mock(ProjectEnrichmentService)({
         readRepositoryIdentity: () => Effect.succeed(null),

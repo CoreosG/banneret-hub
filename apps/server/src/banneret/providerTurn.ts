@@ -79,7 +79,10 @@ export const guardTurnStart = <E>(
   guardSandboxTurnStart(run.id, StartError).pipe(
     Effect.andThen(machinePolicyTurnRefusal(run)),
     // The policy goes first, so a refused turn admits no persona.
-    Effect.flatMap((cause) => (cause === null ? personaTurnRefusal(run) : Effect.succeed(cause))),
+    Effect.filterOrElse(
+      (cause) => cause !== null,
+      () => personaTurnRefusal(run),
+    ),
     Effect.flatMap((cause) =>
       cause === null ? Effect.void : Effect.fail(new StartError({ runId: run.id, cause })),
     ),
