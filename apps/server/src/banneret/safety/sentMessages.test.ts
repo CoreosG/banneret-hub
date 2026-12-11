@@ -95,6 +95,32 @@ describe("sent messages held for delivery", () => {
     );
   });
 
+  it("drops the oldest messages past its length, and does not hold one longer than that", () => {
+    const held = makeSentMessages(10, 100);
+    const hold = (id: string, length: number) =>
+      held.hold(
+        message("x".repeat(length), undefined, "thread", id),
+        message("-", undefined, "thread", id),
+      );
+    hold("a", 40);
+    hold("b", 40);
+    hold("c", 40);
+    hold("d", 200);
+    assert.deepEqual(
+      ["a", "b", "c", "d"].map((id) => held.asSent(message("-", undefined, "thread", id)).text[0]),
+      ["-", "x", "x", "-"],
+    );
+  });
+
+  it("forgets a deleted thread's messages and keeps the others", () => {
+    const held = holding();
+    const other = message("-", undefined, "thread-2");
+    held.hold(message("Use hunter2.", undefined, "thread-2"), other);
+    held.forget(stored.threadId);
+    assert.strictEqual(held.asSent(stored), stored);
+    assert.strictEqual(held.asSent(other).text, "Use hunter2.");
+  });
+
   it("calls a message not kept only when nothing of it is left", () => {
     assert.deepEqual(
       [UNCHECKED_NOTICE, WITHHELD_NOTICE, stored.text, "Fix the test."].map((text) =>

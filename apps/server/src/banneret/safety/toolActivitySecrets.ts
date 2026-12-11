@@ -206,7 +206,8 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
           const safe = events(incoming, checked);
           incoming.forEach((event, index) => {
             const stored = safe[index]!;
-            if (
+            if (event.type === "thread.deleted") sentMessages.forget(event.threadId);
+            else if (
               event.type === "message.updated" &&
               stored.type === "message.updated" &&
               event.payload.role === "user"

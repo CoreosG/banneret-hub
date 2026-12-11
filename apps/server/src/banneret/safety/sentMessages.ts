@@ -20,9 +20,23 @@ const keyOf = (message: Message) => `${message.threadId}\n${message.id}`;
 const sameContext = (left: Words["context"], right: Words["context"]) =>
   left === right || canonicalJsonDigest(left ?? null) === canonicalJsonDigest(right ?? null);
 
-/** Holds at most `limit` messages; the oldest goes first. */
-export function makeSentMessages(limit = 200) {
-  const held = new Map<string, { readonly sent: Words; readonly stored: Words }>();
+const sizeOf = ({ text, context }: Words) =>
+  text.length + (context === undefined ? 0 : JSON.stringify(context).length);
+
+/**
+ * Holds at most `limit` messages of `maxLength` characters together; the oldest goes first. One
+ * that is longer than that on its own is not held.
+ */
+export function makeSentMessages(limit = 200, maxLength = 20_000_000) {
+  const held = new Map<
+    string,
+    { readonly sent: Words; readonly stored: Words; readonly length: number }
+  >();
+  let length = 0;
+  const drop = (key: string) => {
+    length -= held.get(key)?.length ?? 0;
+    held.delete(key);
+  };
   // A part still in its stored form stands for the part as it was sent.
   const asSent = <A extends Message>(message: A): A => {
     const entry = held.get(keyOf(message));
@@ -42,13 +56,21 @@ export function makeSentMessages(limit = 200) {
       // A requeue or an edit writes stored parts back, which must not replace what was sent.
       const sent = asSent(incoming);
       const key = keyOf(incoming);
-      held.delete(key);
+      drop(key);
       if (sent.text === stored.text && sameContext(sent.context, stored.context)) return;
-      held.set(key, {
+      const entry = {
         sent: { text: sent.text, context: sent.context },
         stored: { text: stored.text, context: stored.context },
-      });
-      if (held.size > limit) held.delete(held.keys().next().value!);
+        length: sizeOf(sent) + sizeOf(stored),
+      };
+      if (entry.length > maxLength) return;
+      held.set(key, entry);
+      length += entry.length;
+      while (held.size > limit || length > maxLength) drop(held.keys().next().value!);
+    },
+    /** A deleted thread's messages will not be delivered. */
+    forget: (threadId: Message["threadId"]): void => {
+      for (const key of held.keys()) if (key.startsWith(`${threadId}\n`)) drop(key);
     },
   };
 }

@@ -2000,7 +2000,9 @@ export const layer: Layer.Layer<
                 ...(sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
-                ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
+                ...(sourceMessage === undefined
+                  ? {}
+                  : { message: sentMessages.asSent(sourceMessage) }),
               }),
             );
             if (forked._tag === "Success") return forked.success;
