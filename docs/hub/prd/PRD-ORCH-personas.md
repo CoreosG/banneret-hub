@@ -61,6 +61,8 @@ Approved PRD · 2026-12-01. Partly built.
   with a restart or a release anyway.
 - Agent decision, pending review: a persona gets `send_to_user`, `tool_search`, `tool_call` and the `banneret_*`
   tools its bundle names, and none of the person's MCP servers; a duty run gets only the bundle tools that read.
+- Agent decision, pending review: a duty heartbeat asks the provider for usage again once the reading is five
+  minutes old, with or without an app open, because a held duty has to end when usage runs out.
 
 ## Requirements
 
