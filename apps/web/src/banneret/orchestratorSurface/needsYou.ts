@@ -115,6 +115,32 @@ export function heldCallRows(
     }));
 }
 
+const waitingKinds = {
+  question: { kind: "thread_question", label: "Question", meta: "Opens at the question" },
+  approval: { kind: "thread_approval", label: "Approval", meta: "Opens at the question" },
+  // A background wait has no card in the thread to open at.
+  wait: { kind: "thread_question", label: "Waiting", meta: "Opens the thread" },
+} as const;
+
+/** The orchestrator's child threads that wait on the person. */
+export function waitingThreadRows(
+  environmentId: string,
+  threads: ReadonlyArray<{
+    readonly threadId: string;
+    readonly title: string;
+    readonly updatedAt: string;
+    readonly kind: keyof typeof waitingKinds;
+  }>,
+): NeedsRow[] {
+  return threads.map(({ threadId, title, updatedAt, kind }) => ({
+    id: `thread:${threadId}`,
+    ...waitingKinds[kind],
+    title: `${title} is waiting for you`,
+    at: updatedAt,
+    source: { kind: "thread", environmentId, threadId },
+  }));
+}
+
 /** A workflow question opens its row in Workflows. */
 export function workflowQuestionRows(questions: ReadonlyArray<WorkflowQuestionNeed>): NeedsRow[] {
   return questions.map(({ id, environmentId, runId, title, runTitle, askedAt }) => ({

@@ -114,7 +114,8 @@ export const banneretNeedsLocatorRpcs = [
         threadId: ThreadId,
         title: Schema.String,
         updatedAt: Schema.String,
-        kind: Schema.Literals(["question", "approval"]),
+        /** `wait` is a background wait only the person can end: the thread has no card to answer. */
+        kind: Schema.Literals(["question", "approval", "wait"]),
       }),
     ),
     error: Schema.Union([NeedsResolveError, EnvironmentAuthorizationError]),

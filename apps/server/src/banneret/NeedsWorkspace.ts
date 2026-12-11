@@ -52,14 +52,22 @@ export const scopedNeedsThreads = Effect.fn("BanneretNeeds.scopedThreads")(funct
   );
 });
 
-/** What the thread waits on the person for: its open request, else a wait only they can end. */
+/**
+ * What the thread waits on the person for: its open request, else a wait only they can end. That one
+ * counts as a question, and `backgroundWait` says it has no card.
+ */
 export const pendingNeedsRequest = (thread: OrchestrationV2ThreadShell) => {
   const pending = thread.pendingRuntimeRequest;
   if (pending !== null && pending.kind !== "auth_refresh") return pending;
   const wait = backgroundUserWait(thread);
   return wait === null
     ? null
-    : { id: wait.id, kind: "user_input" as const, createdAt: wait.since ?? thread.updatedAt };
+    : {
+        id: wait.id,
+        kind: "user_input" as const,
+        createdAt: wait.since ?? thread.updatedAt,
+        backgroundWait: true as const,
+      };
 };
 
 export const filterVerifiedRelayNeeds = Effect.fn("BanneretNeeds.filterVerifiedRelayNeeds")(
@@ -108,7 +116,15 @@ export const filterVerifiedRelayNeeds = Effect.fn("BanneretNeeds.filterVerifiedR
       const pending = pendingNeedsRequest(thread);
       if (item.kind === "thread_question")
         return pending?.kind === "user_input"
-          ? [{ ...item, title: "An agent is asking you a question" }]
+          ? [
+              {
+                ...item,
+                title:
+                  "backgroundWait" in pending
+                    ? "An agent is waiting for you"
+                    : "An agent is asking you a question",
+              },
+            ]
           : [];
       if (item.kind === "thread_approval")
         return pending != null && pending.kind !== "user_input"
