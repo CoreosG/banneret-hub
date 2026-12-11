@@ -17,10 +17,12 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import {
   deleteRelayDesignation,
+  isRefusal,
   isStale,
   putRelayDesignation,
   readMachineStates,
   readRelayDesignations,
+  refusalNotice,
   slotFor,
   type RelayDesignation,
 } from "./relay/Designations.ts";
@@ -31,9 +33,12 @@ import { projectKeyFromRemote } from "./relay/projectKey.ts";
 import {
   designationLock,
   emptyDesignations,
+  forgetRefusal,
   readDesignations,
+  rememberRefusal,
   saveDesignations,
   saveProjectDesignationLocked,
+  wasRefused,
 } from "./OrchestratorState.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -76,19 +81,30 @@ export interface ExplicitSlot {
   readonly settle: boolean;
 }
 
-const warn = (what: string) => (error: unknown) => Effect.logWarning(what, error);
+const warn = (what: string) => (error: unknown) =>
+  Effect.as(Effect.logWarning(what, error), undefined);
+
+/** Logs a refusal and gives the notice for the person who set the role. */
+const refused = (slot: string, error: RelayCallError) =>
+  Effect.as(
+    Effect.logWarning("The relay refused an orchestrator role", { slot, code: error.code }),
+    refusalNotice(error),
+  );
 
 /**
  * Keeps one company's local designations and relay record alike. The caller holds the designations lock.
  * `explicit`: the slot the person just changed here; a record naming another machine is replaced only there,
- * and `settle` tells that machine to settle the thread it replaces.
+ * and `settle` tells that machine to settle the thread it replaces. Answers with a notice when the relay
+ * refused that slot for good.
  */
 const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function* (
   scope: DesignationScope,
   explicit: ExplicitSlot | null,
 ) {
-  if (scope.relayOrigin === undefined) return;
-  const relay = yield* joinedRelay(scope.relayOrigin);
+  const origin = scope.relayOrigin;
+  if (origin === undefined) return;
+  if (explicit) yield* forgetRefusal(origin, explicit.slot);
+  const relay = yield* joinedRelay(origin);
   if (relay === undefined) return;
   const records = yield* readRelayDesignations(relay);
   if (records === null) return;
@@ -173,6 +189,8 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
     }
     if (other && explicit?.slot !== slot) continue;
     if (explicit?.slot !== slot) {
+      const publishing = { threadId: thread, revision: record?.revision ?? null };
+      if (yield* wasRefused(origin, slot, publishing)) continue;
       const projectId = [...slotsOfProjects].find(([, candidate]) => candidate === slot)?.[0];
       const target = {
         workspace: scope.key,
@@ -201,7 +219,13 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
               roles.projects[projectId] !== thread)
         )
           return false;
-        yield* putRelayDesignation(relay, slot, target.revision, thread, false);
+        yield* putRelayDesignation(relay, slot, target.revision, thread, false).pipe(
+          Effect.tapError((error) =>
+            isRefusal(error)
+              ? rememberRefusal(origin, slot, publishing).pipe(Effect.andThen(refused(slot, error)))
+              : Effect.void,
+          ),
+        );
         return true;
       }).pipe(
         Effect.provideContext(approvalContext),
@@ -227,17 +251,21 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
       }
       continue;
     }
-    yield* putRelayDesignation(
+    const notice = yield* putRelayDesignation(
       relay,
       slot,
       record?.revision ?? null,
       thread,
       other && explicit?.settle === true,
     ).pipe(
+      Effect.as(undefined),
       Effect.catchIf(isStale, () =>
-        Effect.logInfo("The relay's designation moved on; not replaced"),
+        Effect.as(Effect.logInfo("The relay's designation moved on; not replaced"), undefined),
       ),
+      Effect.catchIf(isRefusal, (error) => refused(slot, error)),
     );
+    // The caller puts the local role back, so nothing here may act on it.
+    if (notice !== undefined) return notice;
   }
 
   const heldHere = new Set([local.main, ...Object.values(local.projects)]);
@@ -263,7 +291,10 @@ export const syncCompanyQuietly = (scope: DesignationScope, explicit: ExplicitSl
     Effect.catch(warn("Could not sync orchestrators with the relay")),
   );
 
-/** Publish just the project slot a call authorized. The relay revision fences concurrent changes. */
+/**
+ * Publish just the project slot a call authorized. The relay revision fences concurrent changes. Answers
+ * with a notice when the relay refused the role for good.
+ */
 export const syncProjectDesignationQuietly = Effect.fn("BanneretOrchestratorRelay.syncProject")(
   function* (
     relayOrigin: string,
@@ -272,6 +303,7 @@ export const syncProjectDesignationQuietly = Effect.fn("BanneretOrchestratorRela
     holder: ThreadId | null,
     replace?: "keep" | "settle",
   ) {
+    yield* forgetRefusal(relayOrigin, slot);
     const relay = yield* joinedRelay(relayOrigin);
     if (!relay) return;
     const records = yield* readRelayDesignations(relay);
@@ -285,12 +317,15 @@ export const syncProjectDesignationQuietly = Effect.fn("BanneretOrchestratorRela
     }
     if (record?.environmentId === here && record.threadId === holder) return;
     if (record && record.environmentId !== here && !replace) return;
-    yield* putRelayDesignation(
+    return yield* putRelayDesignation(
       relay,
       slot,
       record?.revision ?? null,
       holder,
       record !== undefined && record.environmentId !== here && replace === "settle",
+    ).pipe(
+      Effect.as(undefined),
+      Effect.catchIf(isRefusal, (error) => refused(slot, error)),
     );
   },
   Effect.catch(warn("Could not sync project orchestrator with the relay")),

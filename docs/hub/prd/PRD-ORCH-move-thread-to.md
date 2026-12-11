@@ -57,6 +57,10 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
 
 ## Agent decisions (pending approval)
 
+- Agent decision, pending review: a company role the relay refuses for good is not kept when a person or an agent
+  has just set it: the change is undone and they are told why. A role a background sync was publishing stays on the
+  machine and is not sent again until it changes. Basis: reporting success would leave the person's other machines
+  never seeing the role, and removing a role nobody was changing would take it from them.
 - Agent decision, pending review: only a company's thread carries a company's rules on a hand-off. The sending
   machine decides whose it is; a Default or Solo thread moves between the person's machines even when one has
   joined a company, and a move that names no owner is refused on a machine with a company workspace that has not
