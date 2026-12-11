@@ -41,6 +41,8 @@
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
-    "../../scripts/lib/third-party-licenses.ts"
+    "../../scripts/lib/third-party-licenses.ts",
+    // The persona browser tests run the server's persona desk, so what it imports is listed here.
+    "../server/src/banneret/personas/handOff.ts"
   ]
 }
