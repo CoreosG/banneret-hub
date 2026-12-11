@@ -30,7 +30,13 @@ const admit = (duty: boolean) =>
       },
     }),
   ).pipe(
-    Effect.andThen(personaTurnRefusal({ threadId: chat, modelSelection: {} as ModelSelection })),
+    // Asked only once the gate is installed.
+    Effect.andThen(
+      Effect.suspend(() =>
+        personaTurnRefusal({ threadId: chat, modelSelection: {} as ModelSelection }),
+      ),
+    ),
+    Effect.map((refusal) => expect(refusal).toBeNull()),
   );
 
 const REFUSED = [
