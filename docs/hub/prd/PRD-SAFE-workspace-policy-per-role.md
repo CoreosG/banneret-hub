@@ -226,6 +226,9 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
   A machine in no company saves any name, as upstream does.
 - Agent decision, pending review: a `co-` server saved earlier stays editable, and a thread that has the
   company's server of that name leaves the member's out.
+- Agent decision, pending review: a thread also leaves out a member's server that goes to a company server's
+  address under another name (same scheme, host, port and path), and its tool list does not show what it leaves
+  out, switched on or not. T3's MCP settings still list it.
 - Agent decision, pending review: a server name in a key follows the relay's key shape (up to 64 characters), not
   T3's 48-character server-name rule, because a company source id may be longer.
 - Agent decision, pending review: a check that cannot name a workspace applies every safeguard any joined company

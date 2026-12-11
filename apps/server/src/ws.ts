@@ -17,6 +17,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
+import { threadToolList } from "./banneret/threadToolList.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -3666,13 +3667,16 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
-          return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+          const settings = yield* serverSettings.getSettings;
+          const list = listAgentTools({
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
           });
+          // Banneret Hub: a thread lists only the servers its sessions get.
+          return thread ? yield* threadToolList(list, settings, thread) : list;
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(

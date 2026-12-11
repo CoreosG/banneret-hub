@@ -79,8 +79,12 @@ A company sets them per role in Settings → Accounts → Safeguards
   cannot take the prefix, and the screen's Add list leaves such a server out.
 - **No new `co-` server in a company.** On a machine that joined a company, saving or renaming a server in T3's
   MCP settings to a `co-` name fails with "Names starting with co- are reserved for company servers. Choose
-  another name." One saved earlier can still be edited or removed, but a thread that has the company's server
-  of that name leaves the member's out [apps/server/src/banneret/companyServerNames.ts].
+  another name." One saved earlier can still be edited or removed [apps/server/src/banneret/companyServerNames.ts].
+- **No stand-in for a company server.** A thread with a company server leaves out any server of the member's
+  that holds its name, or goes to its address under another name, directly or through a bridge such as
+  `mcp-remote`. Scheme, host, port and path are compared. The thread's tool list (`tools.list`) leaves the same
+  ones out, and lists none of the member's where the agent gets none: a persona chat, or a thread whose
+  company's servers cannot be looked up [apps/server/src/banneret/companyServerNames.ts, apps/server/src/banneret/threadToolList.ts].
 - **Same server, another name.** A listed server also matches by address. The Hub keeps each name's addresses
   in `banneret/safeguard-servers.json`; entries are only added, so they can only add cards.
 - **Which workspace.** A thread or project takes its own workspace's safeguards. A check that names no

@@ -1,8 +1,10 @@
 // Banneret Hub: `co-<id>` is the name a company's server runs under in a thread. On a machine that
-// joined a company, T3's MCP settings take no new server under it, and a thread keeps the company's
-// server over one saved earlier (docs/hub/map/safety.md#safeguards). With no company, as upstream.
+// joined a company, T3's MCP settings take no new server under it. A thread with a company server
+// leaves out any server of the person's that would stand in for it (docs/hub/map/safety.md#safeguards).
+// With no company, as upstream.
 import {
   ServerSettingsError,
+  type ResolvedMcpServer,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
@@ -18,6 +20,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { hasStoredCompanyJoin } from "./relay/Enrolment.ts";
+import { suppressedCompanyCopies } from "./sources/ownCopies.ts";
 
 const namesIn = (settings: ServerSettings) =>
   new Set(
@@ -35,18 +38,23 @@ const savedBy = (patch: ServerSettingsPatch) =>
   );
 
 /**
- * A thread's own servers without those holding a name the Hub adds one under. Providers merge by
- * name, so such a server would take the company's place and skip the Hub's checks.
+ * Whether a server of the person's would stand in for one the Hub adds to a thread, and so skip the
+ * Hub's checks: it holds the same name (providers merge by name, so it would take that place), or it
+ * goes to a company server's own address, directly or through a bridge such as `mcp-remote`.
  */
-export const withoutHubNames = (
+export const standsInForHub = (server: ResolvedMcpServer, added: object) =>
+  Object.hasOwn(added, server.name) ||
+  suppressedCompanyCopies(added, [[server.name, server.transport]]).length > 0;
+
+/** A thread's own servers without those that would stand in for one of the Hub's. */
+export const withoutHubStandIns = (
   tools: McpProviderSessionTools,
   hub: McpProviderSessionConfig["soloPlugins"],
 ): McpProviderSessionTools => {
-  const taken = hub?.pluginClaude ?? {};
+  const added = hub?.pluginClaude ?? {};
+  const servers = tools.servers.filter((server) => !standsInForHub(server, added));
   // The fingerprint stays that of what was resolved, which is what a later prepare compares.
-  return tools.servers.some((server) => Object.hasOwn(taken, server.name))
-    ? { ...tools, servers: tools.servers.filter((server) => !Object.hasOwn(taken, server.name)) }
-    : tools;
+  return servers.length === tools.servers.length ? tools : { ...tools, servers };
 };
 
 export const layer = Layer.effect(
