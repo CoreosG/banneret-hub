@@ -80,7 +80,7 @@ Rules for assigning owners and filtering tools
   Agent decision, pending review: while the mapping stays, `capability` can add a gate to a tool but never move it to another owner than its name has.
 - The capability in a tool name is lower case, so the `repoAccess` tools are `repoaccess_*`. The Hub reads the capability in a source's tool name without regard to case [apps/server/src/banneret/sources/filters.ts]; it reads the tools of its own toolkit by their lower-case names.
 - `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
-- A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:40-62].
+- A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:57-99].
 - The built-in memory and skills switches under Settings → Chat do not hide a company's memory or skills [docs/banneret/agents.md:90-91].
 
 ### Saved owners (per relay, persistent file)
@@ -418,11 +418,12 @@ Agent decision, pending review: a Solo plugin saved without `contractVersion` ke
 switch off an installed plugin. The relay does not check the version of a company source.
 
 **Conformance checker.** `node banneret-plugin-check.mjs --manifest plugin.json -- <command>` or `--url <mcp url>`.
-Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. It exits 1 on failure; `--json`
-gives `{passed, checks}`, plus `warnings` for a deprecated contract version. A manifest without
-`contractVersion`, or outside the checker's range, fails. For changes, identity and repoAccess it checks only that `tools/list` has the required
-names; optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least one
-tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
+Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. Changes need `--task-id`, and
+repoAccess needs `--person-id`. It exits 1 on failure; `--json` gives `{passed, checks}`, plus `warnings` for a
+deprecated contract version. A manifest without `contractVersion`, or outside the checker's range, fails. Tasks,
+skills, memory, changes, identity and repoAccess have behaviour cases; `tools/list` must have their required
+names, and optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least
+one tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
 A task plugin that lists `tasks_release_delegated` also gets cases for refusal, a claim made again, and a
 repeated key after a newer claim.
 
@@ -542,8 +543,6 @@ Product code and documentation use no company-specific names. Providers and host
 ## Known gaps
 
 - The reference relay accepts external owners for tasks, skills, memory, chat, search, health and changes. Config requires the built-in owners for identity and repository access, though compatible relays can advertise both to Banneret Hub. [relay internal/hub/config/config.go:400-410; apps/server/src/banneret/sources/filters.ts] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
-- The join text names no owner of changes, identity or repoAccess, and the Hub has no tool of its own for them; agents find the source's tools only in the `co-<source>` server's list. → same PRD R2.
-- The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
 - The relay checks no source's plugin contract version. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).

@@ -295,7 +295,8 @@ so `group/subgroup/project` is valid. A list that can be long takes an optional 
 A refused grant or revoke is a tool error. An `idempotencyKey` works as it does for tasks.
 
 The Hub has no tools of its own for these capabilities. When your source owns one, a person's agents reach your
-tools through the `co-<source>` server, and the Hub hides them when the capability is owned elsewhere.
+tools through the `co-<source>` server, which the agent's join page names, and the Hub hides them when the
+capability is owned elsewhere.
 
 The Hub reads the capability in a tool name without regard to case, and calls each tool by the exact name you
 list. If your source lacks a required tool of a capability it owns, the Hub hides that capability's tools and
@@ -349,6 +350,10 @@ For tasks, seed an unclaimed task visible to two distinct actors and pass its ID
 
 If your server lists `tasks_release_delegated`, the first actor (`BANNERET_CHECK_TOKEN`) must be allowed to release the second actor's claim. The checker tries a wrong claim and holder, an earlier claim after the holder claimed again, and a repeated key after a newer claim. If the second actor may not release the first one's claim, it checks that refusal too.
 
-For changes, identity and repository access the checker looks only for the required tool names in `tools/list`; it has no behaviour cases for them yet, so each shows as skipped. Optional tools may be absent.
+For changes, pass `--task-id` for a task with an open change request that has at least one eligible approver. The checker matches `changes_read` to the list, expects a tool error for an unknown `changeId`, asks the approver for a review twice with one `idempotencyKey`, and expects `not_eligible` or a tool error for a reviewer who may not approve. The review request is real.
 
-A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without a published contract show as skipped. A pass requires at least one tested provider contract, so a plugin that provides only changes, identity or repository access cannot pass yet.
+For identity, seed at least one member. The checker follows every page, expects `member: true` for a listed person and `member: false` for an unknown id, and reads that person's second factor.
+
+For repository access, pass `--person-id` for a person who cannot read the first listed repository. If your server lists both `repoaccess_grant` and `repoaccess_revoke`, the checker grants that person access, revokes it and repeats the grant with its first `idempotencyKey`, which must grant nothing. Optional tools may be absent.
+
+A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without behaviour cases show as skipped. A pass requires at least one tested provider contract.

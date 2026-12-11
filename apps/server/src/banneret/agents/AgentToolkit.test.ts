@@ -4714,14 +4714,14 @@ describe("agent toolkit listing", () => {
   );
 
   it.live(
-    "an external changes owner and identity off say nothing to agents, who get no tool for them",
+    "the join page names who owns change requests and repository access, and says identity is not used",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
           yield* resetRelay;
           const { tools, join } = yield* picture({
             chat: true,
-            sources: [source("fixture-gh", "Example Changes", ["changes"])],
+            sources: [source("fixture-gh", "Example Changes", ["changes", "repoAccess"])],
             owners: {
               tasks: { owner: "banneret", leases: "banneret" },
               skills: ours,
@@ -4731,12 +4731,18 @@ describe("agent toolkit listing", () => {
               health: off,
               changes: external("fixture-gh"),
               identity: off,
-              repoAccess: ours,
+              repoAccess: external("fixture-gh"),
             },
           });
           expect(tools).toContain("banneret_board");
-          expect(join).not.toContain("co- server");
-          expect(join).not.toMatch(/change requests|identity/i);
+          expect(join).toContain(
+            "Change requests: Example Changes owns them. Use the co-fixture-gh tools: changes_list_for_task, changes_read, changes_checks, changes_approval, changes_approvers, changes_request_review.",
+          );
+          expect(join).toContain("Identity: not used at Example Company.");
+          expect(join).toContain(
+            "Repository access: Example Changes owns it. Use the co-fixture-gh tools: repoaccess_list, repoaccess_can_read.",
+          );
+          expect(join).toContain("If a co- server named here is not among your tools");
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
