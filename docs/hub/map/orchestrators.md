@@ -1251,7 +1251,7 @@ have [apps/server/src/banneret/personas/narrowing.ts].
 | ------------------ | ---------------------------- | -------------------------------------------- | ------------------------------------- | ------------------------------------------ |
 | Claude             | yes                          | not loaded                                   | off                                   | off                                        |
 | Codex              | for changes, not for reading | saved command rules apply                    | off                                   | asked off, unchecked; own `AGENTS.md` read |
-| Cursor, Grok Build | no                           | settings files not loaded; account unchecked | off (team and device management stay) | unchecked                                  |
+| Cursor, Grok Build | it only reads                | settings files not loaded; account unchecked | off (team and device management stay) | unchecked                                  |
 | OpenCode           | yes                          | apply                                        | off, except on a server they run      | own instruction files read                 |
 | Antigravity        | unchecked                    | apply                                        | off                                   | own instruction files read                 |
 | any other          | unchecked                    | apply                                        | may be on                             | apply                                      |
@@ -1263,7 +1263,10 @@ have [apps/server/src/banneret/personas/narrowing.ts].
 - **Codex** gets memory, hooks, plugins and apps switched off in the thread's config. Codex does not say whether one
   app-server honours that per thread.
 - **Cursor and Grok Build** run on one SDK, which reads `mcp.json` only with its project or user settings source. A
-  persona gets neither, and is sent the instruction file from its own folder only.
+  persona gets neither, and is sent the instruction file from its own folder only. The SDK cannot ask the person
+  before it acts, so a persona there gets the reading tools and no command or file change.
+- A subagent or fork of a persona chat is held the same way. Its id does not say so; its thread's root does
+  [apps/server/src/banneret/plugins/session.ts].
 
 ## Interactions
 

@@ -75,7 +75,7 @@ export const startTurn = (name: string) => {
 
 export const shellOf = (id: ThreadId) => ({ ...liveThreadShell(id), activeRunId: run });
 
-const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
+const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>, rootThreadId = threadId) =>
   Layer.mergeAll(
     layerMemory,
     Activity.layer,
@@ -83,7 +83,11 @@ const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
     Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
     Layer.mock(ProjectionStoreV2)({
       getThreadShell: () => Effect.sync(() => shellOf(threadId)),
-      getThread: () => Effect.sync(() => idleThreadProjection(shellOf(threadId)).thread),
+      getThread: () =>
+        Effect.sync(() => {
+          const { thread } = idleThreadProjection(shellOf(threadId));
+          return { ...thread, lineage: { ...thread.lineage, rootThreadId } };
+        }),
     }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: () => Effect.sync(() => shellOf(threadId)),
@@ -315,17 +319,18 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
     };
   });
 
-/** `relay` adds what a test's relay answers. */
+/** `relay` adds what a test's relay answers. `rootThreadId` makes the thread another's child. */
 export const inThread = <A, E, R>(
   threadId: ThreadId,
   body: Effect.Effect<A, E, R>,
   relay: Partial<RelayEnrolment> = {},
+  rootThreadId?: ThreadId,
 ) =>
   body.pipe(
     Effect.scoped,
     Effect.provide(
       Layer.merge(
-        featureLayer.pipe(Layer.provideMerge(layersFor(threadId, relay))),
+        featureLayer.pipe(Layer.provideMerge(layersFor(threadId, relay, rootThreadId))),
         NodeHttpServer.layerTest,
       ),
     ),

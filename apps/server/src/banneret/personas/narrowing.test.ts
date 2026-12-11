@@ -9,7 +9,13 @@ import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters
 import { sentInstructions } from "../memory/sentInstructions.ts";
 import type { PersonaChatContext } from "../relay/Personas.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
-import { limitsSection, narrowClaude, personaRuntimePolicy, providerLimits } from "./narrowing.ts";
+import {
+  isPersonaSession,
+  limitsSection,
+  narrowClaude,
+  personaRuntimePolicy,
+  providerLimits,
+} from "./narrowing.ts";
 
 const persona = "persona-chat-00000000-0000-4000-8000-000000000000";
 const context = {
@@ -36,7 +42,7 @@ describe("what each provider is held to", () => {
   it.each([
     ["claudeAgent", { actions: true, rules: true, mcp: true, memory: true }],
     ["codex", { actions: false, rules: false, mcp: true, memory: false }],
-    ["cursor", { actions: false, rules: false, mcp: true, memory: false }],
+    ["cursor", { actions: true, rules: false, mcp: true, memory: false }],
     ["opencode", { actions: true, rules: false, mcp: false, memory: false }],
     ["antigravity", { actions: false, rules: false, mcp: true, memory: false }],
     ["kiro", { actions: false, rules: false, mcp: false, memory: false }],
@@ -57,8 +63,16 @@ describe("what each provider is held to", () => {
   });
 
   it("supervises persona turns and leaves other threads alone", () => {
-    expect(personaRuntimePolicy(persona)).toEqual({ runtimeMode: "approval-required" });
-    expect(personaRuntimePolicy("a-thread")).toEqual({});
+    const thread = (id: string, rootThreadId = id) => ({ id, lineage: { rootThreadId } });
+    const supervised = { runtimeMode: "approval-required" };
+    expect(personaRuntimePolicy(thread(persona))).toEqual(supervised);
+    expect(personaRuntimePolicy(thread("a-thread"))).toEqual({});
+    expect(personaRuntimePolicy(thread("a-fork", "a-thread"))).toEqual({});
+
+    // A subagent has no persona id of its own, only a persona root.
+    expect(isPersonaSession("a-subagent")).toBe(false);
+    expect(personaRuntimePolicy(thread("a-subagent", persona))).toEqual(supervised);
+    expect(isPersonaSession("a-subagent")).toBe(true);
   });
 });
 

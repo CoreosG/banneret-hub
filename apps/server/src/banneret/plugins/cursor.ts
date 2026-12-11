@@ -1,4 +1,3 @@
-import { isPersonaChatThread } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
@@ -8,6 +7,7 @@ import * as Layer from "effect/Layer";
 
 import { AnswerTurnScope } from "../chat/turnPolicy.ts";
 import { sentInstructions } from "../memory/sentInstructions.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 import { hasCompanyEntry, recordLaunch } from "../sources/ownCopies.ts";
 import { cursorOwnCopies } from "../sources/cursorOwnCopies.ts";
 
@@ -19,8 +19,8 @@ function modeFor(session: McpProviderSessionConfig | undefined, answering: boole
   return session?.soloPlugins?.companyWorkspace === false ? "normal" : "company";
 }
 
-function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
-  if (mode === "normal") return options;
+function guardedOptions(options: OpenOptions, mode: SessionMode, persona: boolean): OpenOptions {
+  if (mode === "normal" && !persona) return options;
   return {
     ...options,
     local: {
@@ -32,7 +32,8 @@ function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
         options.local?.settingSources?.filter((source) => source === "team" || source === "mdm") ??
         [],
     },
-    ...(mode === "answer" ? { tools: ["read", "grep", "glob", "ls", "mcp"] } : {}),
+    // Cursor cannot ask the person before it acts, so a persona only reads, as an answer turn does.
+    ...(mode === "answer" || persona ? { tools: ["read", "grep", "glob", "ls", "mcp"] } : {}),
   };
 }
 
@@ -84,6 +85,7 @@ export const layer = Layer.effect(
               mcpServers: servers(input.options.mcpServers, session, next),
             },
             next,
+            isPersonaSession(input.threadId),
           ),
         });
       let agent = yield* openWith(initial, mode);
@@ -134,7 +136,7 @@ export const layer = Layer.effect(
             startFolder,
             home,
             platform,
-            startFolderOnly: isPersonaChatThread(input.threadId),
+            startFolderOnly: isPersonaSession(input.threadId),
           }).catch(() => undefined),
         );
       });

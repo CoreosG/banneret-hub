@@ -43,6 +43,10 @@ Approved PRD · 2026-12-01. Partly built.
   Banneret tools and what the relay accepts as the persona.
 - Agent decision, pending review (FABLE): where a provider has no way to narrow something, the persona runs there
   anyway and its instructions say what is not limited, instead of the Hub refusing that provider.
+- Agent decision, pending review (FABLE): on Cursor and Grok Build a persona only reads, because their SDK cannot
+  ask the person before a command or a file change.
+- Agent decision, pending review (FABLE): a subagent or fork of a persona chat is held like the chat itself, and gets
+  none of its bundle's tools. Its turns are not admitted by the relay one by one.
 - Agent decision, pending review (FABLE): on Claude a persona loads none of the person's settings except what sign-in
   needs, and loses the tools that reach other sessions or schedule work.
 - Agent decision, pending review: a personal chat gets no Hub memory at all, and cannot be forked, moved, handed off

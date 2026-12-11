@@ -6,9 +6,28 @@ import { isPersonaChatThread } from "@t3tools/contracts";
 
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 
+interface LineageThread {
+  readonly id: string;
+  readonly lineage: { readonly rootThreadId: string };
+}
+
+/** Subagents and forks of persona chats seen since the server started. */
+const descendants = new Set<string>();
+
+/** Tells such a thread apart: its id has no persona prefix, but its root's does. */
+export function notePersonaLineage({ id, lineage }: LineageThread) {
+  if (isPersonaChatThread(lineage.rootThreadId)) descendants.add(id);
+}
+
+/** A persona chat, or a thread that came out of one. It carries the conversation, so it is held alike. */
+export const isPersonaSession = (threadId: string) =>
+  isPersonaChatThread(threadId) || descendants.has(threadId);
+
 /** Every persona turn is supervised, whatever mode the chat shows. */
-export const personaRuntimePolicy = (threadId: string) =>
-  isPersonaChatThread(threadId) ? ({ runtimeMode: "approval-required" } as const) : {};
+export function personaRuntimePolicy(thread: LineageThread) {
+  notePersonaLineage(thread);
+  return isPersonaSession(thread.id) ? ({ runtimeMode: "approval-required" } as const) : {};
+}
 
 interface Limit {
   readonly held: boolean;
@@ -61,7 +80,9 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
   },
   // The driver behind both Cursor and Grok Build.
   cursor: {
-    actions: open("Cursor does not ask before it runs a command or changes a file."),
+    actions: held(
+      "You can read, search and use the Hub's tools. You cannot run commands or change files here, because Cursor cannot ask the person first.",
+    ),
     rules: open(
       "The Hub loads none of the person's Cursor settings files, but cannot check which rules come with their account.",
     ),

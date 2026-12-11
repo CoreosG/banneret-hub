@@ -1,6 +1,5 @@
 // Banneret Hub: puts ownCopies.ts in front of the two places a Hub chat starts its agent, Codex's
 // app-server requests and Claude's query. It wraps the services themselves, so no adapter changes.
-import { isPersonaChatThread } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +14,7 @@ import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
-import { narrowClaude, personaCodexConfig } from "../personas/narrowing.ts";
+import { isPersonaSession, narrowClaude, personaCodexConfig } from "../personas/narrowing.ts";
 import {
   hasCompanyEntry,
   isT3Server,
@@ -60,7 +59,7 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
       const company = hasCompanyEntry(config);
       // One app-server serves many threads; the config names the one this launch is for.
       const hubThread = config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`];
-      const persona = typeof hubThread === "string" && isPersonaChatThread(hubThread);
+      const persona = typeof hubThread === "string" && isPersonaSession(hubThread);
       const unchecked = persona || isUnchecked(hubThread);
       if (!config || (!company && !unchecked)) return send(params as never);
       return Effect.gen(function* () {
@@ -180,7 +179,7 @@ export const claudeGuard = Layer.effect(
       input: Parameters<typeof runner.open>[0],
     ) {
       const { options } = input;
-      const persona = isPersonaChatThread(input.threadId);
+      const persona = isPersonaSession(input.threadId);
       // The company's servers could not be looked up: only T3's own server, and none from a
       // settings file, plugin or claude.ai connector. managed-mcp.json already shuts those out,
       // and Claude refuses the flag beside it.

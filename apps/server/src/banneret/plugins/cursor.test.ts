@@ -303,6 +303,8 @@ it.effect(
       // The SDK reads `.cursor/mcp.json` only with the "project" or "user" source.
       expect(opened[0]?.local?.settingSources).toEqual(["team", "mdm"]);
       expect(opened[0]?.mcpServers).toEqual({ "t3-code": toolkit });
+      // Nothing that runs a command or writes a file.
+      expect(opened[0]?.tools).toEqual(["read", "grep", "glob", "ls", "mcp"]);
     }).pipe(Effect.scoped, Effect.provide(guarded));
   },
 );

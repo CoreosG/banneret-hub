@@ -199,7 +199,7 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...Hub.setupProposalPolicy(input.thread.id, instance?.driverKind),
-          ...personaRuntimePolicy(input.thread.id),
+          ...personaRuntimePolicy(input.thread),
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });
