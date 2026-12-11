@@ -144,6 +144,8 @@ The relay checks in this order; the first failure decides the answer [enrolment/
 
 - One error shape: `{error: {code, message, retryable, details}}`. Codes and statuses are fixed in the contract
   [relay-v1/README.md:253-266]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:344-349].
+  Of the retryable codes below, `capacity` is retryable with status 429 only; a 409 `capacity` is not
+  [relay-v1/README.md:294].
 - Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:337].
 - The app server follows the answer's `retryable`. An answer without it is retryable on 429 and 5xx
   [apps/server/src/banneret/relay/RelayClient.ts]. A full list of orchestrator records is
