@@ -1021,18 +1021,20 @@ describe("a worktree with a submodule, which Git removes only with force", () =>
   );
 
   type SubmoduleWorld = Effect.Success<ReturnType<typeof submoduleWorld>>;
-  const work: ReadonlyArray<[string, (world: SubmoduleWorld) => Effect.Effect<unknown, unknown>]> =
+  const work: ReadonlyArray<[string, (world: SubmoduleWorld) => Effect.Effect<unknown>]> = [
     [
-      [
-        "a file",
-        (world) => world.fs.writeFileString(`${world.module}/notes.txt`, "irreplaceable\n"),
-      ],
-      [
-        "a commit",
-        (world) =>
-          world.command(world.module, [...author, "commit", "--allow-empty", "-m", "local only"]),
-      ],
-    ];
+      "a file",
+      (world) =>
+        world.fs.writeFileString(`${world.module}/notes.txt`, "irreplaceable\n").pipe(Effect.orDie),
+    ],
+    [
+      "a commit",
+      (world) =>
+        world
+          .command(world.module, [...author, "commit", "--allow-empty", "-m", "local only"])
+          .pipe(Effect.orDie),
+    ],
+  ];
 
   it.live.each(work)("is kept for %s made in the submodule after the last check", ([, make]) =>
     run(
@@ -1048,7 +1050,7 @@ describe("a worktree with a submodule, which Git removes only with force", () =>
           previous = command;
           if (made || !removing) return Effect.void;
           made = true;
-          return make(world).pipe(Effect.orDie, Effect.asVoid);
+          return make(world).pipe(Effect.asVoid);
         });
         const entry = yield* world.sweep;
         expect(made).toBe(true);
