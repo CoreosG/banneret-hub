@@ -1,6 +1,7 @@
 import * as NodePath from "@effect/platform-node/NodePath";
 import { type BanneretWorkspace, OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { unavailable } from "../mcp/threadAccess.ts";
@@ -74,8 +75,7 @@ export const prepareMcpThreadLaunch = Effect.fnUntraced(function* (
     if (workspaces.length === 0) return null;
     return yield* projectWorkspace(workspaces, scope.environmentId, projectId);
   }).pipe(
-    Effect.provide(NodePath.layer),
-    Effect.provide(ProcessRunner.layer),
+    Effect.provide(Layer.merge(NodePath.layer, ProcessRunner.layer)),
     Effect.mapError((error) => (error._tag === "OrchestratorMcpFailure" ? error : unavailable())),
   );
   if (!(yield* localCliWorkspaceAllowed(targetWorkspace)))
