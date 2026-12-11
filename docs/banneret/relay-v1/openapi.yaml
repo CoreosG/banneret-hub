@@ -7097,7 +7097,7 @@ components:
     Login:
       description: A display login (the person's GitHub login with the default staff directory). Display only, never a key.
       type: string
-      pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
     Error:
       type: object
       required: [error]
