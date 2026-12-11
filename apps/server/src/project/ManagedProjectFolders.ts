@@ -124,6 +124,8 @@ export class ManagedProjectFolders extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
+    /** Makes an empty folder for a project called `name` under `namedProjectsRoot`. */
+    readonly claimNamedFolder: (name: string) => Effect.Effect<string, NamedProjectFolderError>;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
@@ -541,6 +543,7 @@ const make = Effect.gen(function* () {
     isScratchProject,
     folderForThread,
     namedProjectsRoot,
+    claimNamedFolder,
     createNamedProject,
   });
 });

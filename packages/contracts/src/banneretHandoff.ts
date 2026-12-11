@@ -5,6 +5,18 @@ import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 /** The destination that means the receiving machine's own No project, whose id the sender can't name. */
 export const HANDOFF_NO_PROJECT = ProjectId.make("banneret:no-project");
 
+const NEW_PROJECT = "banneret:new-project:";
+
+/** The destination that means a project the receiving machine makes for the thread, called `name`. */
+export const handoffNewProjectId = (name: string) =>
+  ProjectId.make(`${NEW_PROJECT}${name.slice(0, 128).trim() || "project"}`);
+
+/** The name such a destination asks for; null for any other project id. */
+export const handoffNewProjectName = (projectId: string) =>
+  projectId.startsWith(NEW_PROJECT)
+    ? projectId.slice(NEW_PROJECT.length).slice(0, 128).trim() || "project"
+    : null;
+
 const bounded = (length: number) => TrimmedNonEmptyString.check(Schema.isMaxLength(length));
 
 /**

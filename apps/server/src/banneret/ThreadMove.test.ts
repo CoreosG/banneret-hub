@@ -2047,6 +2047,20 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
+  it.effect("keeps a company's thread out of a new project, which would be nobody's", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const move = start("/company/remote", {
+          projectId: ProjectId.make("banneret:new-project:Shop"),
+        });
+        expect((yield* Effect.flip(move.run)).message).toContain("stays in its workspace");
+        expect(move.started).toEqual([]);
+      }),
+    );
+  });
+
   it.effect("lets a thread in a project continue in the other machine's No project", () => {
     const w = world();
     return w.run(

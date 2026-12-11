@@ -130,6 +130,7 @@ function PendingHandoffRequest(props: {
     busy !== null || !canMove,
     chosen?.projectChoices,
     item.id,
+    target?.label,
   );
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({

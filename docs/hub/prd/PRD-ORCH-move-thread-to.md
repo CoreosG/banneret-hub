@@ -10,7 +10,8 @@ its follow of a move to another machine are built (ORCH-03 in
 [ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there; R3 below
 is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
 A hand-off to another machine decides whose the thread is on the machine it leaves, and a thread with no Git
-remote picks its destination from the other machine's list (see "Following a move" and "Moving a thread").
+remote picks its destination from the other machine's list, which filters as you type and offers a Default thread
+a new project there (see "Following a move" and "Moving a thread").
 
 ## Current behaviour
 
@@ -49,7 +50,12 @@ remote picks its destination from the other machine's list (see "Following a mov
 - Agent decision, pending review: a thread in a project may continue in the other machine's No project; a Solo
   workspace's may not, because No project there would drop its workspace.
 - Agent decision, pending review: a destination that is not an existing folder is a reserved project id with no
-  folder path (No project today), so a "New project" choice can join the same list the same way.
+  folder path: No project, and a new project, whose id carries the name asked for.
+- Agent decision, pending review: only a Default thread is offered a new project on another machine, because the
+  new project would belong to no company or Solo workspace.
+- Agent decision, pending review: a new project is offered where the person picks from the other machine's whole
+  list (a thread with no Git remote), once the two machines are linked. A thread with a remote keeps "Add project
+  and move", which clones it.
 - Agent decision, pending review: the worktree on a move follows the project's own new-thread workspace setting,
   with no separate flag; if it cannot be created, the move is refused rather than landing in the checkout.
 - Agent decision, pending review: a move's new worktree does not run the project's setup script, because running

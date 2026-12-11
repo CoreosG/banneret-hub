@@ -27,6 +27,7 @@ import { prepareMcpThreadLaunch } from "../../../banneret/mcpProjectLaunch.ts";
 import {
   handoffCheckout,
   handoffDestination,
+  makesNewProjects,
   noProjectAmong,
 } from "../../../banneret/handoffDestination.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -626,7 +627,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message: "Every message needs a createdAt that is a date.",
           });
         const projects = yield* access;
-        const project = yield* handoffDestination(projects, input.projectId);
+        const project = yield* handoffDestination(projects, input);
         if (input.subagentBranches?.length && input.bundle === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -672,7 +673,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const workspace =
           bundle === undefined
             ? undefined
-            : yield* handoffCheckout(handoffs, project, input, {
+            : yield* handoffCheckout(handoffs, projects, project, input, {
                 handoffId: input.source.handoffId,
                 fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
                 bundle,
@@ -717,10 +718,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
       const noProjectId = yield* noProjectAmong(page.projects);
+      const newProjects = yield* makesNewProjects;
       return {
         ...page,
         projects: page.projects.map(yield* withSavedProjectSettings),
         ...(noProjectId === undefined ? {} : { noProjectId }),
+        ...(newProjects ? { newProjects } : {}),
       };
     }),
   ),

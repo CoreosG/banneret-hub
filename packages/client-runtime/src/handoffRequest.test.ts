@@ -1,7 +1,15 @@
-import { EnvironmentId, HANDOFF_NO_PROJECT, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  HANDOFF_NO_PROJECT,
+  handoffNewProjectId,
+  handoffNewProjectName,
+  ProjectId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  filterHandoffProjects,
+  handoffChoiceId,
   handoffLinkCandidates,
   handoffProjectCandidates,
   handoffRequestTarget,
@@ -78,6 +86,25 @@ describe("the projects a hand-off lists", () => {
     expect(
       ids(handoffProjectCandidates([project("clone")], [project("clone"), project("other")])),
     ).toEqual(["clone", "other"]);
+  });
+
+  it("filters by name or folder, and always keeps the new project", () => {
+    const fresh = { id: handoffNewProjectId("app"), title: "app" };
+    const listed = [project("billing"), project("Café"), noProject, fresh];
+    const filtered = (query: string) =>
+      ids(filterHandoffProjects(listed, query, (choice) => choice.title));
+    expect(filtered("  ")).toEqual(ids(listed));
+    expect(filtered("BILL")).toEqual(["billing", fresh.id]);
+    expect(filtered("/cafe")).toEqual(["Café", fresh.id]);
+    expect(filtered("no proj")).toEqual([HANDOFF_NO_PROJECT, fresh.id]);
+  });
+
+  it("sends a new project under the typed name, or else the offered one", () => {
+    const offered = handoffNewProjectId("app");
+    expect(handoffNewProjectName(handoffChoiceId(offered, " shop "))).toBe("shop");
+    expect(handoffChoiceId(offered, "   ")).toBe(offered);
+    expect(handoffChoiceId(offered, undefined)).toBe(offered);
+    expect(handoffChoiceId(ProjectId.make("billing"), "shop")).toBe("billing");
   });
 
   it("falls back to the projects it knows when the other machine listed none", () => {

@@ -5,6 +5,7 @@ import { resolveWorkspacePolicy, toolAsksFirst } from "./workspacePolicy.ts";
 import {
   OrchestratorMcpFailure,
   ThreadHandoffError,
+  handoffNewProjectName,
   repositoryGroupingKeyOf,
   uncontestedWorkspaceOwnerOfKeys,
   type BanneretWorkspace,
@@ -24,7 +25,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
-import { importedThreadId, SCRATCH_DESTINATION } from "./handoffDestination.ts";
+import {
+  importedThreadId,
+  newProjectIdOf,
+  plannedProjectFolder,
+  SCRATCH_DESTINATION,
+} from "./handoffDestination.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -181,6 +187,14 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
       return yield* refused("A No project thread continues in the other machine's No project.");
     return;
   }
+  // A project made there belongs to no workspace, so only a Default thread can go into one.
+  if (input.projectId !== undefined && handoffNewProjectName(input.projectId) !== null) {
+    if (source.owner)
+      return yield* refused(
+        `Choose a project there: a ${source.owner.name} thread stays in its workspace.`,
+      );
+    return;
+  }
   const identity = yield* enrichment.readRepositoryIdentity(thread.worktreePath ?? source.root);
   // Upstream's own choices: the projects there with this thread's repository.
   const option = (yield* handoff.options(input.threadId)).find(
@@ -275,19 +289,22 @@ export const threadHandoffLayer = upstreamLayer.pipe(
   Layer.provide(forwardingLayer),
 );
 
-/** Whether a thread works in No project here. */
-const isScratchThread = Effect.fn("Banneret.isScratchThread")(function* (threadId: ThreadId) {
+/** Where a thread works here and whose it is; undefined when there is no such thread. */
+const sourceOfThread = Effect.fn("Banneret.sourceOfThread")(function* (threadId: ThreadId) {
   const thread = yield* (yield* ThreadManagementService).getThreadShell(threadId);
-  if (!thread) return false;
+  if (!thread) return undefined;
   const enrichment = yield* ProjectEnrichmentService;
-  const source = yield* threadWorkspace(
+  return yield* threadWorkspace(
     thread.id,
     thread.projectId,
     yield* (yield* ServerEnvironment).getEnvironmentId,
     enrichment.readRepositoryIdentity,
   );
-  return source?.scratch === true;
 });
+
+/** Whether a thread works in No project here. */
+const isScratchThread = (threadId: ThreadId) =>
+  sourceOfThread(threadId).pipe(Effect.map((source) => source?.scratch === true));
 
 /** Freeze the project that the real request names before putting it on the card. */
 export const resolveHandoffTarget = Effect.fn("Banneret.resolveHandoffTarget")(function* (
@@ -340,11 +357,23 @@ export const layer = Layer.effect(
       // A No project thread has no repository to match: its destination is the other machine's No project.
       options: Effect.fn("Banneret.handoffOptions")(function* (threadId) {
         const offered = yield* handoff.options(threadId);
-        const scratch = yield* isScratchThread(threadId).pipe(
+        const source = yield* sourceOfThread(threadId).pipe(
           Effect.provideContext(context),
-          Effect.orElseSucceed(() => false),
+          Effect.orElseSucceed(() => undefined),
         );
-        return scratch
+        // A workspace's thread cannot go into a project that would belong to none.
+        if (source?.scratch !== true && source?.owner)
+          return offered.map((option) =>
+            option.projectChoices === undefined
+              ? option
+              : {
+                  ...option,
+                  projectChoices: option.projectChoices.filter(
+                    (choice) => handoffNewProjectName(choice.id) === null,
+                  ),
+                },
+          );
+        return source?.scratch === true
           ? offered.map(({ projectChoices, ...option }) =>
               option.projectId === null && option.projectSelectionRequired === true
                 ? {
@@ -648,10 +677,28 @@ export const importLayer = Layer.effectContext(
           };
           scratchOwner = claim ?? "personal";
         }
+        const newName = handoffNewProjectName(input.projectId);
+        if (newName !== null) landing = { ...input, projectId: newProjectIdOf(input.source) };
         const project = yield* projects
           .getShell(landing.projectId)
           .pipe(Effect.mapError(() => deny("This project cannot be read.")));
-        if (Option.isNone(project)) return yield* imports.importThread(landing);
+        if (Option.isNone(project)) {
+          if (newName === null) return yield* imports.importThread(landing);
+          // Not made yet, so it is judged by the folder it will have.
+          if (Option.isNone(folders)) return yield* deny("This machine cannot make new projects.");
+          const workspaceRoot = yield* plannedProjectFolder(
+            folders.value.namedProjectsRoot,
+            newName,
+          ).pipe(Effect.provide(NodePath.layer));
+          yield* guardHandoffImport(
+            { id: landing.projectId, workspaceRoot, repositoryIdentity: null },
+            from,
+            { environmentId },
+          );
+          // Nothing here to join or lead yet.
+          const { group: _group, ...ungrouped } = landing;
+          return yield* imports.importThread(ungrouped);
+        }
         if (!toScratch) yield* guardHandoffImport(project.value, from, { environmentId });
         // The thread keeps its group only where every thread of it here is in the same workspace.
         if (landing.group !== undefined) {

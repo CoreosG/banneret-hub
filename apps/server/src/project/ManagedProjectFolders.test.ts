@@ -403,6 +403,20 @@ it.effect("starts a named project as a committed repository, and suffixes a take
   ),
 );
 
+// The name can come from another machine, in a move that asks for a new project.
+it.effect("claims a named folder inside the projects folder, whatever the name says", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const path = yield* Path.Path;
+      for (const name of ["../../outside", "a/b", "C:\\Windows", "..", "CON"]) {
+        const folder = yield* folders.claimNamedFolder(name);
+        assert.equal(path.dirname(folder), path.resolve(baseDir, "projects"));
+      }
+    }),
+  ),
+);
+
 it.effect("keeps a named project and reports why when Git cannot commit", () =>
   withScratch(({ baseDir }) =>
     withGitEnv(
