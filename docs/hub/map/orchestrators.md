@@ -1196,13 +1196,15 @@ starts with `persona-chat-`, a namespace only the server creates
   `AGENTS.md` and `CLAUDE.md` (instructions, tool list, settings, shared memory and the person's own notes) and one
   `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. A turn
   from any other folder is refused [apps/server/src/banneret/personas/bundleFiles.ts].
-- **Private.** Only the verified person sees the chat: it is left out of other sessions' thread lists, search,
-  agents' thread tools and linked machines. It cannot be forked, moved, handed off or shared
-  [apps/server/src/banneret/chat/recipeSetupPrivacy.ts].
+- **Private.** Only the verified person sees the chat, in their thread list and in search. It is left out of other
+  sessions' thread lists and search, agents' thread tools and linked machines. It cannot be forked, moved, handed
+  off or shared [apps/server/src/banneret/chat/recipeSetupPrivacy.ts]
+  [apps/server/src/banneret/chat/recipeSetupSearch.ts].
 - **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. The
   agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
   servers. The provider's own tools run under the chat's permission mode, as in any thread.
-- **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output.
+- **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output. That
+  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too.
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
 
@@ -1359,9 +1361,9 @@ Besides "Moving a thread", what ships:
 - Company settings cannot edit a persona's tools, bundle settings or delegated permissions, remove a request
   rule, or go back to an earlier version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R2, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
-  machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
-  search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
-  R13.
+  machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
+- A persona tool call is missing from the audit log when the relay cannot be reached at that moment, or when the
+  Hub has restarted and the chat has had no turn since → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions
