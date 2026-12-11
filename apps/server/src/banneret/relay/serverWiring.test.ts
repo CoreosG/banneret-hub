@@ -45,6 +45,8 @@ const decodeToken = Schema.decodeUnknownSync(Schema.Struct({ access_token: Schem
 const decodePairing = Schema.decodeUnknownSync(Schema.Struct({ credential: Schema.String }));
 const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ ticket: Schema.String }));
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
+const decodeRegistration = Schema.decodeUnknownSync(Schema.Struct({ client_id: Schema.String }));
+const decodeDecision = Schema.decodeUnknownSync(Schema.Struct({ redirectTo: Schema.String }));
 
 const exchange = (
   server: Awaited<ReturnType<typeof bootServer>>,
@@ -79,6 +81,103 @@ async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>, b
     },
   });
   return decodeTicket(await ticketResponse.json()).ticket;
+}
+
+/**
+ * Signs in the way an outside MCP client does, with a pairing code, and returns a tool call that
+ * answers with the whole reply as text.
+ */
+async function outsideMcpClient(server: Awaited<ReturnType<typeof bootServer>>, bearer: string) {
+  const post = (path: string, body: string, headers: Record<string, string>) =>
+    fetch(server.origin + path, { method: "POST", headers, body });
+  const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    post(path, JSON.stringify(body), { "content-type": "application/json", ...headers });
+  const pairing = decodePairing(
+    await (
+      await postJson(
+        "/api/auth/pairing-token",
+        { label: "Outside client" },
+        {
+          Authorization: `Bearer ${bearer}`,
+          [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+        },
+      )
+    ).json(),
+  );
+  const redirectUri = "http://localhost:51234/callback";
+  const { client_id: clientId } = decodeRegistration(
+    await (
+      await postJson("/oauth/mcp/register", {
+        client_name: "Outside client",
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: "none",
+      })
+    ).json(),
+  );
+  const verifier = "v".repeat(43);
+  const { redirectTo } = decodeDecision(
+    await (
+      await postJson("/oauth/mcp/decision", {
+        authorization: {
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: redirectUri,
+          code_challenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
+          code_challenge_method: "S256",
+          resource: `${server.origin}/mcp`,
+        },
+        decision: { _tag: "pairing-code", access: "auto", code: pairing.credential },
+      })
+    ).json(),
+  );
+  const { access_token: token } = decodeToken(
+    await (
+      await post(
+        "/oauth/mcp/token",
+        new URLSearchParams({
+          grant_type: "authorization_code",
+          code: new URL(redirectTo).searchParams.get("code")!,
+          redirect_uri: redirectUri,
+          client_id: clientId,
+          code_verifier: verifier,
+          resource: `${server.origin}/mcp`,
+        }).toString(),
+        { "content-type": "application/x-www-form-urlencoded" },
+      )
+    ).json(),
+  );
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    accept: "application/json, text/event-stream",
+  };
+  const initialized = await postJson(
+    "/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "wiring-check", version: "1" },
+      },
+    },
+    headers,
+  );
+  const session = {
+    ...headers,
+    "mcp-session-id": initialized.headers.get("mcp-session-id")!,
+    "mcp-protocol-version": "2025-06-18",
+  };
+  await postJson("/mcp", { jsonrpc: "2.0", method: "notifications/initialized" }, session);
+  return async (name: string, args: Record<string, unknown>) =>
+    (
+      await postJson(
+        "/mcp",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        session,
+      )
+    ).text();
 }
 
 const webSocketProtocol = Effect.fnUntraced(function* (
@@ -426,9 +525,9 @@ it.live("does not start with a malformed pool host ID", () =>
   }).pipe(Effect.scoped),
 );
 
-// The transfer check reads references: on the asset route, in `projects.readFile`, in content search
-// and on every diff, including the pull request diff's own HTTP route. Without their wiring a company
-// machine cannot tell who owns a file or who provides it, and refuses everything.
+// The transfer check reads references: on the asset route, in `projects.readFile`, in content search,
+// on every diff, including the pull request diff's own HTTP route, and in MCP tools. Without their
+// wiring a company machine cannot tell who owns a file or who provides it, and refuses everything.
 it.live("sends files from a company machine once the company's relay lists it", () =>
   Effect.gen(function* () {
     const fake = yield* Effect.acquireRelease(
@@ -519,7 +618,18 @@ it.live("sends files from a company machine once the company's relay lists it", 
         return ((await response.json()) as { reason?: string }).reason;
       });
 
+      const mcp = yield* Effect.promise(() => outsideMcpClient(server, bearer));
+      // The guide is written from the diff. No guide exists yet, so an allowed read finds none.
+      const guide = Effect.promise(() =>
+        mcp("read_pull_request_guide", {
+          host: "github.com",
+          repository: pullRequest.repository,
+          number: pullRequest.number,
+        }),
+      );
+
       // No company has been joined, so nobody provides this machine yet.
+      expect(yield* guide).toContain("company_locked");
       expect(yield* preview).toBe(403);
       expect(yield* Effect.flip(read)).toMatchObject({ failure: "company_locked" });
       expect(yield* Effect.flip(search)).toMatchObject({ failure: "company_locked" });
@@ -534,6 +644,9 @@ it.live("sends files from a company machine once the company's relay lists it", 
       expect(JSON.stringify((yield* diff).sources)).toContain("changed line");
       expect(yield* Effect.flip(diffContents)).not.toMatchObject({ reason: "company_locked" });
       expect(yield* httpDiffReason).not.toBe("company_locked");
+      const unlockedGuide = yield* guide;
+      expect(unlockedGuide).toContain('"result"');
+      expect(unlockedGuide).not.toContain("company_locked");
     }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),
 );

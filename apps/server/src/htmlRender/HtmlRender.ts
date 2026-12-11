@@ -31,6 +31,7 @@ import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
+import { assetFileAllowed, linkedFileAllowed } from "../banneret/files/assetFileAccess.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -192,7 +193,18 @@ export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreErro
   }
 }
 
+/** Banneret Hub: the company's file transfer lock covers a file the page would show. */
+export class HtmlRenderLockedError extends Schema.TaggedError<HtmlRenderLockedError>()(
+  "HtmlRenderLockedError",
+  { path: Schema.String },
+) {
+  override get message(): string {
+    return `company_locked: Your company has locked file transfer, so ${this.path} cannot be shown.`;
+  }
+}
+
 export type HtmlRenderPrepareError =
+  | HtmlRenderLockedError
   | HtmlRenderImagesNotFoundError
   | HtmlRenderLocalImagesDeniedError
   | HtmlRenderImageTooLargeError
@@ -409,6 +421,9 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
         for (const candidate of filePathCandidatesFor(path)) {
           const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
           if (Option.isSome(info) && info.value.type === "File") {
+            if (!(yield* linkedFileAllowed(candidate))) {
+              return yield* new HtmlRenderLockedError({ path });
+            }
             return { path, filePath: candidate, size: Number(info.value.size) };
           }
         }
@@ -583,6 +598,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
+    }
+    if (!(yield* assetFileAllowed(realPath))) {
+      return yield* new HtmlRenderLockedError({ path: filePath });
     }
     // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
     const html = yield* Effect.scoped(

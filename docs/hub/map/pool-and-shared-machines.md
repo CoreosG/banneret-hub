@@ -480,11 +480,13 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
   company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves, the
-  text `projects.readFile` returns, content search and diffs [apps/server/src/banneret/files/transferAccess.ts]
-  [apps/server/src/banneret/files/assetFileAccess.ts]. A person's own machine never applies it.
+  text `projects.readFile` returns, content search, diffs and the MCP tools below
+  [apps/server/src/banneret/files/transferAccess.ts] [apps/server/src/banneret/files/assetFileAccess.ts]. A
+  person's own machine never applies it.
 
-  The lock covers what the Hub sends to a client. It does not stop a terminal or an agent on the machine from
-  reading a file and showing or sending its text; keeping them away from files is the sandbox's job.
+  The lock covers what the Hub itself sends: to a client, and from its MCP tools to an agent or an outside MCP
+  client. It does not stop a terminal or an agent on the machine from reading a file with its own tools and
+  showing or sending its text; keeping them away from files is the sandbox's job.
 
   The host company is the one joined company whose relay lists this host in `GET /pool`; a host listed as
   `personal` does not count. If none or several do, every file is refused. The Hub keeps a relay's answer for
@@ -515,6 +517,26 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   | Pull request diff and file contents, from a client    | the checkout the pull request is read through      |
 
   Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
+
+  MCP tools refuse whole in the same way. The error's message starts with `company_locked:`, because a failed
+  MCP call carries no code to the caller [apps/server/src/banneret/files/mcpTextAccess.ts]:
+
+  | MCP tool                          | Refused when a file is locked in                   |
+  | --------------------------------- | -------------------------------------------------- |
+  | `pull_request_read` with the diff | the repository of the thread's checkout            |
+  | `read_pull_request_guide`         | the repository of the checkout it is read through  |
+  | `t3_thread_read`                  | the thread's repository, if the page has file text |
+  | `banneret_kb_search`              | any knowledge folder                               |
+  | `banneret_memory_read` of a file  | that file                                          |
+  | `html_preview`, `html_render`     | the page file or an image it names                 |
+
+  A page of thread history has file text when it holds a file change, a command, a file search or another tool's
+  call. Messages, replies, plans and errors stay readable, as does `t3_thread_search`, which matches only
+  messages. A linked environment that follows a task which failed on a locked machine gets the task's last reply
+  instead of its error.
+
+  An outside MCP client, signed in with a pairing code or linked from another environment, can call
+  `t3_thread_read` and `read_pull_request_guide`. The other tools in the table need a thread's own agent.
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].

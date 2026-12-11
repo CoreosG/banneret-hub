@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
+import { isLockedMcpResult } from "../banneret/files/mcpTextAccess.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
@@ -706,17 +707,33 @@ const make = Effect.gen(function* () {
     let run: OrchestratorMcpThreadRun | undefined;
     let remainingItems = 0;
     let tailProbed = false;
+    // Banneret Hub: a company machine with file transfer locked refuses activity that holds tool
+    // output, so a failed run there is reported by its last reply.
+    let activity = failed;
     while (true) {
-      const read = yield* forwarding.readThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        view: failed ? "activity" : "messages",
-        limit: 100,
-        runLimit: 50,
-        // Keep the first and expected final activity pages whole. A result on a
-        // middle page then needs an extra text read after the scan.
-        maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
-        afterPosition,
-      });
+      const page = yield* forwarding
+        .readThread(scope, remote.environmentId, {
+          threadId: remote.threadId,
+          view: activity ? "activity" : "messages",
+          limit: 100,
+          runLimit: 50,
+          // Keep the first and expected final activity pages whole. A result on a
+          // middle page then needs an extra text read after the scan.
+          maxCharsPerItem: activity && remainingItems > 100 ? 1 : 20_000,
+          afterPosition,
+        })
+        .pipe(
+          Effect.map(Option.some),
+          Effect.catchIf(
+            (error) => activity && isLockedMcpResult(error),
+            () => Effect.succeedNone,
+          ),
+        );
+      if (Option.isNone(page)) {
+        activity = false;
+        continue;
+      }
+      const read = page.value;
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
       reply =
         read.items.findLast(
