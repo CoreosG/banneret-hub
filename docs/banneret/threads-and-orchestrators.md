@@ -16,6 +16,11 @@ including one from T3 Code's or an earlier install's No project, and never makes
 it. The first move into **No project** on a machine that has none makes it, as a new No project chat does. To put
 a thread into a project of another workspace, pick that project.
 
+A project set to start new threads in a new worktree gets one for the moved thread too, and its setup script runs
+there, as for a new thread. If the script fails, the thread stays moved and its setup card says so. The script
+runs only when you move the thread yourself, not when an agent does or when the thread arrives from another
+machine.
+
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.
 
