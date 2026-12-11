@@ -7,6 +7,7 @@ import {
   managedPolicyDeniedMessage,
   ProjectId,
   ProviderDriverKind,
+  type ProviderInstanceId,
   safeguardAsksAnything,
   safeguardAsksFirst,
   safeguardsOn,
@@ -116,7 +117,12 @@ export const layer = Layer.effectDiscard(
 
     /** The company workspace of a thread or project; null for none, "unknown" if it cannot be told. */
     const placeOf = Effect.fn("Banneret.safeguardedPlace")(
-      function* (threadId: string | undefined, projectHint: string | undefined) {
+      function* (
+        threadId: string | undefined,
+        projectHint: string | undefined,
+        /** No project holds every workspace's threads, so without the thread it names none. */
+        noProjectIsUnknown = false,
+      ) {
         const thread =
           threadId === undefined
             ? null
@@ -130,7 +136,7 @@ export const layer = Layer.effectDiscard(
           environment,
           strictRepositoryIdentity,
         );
-        if (found === null) return "unknown" as const;
+        if (found === null || (noProjectIsUnknown && found.scratch)) return "unknown" as const;
         return found.owner?.kind === "enterprise" ? found.owner.id : null;
       },
       Effect.catch((error) =>
@@ -160,26 +166,57 @@ export const layer = Layer.effectDiscard(
       return found && (found.displayName ?? "Your company");
     });
 
+    /** The driver behind a model selection, and what a refusal says about it. */
+    const providerOf = Effect.fnUntraced(function* () {
+      const { providerInstances } = yield* settings.getSettings;
+      return (instanceId: ProviderInstanceId) => {
+        // A default instance has no settings entry; its id is its driver's.
+        const driver = providerInstances[instanceId]?.driver ?? ProviderDriverKind.make(instanceId);
+        const label = knownDriverLabels().find((known) => known.driver === driver)?.label;
+        return {
+          allowedBy: ({ providers }: MachinePolicyLimits) =>
+            providers === undefined || providers.allowedDrivers.includes(driver),
+          refusal: (company: string) =>
+            managedPolicyDeniedMessage(company, `${label ?? driver} in this workspace`),
+        };
+      };
+    });
+    const unchecked = "The company's machine policy could not be checked. Try again.";
+
     const turnRefusal = Effect.fn("Banneret.machinePolicyTurn")(
       function* ({ threadId, modelSelection }: Parameters<MachinePolicyGate["turn"]>[0]) {
         if (!(yield* limited).some((view) => view.limits.providers)) return null;
-        const { providerInstances } = yield* settings.getSettings;
-        // A default instance has no settings entry; its id is its driver's.
-        const driver =
-          providerInstances[modelSelection.instanceId]?.driver ??
-          ProviderDriverKind.make(modelSelection.instanceId);
+        const provider = (yield* providerOf())(modelSelection.instanceId);
         const company = yield* forbiddenBy(
           threadId,
           undefined,
-          ({ providers }) => providers !== undefined && !providers.allowedDrivers.includes(driver),
+          (limits) => !provider.allowedBy(limits),
         );
-        if (company === undefined) return null;
-        const label = knownDriverLabels().find((known) => known.driver === driver)?.label;
-        return managedPolicyDeniedMessage(company, `${label ?? driver} in this workspace`);
+        return company === undefined ? null : provider.refusal(company);
       },
       Effect.catch((error) =>
         Effect.logWarning("Could not check the company's machine policy", error).pipe(
-          Effect.as("The company's machine policy could not be checked. Try again."),
+          Effect.as(unchecked),
+        ),
+      ),
+    );
+    // Titles, commit messages and the like send a project's code to a provider too.
+    const textRefusal = Effect.fn("Banneret.machinePolicyText")(
+      function* (projectId: ProjectId | null | undefined) {
+        const strict = (yield* limited).filter((view) => view.limits.providers);
+        if (strict.length === 0) return () => null;
+        const place = yield* placeOf(undefined, projectId ?? undefined, true);
+        const here = strict.filter((view) => place === "unknown" || view.workspaceId === place);
+        const providers = yield* providerOf();
+        return (instanceId: ProviderInstanceId) => {
+          const provider = providers(instanceId);
+          const forbidding = here.find((view) => !provider.allowedBy(view.limits));
+          return forbidding ? provider.refusal(forbidding.displayName ?? "Your company") : null;
+        };
+      },
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check the company's machine policy", error).pipe(
+          Effect.as(() => unchecked),
         ),
       ),
     );
@@ -197,6 +234,7 @@ export const layer = Layer.effectDiscard(
     });
     yield* installMachinePolicyGate({
       turn: (turn) => turnRefusal(turn).pipe(Effect.provideContext(context)),
+      text: (projectId) => textRefusal(projectId).pipe(Effect.provideContext(context)),
       layoutCommands: (projectId) => layoutRefusal(projectId).pipe(Effect.provideContext(context)),
     });
 

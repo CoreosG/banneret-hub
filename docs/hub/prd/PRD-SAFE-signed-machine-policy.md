@@ -112,6 +112,13 @@ member's machine; a per-person sign-in on the server is what refuses it.
 - Agent decision, pending review: a refused or not yet fetched policy keeps the limits of the applied one, and turns
   keep starting while the machine is outdated.
 - Agent decision, pending review: a thread or project the Hub cannot place takes every joined company's limits.
+- Agent decision, pending review: the provider limit also covers generated text (thread titles, branch names,
+  commit messages, pull request text, review guides and dictation cleanup), because it sends the project's code to
+  a provider. A refused provider counts as unavailable, so an allowed agent writes the text instead; with none
+  ready, it fails with the policy's message. Model APIs count as refused, as under the machine's own managed policy
+  [apps/server/src/banneret/textGenerationPolicy.test.ts].
+- Agent decision, pending review: dictation cleanup names no project, and No project's text names no thread, so
+  both take every joined company's provider limit.
 - Agent decision, pending review: a pool host accepts `limits` and enforces nothing from it.
 - Agent decision, pending review: the applied fingerprint goes in the existing `policyFingerprint` fact, in place of
   the local managed policy's.
