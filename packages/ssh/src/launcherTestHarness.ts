@@ -6,12 +6,29 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
+
+// The generated scripts run on a POSIX host. To run them on Windows, tests borrow the sh and
+// tools of Git for Windows, which sit three levels above its exec path.
+const windows = HostProcess.Platform.defaultValue() === "win32";
+const gitTools = windows
+  ? NodePath.resolve(
+      NodeChildProcess.execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+      "../../../usr/bin",
+    )
+  : undefined;
+
+export const posixShell = gitTools === undefined ? "/bin/sh" : NodePath.join(gitTools, "sh.exe");
+
+/** PATH for `posixShell` that finds the fake commands in `bin` before the system's. */
+export const posixPath = (bin: string, system: string) =>
+  gitTools === undefined ? `${bin}:${system}` : `${bin};${gitTools}`;
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
@@ -183,7 +200,7 @@ if [ -n "$TEST_SERVER_STAT" ] && [ "$*" = "-o stat= -p $TEST_SERVER_PID" ]; then
   printf '%s\\n' "$TEST_SERVER_STAT"
   exit 0
 fi
-if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $TEST_SERVER_PID" ]; then
+if [ -n "$TEST_WINDOWS$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $TEST_SERVER_PID" ]; then
   printf '%s %s\\n' "\${TEST_SERVER_RUID:-$(id -u)}" "\${TEST_SERVER_UID:-$(id -u)}"
   exit 0
 fi
@@ -210,7 +227,7 @@ PATH=/usr/bin:/bin exec ps "$@"`,
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Command } from "effect/cli";
-import { sshHelperCommand } from ${JSON.stringify(NodePath.join(root, "apps/server/src/cli/sshHelper.ts"))};
+import { sshHelperCommand } from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "apps/server/src/cli/sshHelper.ts")).href)};
 await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer)));
 `,
       );
@@ -233,8 +250,10 @@ esac
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
-    const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
+    const result = NodeChildProcess.spawnSync(posixShell, ["-s", "--", "test-target"], {
       input: `kill() {
+  # Git's sh cannot see the native Windows process standing in for the recorded server.
+  if [ -n "$TEST_WINDOWS" ] && [ "$*" = "-0 $TEST_SERVER_PID" ]; then return 0; fi
   if [ "$1" = -0 ]; then command kill "$@"; else
     printf 'kill %s\\n' "$*" >> "$HOME/events"
     return 1
@@ -246,14 +265,16 @@ ${script}`,
       env: {
         ...process.env,
         HOME: home,
-        PATH: `${bin}:/usr/bin:/bin`,
+        PATH: posixPath(bin, "/usr/bin:/bin"),
+        TEST_WINDOWS: windows ? "1" : "",
         TEST_REAL_NODE: process.execPath,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
-        TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
+        // Git's ps has no -o, so on Windows the fake ps answers for a live server too.
+        TEST_SERVER_STAT: options.recordedServer?.stat ?? (windows ? "S" : ""),
         TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",
         TEST_SERVER_UID:
           options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),

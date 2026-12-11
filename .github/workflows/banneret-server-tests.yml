@@ -1,8 +1,8 @@
 # Banneret Hub: runs the fork-owned server tests (relay enrolment, workspaces, the real-server wiring
 # check), the identity check and brand rewrite tests (including the built server's identity), the
 # contracts they share with the web app, the web app's fork-owned unit tests and React Compiler
-# coverage, the desktop app's fork-owned and startup tests, and the server, web, desktop, contracts
-# and scripts typechecks.
+# coverage, the desktop app's fork-owned and startup tests, the ssh package's tests, and the server,
+# web, desktop, contracts and scripts typechecks.
 # Upstream CI is disabled here. Browser tests run in banneret-web-tests.yml.
 name: Banneret server tests
 
@@ -128,6 +128,11 @@ jobs:
       - name: Contracts relay tests
         working-directory: packages/contracts
         run: vp test run --config ../../vite.config.ts --dir . src/banneretRelay
+
+      # Runs the generated remote scripts in a real shell.
+      - name: SSH tests
+        working-directory: packages/ssh
+        run: vp test run --config ../../vite.config.ts --dir .
 
       - name: Server relay and workspace tests
         working-directory: apps/server
