@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
@@ -377,7 +379,9 @@ describe("review fixes", () => {
   it.effect("the RPC is wired to the server-verified person check", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
+      const rpc = yield* fs.readFileString(
+        NodeURL.fileURLToPath(new URL("./rpc.ts", import.meta.url)),
+      );
       expect(rpc).toContain("projectOrchestratorRpcHandlers(person)");
     }).pipe(Effect.provide(layer)),
   );

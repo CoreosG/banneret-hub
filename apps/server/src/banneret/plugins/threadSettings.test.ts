@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
@@ -817,8 +818,9 @@ it.effect("unreadable local settings fail closed to This chat only and Ask, and 
       yield* set("main", "relay", "auto");
       yield* setMemory("main", "memory", []);
       const fs = yield* FileSystem.FileSystem;
-      const file = (yield* Workspaces.workspacesFilePath).replace(
-        /[^/]+$/,
+      const path = yield* Path.Path;
+      const file = path.join(
+        path.dirname(yield* Workspaces.workspacesFilePath),
         "banneret-settings.json",
       );
       yield* fs.writeFileString(file, "{not json");

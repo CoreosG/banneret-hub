@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -589,10 +591,10 @@ describe("orchestrator Proactive watcher", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const source = yield* fs.readFileString(
-        new URL("./OrchestratorWatch.ts", import.meta.url).pathname,
+        NodeURL.fileURLToPath(new URL("./OrchestratorWatch.ts", import.meta.url)),
       );
       const sources = yield* fs.readFileString(
-        new URL("./OrchestratorWatchSources.ts", import.meta.url).pathname,
+        NodeURL.fileURLToPath(new URL("./OrchestratorWatchSources.ts", import.meta.url)),
       );
       for (const text of [source, sources])
         expect(text).not.toMatch(

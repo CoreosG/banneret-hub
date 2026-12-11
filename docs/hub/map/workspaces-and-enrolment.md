@@ -358,8 +358,8 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   removal. Any other 403 goes to whoever asked and leaves health alone
   [apps/server/src/banneret/relay/Enrolment.ts].
 - Replacing the state file is retried for 2 s on Windows, which refuses it while anything has the file open.
-  The Hub's other saves that rename a new file over the old one retry the same way
-  [apps/server/src/banneret/retryLockedRename.ts].
+  The Hub's other saves that rename a new file over the old one retry the same way, as do the server's
+  secrets and environment ID [apps/server/src/banneret/retryLockedRename.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s

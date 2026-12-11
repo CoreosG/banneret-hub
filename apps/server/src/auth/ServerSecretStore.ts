@@ -10,6 +10,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { retryLockedRename } from "../banneret/retryLockedRename.ts"; // banneret: Windows rename retry
 import * as ServerConfig from "../config.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -231,7 +232,7 @@ export const make = Effect.gen(function* () {
         return Effect.gen(function* () {
           yield* fileSystem.writeFile(tempPath, value);
           yield* fileSystem.chmod(tempPath, 0o600);
-          yield* fileSystem.rename(tempPath, secretPath);
+          yield* retryLockedRename(fileSystem.rename(tempPath, secretPath)); // banneret: Windows
           yield* fileSystem.chmod(secretPath, 0o600);
         }).pipe(
           Effect.catch((cause) =>
