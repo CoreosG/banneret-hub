@@ -10,7 +10,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -87,18 +87,24 @@ export interface LinkableMachine {
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
   /**
-   * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes, then its T3 Connect address. The server
-   * keeps only those that answer as this machine. Empty for a machine reached
-   * only over SSH or loopback, which name this client's device.
+   * Where the client knows it answers, most preferred first: reported, saved, then T3 Connect.
+   * Only addresses the server would send a pairing code to: none over SSH, loopback or plain
+   * http outside Tailscale. The server keeps those that answer as this machine.
    */
   readonly urls: ReadonlyArray<string>;
 }
 
-/** A loopback address names whichever machine opens it: the linking server, not this one. */
-const isLoopbackUrl = (url: string) => {
-  const hostname = parsedUrl(url)?.hostname;
-  return hostname !== undefined && isLocalLoopbackHost(hostname);
+/**
+ * Whether the linking server would send a pairing code to `url`: https, or http to a Tailscale
+ * name or IPv6 address (a 100.64.0.0/10 address alone is not Tailscale). Loopback names the
+ * linking server itself.
+ */
+const isLinkableUrl = (url: string) => {
+  const parsed = parsedUrl(url);
+  if (parsed === undefined || isLocalLoopbackHost(parsed.hostname)) return false;
+  return (
+    parsed.protocol === "https:" || (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
+  );
 };
 
 /**
@@ -143,7 +149,7 @@ export function linkableMachines(input: {
             ...routes,
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        ].filter(isLinkableUrl),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -164,7 +170,7 @@ export function linkableMachines(input: {
         connected: false,
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+        urls: [environment.endpoint.httpBaseUrl].filter(isLinkableUrl),
       };
     });
   return [...saved, ...connectOnly];
