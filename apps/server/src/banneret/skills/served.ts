@@ -106,6 +106,12 @@ const Saved = Schema.Struct({
   installedSha: Schema.NullOr(Schema.String),
   state: Schema.Literals(["up_to_date", "updating", "outdated", "changed"]),
   files: Schema.Record(Schema.String, Entry),
+  /** Paths the person agreed to have replaced when they opted in. */
+  replace: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Drift the person chose to keep: the hash of the served text they chose it over. */
+  kept: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The relay's newest set did not match its hash. */
+  rejected: Schema.optionalKey(Schema.Boolean),
 });
 export type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeUnknownSync(Schema.fromJsonString(Saved));
@@ -166,6 +172,7 @@ interface Planned {
   readonly entry: Entry | undefined;
   readonly status: ServedSkillFile["status"] | "current" | "gone";
   readonly reason?: ServedSkillFile["reason"];
+  readonly kept?: boolean;
 }
 
 const view = (planned: Planned): ServedSkillFile => ({
@@ -176,10 +183,19 @@ const view = (planned: Planned): ServedSkillFile => ({
   local: planned.local?.text ?? null,
   served: planned.status === "skipped" ? null : planned.served,
   ...(planned.reason && { reason: planned.reason }),
+  ...(planned.kept && { kept: true }),
 });
 
 const outstanding = (plan: ReadonlyArray<Planned>) =>
   plan.filter((file) => file.status !== "current" && file.status !== "gone");
+
+const matching = (plan: ReadonlyArray<Planned>) =>
+  plan
+    .filter((file) => file.status === "current")
+    .map(({ skill, provider }) => ({ skill, provider }));
+
+/** What a "keep mine" choice was made against; a removed skill has no served text. */
+const keptMark = (served: string | null) => (served === null ? "removed" : fingerprint(served));
 
 const stateOf = (plan: ReadonlyArray<Planned>): ServedSetupState => {
   const left = outstanding(plan);
@@ -207,7 +223,9 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     adapters.find((adapter) => adapter.provider === provider)!.paths(home, null).skills;
 
   /** What each provider file needs, comparing disk, the served set and what the Hub wrote. */
-  async function planFor(saved: Pick<Saved, "providers" | "bundle" | "files">): Promise<Planned[]> {
+  async function planFor(
+    saved: Pick<Saved, "providers" | "bundle" | "files" | "replace" | "kept">,
+  ): Promise<Planned[]> {
     const wanted = new Map<
       string,
       { skill: string; provider: SetupSyncProvider; served: string | null }
@@ -240,14 +258,20 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
       let status: Planned["status"];
       if (served !== null && hash === fingerprint(served)) status = "current";
       else if (served === null && hash === null) status = "gone";
-      else if (entry === undefined) status = hash === null ? "install" : "changed";
+      else if (entry === undefined)
+        status = hash === null ? "install" : saved.replace?.includes(path) ? "update" : "changed";
       else if (!ours) status = "changed";
       else status = served === null ? "remove" : hash === null ? "install" : "update";
       const reason =
         served !== null && (status === "install" || status === "update")
           ? refusal(path, served)
           : undefined;
-      plan.push({ ...base, local, ...(reason ? { status: "skipped", reason } : { status }) });
+      plan.push({
+        ...base,
+        local,
+        ...(reason ? { status: "skipped", reason } : { status }),
+        ...(status === "changed" && saved.kept?.[path] === keptMark(served) && { kept: true }),
+      });
     }
     return plan;
   }
@@ -301,7 +325,21 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     installedSha: saved.installedSha,
     offeredSha: saved.bundle.bundleSha,
     files: outstanding(plan).map(view),
+    current: matching(plan),
+    ...(saved.rejected && { rejected: true }),
   });
+
+  /** Keeps a copy of the person's file before the served one takes its place. */
+  async function backUp(file: Planned) {
+    if (!file.local) return;
+    const backups = NodePath.join(stateDir, "banneret", "served-skills-backups");
+    await NodeFSP.mkdir(backups, { recursive: true, mode: 0o700 });
+    await NodeFSP.writeFile(
+      NodePath.join(backups, `${file.provider}-${file.skill}-${file.local.stamp.hash}.md`),
+      file.local.text,
+      { mode: 0o600 },
+    );
+  }
 
   /** Records where the machine stands without writing a provider file. */
   async function settle(saved: Saved) {
@@ -336,13 +374,20 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     async preview(providers: Saved["providers"], bundle: Bundle): Promise<ServedSkillsView> {
       const current = await readSaved(stateDir);
       const plan = await planFor({ providers, bundle, files: current?.files ?? {} });
+      // A file of the person's own, with the same name, that the served one could replace.
+      const offered = plan.map((file): Planned => {
+        if (file.status !== "changed" || file.entry || file.served === null) return file;
+        const reason = refusal(file.path, file.served);
+        return reason ? { ...file, status: "skipped", reason } : { ...file, status: "replace" };
+      });
       return {
         supported: true,
         relayOrigin: current?.relayOrigin ?? null,
         state: null,
         installedSha: current?.installedSha ?? null,
         offeredSha: bundle.bundleSha,
-        files: outstanding(plan).map(view),
+        files: outstanding(offered).map(view),
+        current: matching(offered),
       };
     },
 
@@ -351,8 +396,10 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
       relayOrigin: string,
       bundle: Bundle,
       providers?: Saved["providers"],
+      replace?: ReadonlyArray<string>,
     ): Promise<ServedSkillsView> {
       const current = await readSaved(stateDir);
+      const agreed = replace ?? current?.replace;
       return settle({
         relayOrigin,
         providers: providers ?? current?.providers ?? [],
@@ -360,7 +407,26 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
         installedSha: current?.installedSha ?? null,
         state: "outdated",
         files: current?.files ?? {},
+        ...(agreed && { replace: agreed }),
+        ...(current?.kept && { kept: current.kept }),
       });
+    },
+
+    /** Records that the relay's newest set did not match its hash. Writes no provider file. */
+    async reject(): Promise<void> {
+      const saved = await readSaved(stateDir);
+      if (saved) await save({ ...saved, rejected: true });
+    },
+
+    /** Keeps one drifted file as it is. Null when `path` has no drift. */
+    async keepMine(path: string): Promise<ServedSkillsView | null> {
+      const saved = await readSaved(stateDir);
+      if (!saved) return null;
+      const file = (await planFor(saved)).find(
+        (entry) => entry.path === path && entry.status === "changed",
+      );
+      if (!file) return null;
+      return settle({ ...saved, kept: { ...saved.kept, [path]: keptMark(file.served) } });
     },
 
     async rescan(): Promise<ServedSkillsView | null> {
@@ -381,7 +447,9 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
       for (const file of plan) {
         try {
           if (file.status === "install" || file.status === "update") {
-            const original = file.entry ? file.entry.original : null;
+            // With no record yet, a file already there is the person's own: they agreed to this.
+            if (!file.entry) await backUp(file);
+            const original = file.entry ? file.entry.original : (file.local?.text ?? null);
             saved = await write(saved, file, file.served, original);
           } else if (file.status === "remove") {
             saved = without(await write(saved, file, file.entry!.original, null), file.path);
@@ -418,15 +486,7 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
         (entry) => entry.path === path && entry.status === "changed",
       );
       if (!file || (file.served !== null && refusal(path, file.served))) return null;
-      if (file.local) {
-        const backups = NodePath.join(stateDir, "banneret", "served-skills-backups");
-        await NodeFSP.mkdir(backups, { recursive: true, mode: 0o700 });
-        await NodeFSP.writeFile(
-          NodePath.join(backups, `${file.provider}-${file.skill}-${file.local.stamp.hash}.md`),
-          file.local.text,
-          { mode: 0o600 },
-        );
-      }
+      await backUp(file);
       const original = file.entry ? file.entry.original : (file.local?.text ?? null);
       if (file.served !== null) saved = await write(saved, file, file.served, original);
       else {

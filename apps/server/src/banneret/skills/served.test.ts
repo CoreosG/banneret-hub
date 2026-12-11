@@ -56,7 +56,7 @@ async function machine() {
 
 const relay = "https://relay.example.com";
 
-describe.skipIf(platform !== "linux" && platform !== "darwin")("served skills", () => {
+describe("served skills", () => {
   it("installs after a preview that writes nothing, follows the set, and removes what left it", async () => {
     const m = await machine();
     const first = bundle(skill("alpha", "One."), skill("beta", "Two."));
@@ -104,6 +104,15 @@ describe.skipIf(platform !== "linux" && platform !== "darwin")("served skills", 
     });
     expect(await m.read(m.path("alpha"))).toBe("My own version.\n");
 
+    // Keeping it holds until the company changes the skill again.
+    expect(await m.engine.keepMine(m.path("alpha"))).toMatchObject({
+      state: "changed",
+      files: [{ status: "changed", kept: true }],
+    });
+    const later = bundle(skill("alpha", "One, again."));
+    expect((await m.engine.offer(relay, later)).files[0]).not.toHaveProperty("kept");
+    await m.engine.offer(relay, next);
+
     expect(await m.engine.takeLatest(m.path("alpha"))).toMatchObject({
       state: "up_to_date",
       files: [],
@@ -130,6 +139,33 @@ describe.skipIf(platform !== "linux" && platform !== "darwin")("served skills", 
     expect(await m.read(m.path("alpha"))).toBe("Mine before the company's.\n");
     expect(await m.read(m.path("beta"))).toBeNull();
     expect(await m.engine.saved()).toBeNull();
+  });
+
+  it("replaces the person's own skill only where the preview said so, and puts it back", async () => {
+    const m = await machine();
+    await m.write(m.path("alpha"), "Mine before the company's.\n");
+    await m.write(m.path("beta"), "Also mine.\n");
+    const set = bundle(skill("alpha", "One."), skill("beta", "Two."));
+    expect((await m.engine.preview(["claudeCode"], set)).files.map((file) => file.status)).toEqual([
+      "replace",
+      "replace",
+    ]);
+
+    await m.engine.offer(relay, set, ["claudeCode"], [m.path("alpha")]);
+    expect(await m.engine.apply()).toMatchObject({
+      state: "changed",
+      files: [{ skill: "beta", status: "changed" }],
+      current: [{ skill: "alpha", provider: "claudeCode" }],
+    });
+    expect(await m.read(m.path("alpha"))).toBe(set.skills[0]!.text);
+    expect(await m.read(m.path("beta"))).toBe("Also mine.\n");
+    const backups = NodePath.join(m.state, "banneret", "served-skills-backups");
+    const [backup] = await NodeFSP.readdir(backups);
+    expect(await m.read(NodePath.join(backups, backup!))).toBe("Mine before the company's.\n");
+
+    await m.engine.disable();
+    expect(await m.read(m.path("alpha"))).toBe("Mine before the company's.\n");
+    expect(await m.read(m.path("beta"))).toBe("Also mine.\n");
   });
 
   it("writes no provider file on a machine marked reference only", async () => {

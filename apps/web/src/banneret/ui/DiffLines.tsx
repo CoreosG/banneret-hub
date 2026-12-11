@@ -11,9 +11,11 @@ export function DiffLines(props: {
         <div className="border-b bg-muted/40 px-3 py-1.5 text-muted-foreground">{props.title}</div>
       )}
       <pre className="py-1.5">
-        {props.lines.map((line) => (
+        {props.lines.map((line, index) => (
           <div
-            key={line}
+            // A file repeats lines, and the list never reorders.
+            // oxlint-disable-next-line react/no-array-index-key
+            key={`${index}:${line}`}
             className={
               line.startsWith("+")
                 ? "bg-success/10 px-3 text-success-foreground"

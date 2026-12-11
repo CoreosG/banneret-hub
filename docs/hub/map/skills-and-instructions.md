@@ -199,14 +199,32 @@ Read-only checks on any machine:
 ### Served skills on a machine
 
 Off on every machine until its person turns it on. Until then the Hub reads the company's set live for each
-chat, as above, and writes no provider file. There is no screen for it yet: the `server.banneretServedSkills`
-RPC takes `status`, `preview`, `enable`, `takeLatest` and `disable`, and every call but `status` needs the
-person [apps/server/src/banneret/skills/ServedSkills.ts].
+chat, as above, and writes no provider file. The screen is **Company skills** in **Settings → Agent setup sync**,
+shown only where the machine has joined the active workspace's company with the `skills` feature on, or already
+installs a company's skills [apps/web/src/banneret/setupSync/CompanySkillsSettings.tsx]. It calls the
+`server.banneretServedSkills` RPC (`status`, `preview`, `enable`, `takeLatest`, `keepMine`, `disable`); every
+call but `status` needs the person [apps/server/src/banneret/skills/ServedSkills.ts].
+
+| Screen shows              | When                                                                        |
+| ------------------------- | --------------------------------------------------------------------------- |
+| Not available yet         | The company serves no installable set                                       |
+| Off, with **Preview**     | It does, and this machine has not turned it on                              |
+| The preview               | Add, Replace or Skipped for each file. Nothing is written until **Turn on** |
+| Preview out of date       | The company published again before **Turn on**: preview again               |
+| In sync                   | Everything installable is installed                                         |
+| Updating                  | A newer set waits for every turn on the machine to end                      |
+| Drift, with a card        | A file was edited: **Take latest** (theirs is backed up) or **Keep mine**   |
+| Keeping yours             | After **Keep mine**; **Compare** opens the card again                       |
+| Download didn't check out | The relay's newest set does not match its hash. The installed version stays |
+| Turn off, confirmed       | Files it added are removed and anything it replaced is put back             |
 
 - **Preview, then enable.** The preview lists each file it would write and writes nothing. Enable names the
   set's hash, so a set that changed in between is refused.
+- **A skill of the person's own** with the same name is marked **Replace** in the preview. Turning it on saves a
+  copy, replaces it, and puts it back when turned off. A same-name file the preview did not list is never
+  replaced.
 - **Where.** `<name>/SKILL.md` in the personal skills folder of each supported provider installed at that time
-  (Claude Code, Codex, Cursor; the folders in [Agent setup sync](#agent-setup-sync)). Linux and macOS.
+  (Claude Code, Codex, Cursor; the folders in [Agent setup sync](#agent-setup-sync)). Linux, macOS and Windows.
 - **One company per machine.** A second relay is refused until the first is turned off.
 - **When it checks.** When the relay's event stream opens (so at Hub start), on `bundle.changed` and `reset`,
   and when a turn ends. No timer.
@@ -218,8 +236,9 @@ person [apps/server/src/banneret/skills/ServedSkills.ts].
   know, whose text runs a command when used (`` !`…` ``), or that looks like it holds a credential. It is
   listed as skipped and the machine stays outdated.
 - **Drift.** A file that differs from both the served text and what the Hub last wrote is never overwritten,
-  including a deleted file and a skill of the same name the person already had. **Take latest** backs the file
-  up under `<stateDir>/banneret/served-skills-backups/`, then replaces it.
+  including a deleted file. **Take latest** backs the file up under
+  `<stateDir>/banneret/served-skills-backups/`, then replaces it. **Keep mine** records the choice, so the card
+  stays closed until the company changes that skill again.
 - **Off.** Each file still as the Hub left it goes back to what was there before; edited files stay. Leaving
   the company stops further writes and keeps the files until the person turns it off.
 - **Setup sync** neither copies nor replaces a file installed this way.
@@ -271,8 +290,8 @@ A local edit is found at the next check or status read, not as it is typed.
 - The live relay has no `/skills` route and does not publish `skills.registry`, so the company layer is empty
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- No instructions are served from the relay. Local install and drift reports have no screen, and no view
-  shows each machine's setup state. The live relay serves no `bundleSha`, so nothing installs against it.
+- No instructions are served from the relay, and no view shows each machine's setup state. A relay whose
+  `GET /skills` carries no `bundleSha` shows **Not available yet**, and nothing installs against it.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
