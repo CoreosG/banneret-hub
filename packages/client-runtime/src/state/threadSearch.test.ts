@@ -148,6 +148,43 @@ describe("searchThreadList", () => {
     latestUserMessageAt,
     opens: null,
   });
+
+  it("matches characters outside ASCII in a title", () => {
+    const moved = searchThread(
+      "moved",
+      "Hand-off test 3 PC\u2192Mac (1500)",
+      "2026-01-02T00:00:00.000Z",
+    );
+    for (const query of [
+      "PC\u2192Mac",
+      "pc\u2192mac",
+      "\u2192Mac",
+      "Hand-off test 3 PC\u2192Mac",
+    ]) {
+      expect(searchThreadList([moved], query, new Set()).titleMatches).toEqual([moved]);
+    }
+    expect(searchThreadList([moved], "PC\u2190Mac", new Set()).titleMatches).toEqual([]);
+  });
+
+  it("finds a No project thread, which has no project name to match", () => {
+    const scratch = {
+      ...searchThread("scratch", "Hand-off test 3", "2026-01-02T00:00:00.000Z"),
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make("scratch"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    };
+    const found = searchThreadList(
+      filterSearchableThreads([scratch]),
+      "hand-off",
+      new Set(),
+      undefined,
+      { projectTitleOf: () => null },
+    );
+    expect(found.titleMatches).toEqual([scratch]);
+  });
   const threads = [
     searchThread("thread-1", "Fix workspace search", "2026-10-20T00:00:00.000Z"),
     searchThread("thread-2", "Review providers", "2026-10-22T00:00:00.000Z"),
@@ -191,7 +228,7 @@ describe("searchThreadList", () => {
   });
 });
 
-it("filters out subagents, remote delegates, side chats, workflow steps, archived, and departed threads", () => {
+it("filters out subagents, remote delegates, side chats, workflow steps, archived, and continued threads", () => {
   const listedLineage = {
     rootThreadId: ThreadId.make("root"),
     parentThreadId: null,
@@ -246,8 +283,50 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
         threadId: ThreadId.make("continued"),
       },
     },
-  ];
-  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok"]);
+    { id: "continued", archivedAt: null, lineage: listedLineage },
+  ].map((thread) => ({
+    ...thread,
+    environmentId: thread.id === "continued" ? envB : envA,
+    id: ThreadId.make(thread.id),
+  }));
+  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok", "continued"]);
+});
+
+it("finds a handed-off copy unless its continuation can be found too", () => {
+  const lineage = {
+    rootThreadId: ThreadId.make("root"),
+    parentThreadId: null,
+    relationshipToParent: null,
+  } as const;
+  const departed = {
+    environmentId: envA,
+    id: ThreadId.make("moved"),
+    archivedAt: null,
+    lineage,
+    handoff: {
+      handoffId: "h-1",
+      state: "departed" as const,
+      environmentId: envB,
+      label: "Other",
+      threadId: ThreadId.make("continued"),
+    },
+  };
+  const continuation = {
+    environmentId: envB,
+    id: ThreadId.make("continued"),
+    archivedAt: null,
+    lineage,
+  };
+  // The other machine is not listed here, so the list still shows this copy.
+  expect(filterSearchableThreads([departed])).toEqual([departed]);
+  expect(filterSearchableThreads([departed, continuation])).toEqual([continuation]);
+  // An archived continuation is not found, so it must not hide the copy either.
+  expect(
+    filterSearchableThreads([
+      departed,
+      { ...continuation, archivedAt: "2026-10-01T00:00:00.000Z" },
+    ]),
+  ).toEqual([departed]);
 });
 
 it("skips environments outside projectIdsByEnvironment", () => {

@@ -7,6 +7,7 @@ import type {
   MemoryModelEntry,
   MemoryModelInput,
   MemoryModelsView,
+  ServerProvider,
 } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -14,12 +15,23 @@ import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentProviders } from "../../state/environments";
+import { useTextGenerationTargets } from "../../textGenerators";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { moveUp, removeAt } from "../usageGuard/logic";
 import { useChatRead } from "../chat/client";
 import { callModels } from "./client";
-import { fallbackLine, inputs, MEMORY_WORK, moveDown, statusWord } from "./logic";
+import {
+  addModelChoices,
+  fallbackLine,
+  inputs,
+  MEMORY_WORK,
+  moveDown,
+  shippedAnswering,
+  shippedModels,
+  statusWord,
+} from "./logic";
 
 const selectClass =
   "h-8 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50";
@@ -78,17 +90,21 @@ function StatusBadge({ status }: { status: MemoryModelEntry["status"] }) {
 }
 
 function AddModel(props: {
-  readonly environmentId: EnvironmentId;
+  readonly choices: ReturnType<typeof addModelChoices<ServerProvider>>;
+  readonly sameProviderOnly: boolean;
   readonly entries: ReadonlyArray<MemoryModelEntry>;
   readonly busy: boolean;
   readonly onAdd: (entry: MemoryModelInput) => void;
 }) {
-  const providers = (useEnvironmentProviders().get(props.environmentId) ?? []).filter(
-    (provider) => provider.enabled && provider.installed,
-  );
+  const { providers, modelApis } = props.choices;
   const [instance, setInstance] = useState("");
   const [model, setModel] = useState("");
   const taken = props.entries.some((e) => e.instanceId === instance && e.model === model);
+  const option = (target: ServerProvider) => (
+    <option key={target.instanceId} value={target.instanceId}>
+      {target.displayName ?? target.driver}
+    </option>
+  );
   return (
     <form
       aria-label="Add a memory model"
@@ -110,11 +126,8 @@ function AddModel(props: {
         className={selectClass}
       >
         <option value="">Provider…</option>
-        {providers.map((provider) => (
-          <option key={provider.instanceId} value={provider.instanceId}>
-            {provider.displayName ?? provider.driver}
-          </option>
-        ))}
+        {providers.map(option)}
+        {modelApis.length > 0 && <optgroup label="Model APIs">{modelApis.map(option)}</optgroup>}
       </select>
       <select
         aria-label="New memory model"
@@ -124,13 +137,14 @@ function AddModel(props: {
         className={selectClass}
       >
         <option value="">Model…</option>
-        {(providers.find((provider) => provider.instanceId === instance)?.models ?? []).map(
-          (entry) => (
-            <option key={entry.slug} value={entry.slug}>
-              {entry.name}
-            </option>
-          ),
-        )}
+        {(
+          [...providers, ...modelApis].find((target) => target.instanceId === instance)?.models ??
+          []
+        ).map((entry) => (
+          <option key={entry.slug} value={entry.slug}>
+            {entry.name}
+          </option>
+        ))}
       </select>
       <Button
         size="sm"
@@ -141,6 +155,11 @@ function AddModel(props: {
         <PlusIcon aria-hidden />
         Add model
       </Button>
+      {props.sameProviderOnly && modelApis.some((api) => api.instanceId === instance) && (
+        <p className="basis-full text-muted-foreground text-xs leading-4">
+          A model API is used only while Same provider only is off.
+        </p>
+      )}
     </form>
   );
 }
@@ -152,6 +171,15 @@ export function MemoryModelsSettings(props: {
   const { environmentId, label } = props;
   const { view, failed, error, saving, save } = useModels(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
+  const settings = useEnvironmentSettings(environmentId);
+  // The providers plus the model APIs, each with the models it lists.
+  const targets = useTextGenerationTargets({
+    environmentId,
+    settings,
+    providers,
+    projectId: null,
+    selections: [],
+  }).providers;
   if (failed)
     return (
       <p role="alert" className="px-3 text-destructive-foreground text-xs sm:px-4">
@@ -162,9 +190,13 @@ export function MemoryModelsSettings(props: {
   const { person } = view;
   const nameOf = (id: string) => view.entries.find((entry) => entry.id === id)?.model ?? id;
   const instanceName = (entry: MemoryModelEntry) =>
-    providers.find((provider) => provider.instanceId === entry.instanceId)?.displayName ??
+    targets.find((target) => target.instanceId === entry.instanceId)?.displayName ??
     entry.instanceId;
   const active = view.entries.find((entry) => entry.id === view.active);
+  const shipped = view.entries.length === 0 ? shippedModels(providers) : null;
+  // A warning means nothing can answer, the shipped model included.
+  const answering =
+    active?.model ?? (shipped && !view.warning ? shippedAnswering(shipped) : "No model");
   const change = (entries: ReadonlyArray<MemoryModelInput>) =>
     void save({ entries, sameProviderOnly: view.sameProviderOnly });
   return (
@@ -185,7 +217,7 @@ export function MemoryModelsSettings(props: {
         <dl aria-label="Right now" className="grid gap-2 text-xs sm:grid-cols-2">
           <div>
             <dt className="text-muted-foreground">Answering now</dt>
-            <dd className="font-medium text-sm">{active ? active.model : "No model"}</dd>
+            <dd className="font-medium text-sm">{answering}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Last fallback</dt>
@@ -205,10 +237,20 @@ export function MemoryModelsSettings(props: {
             </dd>
           </div>
         </dl>
-        {view.entries.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border p-2 text-muted-foreground text-xs">
-            No model in the list. Memory work uses the small model of the chat's own provider.
-          </p>
+        {shipped ? (
+          <div className="grid gap-1 rounded-md border border-dashed border-border p-2 text-muted-foreground text-xs leading-4">
+            <p>
+              No model in the list. Memory work uses the small model of the chat's own provider.
+            </p>
+            <ul aria-label="Shipped models">
+              {shipped.map((entry) => (
+                <li key={entry.instanceId}>
+                  {entry.provider}:{" "}
+                  {entry.model ?? "no small model, so its chats get no memory work"}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : (
           <ol aria-label="Memory models" className="grid gap-1">
             {view.entries.map((entry, index) => (
@@ -266,7 +308,8 @@ export function MemoryModelsSettings(props: {
         )}
         {person && (
           <AddModel
-            environmentId={environmentId}
+            choices={addModelChoices(targets, settings.textGenerators)}
+            sameProviderOnly={view.sameProviderOnly}
             entries={view.entries}
             busy={saving}
             onAdd={(added) => change([...view.entries, added])}

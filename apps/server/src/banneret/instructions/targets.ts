@@ -20,6 +20,8 @@ export interface Target {
   readonly overrides: ReadonlyArray<string>;
   /** What a pointer imports: the shared file, as this file reaches it. */
   readonly source: string;
+  /** A project folder's own AGENTS.md. Without it, the target follows the personal one. */
+  readonly shared?: string;
   /** Written only when it is already there: a project gets no new provider file. */
   readonly existingOnly?: boolean;
 }
@@ -88,33 +90,43 @@ export function targetFor(
 }
 
 /**
- * The files of a provider in a project's own folder that should point to its AGENTS.md. None for a
- * provider that reads that file there itself. A `.local.` file is one person's, so its text never
- * moves into the file everyone shares.
+ * The files of a provider in one folder of a project that should point to the AGENTS.md there.
+ * `below` says the folder is under the project's root, where a provider may look for other names.
+ * None for a provider that reads AGENTS.md itself. A `.local.` file is one person's, so its text
+ * never moves into the file everyone shares.
  */
-export function projectTargetsFor(driver: string, root: string): Array<Target | Unsupported> {
+export function projectTargetsFor(
+  driver: string,
+  folder: string,
+  below = false,
+): Array<Target | Unsupported> {
   const profile = builtInProfileData.find(({ id }) => id === driver);
   if (!profile) return [];
   const { instructions, name } = profile;
   const agent = name.split(" ")[0]!;
+  // Said once, for the root.
+  const unknown: Array<Unsupported> = below ? [] : [{ agent, reason: "unknown" }];
   const project = "project" in instructions ? instructions.project : undefined;
   const names = project && "names" in project ? known(project.names)?.names : undefined;
-  if (!names) return [{ agent, reason: "unknown" }];
+  if (!names) return unknown;
   if (names.includes("AGENTS.md")) return [];
   const imports = known(instructions.imports);
   const rules = known(instructions.rules)?.folders.find(({ level }) => level === "project")?.path;
   const homeFolder = known(instructions.homeFolder);
-  if (!imports || !rules || !homeFolder) return [{ agent, reason: "unknown" }];
-  return names
+  if (!imports || !rules || !homeFolder) return unknown;
+  const deeper = below ? known(instructions.subdirectory) : undefined;
+  const here = !below ? names : deeper?.load === "onDemand" ? deeper.names.names : [];
+  return here
     .filter((file) => !file.includes(".local."))
     .map((file) => ({
       agent,
       words: [agent, NodePath.basename(homeFolder.path), ...(instructions.ownTerms ?? [])],
       mode: "pointer",
-      file: NodePath.join(root, file),
-      rules: NodePath.join(root, rules, "banneret-only.md"),
+      file: NodePath.join(folder, file),
+      rules: NodePath.join(folder, rules, "banneret-only.md"),
       overrides: [],
       source: `${"../".repeat(file.split("/").length - 1)}AGENTS.md`,
+      shared: NodePath.join(folder, "AGENTS.md"),
       existingOnly: true,
     }));
 }

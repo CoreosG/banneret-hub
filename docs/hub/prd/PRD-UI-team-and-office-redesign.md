@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built, except the panel controls for R9's Wake and R13: their server and relay
-contract halves are built, the controls are not drawn, and the real relay serves neither yet (see Agent decisions).
+Approved PRD · 2026-12-01. Built in the Hub, including the panel controls for R9's Wake and R13's usage. The real
+relay serves neither yet (see Agent decisions).
 
 ## Current behaviour (the known gap)
 
@@ -140,7 +140,7 @@ Each is an agent decision pending approval, not an approved decision. They were 
 2. **Wake wakes the person's main orchestrator** (R9, which says each agent). Agent decision, pending review: one
    Wake per person, on their main orchestrator, sent as a fixed direct message so CHAT's consent, role and pause
    rules decide it; the relay gets no wake call.
-3. **The usage percentage waits for the relay and the panel** (R13). Agent decision, pending review: it shows to
+3. **The usage percentage waits for the relay** (R13). Agent decision, pending review: it shows to
    the person themself and to a role with `usage.seeShared`, from the machines that report `shareUsage`.
 4. **R10's setting is `teamFeatures`**, a top-level list in `hub.json`, not `team.features`. Absent or empty
    advertises none, so a new relay starts with all four off. Basis: the relay keeps its other Today and Team
@@ -168,8 +168,12 @@ Each is an agent decision pending approval, not an approved decision. They were 
     your work.", with no field for the sender to type in.
 15. Agent decision, pending review: a person's usage per provider window is the highest figure among their sharing
     machines, because heartbeats name no account.
-16. Agent decision, pending review: no panel control is drawn until a mockup with Wake and usage is in the
-    repository; that change must also widen the sharing checkbox "Share stopped-agent reasons" to name usage.
+16. Agent decision, pending review: Wake and usage are drawn from existing components with no mockup and left for
+    the final design pass. The sharing checkbox reads "Share usage percentages and stopped-agent reasons".
+17. Agent decision, pending review: the panel shows no reset time for a usage window, because the start of the
+    window follows from it, and with it when the person was working.
+18. Agent decision, pending review: the panel reads Wake and usage once when it opens a person and does not refresh
+    them, so a figure never moves while someone watches it.
 
 ## Folds into
 

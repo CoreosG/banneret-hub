@@ -145,6 +145,10 @@ The relay checks in this order; the first failure decides the answer [enrolment/
 - One error shape: `{error: {code, message, retryable, details}}`. Codes and statuses are fixed in the contract
   [relay-v1/README.md:253-266]. 429 and 503 carry `Retry-After` (relay value 5 s) [enrolment/server.go:344-349].
 - Retryable codes: `rate_limited`, `capacity`, `unavailable`, `internal`, `clock_skew` [enrolment/server.go:337].
+- The app server follows the answer's `retryable`. An answer without it is retryable on 429 and 5xx
+  [apps/server/src/banneret/relay/RelayClient.ts]. A full list of orchestrator records is
+  [final either way](orchestrators.md#following-a-move). `clock_skew` is retryable, but it still ends a join with
+  the relay's message, so the person can fix the clock.
 - Every answer sends `Cache-Control: no-store`, except snapshot files and heads [enrolment/server.go:330-335;
   relay-v1/README.md:363-365].
 

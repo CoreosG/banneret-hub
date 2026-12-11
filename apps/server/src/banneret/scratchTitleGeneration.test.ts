@@ -146,6 +146,17 @@ it.layer(testLayer)("Generated titles", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("drop a copied workspace prefix in a project thread too", () =>
+    Effect.gen(function* () {
+      // Claude runs every title in a folder named "workspace", not in the project's.
+      const w = yield* world(() => "workspace: greeting, no task");
+      const project = w.path.join(w.baseDir, "banneret-work", "launch-test");
+      yield* w.fs.makeDirectory(project, { recursive: true });
+      const { title } = yield* w.generate(project, "launch-test", "hello");
+      expect(title).toBe("greeting, no task");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("lose the run folder a CLI echoed", () =>
     Effect.gen(function* () {
       const w = yield* world((cwd) => `${basename(cwd)} UITEST X1 Reply`);

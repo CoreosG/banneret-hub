@@ -33,6 +33,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { instanceHomeFolder } from "../memory/providerMatch.ts";
 import { nativeFiles } from "../setupSync/files.ts";
 import { writableOn } from "../setupSync/model.ts";
+import { foldersBelow } from "./folders.ts";
 import { makeInstructions } from "./shim.ts";
 import { projectTargetsFor, type Target, targetFor, type Unsupported } from "./targets.ts";
 
@@ -119,9 +120,20 @@ export const layer = Layer.effect(
       const targets = Effect.gen(function* () {
         if (isHome) return [];
         const own = new Set((yield* personal).map((target) => "file" in target && target.file));
+        const drivers = (yield* installed).map(({ driver }) => driver);
+        // The file names to look for in the folders below the root.
+        const names = new Set(
+          drivers
+            .flatMap((driver) => projectTargetsFor(driver, root, true))
+            .flatMap((target) => ("file" in target ? [NodePath.basename(target.file)] : [])),
+        );
+        const below = yield* Effect.promise(() => foldersBelow(root, names));
         return byFile(
-          (yield* installed)
-            .flatMap(({ driver }) => projectTargetsFor(driver, root))
+          drivers
+            .flatMap((driver) => [
+              ...projectTargetsFor(driver, root),
+              ...below.flatMap((folder) => projectTargetsFor(driver, folder, true)),
+            ])
             .filter((target) => !("file" in target) || !own.has(target.file)),
         );
       });

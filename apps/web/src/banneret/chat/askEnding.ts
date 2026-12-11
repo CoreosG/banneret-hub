@@ -104,6 +104,20 @@ export function handoffStatus(h: HandoffFacts, holder?: string) {
   return { text: words[h.state](), code: part ? `${h.state}: ${part}` : h.state };
 }
 
+/** Why a hand-off the Hub would carry on by itself still waits; null for every other one. */
+export function handoffWaiting(h: Pick<Handoff, "state" | "step" | "waitsForOrchestrator">) {
+  if (!h.waitsForOrchestrator) return null;
+  const next =
+    h.state === "offered"
+      ? "waits for you to accept it."
+      : h.state === "accepted" && h.step === "waiting_take"
+        ? "waits. Your Hub takes the task once you set one up."
+        : null;
+  return next
+    ? { text: `No orchestrator is set up, so this hand-off ${next}`, code: "no_orchestrator" }
+    : null;
+}
+
 /** Shown while the relay lists a hand-off as `handoff_stalled`. The relay sets how long that takes. */
 export const handoffStalled = {
   text: "This hand-off has been waiting on this step for a while.",

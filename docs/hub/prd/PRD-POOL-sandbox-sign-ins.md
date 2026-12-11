@@ -10,9 +10,9 @@ The two sections added below, [Sandboxes on personal machines](#sandboxes-on-per
 approver's; the wording is approved by merging the pull request that adds it. Every point marked "agent decision"
 is the writer's choice, listed so that it can be changed.
 
-Built (#474, #477, #478, #481, #488, #502, #506, #514), with two gaps: a sandbox on a personal host gets no
-sign-ins (P3, acceptance criterion 4), and the chat does not show O12's connection sentence. Live outside chat
-stays off until the pool host passes an attended proof.
+Built (#474, #477, #478, #481, #488, #502, #506, #514), with one gap: a sandbox on a personal host gets no
+sign-ins (P3, acceptance criterion 4). The chat header shows O12's connection sentence, which a narrow window can
+cut short. Live outside chat stays off until the pool host passes an attended proof.
 
 ## Current behaviour
 
@@ -141,9 +141,8 @@ owner-only sign-in mounts, lock and verify, gVisor, no capabilities.
   ([map](../map/pool-and-shared-machines.md#sandbox-control-mode)).
 - A person opens an outside chat from a running booking once the host's attended proof is configured
   [apps/server/src/banneret/sandbox/OutsideProof.ts].
-- The booking card says "Your machine runs the agent. Keep it connected."
-  [apps/web/src/banneret/SandboxControls.tsx:132]. The chat header shows only whether the sandbox is connected
-  [apps/web/src/banneret/OutsideChat.tsx:161-162].
+- The booking card and the chat header say "Your machine runs the agent. Keep it connected."
+  [apps/web/src/banneret/SandboxControls.tsx:132] [apps/web/src/banneret/OutsideChat.tsx].
 
 ### What it is
 

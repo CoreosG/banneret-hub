@@ -328,6 +328,7 @@ const make = Effect.gen(function* () {
       }
     >();
     let noProjectId: ProjectId | undefined;
+    const earlierNoProjects = new Set<ProjectId>();
     let newProjects = false;
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -335,16 +336,18 @@ const make = Effect.gen(function* () {
         readonly projects: ReadonlyArray<NonNullable<ReturnType<typeof listed.get>>>;
         readonly nextCursor: number | null;
         readonly noProjectId?: ProjectId;
+        readonly earlierNoProjectIds?: ReadonlyArray<ProjectId>;
         readonly newProjects?: boolean;
       } = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const project of page.projects) listed.set(project.id, project);
       noProjectId ??= page.noProjectId;
+      for (const id of page.earlierNoProjectIds ?? []) earlierNoProjects.add(id);
       newProjects ||= page.newProjects === true;
       cursor = page.nextCursor;
     }
-    return { projects: [...listed.values()], noProjectId, newProjects };
+    return { projects: [...listed.values()], noProjectId, earlierNoProjects, newProjects };
   });
 
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
@@ -386,8 +389,12 @@ const make = Effect.gen(function* () {
         ...(Option.isSome(there)
           ? {
               projectChoices: [
+                // No project is listed once: an earlier folder of it there is left out.
                 ...there.value.projects
-                  .filter(({ id }) => id !== there.value.noProjectId)
+                  .filter(
+                    ({ id }) =>
+                      id !== there.value.noProjectId && !there.value.earlierNoProjects.has(id),
+                  )
                   .map(choice),
                 { id: HANDOFF_NO_PROJECT, title: "No project" },
                 // Titled with the name it would get, which the person may change.

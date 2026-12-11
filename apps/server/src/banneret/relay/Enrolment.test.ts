@@ -2670,6 +2670,26 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("a wrong clock ends a join with the relay's words, though it is retryable", () =>
+    withFake((_fake, relay) =>
+      Effect.gen(function* () {
+        const message = "The sending time is more than 2 minutes from the relay's clock.";
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/enroll/poll"
+            ? {
+                status: 401,
+                body: JSON.stringify({ error: { code: "clock_skew", message, retryable: true } }),
+              }
+            : undefined;
+        yield* start(relay.origin);
+        expect(yield* waitForState("none")).toMatchObject({
+          reason: "refused",
+          message: expect.stringContaining(message),
+        });
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live.each([
     ["in the query", (url: string, code: string) => `${url}&code=${code}`],
     ["in lower case", (url: string, code: string) => `${url}&c=${code.toLowerCase()}`],

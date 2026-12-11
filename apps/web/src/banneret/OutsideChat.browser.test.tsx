@@ -34,6 +34,9 @@ forEachViewport("an outside chat can reconnect and shows the active tools", asyn
     .element(screen.getByText("Agent on Studio · working in Small sandbox"))
     .toBeVisible();
   await expect.element(screen.getByRole("img", { name: "Disconnected" })).toBeVisible();
+  await expect
+    .element(screen.getByText("Your machine runs the agent. Keep it connected."))
+    .toBeVisible();
   await expect.element(screen.getByText(/keeps running until its idle limit/)).toBeVisible();
   await screen.getByRole("button", { name: "Reconnect" }).click();
   await expect.element(screen.getByRole("img", { name: "Connected" })).toBeVisible();

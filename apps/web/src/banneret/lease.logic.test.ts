@@ -1,14 +1,49 @@
+import type { TaskLeaseStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   chooseReason,
   emptyReleaseForm,
+  releaseForOther,
   releaseFormProblem,
+  releaseInput,
   releaseReasonLabel,
   releaseReasonOptions,
 } from "./lease.logic";
 
 const vendor = { id: "waiting_on_vendor", label: "Waiting on vendor", freeToContinueDefault: true };
+
+describe("releasing another person's claim", () => {
+  const status: TaskLeaseStatus = {
+    availability: "available",
+    viewer: null,
+    lease: { holder: "robin", state: "held", since: null, claimants: ["robin"] },
+    lastRelease: null,
+    actions: {
+      take: false,
+      release: false,
+      finish: false,
+      withdraw: false,
+      delegatedRelease: { claim: "claim-7", holderId: "user-2" },
+    },
+    busy: false,
+  };
+
+  it("is offered only when the server named the claim", () => {
+    expect(releaseForOther(status)?.holder).toBe("robin");
+    const { delegatedRelease: _, ...actions } = status.actions;
+    expect(releaseForOther({ ...status, actions })).toBeNull();
+  });
+
+  it("sends back exactly that claim and holder, and nothing extra for one's own", () => {
+    const form = { ...emptyReleaseForm, reason: "blocked" };
+    expect(releaseInput(form, releaseForOther(status)!).delegatedRelease).toEqual({
+      claim: "claim-7",
+      holderId: "user-2",
+    });
+    expect(releaseInput(form)).not.toHaveProperty("delegatedRelease");
+  });
+});
 
 describe("release reasons", () => {
   it("offers the company's reasons in its order, then Other", () => {

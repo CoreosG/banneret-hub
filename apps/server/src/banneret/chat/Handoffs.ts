@@ -3,6 +3,7 @@ import {
   ChatHandoffs,
   ChatSettings,
   IssueTrackerKind,
+  type BanneretFeedNeedsItem,
   type BanneretTaskRead,
   type ChannelAction,
   type ChannelResult,
@@ -11,6 +12,7 @@ import {
   offeredReleaseReasons,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -68,6 +70,14 @@ type RelayEnrolment = Pick<
 const isRelayRefusal = Schema.is(RelayCallError);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 const decode = Schema.decodeUnknownEffect(ChatHandoffs);
+const decodeRead = Schema.decodeUnknownOption(ChatHandoffs);
+/** A take that found no orchestrator before it claimed anything. */
+class HandoffWaits extends Schema.TaggedError<HandoffWaits>()("HandoffWaits", {}) {
+  override get message(): string {
+    return "Nothing was taken. No orchestrator is set up.";
+  }
+}
+const isHandoffWaits = Schema.is(HandoffWaits);
 type ReadTask = (id: string) => Effect.Effect<BanneretTaskRead>;
 type Action = Extract<
   ChannelAction,
@@ -153,6 +163,41 @@ export function handoffsForMachine(
   choices: HandoffChoices = memoryChoices(),
 ) {
   const lock = Semaphore.makeUnsafe(1);
+  // By relay: the hand-offs to this person that wait only for an orchestrator, either an offer their rule
+  // would accept or an accepted one not yet taken. Every pass works them out again, so nothing is stored.
+  const unsent = new Map<string, ReadonlySet<string>>();
+  const waitsForOrchestrator = (origin: string, id: string | undefined) =>
+    id !== undefined && unsent.get(origin)?.has(id) === true;
+  /** The receiver's Needs you item for such a hand-off says why it still waits. */
+  const explainNeeds = (origin: string, items: ReadonlyArray<BanneretFeedNeedsItem>) =>
+    items.map((item) => {
+      const next =
+        item.kind === "handoff_offer"
+          ? "it waits for you to accept it."
+          : item.kind === "handoff_stalled"
+            ? "it waits until you set one up."
+            : undefined;
+      return next && waitsForOrchestrator(origin, item.handoffId)
+        ? { ...item, title: `${item.title}. No orchestrator is set up, so ${next}` }
+        : item;
+    });
+  /** The hand-offs read, with the same ones marked for their cards. */
+  const explainList = (origin: string, result: ChannelResult): ChannelResult => {
+    if (!result.ok || !unsent.get(origin)?.size) return result;
+    const page = Option.getOrUndefined(decodeRead(result.value));
+    if (!page) return result;
+    return {
+      ok: true,
+      value: {
+        ...page,
+        items: page.items.map((h) =>
+          (h.state === "offered" || h.step === "waiting_take") && waitsForOrchestrator(origin, h.id)
+            ? { ...h, waitsForOrchestrator: true }
+            : h,
+        ),
+      },
+    };
+  };
   const advance = Effect.fn("Handoffs.advance")(function* (
     relay: RelayEnrolment,
     read: ReadTask,
@@ -187,7 +232,9 @@ export function handoffsForMachine(
       const choice: TakeChoice = (yield* choices.held(h.id)) ?? SEND;
       const input = { ...ref, handoffTaskId: h.taskId, choice };
       // Only Send needs an orchestrator; when there is none the hand-off waits, nothing taken.
-      yield* plan(input);
+      yield* plan(input).pipe(
+        Effect.mapError((e) => (isNoOrchestrator(e) ? new HandoffWaits() : e)),
+      );
       const result = yield* leases.take(input);
       if (result.handoff) yield* dispatch(input, result.handoff);
       yield* choices.drop(h.id);
@@ -229,35 +276,69 @@ export function handoffsForMachine(
   });
   const admit = <A, E, R>(relay: RelayEnrolment, work: Effect.Effect<A, E, R>) =>
     pause === undefined ? work : pause.whenRunning(work, Effect.void, relay);
-  const reconcile = (relay: RelayEnrolment, read: ReadTask) =>
+  /** Accepts what the receiver's own rules cover. Returns the offers that found no orchestrator. */
+  const acceptByRule = Effect.fn("Handoffs.acceptByRule")(function* (
+    relay: RelayEnrolment,
+    read: ReadTask,
+    me: string,
+  ) {
+    const noOrchestrator = new Set<string>();
+    const incoming = (yield* list(relay, "offered")).filter((h) => h.to.id === me);
+    if (!incoming.length) return noOrchestrator;
+    const settings = yield* relay
+      .signedChat("GET", "me/settings")
+      .pipe(Effect.flatMap((r) => decodeSettings(r.body)));
+    if (settings.agentsPaused || settings.agentAsks.default === "off") return noOrchestrator;
+    for (const h of incoming)
+      if (
+        settings.agentAsks.auto.some(
+          (r) =>
+            "person" in r.from &&
+            r.from.person.id === h.from.id &&
+            r.kinds.some((k) => k === "handoff"),
+        )
+      )
+        // Any refusal leaves the offer open for a click. Only a missing orchestrator is said to the person.
+        yield* admit(
+          relay,
+          accept(relay, read, h, true).pipe(
+            Effect.asVoid,
+            Effect.catch((e) =>
+              Effect.sync(() => {
+                if (isNoOrchestrator(e)) noOrchestrator.add(h.id);
+              }),
+            ),
+          ),
+        );
+    return noOrchestrator;
+  });
+  /** `changed` runs when the hand-offs waiting for an orchestrator are not the ones of the last pass. */
+  const reconcile = (
+    relay: RelayEnrolment,
+    read: ReadTask,
+    changed: Effect.Effect<void> = Effect.void,
+  ) =>
     lock
       .withPermits(1)(
         Effect.gen(function* () {
           const { me } = yield* relay.status;
           if (!me) return;
+          const now = new Set<string>();
           for (const h of yield* list(relay, "accepted"))
             yield* admit(
               relay,
               advance(relay, read, h).pipe(
-                Effect.catch((e) => Effect.logWarning("Hand-off still waiting", h.id, e.message)),
+                Effect.catch((e) =>
+                  isHandoffWaits(e)
+                    ? Effect.sync(() => void now.add(h.id))
+                    : Effect.logWarning("Hand-off still waiting", h.id, e.message),
+                ),
               ),
             );
-          const incoming = (yield* list(relay, "offered")).filter((h) => h.to.id === me.id);
-          if (!incoming.length) return;
-          const settings = yield* relay
-            .signedChat("GET", "me/settings")
-            .pipe(Effect.flatMap((r) => decodeSettings(r.body)));
-          if (settings.agentsPaused || settings.agentAsks.default === "off") return;
-          for (const h of incoming)
-            if (
-              settings.agentAsks.auto.some(
-                (r) =>
-                  "person" in r.from &&
-                  r.from.person.id === h.from.id &&
-                  r.kinds.some((k) => k === "handoff"),
-              )
-            )
-              yield* admit(relay, accept(relay, read, h, true).pipe(Effect.ignore));
+          for (const id of yield* acceptByRule(relay, read, me.id)) now.add(id);
+          const before = unsent.get(relay.origin) ?? new Set<string>();
+          unsent.set(relay.origin, now);
+          if (now.size !== before.size || [...now].some((id) => !before.has(id))) yield* changed;
         }),
       )
       .pipe(Effect.ignore);
@@ -308,9 +389,10 @@ export function handoffsForMachine(
             ok: false as const,
             message: e.message,
             ...(isRelayRefusal(e) && { code: e.code }),
+            ...(isHandoffWaits(e) && { code: "handoff_waits_for_orchestrator" }),
             ...((isNoModel(e) || isNoOrchestrator(e) || isNoPlace(e)) && { code: e.reason }),
           }),
         }),
       );
-  return { act, reconcile };
+  return { act, reconcile, explainNeeds, explainList };
 }

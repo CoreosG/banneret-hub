@@ -10,8 +10,15 @@ when this pull request merges. Its defaults and the choices under "Open question
 built is described in [orchestrators](../map/orchestrators.md), including R2's agents list from the subagent tree
 (2026-12-10).
 
+A hand-off a rule covers, with no orchestrator to send it to (R50): built (2026-12-11). The offer stays open, and
+its card and Needs you item say why. Agent decision, pending review: the reason goes on the Needs you item the relay
+already lists for the offer, not on a second item or an open item, which only an orchestrator thread shows.
+An accepted hand-off whose orchestrator is gone before the take: built (2026-12-11). Nothing is claimed, the card says
+why, and **Take now** says nothing was taken. Agent decision, pending review: its line ends "waits. Your Hub takes the
+task once you set one up.", because an accepted hand-off cannot be accepted again.
+
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
-suggestion has no screen yet.
+suggestion is built as a card in the main orchestrator's chat, with no approved mockup yet.
 
 Needs you strip (R19): built (2026-12-11), without an approved mockup. Its screens are in the mockup render for
 the design pass.
@@ -237,6 +244,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   leaves as soon as the answer no longer holds (offers turned back on, or the orchestrator demoted).
 - Agent decision, pending review: the card sits at the end of the main orchestrator's chat and is read again every
   20 seconds.
+- Agent decision, pending review: R39's suggestion is a card of the same kind in the same place, one for each quiet
+  project orchestrator. **Demote** acts at once, because the thread can be marked again.
 - Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
   orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
   time the menu is opened.

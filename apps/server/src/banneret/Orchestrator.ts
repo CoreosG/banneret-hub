@@ -44,6 +44,7 @@ import {
   handoffIsStarting,
   mainOrchestratorRequestRequired,
   readDesignations,
+  restoreMainLocked,
   saveDesignations,
   saveProjectDesignationLocked,
 } from "./OrchestratorState.ts";
@@ -573,14 +574,23 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   let saved: OrchestratorDesignations;
   if (input.action === "set" && projectId !== undefined) {
     yield* saveProjectDesignationLocked(scope.key, projectId, input.threadId);
-    if (relayOrigin !== undefined && wantedSlot !== undefined)
-      yield* syncProjectDesignationQuietly(
+    if (relayOrigin !== undefined && wantedSlot !== undefined) {
+      const refusal = yield* syncProjectDesignationQuietly(
         relayOrigin,
         wantedSlot,
         state.projects[projectId],
         input.threadId,
         input.replace,
       );
+      if (refusal !== undefined) {
+        yield* saveProjectDesignationLocked(
+          scope.key,
+          projectId,
+          state.projects[projectId] ?? null,
+        );
+        return yield* unavailable(refusal);
+      }
+    }
     saved = scopedView();
   } else {
     // A role in a project that has no owner for now stays on file; a claim on its folder restores it.
@@ -597,13 +607,20 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     });
     saved = { ...written, projects: currentProjects };
   }
-  if (company && projectId === undefined)
-    yield* syncCompanyQuietly(
+  if (company && projectId === undefined) {
+    const refusal = yield* syncCompanyQuietly(
       scope,
       wantedSlot === undefined
         ? null
         : { slot: wantedSlot, settle: remote !== undefined && replaced === "settle" },
     );
+    // A role the relay will not take is one the person's other machines never see, so it is not kept.
+    if (refusal !== undefined) {
+      yield* restoreMainLocked(scope.key, state);
+      if (input.action === "create" && main) yield* discardThread(main);
+      return yield* unavailable(refusal);
+    }
+  }
   if (old && settleOld) {
     const oldThread = yield* threads.getThreadShell(old);
     yield* threads

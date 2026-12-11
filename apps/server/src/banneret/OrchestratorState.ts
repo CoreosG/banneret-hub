@@ -165,6 +165,69 @@ export const saveProjectDesignationLocked = Effect.fn(function* (
   return yield* writeDesignations(workspaceId, all, { ...stored, projects });
 });
 
+/** The caller holds designationLock. Puts the main slot and the setup answer back as they were. */
+export const restoreMainLocked = Effect.fn(function* (
+  workspaceId: string,
+  before: OrchestratorDesignations,
+) {
+  const all = yield* readDesignations;
+  const { projects } = all[workspaceId] ?? emptyDesignations;
+  return yield* writeDesignations(workspaceId, all, { ...before, projects });
+});
+
+// Roles the relay refused for good in a background publish, one per relay and slot, so that no later
+// sync or restart sends the same one again. A change to the slot through the app or a tool forgets it.
+// The caller holds designationLock. States: docs/hub/map/orchestrators.md, "A role the relay refuses".
+const RefusedRecord = Schema.Struct({
+  threadId: Schema.String,
+  revision: Schema.NullOr(Schema.String),
+});
+const refusalsSchema = Schema.fromJsonString(Schema.Record(Schema.String, RefusedRecord));
+const refusalsFile = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const { dir } = yield* location;
+  return { dir, file: path.join(dir, "orchestrator-refusals.json") };
+});
+/** A file that cannot be read counts as empty: the cost is one more refused call. */
+const readRefusals = Effect.gen(function* () {
+  const { file } = yield* refusalsFile;
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(file).pipe(
+    Effect.flatMap(Schema.decodeEffect(refusalsSchema)),
+    Effect.orElseSucceed((): typeof refusalsSchema.Type => ({})),
+  );
+});
+const writeRefusals = Effect.fn(function* (next: typeof refusalsSchema.Type) {
+  const { dir, file } = yield* refusalsFile;
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(dir, { recursive: true });
+  yield* fs.writeFileString(file + ".new", yield* Schema.encodeEffect(refusalsSchema)(next));
+  yield* retryLockedRename(fs.rename(file + ".new", file));
+});
+const refusalKey = (relayOrigin: string, slot: string) => `${relayOrigin} ${slot}`;
+
+export const wasRefused = Effect.fn(function* (
+  relayOrigin: string,
+  slot: string,
+  record: typeof RefusedRecord.Type,
+) {
+  const refused = (yield* readRefusals)[refusalKey(relayOrigin, slot)];
+  return refused?.threadId === record.threadId && refused.revision === record.revision;
+});
+
+export const rememberRefusal = Effect.fn(function* (
+  relayOrigin: string,
+  slot: string,
+  record: typeof RefusedRecord.Type,
+) {
+  yield* writeRefusals({ ...(yield* readRefusals), [refusalKey(relayOrigin, slot)]: record });
+});
+
+export const forgetRefusal = Effect.fn(function* (relayOrigin: string, slot: string) {
+  const { [refusalKey(relayOrigin, slot)]: refused, ...rest } = yield* readRefusals;
+  if (refused !== undefined) yield* writeRefusals(rest);
+});
+
 /** Takes every role a thread holds out of one workspace's designations, or of all of them. */
 export const dropThreadRoles = Effect.fn("BanneretOrchestrator.dropThreadRoles")(function* (
   threadId: ThreadId,

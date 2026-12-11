@@ -25,11 +25,14 @@ export const lendSetupOpener = (open: typeof openFor) => {
   openFor = open;
 };
 
-/** "Taken. No orchestrator to send it to." with the way to set one up. */
-export function showNoOrchestratorToast(target: RelayTarget) {
+/** Says there is no orchestrator, with the way to set one up. The default title is for a claimed task. */
+export function showNoOrchestratorToast(
+  target: RelayTarget,
+  title = "Taken. No orchestrator to send it to.",
+) {
   const id = toastManager.add({
     type: "info",
-    title: "Taken. No orchestrator to send it to.",
+    title,
     actionProps: {
       children: "Set up orchestrator",
       onClick: () => {

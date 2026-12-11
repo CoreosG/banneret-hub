@@ -1,4 +1,5 @@
 import { createMoveWorktree, isMoveWorktreeFor, isUntouchedMoveWorktree } from "./moveWorktree.ts";
+import { startMoveSetupScript, type MovedWorktree } from "./moveSetupScript.ts";
 import { toolAsksFirst } from "./workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
@@ -568,6 +569,8 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
   progress: Progress,
   /** A move that stays in the thread's workspace. A copy, or a move out of it, does not. */
   inWorkspace = false,
+  /** Told once the thread works in a worktree this call made. */
+  onNewWorktree?: (made: MovedWorktree) => void,
 ) {
   if (progress !== "project") {
     // On the same machine a move into No project never changes where the thread works: it keeps its
@@ -583,6 +586,13 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
     if (inWorkspace && progress === "start" && !target.scratch && worktree === null)
       yield* moveToProjectRoot(thread.id, target.projectId);
     else yield* moveInSteps(thread, target, progress, worktree);
+    if (worktree)
+      onNewWorktree?.({
+        threadId: thread.id,
+        projectId: target.projectId,
+        path: worktree.path,
+        branch: worktree.branch,
+      });
   }
   if (!target.scratch) yield* clearScratchOwner(thread.id);
   yield* moveTasks(thread.id, target.projectId);
@@ -597,6 +607,7 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   input: ThreadMoveInput,
   workspaceId?: string,
   session?: MoveSession,
+  onNewWorktree?: (made: MovedWorktree) => void,
 ) {
   if (input.destinationWorkspace) return yield* moveWorkspaceLocked(input, session);
   const linked = yield* LinkedMoveWorkspace;
@@ -653,7 +664,7 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
     }
     // A linked machine's move has no `access`: its check refuses any other workspace.
     const inWorkspace = access === undefined || access.source.owner?.id === access.target?.id;
-    yield* relocate(thread, target, progress, inWorkspace);
+    yield* relocate(thread, target, progress, inWorkspace, onNewWorktree);
     // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
     if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
     yield* dropThreadRoles(thread.id, (workspace, role) => {
@@ -683,8 +694,32 @@ export const moveLocked = (...args: Parameters<typeof moveWithAccess>) => {
   );
 };
 
-export const move = (input: ThreadMoveInput, session?: MoveSession) =>
-  designationLock.withPermits(1)(moveLocked(input, undefined, session));
+export const move = (
+  input: ThreadMoveInput,
+  session?: MoveSession,
+  onNewWorktree?: (made: MovedWorktree) => void,
+) => designationLock.withPermits(1)(moveLocked(input, undefined, session, onNewWorktree));
+
+/**
+ * The app's Move to…: the one move that runs a new worktree's setup script, and only when a person
+ * asks. It starts after the move lets go of its locks, since its terminal takes one of its own.
+ */
+const moveFromApp = Effect.fnUntraced(function* (input: ThreadMoveInput, session: MoveSession) {
+  const person = yield* session.verifiedPerson ?? Effect.succeed(false);
+  let made: MovedWorktree | undefined;
+  return yield* move(
+    input,
+    session,
+    person
+      ? (worktree) => {
+          made = worktree;
+        }
+      : undefined,
+  ).pipe(
+    // Also when a later step fails: the thread works in the worktree by then.
+    Effect.ensuring(Effect.suspend(() => (made ? startMoveSetupScript(made) : Effect.void))),
+  );
+});
 
 const ungroup = Effect.fn("BanneretThreadMove.ungroup")(function* (threadId: ThreadId) {
   if (!(yield* readThread(threadId)).group) return;
@@ -771,7 +806,7 @@ export const rpcHandlers = (session: MoveSession) => ({
   [BANNERET_THREAD_MOVE_WS_METHODS.plan]: (input: ThreadMoveInput) =>
     plan(input, session).pipe(Effect.mapError(asMoveError)),
   [BANNERET_THREAD_MOVE_WS_METHODS.move]: (input: ThreadMoveInput) =>
-    move(input, session).pipe(Effect.mapError(asMoveError)),
+    moveFromApp(input, session).pipe(Effect.mapError(asMoveError)),
   [BANNERET_THREAD_MOVE_WS_METHODS.copy]: (input: ThreadMoveInput) =>
     (session.verifiedPerson ?? Effect.succeed(false)).pipe(
       Effect.flatMap((person) => copy(input, person ? "person" : "agent", session)),

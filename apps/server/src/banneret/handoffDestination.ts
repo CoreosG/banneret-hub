@@ -76,6 +76,22 @@ export const noProjectAmong = Effect.fn("Banneret.noProjectAmong")(function* (
   return undefined;
 });
 
+/**
+ * Which of `projects` are a No project folder from before this one, such as T3 Code's. The server's
+ * `legacyScratch` mark says so, never the name or the shape of the path.
+ */
+export const earlierNoProjectsAmong = Effect.fn("Banneret.earlierNoProjectsAmong")(function* (
+  service: Pick<ProjectService["Service"], "listShells">,
+  projects: ReadonlyArray<Pick<Project, "id">>,
+) {
+  // A listing never fails over this mark either.
+  const shells = yield* Effect.suspend(() => service.listShells()).pipe(
+    Effect.catchCause(() => Effect.succeed([])),
+  );
+  const earlier = new Set(shells.flatMap((shell) => (shell.legacyScratch ? [shell.id] : [])));
+  return projects.flatMap(({ id }) => (earlier.has(id) ? [id] : []));
+});
+
 /** A destination: a project here, or one this move is about to make (`newName`). */
 type Destination = Pick<Project, "id" | "workspaceRoot"> & { readonly newName?: string };
 
