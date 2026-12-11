@@ -71,7 +71,7 @@ export const withPointerNote = Effect.fnUntraced(function* (
     return message;
   const paths = (yield* Effect.promise(() => sharedFiles(folder))).map(({ path }) => path);
   if (!paths.length) return message;
-  const signature = JSON.stringify(paths);
+  const signature = paths.join("\n");
   const before = told.get(providerThread.id);
   if (before?.signature === signature && before.message !== message.messageId) return message;
   told.delete(providerThread.id);
