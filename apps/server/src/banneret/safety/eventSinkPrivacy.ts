@@ -8,7 +8,7 @@ import { makeToolActivityRedactor } from "./toolActivitySecrets.ts";
 import { openWorkAuthority } from "../workAuthority.ts";
 
 export const eventSinkPrivacy = Effect.fn("Banneret.eventSinkPrivacy")(function* (
-  projection?: Pick<ProjectionStoreV2["Service"], "listActiveThreads">,
+  projection?: Pick<ProjectionStoreV2["Service"], "listActiveThreads" | "getThreadRecords">,
 ) {
   const { normalizeEvents } = yield* makeToolActivityRedactor;
   const { onCommitted } = yield* ProviderLogCleanup;
@@ -35,7 +35,9 @@ export const eventSinkPrivacy = Effect.fn("Banneret.eventSinkPrivacy")(function*
     normalizeEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<A, E, R>,
     options: { readonly concurrency: 1 },
   ) =>
-    authority.record(events).pipe(Effect.andThen(normalizeEvents(events, normalizeEvent, options)));
+    authority
+      .record(events)
+      .pipe(Effect.andThen(normalizeEvents(events, normalizeEvent, options, projection)));
   return {
     normalizeEvents: normalize,
     onCommitted: (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>

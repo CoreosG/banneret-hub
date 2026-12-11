@@ -58,6 +58,14 @@ Hub's use of the effective list for memory notes, ask answers, task-thread text 
 - Agent decision, pending review: an MCP app view that matches is replaced by a withheld notice with none of
   the app's permissions.
 - Agent decision, pending review: tool activity shows only the `[redacted]` marks, with no added line.
+- Agent decision, pending review: a message sent to a thread is stored as written, because the agent is given
+  the stored text. The same holds for a guest's waiting message, the history handed to another provider, a
+  provider's goal and a run's structured output.
+- Agent decision, pending review: an agent that is handed another agent's delegated-task result gets the
+  masked result.
+- Agent decision, pending review: while a company's patterns are unavailable, a record other than a thread
+  item keeps the text already stored for it, so nothing is overwritten by the notice. A rename made then is
+  not stored, and a new thread's title is the notice.
 
 ## Open points
 

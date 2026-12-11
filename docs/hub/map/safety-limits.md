@@ -97,6 +97,13 @@ company policy is unavailable, the thread shows “Withheld: could not check for
 content and keeps what it had already stored. `t3_thread_send` and `banneret_agent_answer` return a `notice`
 to the sender when their text was masked.
 
+The same masking covers the other stored records that hold an agent's or the system's text: replies, delegated
+tasks, plans, answers to questions, thread titles, and error and status text. While a company policy is
+unavailable, such a record keeps the text already stored for it, and new text becomes the “could not check”
+line. Some text is stored as written, because the server sends it to a provider or returns it as data: what a
+person or a sender wrote to a thread, a guest's waiting message, the history handed to another provider, a
+provider's goal, and a run's structured output.
+
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
 above the 1 MiB size budget or the scanner's match budget is replaced with a fixed notice. Provider event
 logs mask matches before writing, including global and rotated files. Per-thread filenames include a hash
