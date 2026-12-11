@@ -1,7 +1,7 @@
 import type { Effect } from "effect/Effect";
 
 import type { PersonaHubAction, PersonaHubResult } from "@t3tools/contracts";
-import type { PersonaDesk } from "../../apps/server/src/banneret/relay/Personas.ts";
+import type { PersonaDesk, PersonaRelay } from "../../apps/server/src/banneret/relay/Personas.ts";
 
 interface CompanyPerson {
   readonly login: string;
@@ -10,6 +10,8 @@ interface CompanyPerson {
   /** A signed call to the relay, answering with the reply body. */
   readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;
   readonly run: (action: PersonaHubAction) => Promise<PersonaHubResult>;
+  /** The same machine's Hub started again, with nothing in memory. */
+  readonly restart: () => Pick<CompanyPerson, "desk" | "run">;
 }
 
 export declare const PERSONA_ID: string;
@@ -18,6 +20,8 @@ export declare function startPersonaCompany(options?: {
   readonly empty?: boolean;
   readonly dutyTimeoutSeconds?: number;
   readonly clock?: () => number;
+  /** Where ada's machine saves held reports. */
+  readonly saved?: PersonaRelay["saved"];
   /** What ada's machine reports about its provider usage. */
   readonly usage?: () => Effect<{ readonly exhausted: boolean; readonly usagePercent?: number }>;
 }): Promise<{

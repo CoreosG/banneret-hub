@@ -2,6 +2,10 @@
 // a fresh agent run, to judge or to do, and hands the answer to the desk. A run ends with its duty.
 // States: docs/hub/map/orchestrators.md, "The duty loop".
 import type { PersonaHubModel, PersonaHubNote, PersonaHubRequest } from "@t3tools/contracts";
+import {
+  backgroundWorkHoldsCompletion,
+  type PendingBackgroundWorkTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,7 +28,7 @@ export interface DutyTask {
 interface DutyRunner<E, R> {
   /** Starts a run for one task and returns its id. */
   readonly start: (task: DutyTask) => Effect.Effect<string, E, R>;
-  /** `reply` is the last message of a run that completed. */
+  /** `reply` is the last message of a run whose latest turn completed. */
   readonly read: (runId: string) => Effect.Effect<DutyRunState, E, R>;
   /** Ends a run whose duty is over, with the agent process behind it. */
   readonly stop: (runId: string) => Effect.Effect<void, E, R>;
@@ -35,11 +39,26 @@ interface DutyRun {
   readonly request: PersonaHubRequest;
   readonly phase: DutyPhase;
   readonly runId: string;
+  /** The turn the last look found it ended on. */
+  readonly endedOn?: string | undefined;
 }
 
 interface DutyRunState {
   readonly ended: boolean;
+  /** The turn it ended on. */
+  readonly turn?: string | undefined;
   readonly reply?: string | undefined;
+}
+
+/** What a run's thread may still have going once a turn is over. */
+interface DutyThread {
+  readonly activityRunStatus?: string | null | undefined;
+  readonly pendingRuntimeRequest: object | null;
+  readonly pendingBackgroundTasks?:
+    | ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>
+    | undefined;
+  /** A message was sent whose turn has not started. */
+  readonly queuedTurn: boolean;
 }
 
 const ENDED: ReadonlySet<string> = new Set([
@@ -51,10 +70,12 @@ const ENDED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Where a duty run stands, from its thread's records: the thread's first run is the one the loop
- * asked for. The Hub reads the reply itself, so the run needs no tool to hand it back.
+ * Where a duty run stands. A turn that ends is not the end while a subagent, a background task or a
+ * question still holds the thread, as T3 counts it: the answer is the last message of the latest
+ * turn. The Hub reads the reply itself, so the run needs no tool to hand it back.
  */
 export function dutyRunState(
+  thread: DutyThread,
   runs: ReadonlyArray<{ readonly id: string; readonly ordinal: number; readonly status: string }>,
   messages: ReadonlyArray<{
     readonly runId: string | null;
@@ -63,17 +84,25 @@ export function dutyRunState(
     readonly streaming: boolean;
   }>,
 ): DutyRunState {
-  const asked = runs.toSorted((left, right) => left.ordinal - right.ordinal)[0];
-  if (!asked || !ENDED.has(asked.status)) return { ended: false };
-  if (asked.status !== "completed") return { ended: true };
+  const latest = runs.toSorted((left, right) => left.ordinal - right.ordinal).at(-1);
+  if (
+    !latest ||
+    !ENDED.has(latest.status) ||
+    thread.activityRunStatus != null ||
+    thread.pendingRuntimeRequest !== null ||
+    thread.queuedTurn ||
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+  )
+    return { ended: false };
+  if (latest.status !== "completed") return { ended: true, turn: latest.id };
   const last = messages.findLast(
     (message) =>
-      message.runId === asked.id &&
+      message.runId === latest.id &&
       message.role === "assistant" &&
       !message.streaming &&
       message.text.trim() !== "",
   );
-  return { ended: true, reply: last?.text };
+  return { ended: true, turn: latest.id, reply: last?.text };
 }
 
 const Verdict = Schema.Struct({
@@ -88,7 +117,7 @@ const REPORT_LIMIT = 8000;
 const TASK: Record<DutyPhase, string> = {
   judge:
     'A request is waiting for you to decide whether the persona takes it on. Decide by your instructions. Do not start the work. Reply with only this JSON object: {"decision": "accept" or "refuse", "reason": "one or two sentences"}',
-  work: "A request was accepted. Do the work within your instructions. Do not end your turn until it is done, and wait for any subagent you start: your last message becomes the report, so write in it what you did and what you found. If you could not finish, say so and why.",
+  work: "A request was accepted. Do the work within your instructions. Do not end your turn until it is done: wait for any subagent you start, and for any command you leave running in the background. Your last message becomes the report, so write in it what you did and what you found. If you could not finish, say so and why.",
 };
 
 /** The prompt of one run. The requester's words go in as JSON, marked as data. */
@@ -190,7 +219,13 @@ export function makeDutyLoop<E, R>(desk: PersonaDesk["duty"], runner: DutyRunner
     const current = running.get(personaId);
     if (current) {
       const run = yield* runner.read(current.runId);
-      if (run.ended) yield* settle(personaId, current, run.reply);
+      // The turn that continues a run can be queued a moment after the last one ends, so an end
+      // counts once a second look finds the same one.
+      const endedOn = run.ended ? (run.turn ?? "") : undefined;
+      if (endedOn !== undefined && endedOn === current.endedOn)
+        yield* settle(personaId, current, run.reply);
+      // Unless its duty ended during the read, which already dropped the run.
+      else if (running.get(personaId) === current) running.set(personaId, { ...current, endedOn });
       return;
     }
     for (const request of yield* desk.queue(personaId)) {

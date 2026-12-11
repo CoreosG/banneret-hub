@@ -15,6 +15,7 @@ import {
   type PersonaHubModel,
   type PersonaHubResult,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { threadHasQueuedTurnStart } from "../../orchestration-v2/ThreadSettlementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -260,13 +262,15 @@ const threadRunner = (relayOrigin: string) => ({
   }),
   read: Effect.fn("PersonaChats.readDutyRun")(function* (threadId: string) {
     const threads = yield* ThreadManagementService;
+    const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
     // A run the holder deleted is over, with nothing to send.
-    if (!(yield* threads.getThreadShell(ThreadId.make(threadId)))) return { ended: true };
+    if (!shell) return { ended: true };
     const { runs, messages } = yield* threads.getThreadRecords(ThreadId.make(threadId), [
       "runs",
       "messages",
     ]);
-    return dutyRunState(runs, messages);
+    const queuedTurn = threadHasQueuedTurnStart(shell, yield* Clock.currentTimeMillis);
+    return dutyRunState({ ...shell, queuedTurn }, runs, messages);
   }),
   stop: Effect.fn("PersonaChats.stopDutyRun")(function* (id: string) {
     const threadId = ThreadId.make(id);
