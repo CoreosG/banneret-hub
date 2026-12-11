@@ -2,11 +2,23 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built (#353, #357): R1 to R3 and all three acceptance criteria, off unless the relay's
+config turns it on. R3 and acceptance 3 are a relay's config check; the fake relay is the reference, and a company
+relay needs the same one.
+
+Limit: a task that a plugin source owns has no sandbox claim, so while the setting is on nobody can take one.
 
 ## Current behaviour
 
-A sandbox is used on request only. Take offers "A new sandbox" as one choice, and agents offer it when `banneret_sandbox_request` is available [docs/banneret/enterprise.md:154] [apps/server/src/banneret/agents/startTask.ts:3]. No setting makes it mandatory.
+With the setting absent or off, a sandbox is used on request only. Take offers "A new sandbox" as one choice, and
+agents offer it when `banneret_sandbox_request` is available. With it on:
+
+- Take offers only a new sandbox, or says that booking is unavailable [apps/web/src/banneret/LeaseControls.tsx].
+- The start, route and move task prompts offer only sandboxes [apps/server/src/banneret/agents/startTask.ts].
+- A claim, a takeover, finishing a claim and accepting a hand-off need the task's running booking on this machine
+  [apps/server/src/banneret/lease/SandboxAdmission.ts].
+- A relay does not accept the setting without an enabled Pool and a sandbox image
+  [docs/banneret/relay-v1/README.md; packages/banneret-relay-fake/src/fake.test.ts].
 
 ## Requirements
 

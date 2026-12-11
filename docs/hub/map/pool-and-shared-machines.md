@@ -64,7 +64,8 @@ It never shows human activity [relay-v1/README.md:1840-1842].
   The current host checks its deadline before acknowledging an applied extension on the same offer and machine.
   The container runtime enforces the local cap. Acknowledgement clears the pending directive.
   Extend is hidden when extensions are off and disabled while a proposal is pending.
-- When `pool.sandboxes.required` is on, the Pool must be enabled and have an approved image.
+- `pool.sandboxes.required` is off unless set. When it is on, the Pool must be enabled and have an approved
+  image, or the relay's config does not load.
   Every signed caller receives the requirement, including people who cannot browse the Pool.
   Take and the start-task prompt offer only sandboxes. If booking is unavailable, the Hub
   explains why before writing a claim. Take, claim completion and resumption read the current signed

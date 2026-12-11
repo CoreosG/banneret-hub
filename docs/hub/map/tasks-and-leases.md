@@ -329,7 +329,8 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   `banneret_lease_take` requires the task's running booking ID on the matching sandbox machine.
   A direct claim or takeover on an ordinary machine is refused before a lease write. Finishing a claim,
   retrying its project status update and resuming its work use the same check. A failed current policy
-  read pauses admission. Release, withdrawal and release repair can still run.
+  read pauses admission. Release, withdrawal and release repair can still run. A task a plugin source owns has
+  no sandbox claim, so nobody can take one while the requirement is on.
 
 ### Agents and leases
 
