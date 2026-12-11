@@ -495,7 +495,11 @@ describe("stored events with something that looks like a secret", () => {
   });
 
   it("masks an answer on its way to the provider", () => {
-    const answer = (text: string) => ({ feedback: text, answers: { first: text, second: [text] } });
+    // Unchecked, every answer becomes the notice, whatever shape it had.
+    const answer = (text: string): { feedback: string; answers: Record<string, unknown> } => ({
+      feedback: text,
+      answers: { first: text, second: [text] },
+    });
     assert.deepEqual(redactResponse(answer(secret), scanners), answer(masked));
     assert.deepEqual(redactResponse(answer(secret), undefined), {
       feedback: UNCHECKED_NOTICE,
