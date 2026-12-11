@@ -7,6 +7,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { AuthAdministrativeClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -39,12 +41,37 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { relaunchToAttach } from "./homeTaken.ts";
 import * as ServiceAttach from "./serviceAttach.ts";
 import * as ServiceAuth from "./serviceAuth.ts";
 import { WATCH_POLL_MS } from "./serviceWatch.ts";
 
 const ENVIRONMENT_ID = "env-this-home";
 const CREDENTIAL = "ONE-TIME-CREDENTIAL";
+
+interface ListedSession {
+  readonly sessionId: string;
+  readonly subject: string;
+  readonly client: { readonly label: string };
+  readonly issuedAt: string;
+  readonly lastConnectedAt: string | null;
+}
+
+/** A session made from this app's pairing that never connected. */
+const listedSession = (
+  sessionId: string,
+  issuedAt: number,
+  lastConnectedAt: string | null = null,
+): ListedSession => ({
+  sessionId,
+  subject: "one-time-token",
+  client: { label: "Desktop app on this computer" },
+  issuedAt: DateTime.formatIso(DateTime.makeUnsafe(issuedAt)),
+  lastConnectedAt,
+});
+
+const pairingCount = (runs: ReadonlyArray<{ args: ReadonlyArray<string> }>) =>
+  runs.filter((run) => run.args.includes("pairing")).length;
 
 interface Options {
   readonly settings?: Partial<DesktopAppSettings.DesktopSettings>;
@@ -77,6 +104,8 @@ const withHarness = <A, E>(
       exchanged: [] as Array<string>,
       spent: new Set<string>(),
       sessions: new Set<string>(),
+      /** The same sessions as the server's own list gives them. */
+      listed: [] as Array<ListedSession>,
       /** How many replies to a successful exchange never arrive. */
       lostReplies: 0,
       rejectAll: false,
@@ -84,7 +113,7 @@ const withHarness = <A, E>(
     };
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
     const http = HttpClient.make((request, url) =>
-      Effect.suspend(() => {
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
         const authorization = request.headers["authorization"];
         requests.push({ url: url.href, authorization });
         const reply = (body: unknown, status = 200) =>
@@ -108,6 +137,7 @@ const withHarness = <A, E>(
           }
           signIns.spent.add(credential);
           signIns.sessions.add(`access-${credential}`);
+          signIns.listed.push(listedSession(`access-${credential}`, now));
           if (signIns.lostReplies > 0) {
             signIns.lostReplies--;
             return Effect.fail(
@@ -166,9 +196,22 @@ const withHarness = <A, E>(
           args: spawned.args,
           env: spawned.options.env,
         });
+        const session = spawned.args.indexOf("session");
+        const verb = session === -1 ? undefined : spawned.args[session + 1];
+        if (verb === "revoke") {
+          const id = spawned.args[session + 2]!;
+          signIns.sessions.delete(id);
+          signIns.listed = signIns.listed.filter((listed) => listed.sessionId !== id);
+        }
         const stdout = spawned.args.includes("pairing")
-          ? JSON.stringify({ id: "1", credential: `${CREDENTIAL}-${cli.runs.length}` }, null, 2)
-          : "";
+          ? JSON.stringify(
+              { id: "1", credential: `${CREDENTIAL}-${pairingCount(cli.runs)}` },
+              null,
+              2,
+            )
+          : verb === "list"
+            ? JSON.stringify(signIns.listed, null, 2)
+            : "";
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(cli.exitCode)),
@@ -407,6 +450,7 @@ interface Harness {
     exchanged: Array<string>;
     spent: Set<string>;
     sessions: Set<string>;
+    listed: Array<ListedSession>;
     lostReplies: number;
     rejectAll: boolean;
     unavailableSessionChecks: number;
@@ -510,6 +554,10 @@ const composedApp = (harness: Harness) =>
       ),
     ),
   );
+
+/** What the pool does when the app's own server finds the home owned. */
+const relaunchOnce = (harness: Harness) =>
+  relaunchToAttach.pipe(Effect.provide(Layer.merge(NodeServices.layer, harness.dependencies)));
 
 /** The app started against a running service, ready to sign in. */
 const signingInToService = <A, E, R>(
@@ -708,16 +756,57 @@ describe("the desktop app and a running background service", () => {
     ),
   );
 
-  it.effect("waits for a service that holds the home but has not said where it listens", () =>
+  it.effect("waits minutes for a starting service to say where it listens", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        // Starting: the home is held while the database opens.
+        yield* harness.serve({ port: 3793, record: false, answers: false });
+        yield* Effect.sleep("2 minutes").pipe(
+          Effect.andThen(harness.serve({ port: 3793 })),
+          Effect.forkChild,
+        );
+        assert.equal(yield* drive(harness.attach.hook.beforeStart), "attached");
+        assert.deepEqual(harness.errorBoxes, []);
+        assert.deepEqual(harness.ownEvents, []);
+      }),
+    ),
+  );
+
+  it.effect("stops waiting when the home's holder never says where it listens", () =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         yield* harness.serve({ port: 3793, record: false, answers: false });
-        const decision = yield* Effect.forkChild(drive(harness.attach.hook.beforeStart));
-        yield* settle;
-        yield* TestClock.adjust("20 seconds");
-        yield* settle;
-        yield* harness.serve({ port: 3793 });
-        assert.equal(yield* Fiber.join(decision), "attached");
+        assert.isUndefined(yield* drive(harness.attach.hook.beforeStart));
+        const waited = yield* Clock.currentTimeMillis;
+        assert.isAtLeast(waited, Duration.toMillis("3 minutes"));
+        assert.isBelow(waited, Duration.toMillis("4 minutes"));
+        assert.deepEqual(harness.cli.runs, []);
+      }),
+    ),
+  );
+
+  it.effect("starts again, to attach, when a service took the home from the app's server", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        assert.isUndefined(yield* harness.attach.hook.beforeStart);
+        // It came up while the app's own server was starting, which then found the home owned.
+        yield* harness.serve({ port: 3793, record: false, answers: false });
+        assert.isTrue(yield* drive(relaunchOnce(harness)));
+        assert.deepEqual(harness.events, ["relaunch --flag", "quit"]);
+        assert.deepEqual(harness.errorBoxes, []);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    ["no server holds the home", {}, false],
+    ["the app runs only in WSL", { wslOnly: true, wslBackendEnabled: true }, true],
+  ] as const)("does not start again when %s", ([, settings, held]) =>
+    withHarness({ settings }, (harness) =>
+      Effect.gen(function* () {
+        if (held) yield* harness.serve({ port: 3793 });
+        assert.isFalse(yield* drive(relaunchOnce(harness)));
+        assert.deepEqual(harness.events, []);
       }),
     ),
   );
@@ -1112,6 +1201,12 @@ describe("signing in to a server the app did not start", () => {
     withHarness({}, (harness) =>
       signingInToService(harness, (auth) =>
         Effect.gen(function* () {
+          // An earlier sign-in that never connected, and one that did: neither is the lost one.
+          const others = [
+            listedSession("earlier", -60_000),
+            listedSession("in-use", 60_000, "2026-12-01T00:00:00.000Z"),
+          ];
+          harness.signIns.listed.push(...others);
           harness.signIns.lostReplies = 1;
           const token = yield* drive(auth.getBearerToken);
           assert.equal(token, `access-${CREDENTIAL}-2`);
@@ -1123,6 +1218,12 @@ describe("signing in to a server the app did not start", () => {
           ]);
           assert.equal(yield* auth.getBearerToken, token);
           assert.equal(pairingRuns(harness).length, 2);
+          // The session the lost reply carried is revoked; the one in use stays.
+          yield* settle;
+          assert.deepEqual(
+            harness.signIns.listed.map((session) => session.sessionId),
+            ["earlier", "in-use", token],
+          );
         }),
       ),
     ),

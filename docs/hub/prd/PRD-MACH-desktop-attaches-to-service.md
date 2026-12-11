@@ -8,6 +8,10 @@ Approved PRD · 2026-12-01. Partly built.
 
 - R1 to R7 are in the code ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "The desktop app and a
   held home").
+- An app that starts while the service is starting waits for it, up to 3 minutes after the release grace. If the
+  service takes the home while the app's own server is starting, the app relaunches and attaches.
+- While attached, the WSL settings row stays on Windows. A session left by a lost sign-in reply is revoked after
+  the next sign-in.
 - Not shown yet: no test runs the packaged desktop app, so criterion 5 (a second OS user) and criterion 6 (macOS,
   Windows and Linux) are not shown. The map's known gaps list the cases where the app still quits.
 

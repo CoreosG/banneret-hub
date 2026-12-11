@@ -41,17 +41,20 @@ import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import type * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
-import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { makeDesktopAttachSessionFile } from "./desktopAttachSessionFile.ts";
+import { relaunchApp } from "./homeTaken.ts";
 import * as ServiceWatch from "./serviceWatch.ts";
 
 const { logInfo, logWarning } = makeComponentLogger("desktop-service-attach");
 
-/** How long to wait for a server that holds the home to say where it listens. */
-const OWNER_RECORD_WAIT = Duration.seconds(60);
+/**
+ * How long to wait for a server that holds the home to say where it listens. It does that last,
+ * after opening its database, and a large one takes minutes.
+ */
+const OWNER_RECORD_WAIT = Duration.minutes(3);
 const ANSWER_WAIT = Duration.seconds(15);
 const WAIT_STEP = Duration.millis(500);
 const PROBE_TIMEOUT = Duration.seconds(2);
@@ -63,6 +66,8 @@ const START_TIMEOUT = Duration.minutes(3);
  * does not, `[::1]` included, and answer with the environment id, which is public.
  */
 const LOOPBACK_HOST = "127.0.0.1";
+/** Names this app's fallback pairing, and the session that signing in with it makes. */
+const PAIRING_LABEL = "Desktop app on this computer";
 
 /** A server on this machine that holds the app's home and answered on 127.0.0.1. */
 export interface AttachTarget {
@@ -121,10 +126,28 @@ const decodeOwnerOrigin = Schema.decodeUnknownEffect(
 const decodeCredential = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
 );
+/** One row of `auth session list --json`. */
+const ListedSession = Schema.Struct({
+  sessionId: Schema.String,
+  subject: Schema.String,
+  /** Who signed in. The list calls it `client`, which here would read as an RPC client. */
+  device: Schema.Struct({ label: Schema.optional(Schema.String) }),
+  issuedAt: Schema.DateTimeUtcFromString,
+  lastConnectedAt: Schema.NullOr(Schema.String),
+}).pipe(Schema.encodeKeys({ device: "client" }));
+const decodeSessions = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ListedSession)),
+);
 
-type AttachCredential =
-  | { readonly desktopBootstrapSecret: string }
-  | { readonly desktopBootstrapToken: string };
+/** A one-time pairing this app made because the server offers no desktop bootstrap. */
+interface FallbackPairing {
+  readonly desktopBootstrapToken: string;
+  readonly madeAt: number;
+  /** When the first of the pairings this one replaces was made. */
+  readonly replacesSince?: number | undefined;
+}
+
+type AttachCredential = { readonly desktopBootstrapSecret: string } | FallbackPairing;
 
 type AttachAuth = AttachCredential | { readonly bearerToken: string };
 
@@ -157,7 +180,9 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Scope.Scope;
   const executablePath = yield* HostProcess.ExecutablePath;
-  const processArguments = yield* HostProcess.Arguments;
+  const appContext = yield* Effect.context<
+    DesktopEnvironment.DesktopEnvironment | ElectronApp.ElectronApp
+  >();
   const ownerContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
   >();
@@ -309,31 +334,14 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   });
 
   /**
-   * T3's local pairing: a one-time credential written into this home with the home's own files,
-   * which only this OS user can read. The running server's own runtime writes it, so a newer app
-   * never touches an older server's database; the bundled CLI is the fallback.
+   * Runs a command on this home with the running server's own runtime, so a newer app never
+   * touches an older server's database; the bundled CLI is the fallback.
    */
-  const mintCredential = Effect.fn("banneret.serviceAttach.mintCredential")(function* (
+  const runServerCli = Effect.fn("banneret.serviceAttach.runServerCli")(function* (
     target: AttachTarget,
-  ): Effect.fn.Return<AttachCredential, ServiceAttachError> {
-    const desktop = yield* fs
-      .readFileString(path.join(environment.stateDir, "desktop", `desktop-attach-${target.pid}`))
-      .pipe(Effect.option);
-    if (Option.isSome(desktop) && /^[a-f0-9]{64}$/.test(desktop.value))
-      return { desktopBootstrapSecret: desktop.value };
-    const args = [
-      "auth",
-      "pairing",
-      "create",
-      "--base-dir",
-      environment.baseDir,
-      "--ttl",
-      "5m",
-      "--label",
-      "Desktop app on this computer",
-      "--json",
-      ...AuthAdministrativeClientScopes.flatMap((scope) => ["--scope", scope]),
-    ];
+    args: ReadonlyArray<string>,
+    what: string,
+  ) {
     // The version names a folder, so it must be a version and nothing else.
     const runtime = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(target.serverVersion)
       ? path.join(
@@ -346,19 +354,100 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       : undefined;
     const useRuntime =
       runtime !== undefined && (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false)));
-    const stdout = yield* runCli({
+    return yield* runCli({
       ...(useRuntime ? { command: runtime, args, asNode: false } : bundledCli(args)),
       timeout: CREDENTIAL_TIMEOUT,
-      what: "get a sign-in for this app from the server",
+      what,
     });
+  });
+
+  /**
+   * T3's local pairing: a one-time credential written into this home with the home's own files,
+   * which only this OS user can read.
+   */
+  const mintCredential = Effect.fn("banneret.serviceAttach.mintCredential")(function* (
+    target: AttachTarget,
+    replacing?: AttachAuth,
+  ): Effect.fn.Return<AttachCredential, ServiceAttachError> {
+    const desktop = yield* fs
+      .readFileString(path.join(environment.stateDir, "desktop", `desktop-attach-${target.pid}`))
+      .pipe(Effect.option);
+    if (Option.isSome(desktop) && /^[a-f0-9]{64}$/.test(desktop.value))
+      return { desktopBootstrapSecret: desktop.value };
+    const madeAt = yield* Clock.currentTimeMillis;
+    const stdout = yield* runServerCli(
+      target,
+      [
+        "auth",
+        "pairing",
+        "create",
+        "--base-dir",
+        environment.baseDir,
+        "--ttl",
+        "5m",
+        "--label",
+        PAIRING_LABEL,
+        "--json",
+        ...AuthAdministrativeClientScopes.flatMap((scope) => ["--scope", scope]),
+      ],
+      "get a sign-in for this app from the server",
+    );
     const decoded = yield* decodeCredential(stdout.slice(stdout.indexOf("{"))).pipe(
       // The cause would quote the output, which holds the credential.
       Effect.mapError(
         () => new ServiceAttachError({ reason: "The server's sign-in answer was not readable." }),
       ),
     );
-    return { desktopBootstrapToken: decoded.credential };
+    return {
+      desktopBootstrapToken: decoded.credential,
+      madeAt,
+      replacesSince:
+        replacing !== undefined && "desktopBootstrapToken" in replacing
+          ? (replacing.replacesSince ?? replacing.madeAt)
+          : undefined,
+    };
   });
+
+  /**
+   * A replaced pairing may have been spent by a sign-in whose reply never arrived, which leaves
+   * a session that nothing holds. Revokes this app's sessions that were made from `since` up to
+   * `before` and never connected. What it cannot remove stays for `banneret device revoke --stale`.
+   */
+  const revokeLostSessions = Effect.fn("banneret.serviceAttach.revokeLostSessions")(
+    function* (target: AttachTarget, since: number, before: number) {
+      const location = ["--base-dir", environment.baseDir];
+      const stdout = yield* runServerCli(
+        target,
+        ["auth", "session", "list", ...location, "--json"],
+        "list this app's sign-ins",
+      );
+      const sessions = yield* decodeSessions(stdout.slice(stdout.indexOf("["))).pipe(
+        Effect.mapError(
+          () => new ServiceAttachError({ reason: "The server's sign-in list was not readable." }),
+        ),
+      );
+      for (const session of sessions) {
+        const issuedAt = session.issuedAt.epochMilliseconds;
+        if (
+          session.subject !== "one-time-token" ||
+          session.device.label !== PAIRING_LABEL ||
+          session.lastConnectedAt !== null ||
+          issuedAt < since ||
+          issuedAt >= before
+        ) {
+          continue;
+        }
+        yield* runServerCli(
+          target,
+          ["auth", "session", "revoke", session.sessionId, ...location],
+          "remove an unused sign-in",
+        );
+      }
+    },
+    Effect.catch((error) =>
+      logWarning("could not remove an unused sign-in", { reason: error.reason }),
+    ),
+  );
 
   /** Retries while the recorded server is still starting. */
   const probeUntilAnswering = Effect.fn("banneret.serviceAttach.probeUntilAnswering")(function* (
@@ -517,15 +606,6 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   const updateAttachment = (update: (current: Attachment) => Attachment) =>
     SubscriptionRef.update(attachment, Option.map(update));
 
-  const relaunch = Effect.gen(function* () {
-    const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
-    yield* electronApp.relaunch({
-      execPath: executablePath,
-      args: processArguments.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
-    });
-    yield* electronApp.quit;
-  });
-
   /**
    * Replaces the attachment's credential, only while the server that holds the home still
    * answers at the address the app uses. False leaves it as it was.
@@ -538,7 +618,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     return yield* probe(owner.value).pipe(
       Effect.flatMap((target) =>
         target.environmentId === current.value.target.environmentId
-          ? mintCredential(target).pipe(
+          ? mintCredential(target, current.value.auth).pipe(
               Effect.flatMap((auth) =>
                 updateAttachment((value) => ({ ...value, auth })).pipe(Effect.as(true)),
               ),
@@ -564,6 +644,8 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
         const current = yield* SubscriptionRef.get(attachment);
         if (Option.isNone(current)) return yield* upstream.getBearerToken;
         if ("bearerToken" in current.value.auth) return current.value.auth.bearerToken;
+        /** The credential the sign-in that succeeds starts with. */
+        let used: AttachAuth = current.value.auth;
         const bearerToken = yield* bootstrap.pipe(
           Effect.catch(
             Effect.fnUntraced(function* (error) {
@@ -572,15 +654,30 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
                 isInvalidCredential(error.cause) &&
                 error.cause.reason === "invalid_credential";
               if (!rejected || !(yield* renewCredential)) return yield* error;
+              const renewed = yield* SubscriptionRef.get(attachment);
+              if (Option.isSome(renewed)) used = renewed.value.auth;
               return yield* bootstrap;
             }),
           ),
         );
+        const latest = yield* SubscriptionRef.get(attachment);
         yield* updateAttachment((value) => ({ ...value, auth: { bearerToken } }));
         yield* sessionFile.write({
           environmentId: current.value.target.environmentId,
           bearerToken,
         });
+        // Only when the credential did not change during the exchange, so that the session just
+        // made is certainly newer than the last pairing and is not one of those removed.
+        if (
+          Option.isSome(latest) &&
+          latest.value.auth === used &&
+          "desktopBootstrapToken" in used &&
+          used.replacesSince !== undefined
+        ) {
+          yield* revokeLostSessions(latest.value.target, used.replacesSince, used.madeAt).pipe(
+            Effect.forkIn(scope),
+          );
+        }
         return bearerToken;
       }),
     ),
@@ -606,7 +703,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     }
     if (choice === "run-in-app") {
       // Never a second server on an owned home; the monitor reconnects to this one.
-      if (observation._tag === "Free") return yield* relaunch;
+      if (observation._tag === "Free") return yield* relaunchApp.pipe(Effect.provide(appContext));
       yield* logInfo("a server holds the home again, so the app starts none");
     }
     const now = yield* Clock.currentTimeMillis;
@@ -675,7 +772,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
           : Option.some(false);
       if (Option.isNone(accepted)) return;
       if (!accepted.value) {
-        const renewed = yield* mintCredential(next).pipe(Effect.option);
+        const renewed = yield* mintCredential(next, auth).pipe(Effect.option);
         if (Option.isNone(renewed)) return;
         replacement = renewed.value;
       }

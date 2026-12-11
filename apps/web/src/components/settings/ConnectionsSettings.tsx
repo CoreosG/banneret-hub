@@ -447,6 +447,7 @@ function ConnectionsSettingsContent({
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
+  const localRows = Banneret.localBackendRows(canManageLocalBackend, primaryServerConfig);
   const showsAccess = view === "access";
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
@@ -1424,16 +1425,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
-            {canManageLocalBackend && desktopBridge && Banneret.ownsBackend(primaryServerConfig) ? (
+            {localRows.network === "controls" ? (
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
                 {renderTailscaleRow()}
-                {renderWslRow()}
               </>
-            ) : canManageLocalBackend ? (
+            ) : localRows.network === "disabled" ? (
               renderDisabledNetworkAccessRow()
             ) : null}
+            {localRows.wsl ? renderWslRow() : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}

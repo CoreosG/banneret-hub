@@ -39,6 +39,7 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
+import { relaunchToAttach } from "../banneret/homeTaken.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
@@ -286,15 +287,24 @@ export const layer = Layer.effect(
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
       onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
-            ),
+        // Banneret: a server that took the home while ours was starting is attached to instead.
+        relaunchToAttach.pipe(
+          Effect.provideService(DesktopAppSettings.DesktopAppSettings, appSettings),
+          Effect.provideService(ElectronApp.ElectronApp, electronApp),
+          Effect.flatMap((relaunched) =>
+            relaunched
+              ? Effect.void
+              : DesktopHomeOwner.readLiveHomeOwner().pipe(
+                  Effect.flatMap((owner) =>
+                    electronDialog.showErrorBox(
+                      m(msg("This T3 home is unavailable")),
+                      DesktopHomeOwner.homeOwnedMessage(owner),
+                    ),
+                  ),
+                  Effect.andThen(electronApp.quit),
+                ),
           ),
           Effect.provideContext(homeOwnerContext),
-          Effect.andThen(electronApp.quit),
         ),
     });
 
