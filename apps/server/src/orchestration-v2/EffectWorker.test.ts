@@ -119,6 +119,7 @@ function layerExecutorFor(input: {
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,
         isLive: () => Effect.succeed(false),
+        anyLive: Effect.succeed(false),
         isTurnOpen: () => Effect.succeed(false),
         close: () => Effect.void,
         closeInstance: () => Effect.void,

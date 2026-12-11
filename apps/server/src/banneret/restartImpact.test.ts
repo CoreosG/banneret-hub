@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ServiceLauncherClient } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
@@ -52,6 +53,10 @@ it("leaves out agent CLIs, terminal shells and the server's own helpers", () => 
     row(30, 1, "t3-resource-monitor"),
   ];
   expect(treeOtherProcesses(processes, server).map((process) => process.pid)).toEqual([12, 13]);
+  const withConsoleHost = [...processes, row(15, 11, "conhost.exe")];
+  expect(treeOtherProcesses(withConsoleHost, server).map((process) => process.pid)).toEqual([
+    12, 13,
+  ]);
   // A scope holds one agent's processes, including a daemon that left the CLI's tree.
   const members = [...processes.slice(0, 4), row(14, 999, "tmux")];
   expect(scopedOtherProcesses(members, server).map((process) => process.pid)).toEqual([12, 13, 14]);
@@ -65,8 +70,9 @@ const idle = {
   activityRunStatus: null,
 };
 
-const machine = (monitor: "healthy" | "unavailable", terminalListTakes = 0) =>
+const machine = (monitor: "healthy" | "unavailable", terminalListTakes = 0, sessionOpen = true) =>
   Layer.mergeAll(
+    Layer.mock(ProviderSessionManagerV2)({ anyLive: Effect.succeed(sessionOpen) }),
     Layer.mock(ThreadManagementService)({
       listActiveShellIndex: () => Effect.succeed([{ id: working.id, mayBeLive: true }] as never),
       getShellSnapshot: () => Effect.succeed({ threads: [working, idle] } as never),
@@ -105,6 +111,17 @@ it.effect("counts turns, terminal commands and processes, per restart path", () 
   }).pipe(
     Effect.provide(machine("healthy")),
     Effect.provideService(HostProcess.Platform, "darwin"),
+  ),
+);
+
+it.effect("leaves out what the server runs to check a provider when no session is open", () =>
+  Effect.gen(function* () {
+    const { here } = yield* makeRestartImpact;
+    // The same processes as above, and the terminal command still counts.
+    expect(yield* here("restart")).toMatchObject({ terminalCommands: 1, otherProcesses: 0 });
+  }).pipe(
+    Effect.provide(machine("healthy", 0, false)),
+    Effect.provideService(HostProcess.Platform, "win32"),
   ),
 );
 

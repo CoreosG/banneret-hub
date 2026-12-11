@@ -347,13 +347,13 @@ One count says what a restart or update would end. The app and the command line 
 anything. [apps/server/src/banneret/restartImpact.ts] [apps/server/src/banneret/linkedRestartImpact.ts]
 [apps/web/src/banneret/RestartImpact.tsx] [apps/server/src/banneret/restartConfirm.ts]
 
-| Count             | What it is                                                                                         |
-| ----------------- | -------------------------------------------------------------------------------------------------- |
-| Replies           | threads with a turn running or waiting                                                             |
-| Terminal commands | terminals with a command running                                                                   |
-| Other processes   | on Linux with agent scopes, their members less each agent's CLI; otherwise what runs below the CLI |
-| Threads           | threads the three counts above belong to                                                           |
-| Kept jobs         | running `banneret job run` jobs                                                                    |
+| Count             | What it is                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Replies           | threads with a turn running or waiting                                                                                                 |
+| Terminal commands | terminals with a command running                                                                                                       |
+| Other processes   | on Linux with agent scopes, their members less each agent's CLI; otherwise, while a provider session is open, what runs below the CLIs |
+| Threads           | threads the three counts above belong to                                                                                               |
+| Kept jobs         | running `banneret job run` jobs                                                                                                        |
 
 **On the command line**, `banneret service restart`, `banneret service stop` and a `banneret update` that restarts
 the service read the count from the service's running server over `GET /api/banneret/restart-impact`, signed in for
