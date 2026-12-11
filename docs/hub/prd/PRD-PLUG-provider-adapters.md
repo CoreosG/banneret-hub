@@ -15,8 +15,8 @@ integrated.
   registration, so the thread explains which approvals Cursor handles.
 - The hook translator and the checker's "same verdict through the adapter" check cover the one
   shipped guard, the read-only turn.
-- Memory reminders, the own-copy check and agent setup sync take provider file paths from profiles. Setup sync
-  copies between Claude Code, Codex and Cursor, and compares the instruction files of all five providers with the
+- Memory (its reminders, and the provider files it links and matches), the own-copy check and agent setup sync
+  take provider file paths from profiles (R5). Setup sync copies between Claude Code, Codex and Cursor, and compares the instruction files of all five providers with the
   shared `AGENTS.md`.
 - When the Hub cannot look up a thread's workspace, company sources or company feature policy, the agent session
   gets a company's limits and none of the person's MCP servers ([plugins map](../map/plugins-and-capabilities.md)).
@@ -26,10 +26,9 @@ integrated.
   ([safety map](../map/safety.md)).
 - The [providers map](../map/providers.md) describes the shipped integration.
 
-Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); the provider memory
-files the Hub links and matches, which are still named in code for Claude and Codex (R5); unloading a copy
-that Antigravity loads from its own config (R4); and a run of the OpenCode and Antigravity integrations
-against the real agents.
+Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); unloading a copy that
+Antigravity loads from its own config (R4); and a run of the OpenCode and Antigravity integrations against the
+real agents.
 
 ## Agent decisions
 
