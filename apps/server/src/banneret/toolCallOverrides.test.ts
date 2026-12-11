@@ -1,0 +1,386 @@
+// Over HTTP a call carries the server's own services, so each Hub override is checked through
+// the HTTP transport, with those unscoped services in the request.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type BanneretWorkspace,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { Tool, Toolkit } from "effect/ai";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import { SqlClient } from "effect/sql/SqlClient";
+
+import { ServerConfig } from "../config.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as WorkflowHandlers from "../mcp/toolkits/workflow/handlers.ts";
+import { WorkflowToolkit } from "../mcp/toolkits/workflow/tools.ts";
+import { MilestoneHub } from "../milestones/MilestoneHub.ts";
+import * as MilestoneHubLive from "../milestones/MilestoneHub.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import { withThreadScope, withUpstreamOverrides } from "./agents/transport.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
+import { put } from "./Workspaces.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
+
+const company: BanneretWorkspace = {
+  id: "company",
+  name: "Company",
+  kind: "enterprise",
+  relay: { origin: "https://relay.example", displayName: "Company" },
+  projectKeys: [],
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+const scratch = ProjectId.make("scratch");
+const environmentId = EnvironmentId.make("local");
+const ownThread = ThreadId.make("own");
+const companyThread = ThreadId.make("company");
+const shells = [ownThread, companyThread].map((id) => ({
+  ...liveThreadShell(id),
+  projectId: scratch,
+}));
+
+const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
+  environmentId,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  requestNamespace: "test",
+  thread: undefined,
+  client: undefined,
+  ...over,
+});
+const threadCaller = (threadId: ThreadId) =>
+  caller({
+    thread: {
+      threadId,
+      providerSessionId: "provider-session",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+  });
+/** A signed-in client with no thread: it reaches the Default workspace only. */
+const client = caller({
+  client: { sessionId: "cli", label: "A client", access: "full-access" },
+});
+
+const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "tool-call-overrides-" }).pipe(
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: (id) => Effect.succeed(id === scratch),
+    }),
+  ),
+);
+
+/** What reached the unscoped services, which a refused call must leave empty. */
+const makeServices = () => {
+  const ran: string[] = [];
+  const forwarded: string[] = [];
+  const layer = Layer.mergeAll(
+    Layer.mock(ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+      getShellSnapshot: () =>
+        Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: shells,
+          archivedThreads: [],
+        }),
+      getProjectThreadRecords: (input) =>
+        Effect.succeed({
+          thread: shells.find((shell) => shell.id === input.threadId)!,
+          runtimeRequests: [{ id: "question", kind: "user_input", status: "pending" }],
+        } as never),
+      dispatch: () => Effect.succeed({ sequence: 0 } as never),
+    }),
+    Layer.mock(OrchestratorV2)({}),
+    Layer.mock(ThreadSearch)({}),
+    Layer.mock(ThreadImportService)({}),
+    Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) }),
+    Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
+    Layer.mock(ScheduledTaskService)({
+      list: () =>
+        Effect.succeed({
+          tasks: shells.map((shell) => ({ id: `${shell.id}-task`, threadId: shell.id })),
+        } as never),
+      runNow: ({ id }) =>
+        Effect.sync(() => {
+          ran.push(id);
+          return {
+            task: { id, lastRunStatus: "never", lastRunError: null, runCount: 1, nextRunAt: null },
+            threadId: null,
+          } as never;
+        }),
+    }),
+    Layer.mock(Workflows.Workflows)({
+      get: (runId) =>
+        Effect.succeed({
+          run: { runId },
+          steps: [{ threadId: runId.replace(/-run$/, "") }],
+          references: [],
+        } as never),
+      signal: (address) =>
+        Effect.sync(() => {
+          ran.push("runId" in address ? address.runId : "channel");
+          return "delivered" as const;
+        }),
+    }),
+    Layer.mock(PeerForwarding)({
+      call: ((_scope: unknown, tool: { readonly name: string }) =>
+        Effect.sync(() => {
+          forwarded.push(tool.name);
+          return { threadId: "remote-thread", projectId: "remote-project" };
+        })) as PeerForwarding["Service"]["call"],
+    }),
+    MilestoneHubLive.layer,
+    ServerSettings.layerTest({ linkedEnvironmentsEnabled: true, threadGroupsEnabled: true }),
+    NodeCrypto.layer,
+  );
+  return { layer, ran, forwarded };
+};
+
+/** Serves `registrations` over HTTP and returns a way to call their tools as `scope`. */
+const serve = Effect.fn("test.serve")(function* (
+  registrations: Layer.Layer<never, unknown, unknown>,
+  scope: McpInvocationScope,
+  services: Context.Context<never>,
+  policy: boolean,
+) {
+  const ambient = yield* Effect.context<never>();
+  const request = Context.merge(ambient, services).pipe(
+    Context.add(WorkspacePolicySource, () => (policy ? { crossWorkspaceGrants: true } : undefined)),
+  );
+  const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
+    Layer.provide(
+      Layer.mock(McpSessionRegistry)({ resolve: () => Effect.succeed(scope as never) }),
+    ),
+    Layer.provide(Layer.succeedContext(request)),
+  ) as unknown as Layer.Layer<never, never, HttpRouter.HttpRouter>;
+  yield* Layer.build(
+    HttpRouter.serve(routes, {
+      disableListenLog: true,
+      disableLogger: true,
+      middleware: (effect) => Effect.provideContext(effect, request),
+    }),
+  );
+  const http = yield* HttpClient.HttpClient;
+  const send = (method: string, params: object, sessionId?: string) =>
+    http.post("/mcp", {
+      headers: {
+        authorization: "Bearer fixture",
+        accept: "application/json, text/event-stream",
+        ...(sessionId === undefined
+          ? {}
+          : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
+      },
+      body: HttpBody.jsonUnsafe({
+        jsonrpc: "2.0",
+        ...(method === "notifications/initialized" ? {} : { id: 1 }),
+        method,
+        params,
+      }),
+    });
+  const initial = yield* send("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "override-fixture", version: "1" },
+  });
+  const sessionId = initial.headers["mcp-session-id"];
+  yield* send("notifications/initialized", {}, sessionId);
+  return (name: string, args: object) =>
+    send("tools/call", { name, arguments: args }, sessionId).pipe(
+      Effect.flatMap((response) => response.text),
+    );
+});
+
+/** A company workspace owns one thread. Without a policy the machine behaves like stock. */
+const setUp = Effect.gen(function* () {
+  yield* put({ workspaces: [company] });
+  yield* recordScratchOwner(companyThread, company.id);
+  const sql = yield* SqlClient;
+  yield* sql`CREATE TABLE workflow_runs (run_id TEXT, parent_run_id TEXT)`;
+});
+
+const overHttp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped);
+
+const scopedByPolicy = [true, false];
+
+it.live.each(scopedByPolicy)(
+  "reads another thread over HTTP only within reach (workspace policy: %s)",
+  (policy) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const { layer } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+        threadCaller(ownThread),
+        (yield* Layer.build(layer)) as never,
+        policy,
+      );
+      const result = yield* call("t3_pending_request", {
+        action: "list",
+        threadId: companyThread,
+      });
+      if (policy) {
+        expect(result).toContain("The thread was not found.");
+        expect(result).not.toContain("question");
+      } else expect(result).toContain('"requestIds":["question"]');
+    }).pipe(overHttp),
+);
+
+it.live.each(scopedByPolicy)(
+  "runs another thread's scheduled task over HTTP only within reach (workspace policy: %s)",
+  (policy) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const { layer, ran } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+        threadCaller(ownThread),
+        (yield* Layer.build(layer)) as never,
+        policy,
+      );
+      const result = yield* call("run_scheduled_task_now", { taskId: "company-task" });
+      if (policy) expect(result).toContain("The scheduled task was not found.");
+      yield* call("run_scheduled_task_now", { taskId: "own-task" });
+      expect(ran).toEqual(policy ? ["own-task"] : ["company-task", "own-task"]);
+    }).pipe(overHttp),
+);
+
+it.live.each(scopedByPolicy)(
+  "answers another thread's workflow over HTTP only within reach (workspace policy: %s)",
+  (policy) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const { layer, ran } = makeServices();
+      const call = yield* serve(
+        withThreadScope(
+          withUpstreamOverrides(
+            McpHttpServer.toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer),
+          ),
+        ) as never,
+        client,
+        (yield* Layer.build(layer)) as never,
+        policy,
+      );
+      for (const runId of ["company-run", "own-run"])
+        yield* call("t3_workflow", { action: "signal", runId, wait: "answer", value: "yes" });
+      expect(ran).toEqual(policy ? ["own-run"] : ["company-run", "own-run"]);
+    }).pipe(overHttp),
+);
+
+it.live.each([
+  [ownThread, ["t3_thread_launch", "t3_thread_group"]],
+  [companyThread, ["t3_thread_launch"]],
+] as const)(
+  "groups a thread launched on a linked machine only from the Default workspace (%s)",
+  ([from, calls]) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const { layer, forwarded } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerProjectRegistration)) as never,
+        threadCaller(from),
+        (yield* Layer.build(layer)) as never,
+        true,
+      );
+      yield* call("t3_thread_launch", {
+        environmentId: "remote",
+        projectId: "remote-project",
+        title: "Remote work",
+        message: "Start here",
+      });
+      expect(forwarded).toEqual(calls);
+    }).pipe(overHttp),
+);
+
+const services = [
+  ThreadManagementService,
+  OrchestratorV2,
+  ThreadSearch,
+  ScheduledTaskService,
+  Workflows.Workflows,
+  MilestoneHub,
+  PeerForwarding,
+  ThreadImportService,
+] as const;
+/** Which of `services` a call sees as the server's own, unscoped ones. */
+const probe = Toolkit.make(
+  Tool.make("t3_thread_search", {
+    success: Schema.Struct({ unscoped: Schema.Array(Schema.String) }),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [...services],
+  }),
+);
+
+it.live.each([
+  ["upstream's", (r: never) => withThreadScope(withUpstreamOverrides(r)), []],
+  [
+    "the Hub's",
+    (r: never) => withThreadScope(r),
+    // Hub tools get the thread scope only; they read the rest of the machine on purpose.
+    [
+      ScheduledTaskService.key,
+      Workflows.Workflows.key,
+      MilestoneHub.key,
+      PeerForwarding.key,
+      ThreadImportService.key,
+    ],
+  ],
+] as const)("hands every override to a call of %s tools over HTTP", ([, wrap, unscoped]) =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const raw = yield* Layer.build(makeServices().layer);
+    const registrations = McpHttpServer.toolkitRegistration(
+      probe,
+      McpToolAccess.toLayer(probe, {
+        t3_thread_search: McpToolAccess.reads(() =>
+          Effect.gen(function* () {
+            const seen: string[] = [];
+            for (const service of services) {
+              const used = yield* service as Context.Service<never, unknown>;
+              if (used === Context.getUnsafe(raw, service as never)) seen.push(service.key);
+            }
+            return { unscoped: seen };
+          }),
+        ),
+      }),
+    );
+    const call = yield* serve(
+      wrap(registrations as never) as never,
+      threadCaller(ownThread),
+      raw as never,
+      true,
+    );
+    expect(yield* call("t3_thread_search", {})).toContain(
+      `"structuredContent":{"unscoped":${JSON.stringify(unscoped)}}`,
+    );
+  }).pipe(overHttp),
+);

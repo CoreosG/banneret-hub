@@ -19,29 +19,36 @@ import {
 
 export { advertisingServer, withSkillResources };
 
-/**
- * Upstream's tool registrations see each caller's own scheduled tasks, workflows and milestones;
- * the Hub's agent tools are registered beside them.
- */
+/** Upstream's tools see only each caller's own tasks, workflows, milestones and linked machines. */
+export const withUpstreamOverrides = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
+  registrations.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        scopedScheduledTasks,
+        scopedWorkflows,
+        scopedMilestoneHub,
+        importLayer,
+        groupForwarding,
+      ),
+    ),
+  );
+
+/** Every tool, upstream's and the Hub's, sees only the threads its caller may reach. */
+export const withThreadScope = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
+  registrations.pipe(Layer.provide(scopedThreads));
+
+/** Upstream's tool registrations under the Hub's overrides, with the Hub's agent tools beside them. */
 export const withAgentTools =
   (register: typeof McpHttpServer.toolkitRegistration) =>
   <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
-    classifyMcpRegistrations(
-      Layer.mergeAll(
-        registrations.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              scopedScheduledTasks,
-              scopedWorkflows,
-              scopedMilestoneHub,
-              importLayer,
-              groupForwarding,
-            ),
-          ),
+    withThreadScope(
+      classifyMcpRegistrations(
+        Layer.mergeAll(
+          withUpstreamOverrides(registrations),
+          layer(register).pipe(Layer.provide(ToolFailures.layer)),
+          outsideToolVisibility,
+          sensitiveTools,
+          register(peerApprovalToolkit, peerApprovalHandlers),
         ),
-        layer(register).pipe(Layer.provide(ToolFailures.layer)),
-        outsideToolVisibility,
-        sensitiveTools,
-        register(peerApprovalToolkit, peerApprovalHandlers),
       ),
-    ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));
+    ).pipe(Layer.merge(pluginRoute));
