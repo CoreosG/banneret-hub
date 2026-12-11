@@ -429,6 +429,7 @@ Rules that hold across states:
 The Pool card and the machine resource summary fall back to the reporting host's seat warnings,
 shown only to the person the seat belongs to, for memory, OOM kills, CPU throttling, process limits
 and pressure. A direct seat reading takes precedence for each measured resource.
+[apps/web/src/banneret/ui/MachineResources.tsx] [apps/web/src/banneret/PoolPage.tsx]
 
 ## Interactions
 
