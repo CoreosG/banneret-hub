@@ -270,6 +270,10 @@ const instructions = z.strictObject({
     z.array(fileName).min(1),
     "For a provider whose sessions read no instruction file in a company workspace: the file names the Hub sends itself.",
   ).optional(),
+  hubSessionSettings: fact(
+    z.record(z.string(), z.unknown()),
+    "Settings the Hub adds to each session it starts, so that the provider reads its project fallback files (AGENTS.md) as well as its own. Left out when no setting does that.",
+  ).optional(),
   ownTerms: z
     .array(text)
     .min(1)
