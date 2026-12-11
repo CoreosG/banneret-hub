@@ -29,6 +29,7 @@ import {
   handoffCheckout,
   handoffDestination,
   makesNewProjects,
+  earlierNoProjectsAmong,
   noProjectAmong,
 } from "../../../banneret/handoffDestination.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -719,11 +720,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
       const noProjectId = yield* noProjectAmong(page.projects);
+      const earlierNoProjectIds = yield* earlierNoProjectsAmong(projects, page.projects);
       const newProjects = yield* makesNewProjects;
       return {
         ...page,
         projects: page.projects.map(yield* withSavedProjectSettings),
         ...(noProjectId === undefined ? {} : { noProjectId }),
+        ...(earlierNoProjectIds.length > 0 ? { earlierNoProjectIds } : {}),
         ...(newProjects ? { newProjects } : {}),
       };
     }),

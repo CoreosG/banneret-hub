@@ -1012,12 +1012,20 @@ const makeNoRemoteMove = (access: Parameters<typeof linkTo>[2]) =>
     const boxScratch = path.join(root, "box-scratch");
     yield* fileSystem.makeDirectory(boxScratch);
     const scratchId = ProjectId.make("project:box-scratch");
+    // T3 Code's No project folder, which the box still holds as a project of that name.
+    const t3Scratch = path.join(root, ".t3", "scratch");
+    yield* fileSystem.makeDirectory(t3Scratch, { recursive: true });
+    const earlier = {
+      ...projectAt("project:t3-scratch", t3Scratch),
+      title: "No project",
+      legacyScratch: true as const,
+    };
     const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const b = yield* serveBox(
       boxRepo,
       path.join(root, "box-state"),
       turns,
-      [projectAt("project:box", boxRepo), projectAt(scratchId, boxScratch)],
+      [projectAt("project:box", boxRepo), projectAt(scratchId, boxScratch), earlier],
       box,
       {
         namedProjectsRoot: path.join(root, "box-projects"),

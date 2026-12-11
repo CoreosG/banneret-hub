@@ -304,7 +304,9 @@ my main orchestrator** on the destination.
   with none offers every project on the other machine and its No project, asked of that machine, whether or not
   this app has seen them. A thread in a project may continue in No project, unless it is a Solo workspace's
   [apps/server/src/peer/handoff/ThreadHandoff.ts] [packages/client-runtime/src/handoffRequest.ts]. The list
-  filters by name or folder as the person types.
+  filters by name or folder as the person types. No project is in it once: a project that is an earlier No
+  project folder on that machine, such as T3 Code's `~/.t3/scratch`, is left out (what counts as one is in
+  [ui-layout.md](ui-layout.md)).
 - **A new project.** Over a full-access link, a Default thread with no remote may also choose **New project on `<machine>`**, under a name
   that starts as its own project's. The other machine makes a folder for it in its folder for new projects, puts
   the repository there with its uncommitted changes, and the thread works in that folder. Nothing is made until the
