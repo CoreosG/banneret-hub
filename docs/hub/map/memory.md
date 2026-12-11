@@ -114,7 +114,9 @@ outside the Hub keep their provider settings.
 
 The server accepts Banneret-only when the machine switch and the workspace's built-in memory are on,
 the workspace keeps the built-in capability, automatic capture is on and a [memory model](#memory-models) can
-read a supported provider's chats. A provider reporting an error does not qualify as a memory model.
+read a supported provider's chats. A provider reporting an error does not qualify as a memory model, and
+neither does one the workspace's [signed machine policy](safety.md) refuses; with none left for that reason, the
+mode shows the policy's message.
 Launch also checks the actual thread and provider instance, and requires the applicable secret scanner.
 A launch that cannot use this mode keeps the provider settings. A saved choice is kept if availability
 changes. Confirmed notes and proposals stay in the same store and still pass the existing model-output

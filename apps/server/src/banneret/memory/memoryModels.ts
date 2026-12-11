@@ -17,7 +17,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
-import { machinePolicyTextRefusal, machinePolicyTurnRefusal } from "../machinePolicyGate.ts";
+import {
+  machinePolicyTextRefusal,
+  machinePolicyTurnRefusal,
+  machinePolicyWorkspaceRefusal,
+} from "../machinePolicyGate.ts";
 import { retryLockedRename } from "../retryLockedRename.ts";
 
 const StoredEntry = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
@@ -306,17 +310,28 @@ const forWork = Effect.fn("BanneretMemory.models.forWork")(function* (
   return { list, shipped, entries, placed, driver: own?.driver };
 });
 
-/** Whether a memory model could read a chat on any of these providers. */
+/**
+ * Whether a memory model could read a chat of this workspace on any of these providers. When none could,
+ * `refused` is the signed policy's message if it refused one.
+ */
 export const hasMemoryModelFor = Effect.fn("BanneretMemory.models.has")(function* (
   chats: ReadonlyArray<ChatProvider>,
+  workspaceId: string | null,
 ) {
   const list = yield* readList;
+  const refusalOf = yield* machinePolicyWorkspaceRefusal(workspaceId);
+  let refused: string | null = null;
   for (const chat of chats) {
-    const entries = list.entries.length === 0 ? shippedEntry(chat) : list.entries;
-    const { placed } = yield* place(list, entries, chat.driver, "work");
-    if (placed.some(({ status }) => status === "active")) return true;
+    const entries =
+      list.entries.length === 0
+        ? shippedEntry(chat)
+        : (list.entries as ReadonlyArray<MemoryModelInput>);
+    const refusals = entries.map(({ instanceId }) => refusalOf(instanceId));
+    const { placed } = yield* place(list, entries, chat.driver, "work", refusals);
+    if (placed.some(({ status }) => status === "active")) return { available: true, refused: null };
+    refused ??= refusals.find((reason) => reason !== null) ?? null;
   }
-  return false;
+  return { available: false, refused };
 });
 
 /** The entry that would be asked first for this chat, without asking it. */

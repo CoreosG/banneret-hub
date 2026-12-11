@@ -69,6 +69,7 @@ const commitMessage = (selected: ProviderInstanceId, refused: ReadonlyArray<Prov
     yield* installMachinePolicyGate({
       turn: () => Effect.succeed(null),
       layoutCommands: () => Effect.succeed(null),
+      workspace: () => Effect.die("unused"),
       text: () => Effect.succeed((id) => (refused.includes(id) ? `Acme refuses ${id}.` : null)),
     });
     const instances = [agent(CLAUDE, asked), agent(CODEX, asked)];

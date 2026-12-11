@@ -200,26 +200,39 @@ export const layer = Layer.effectDiscard(
         ),
       ),
     );
-    // Titles, commit messages and the like send a project's code to a provider too.
-    const textRefusal = Effect.fn("Banneret.machinePolicyText")(
-      function* (projectId: ProjectId | null | undefined) {
-        const strict = (yield* limited).filter((view) => view.limits.providers);
-        if (strict.length === 0) return () => null;
-        const place = yield* placeOf(undefined, projectId ?? undefined, true);
-        const here = strict.filter((view) => place === "unknown" || view.workspaceId === place);
-        const providers = yield* providerOf();
-        return (instanceId: ProviderInstanceId) => {
-          const provider = providers(instanceId);
-          const forbidding = here.find((view) => !provider.allowedBy(view.limits));
-          return forbidding ? provider.refusal(forbidding.displayName ?? "Your company") : null;
-        };
-      },
-      Effect.catch((error) =>
-        Effect.logWarning("Could not check the company's machine policy", error).pipe(
-          Effect.as(() => unchecked),
-        ),
+    /** Which providers these companies' limits let through. */
+    const refusalAmong = Effect.fnUntraced(function* (companies: Effect.Success<typeof limited>) {
+      const providers = yield* providerOf();
+      return (instanceId: ProviderInstanceId) => {
+        const provider = providers(instanceId);
+        const forbidding = companies.find((view) => !provider.allowedBy(view.limits));
+        return forbidding ? provider.refusal(forbidding.displayName ?? "Your company") : null;
+      };
+    });
+    const noneAllowed = Effect.catch((error: unknown) =>
+      Effect.logWarning("Could not check the company's machine policy", error).pipe(
+        Effect.as(() => unchecked),
       ),
     );
+    // Titles, commit messages and the like send a project's code to a provider too.
+    const textRefusal = Effect.fn("Banneret.machinePolicyText")(function* (
+      projectId: ProjectId | null | undefined,
+    ) {
+      const strict = (yield* limited).filter((view) => view.limits.providers);
+      if (strict.length === 0) return () => null;
+      const place = yield* placeOf(undefined, projectId ?? undefined, true);
+      return yield* refusalAmong(
+        strict.filter((view) => place === "unknown" || view.workspaceId === place),
+      );
+    }, noneAllowed);
+    const workspaceRefusal = Effect.fn("Banneret.machinePolicyWorkspace")(function* (
+      workspaceId: string | null,
+    ) {
+      const here = (yield* limited).filter(
+        (view) => view.limits.providers && view.workspaceId === workspaceId,
+      );
+      return yield* refusalAmong(here);
+    }, noneAllowed);
     const layoutRefusal = Effect.fn("Banneret.machinePolicyLayoutCommands")(function* (
       projectId: string,
     ) {
@@ -235,6 +248,7 @@ export const layer = Layer.effectDiscard(
     yield* installMachinePolicyGate({
       turn: (turn) => turnRefusal(turn).pipe(Effect.provideContext(context)),
       text: (projectId) => textRefusal(projectId).pipe(Effect.provideContext(context)),
+      workspace: (id) => workspaceRefusal(id).pipe(Effect.provideContext(context)),
       layoutCommands: (projectId) => layoutRefusal(projectId).pipe(Effect.provideContext(context)),
     });
 

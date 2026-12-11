@@ -23,6 +23,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   machinePolicyLayoutRefusal,
   machinePolicyTextRefusal,
+  machinePolicyWorkspaceRefusal,
   machinePolicyTurnRefusal,
 } from "./machinePolicyGate.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
@@ -236,6 +237,16 @@ it.effect("writes a company project's text only with the signed policy's provide
       expect(yield* textIn(null, "claudeAgent")).not.toBeNull();
       expect(yield* textIn("scratch", "claudeAgent")).not.toBeNull();
       expect(yield* textIn("scratch", "codex")).toBeNull();
+      // A question about a workspace alone takes that workspace's limit and no other.
+      const claudeIn = (workspaceId: string | null) =>
+        Effect.map(machinePolicyWorkspaceRefusal(workspaceId), (refused) =>
+          refused(ProviderInstanceId.make("claudeAgent")),
+        );
+      expect(yield* claudeIn("ent-a")).toBe(
+        "ent-a's policy does not allow Claude in this workspace.",
+      );
+      expect(yield* claudeIn("ent-b")).toBeNull();
+      expect(yield* claudeIn(null)).toBeNull();
     }),
   ),
 );

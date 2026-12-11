@@ -17,6 +17,8 @@ export interface MachinePolicyGate {
   }) => Effect.Effect<string | null>;
   /** Which providers may write this project's titles, commit messages and other text. */
   readonly text: (projectId: ProjectId | null | undefined) => Effect.Effect<TextRefusal>;
+  /** The same for a question that names a workspace and no project; null is none. */
+  readonly workspace: (workspaceId: string | null) => Effect.Effect<TextRefusal>;
   /** Why this project's `worktreeLayout` commands may not run; null when they may. */
   readonly layoutCommands: (projectId: ProjectId) => Effect.Effect<string | null>;
 }
@@ -39,6 +41,9 @@ export const machinePolicyTurnRefusal: MachinePolicyGate["turn"] = (turn) =>
 
 export const machinePolicyTextRefusal: MachinePolicyGate["text"] = (projectId) =>
   Effect.suspend(() => gate?.text(projectId) ?? Effect.succeed(anyProvider));
+
+export const machinePolicyWorkspaceRefusal: MachinePolicyGate["workspace"] = (workspaceId) =>
+  Effect.suspend(() => gate?.workspace(workspaceId) ?? Effect.succeed(anyProvider));
 
 export const machinePolicyLayoutRefusal: MachinePolicyGate["layoutCommands"] = (projectId) =>
   Effect.suspend(() => gate?.layoutCommands(projectId) ?? Effect.succeed(null));

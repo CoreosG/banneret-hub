@@ -40,6 +40,7 @@ import {
 import { memoryChipRpcHandlers } from "./memoryChip.ts";
 import {
   entryId,
+  hasMemoryModelFor,
   installMemoryModelAccess,
   judgeSameRules,
   memoryModelsView,
@@ -381,6 +382,7 @@ it.effect("no chat text goes to a provider the company's signed policy refuses",
     yield* installMachinePolicyGate({
       turn: ({ modelSelection }) => Effect.succeed(refusal(modelSelection.instanceId)),
       text: () => Effect.succeed(refusal),
+      workspace: () => Effect.succeed(refusal),
       layoutCommands: () => Effect.succeed(null),
     });
     const askFor = (chat: ThreadId | undefined) =>
@@ -411,6 +413,14 @@ it.effect("no chat text goes to a provider the company's signed policy refuses",
     yield* setMemoryModels({ entries: [], sameProviderOnly: true });
     expect(yield* askFor(thread)).toBeUndefined();
     expect(state.calls).toEqual(["b"]);
+    // Nor is memory work offered when there is no allowed model to do it.
+    const chats = [{ instanceId: "own", driver: "claude", model: "haiku" }];
+    expect(yield* hasMemoryModelFor(chats, "acme")).toEqual({
+      available: false,
+      refused: "Acme refuses it.",
+    });
+    refused.delete("own");
+    expect(yield* hasMemoryModelFor(chats, "acme")).toEqual({ available: true, refused: null });
   }).pipe(Effect.scoped, Effect.provide(layers)),
 );
 

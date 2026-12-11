@@ -76,14 +76,17 @@ const unavailableReason = Effect.fn("MemoryMode.unavailableReason")(function* (
       (instanceId === undefined || provider.instanceId === instanceId),
   );
   if (!supported.length) return "No supported provider is available for this session.";
-  const modelAvailable = yield* hasMemoryModelFor(
+  const { available, refused } = yield* hasMemoryModelFor(
     supported.map(({ instanceId, driver }) => ({
       instanceId,
       driver,
       model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver],
     })),
+    owner?.id ?? null,
   );
-  return modelAvailable ? null : "Automatic memory capture has no available model.";
+  if (available) return null;
+  const reason = "Automatic memory capture has no available model.";
+  return refused ? `${reason} ${refused}` : reason;
 });
 
 const view = Effect.fn("MemoryMode.view")(function* (
