@@ -13,6 +13,7 @@ import { Atom } from "effect/reactivity";
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
+import { mockupConnection } from "../banneret/mockupsEntry";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
@@ -57,6 +58,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       pingInterval: "10 seconds",
+      ...mockupConnection(),
     }),
   ),
   Layer.provideMerge(

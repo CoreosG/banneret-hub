@@ -14,6 +14,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   ensurePinnedRuntimeInstalled,
@@ -541,7 +542,8 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     return { baseDir, versionsDir, install };
   });
 
-  it.effect("removes only completed runtimes nothing references", () =>
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)("removes only completed runtimes nothing references", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

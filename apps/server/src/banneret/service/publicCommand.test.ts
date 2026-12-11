@@ -8,8 +8,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { resolveHostCliHint, resolveRootCliCommand } from "../../cli/invocation.ts";
+import { hostShellWord, resolveHostCliHint, resolveRootCliCommand } from "../../cli/invocation.ts";
 import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
+
+/** A path as the Linux hints here print it: quoted when it needs it, as a Windows path does. */
+const word = (value: string) => hostShellWord("linux", value);
 
 /** An installed runtime, with the PATH command the installers write: a script, not a link. */
 const setup = Effect.fn("test.public_command_setup")(function* (
@@ -60,7 +63,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
       const harness = yield* setup();
       assert.equal(
         yield* harness.run(resolveHostCliHint("service start", Option.none())),
-        `${harness.link} service start`,
+        `${word(harness.link)} service start`,
       );
     }),
   );
@@ -73,7 +76,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
           PATH: harness.binDir,
           T3_BOOT_SERVICE_UNIT: "t3-code.service",
         }),
-        `${harness.link} service start`,
+        `${word(harness.link)} service start`,
       );
     }),
   );
@@ -89,7 +92,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
       });
       assert.equal(
         yield* harness.run(resolveHostCliHint("service start", Option.none()), { PATH: other }),
-        `${harness.executable} service start`,
+        `${word(harness.executable)} service start`,
       );
     }),
   );
@@ -108,7 +111,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
       // This process's home variable names another home, so the default has to be said.
       assert.equal(
         yield* hint(harness.baseDir, { T3CODE_HOME: "/srv/other" }),
-        `t3 service start --base-dir ${harness.baseDir}`,
+        `t3 service start --base-dir ${word(harness.baseDir)}`,
       );
       // And a home only the variable names is not what another terminal would use.
       assert.equal(
@@ -123,7 +126,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
       const harness = yield* setup();
       const root = (env: NodeJS.ProcessEnv) =>
         harness.run(resolveRootCliCommand("browser setup"), env);
-      assert.equal(yield* root({}), `sudo ${harness.link} browser setup`);
+      assert.equal(yield* root({}), `sudo ${word(harness.link)} browser setup`);
       assert.equal(yield* root({ PATH: harness.binDir }), 'sudo env "PATH=$PATH" t3 browser setup');
     }),
   );
@@ -133,7 +136,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
       const harness = yield* setup({ launcher: false });
       assert.equal(
         yield* harness.run(resolveHostCliHint("service start", Option.none())),
-        `${harness.executable} service start`,
+        `${word(harness.executable)} service start`,
       );
     }),
   );

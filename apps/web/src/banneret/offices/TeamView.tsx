@@ -1,5 +1,6 @@
-// Banneret Hub: the Team page's body. Two views, Office (drawn) and List (text), one header, and
-// filters only for a company of five or more people (PRD R1 to R3, R14, R15).
+// Banneret Hub: the Team page's body. Office (drawn) and List (text), one header, and filters only
+// for a company of five or more people (PRD R1 to R3, R14, R15). With the skills feature on, a third
+// view, Setup, shows each company machine's skills.
 import {
   allBoardCards,
   type BanneretTeam,
@@ -35,6 +36,8 @@ import { TeamFrame } from "../TeamFrame";
 import { PersonAvatar } from "./SpriteCanvas";
 import { PersonPanel } from "./PersonPanel";
 import { useTeamDock } from "./TeamDock";
+import { useFeature } from "../featuresStore";
+import { TeamSetupPanel } from "../TeamSetupPanel";
 import { personName } from "./office/rooms";
 import type { Person } from "./office/layout";
 
@@ -242,10 +245,15 @@ export function TeamView({ enterprise, office, people, status }: Props) {
   const simple = useMediaQuery("(prefers-reduced-motion: reduce), (forced-colors: active)");
   const narrow = useMediaQuery("(max-width: 479px)");
   const [preferred, rememberView] = useLocalStorage(preferenceKey, "", Schema.String);
+  const skillsOn = useFeature(enterprise.environmentId, enterprise.workspace.id, "skills");
+  const machineSetup =
+    skillsOn && (raw.view === "setup" || (!value(raw.view) && preferred === "Setup"));
   const list =
-    raw.view === "list" ||
-    (raw.view !== "office" &&
-      (simple || preferred === "List" || (narrow && preferred !== "Office")));
+    !machineSetup &&
+    (raw.view === "list" ||
+      (raw.view !== "office" &&
+        (simple || preferred === "List" || (narrow && preferred !== "Office"))));
+  const views = skillsOn ? ["Office", "List", "Setup"] : ["Office", "List"];
   const grouped = raw.group === "room";
   const { summary } = office;
   const [cached, setCached] = useState(() => ({
@@ -360,13 +368,16 @@ export function TeamView({ enterprise, office, people, status }: Props) {
     ? visibleRows.some((r) => r.kind === "person" && unresolved(r.person)) ||
       (matches.length < start + 25 && candidates.some(unresolved))
     : (!!me && unresolved(me)) || (filterPerson && candidates.some(unresolved));
-  useAgentPage(index, more || (!list && !!filters.state && candidates.some(unresolved)));
+  useAgentPage(
+    index,
+    !machineSetup && (more || (!list && !!filters.state && candidates.some(unresolved))),
+  );
 
-  const showFilters = people.length >= 5;
+  const showFilters = !machineSetup && people.length >= 5;
   const filtered = Boolean(filters.q || filters.board || filters.state || filters.presence);
   const noMatch = showFilters && filtered && matches.length === 0;
   const working = [...byPerson.values()].reduce((n, a) => n + a.counts.working, 0);
-  const wide = !list;
+  const wide = !list && !machineSetup;
   const [moreBelow, setBelow] = useState(false);
   const dock = useTeamDock({ target: enterprise.target, people });
   const aside = dock.person
@@ -436,21 +447,20 @@ export function TeamView({ enterprise, office, people, status }: Props) {
           >
             <ToggleGroup
               aria-label="Team view"
-              value={[list ? "List" : "Office"]}
+              value={[machineSetup ? "Setup" : list ? "List" : "Office"]}
               onValueChange={(values) => {
-                const next = ["Office", "List"].find((v) => v === values[0]);
+                const next = views.find((v) => v === values[0]);
                 if (!next) return;
                 rememberView(next);
                 scrollTo({ selection, start: 0 });
                 set({ view: next.toLowerCase() }, { replace: true });
               }}
             >
-              <Toggle value="Office" className="w-17 justify-center">
-                Office
-              </Toggle>
-              <Toggle value="List" className="w-17 justify-center">
-                List
-              </Toggle>
+              {views.map((view) => (
+                <Toggle key={view} value={view} className="w-17 justify-center">
+                  {view}
+                </Toggle>
+              ))}
             </ToggleGroup>
           </PageHeader>
           {status}
@@ -491,7 +501,7 @@ export function TeamView({ enterprise, office, people, status }: Props) {
               )}
             </div>
           )}
-          {error && (
+          {error && !machineSetup && (
             <Button
               size="xs"
               variant="outline"
@@ -501,7 +511,9 @@ export function TeamView({ enterprise, office, people, status }: Props) {
               Retry agent counts
             </Button>
           )}
-          {people.length === 0 ? (
+          {machineSetup ? (
+            <TeamSetupPanel key={enterprise.target.relayOrigin} enterprise={enterprise} />
+          ) : people.length === 0 ? (
             <QuietLine fact="Nobody is here yet." />
           ) : noMatch ? (
             <QuietLine
@@ -544,7 +556,7 @@ export function TeamView({ enterprise, office, people, status }: Props) {
               action={<InviteAction relayOrigin={enterprise.target.relayOrigin} />}
             />
           ) : null}
-          {noMatch || people.length === 0 ? null : list ? (
+          {machineSetup || noMatch || people.length === 0 ? null : list ? (
             <section
               aria-label="Team members"
               className="flex max-h-full min-h-0 flex-col self-stretch overflow-hidden rounded-xl border bg-card"

@@ -1,4 +1,5 @@
 import * as Banneret from "../banneret/orchestratorHooks.ts";
+import { SentMessages } from "../banneret/safety/sentMessages.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -1836,6 +1837,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const sentMessages = yield* SentMessages;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -13218,9 +13220,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedRun.activeAttemptId === null
         ? undefined
         : projection.attempts.find((candidate) => candidate.id === queuedRun.activeAttemptId);
-    const queuedMessage = projection.messages.find(
+    const storedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    // As sent, so that a command still reads as one when the stored text is a notice.
+    const queuedMessage = storedMessage && sentMessages.asSent(storedMessage);
     if (
       queuedRootNode === undefined ||
       queuedAttempt === undefined ||

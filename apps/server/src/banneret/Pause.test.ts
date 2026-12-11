@@ -494,10 +494,13 @@ it.effect("refuses pause writes when the relay does not advertise the resource",
           },
         };
       });
+    let admin = false;
     const relay = {
       origin,
       signedChat,
-      status: Effect.succeed(view),
+      status: Effect.sync(() =>
+        admin ? { ...view, me: { admission: "member", permissions: ["relay.admin"] } } : view,
+      ),
       pauseSupport: Effect.succeed(false),
     } as unknown as RelayEnrolment;
     yield* Effect.gen(function* () {
@@ -527,6 +530,14 @@ it.effect("refuses pause writes when the relay does not advertise the resource",
         yield* Effect.flip(service.change({ kind: "company", paused: true, relayOrigin: origin })),
       ).toMatchObject({ code: "pause_unsupported" });
       expect(requests).toEqual(["GET me/settings"]);
+      // Only someone who could pause the company is told its relay is too old to.
+      expect((yield* service.status(origin)).company).toBeUndefined();
+      admin = true;
+      expect((yield* service.status(origin)).company).toMatchObject({
+        canChange: true,
+        paused: false,
+        supported: false,
+      });
     }).pipe(
       Effect.provideService(BanneretEnrolment, {
         ...BanneretEnrolment.defaultValue(),

@@ -64,8 +64,13 @@ const windowsOwnsState = Effect.fn("Banneret.deviceWindowsOwner")(function* (
       `
       $ErrorActionPreference = 'Stop'
       $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-      foreach ($path in @($env:BANNERET_DEVICE_BASE, $env:BANNERET_DEVICE_STATE, $env:BANNERET_DEVICE_DB)) {
-        if ((Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier]) -ne $user) { exit 1 }
+      # .NET calls only: Get-Acl does not load when PowerShell 7 started the server.
+      $items = @(
+        [System.IO.Directory]::GetAccessControl($env:BANNERET_DEVICE_BASE),
+        [System.IO.Directory]::GetAccessControl($env:BANNERET_DEVICE_STATE),
+        [System.IO.File]::GetAccessControl($env:BANNERET_DEVICE_DB))
+      foreach ($item in $items) {
+        if ($item.GetOwner([System.Security.Principal.SecurityIdentifier]) -ne $user) { exit 1 }
       }
     `,
     ],

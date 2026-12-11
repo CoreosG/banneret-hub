@@ -35,8 +35,14 @@ export const ServedSkillFile = Schema.Struct({
   skill: Schema.String,
   provider: Schema.Literals(setupSyncProviders),
   path: Schema.String,
-  /** `changed` is drift: the file differs from the served set and the Hub will not overwrite it. */
-  status: Schema.Literals(["install", "update", "remove", "changed", "skipped"]),
+  /**
+   * `changed` is drift: the file differs from the served set and the Hub will not overwrite it.
+   * `replace` appears only in a preview: the person has their own file of that name, which enabling
+   * replaces when it names the path, after saving a copy.
+   */
+  status: Schema.Literals(["install", "replace", "update", "remove", "changed", "skipped"]),
+  /** For `changed`: the person chose to keep theirs over this served version. */
+  kept: Schema.optionalKey(Schema.Boolean),
   /** The file on this machine; null when there is none. */
   local: Schema.NullOr(Schema.String),
   /** The served text; null when the set does not have the skill, or for a skipped file. */
@@ -56,11 +62,23 @@ export const ServedSkillsView = Schema.Struct({
   offeredSha: Schema.NullOr(Schema.String),
   /** Every file that is not up to date. */
   files: Schema.Array(ServedSkillFile),
+  /** Every file that matches the served set. */
+  current: Schema.Array(
+    Schema.Struct({ skill: Schema.String, provider: Schema.Literals(setupSyncProviders) }),
+  ),
+  /** The relay's newest set did not match its hash, so nothing was taken from it. */
+  rejected: Schema.optionalKey(Schema.Boolean),
 });
 export type ServedSkillsView = typeof ServedSkillsView.Type;
 
 export const ServedSkillsInput = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("status") }),
+  /** With `relayOrigin`, a machine that has not opted in also asks what that relay offers. */
+  Schema.Struct({
+    kind: Schema.Literal("status"),
+    relayOrigin: Schema.optionalKey(Schema.String),
+  }),
+  /** The hash of the set that relay offers now, whether or not this machine installs it. */
+  Schema.Struct({ kind: Schema.Literal("offer"), relayOrigin: Schema.String }),
   /** Turns it off and puts back what was there before. */
   Schema.Struct({ kind: Schema.Literal("disable") }),
   /** Lists what turning it on would write. Writes nothing. */
@@ -70,16 +88,29 @@ export const ServedSkillsInput = Schema.Union([
     kind: Schema.Literal("enable"),
     relayOrigin: Schema.String,
     bundleSha: Schema.String,
+    /** The paths the preview marked `replace`. Any other file the person has stays theirs. */
+    replace: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   /** Replaces one drifted file with the served version, after backing it up. */
   Schema.Struct({ kind: Schema.Literal("takeLatest"), path: Schema.String }),
+  /** Keeps one drifted file as it is until the company changes that skill again. */
+  Schema.Struct({ kind: Schema.Literal("keepMine"), path: Schema.String }),
 ]);
 export type ServedSkillsInput = typeof ServedSkillsInput.Type;
 
 export class ServedSkillsError extends Schema.TaggedError<ServedSkillsError>()(
   "ServedSkillsError",
   {
-    reason: Schema.Literals(["unavailable", "unsupported", "stale", "busy", "refused", "failed"]),
+    /** `rejected`: the download does not match what the company published. */
+    reason: Schema.Literals([
+      "unavailable",
+      "unsupported",
+      "stale",
+      "busy",
+      "refused",
+      "rejected",
+      "failed",
+    ]),
   },
 ) {}
 

@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { Dispatch, SetStateAction } from "react";
+import { ChatCompanyPause } from "../../banneret/CompanyPauseControls";
 import {
   dismissProviderStatusBannerForSession,
   ProviderStatusBanner,
@@ -43,6 +44,7 @@ export function ChatBannerLane(props: {
   } = props;
   return (
     <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+      <ChatCompanyPause id={props.environmentId} />
       <ProviderStatusBanner
         environmentId={props.environmentId}
         status={providerStatus}

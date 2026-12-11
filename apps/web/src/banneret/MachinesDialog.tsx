@@ -25,6 +25,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { CopyDetails } from "./EnterpriseWizard";
+import { MachinePolicyMark, MachinePolicyNote } from "./MachinePolicyControls";
 import {
   canForget,
   cleanLogin,
@@ -195,7 +196,8 @@ function CompanyMachines(props: {
     );
   }, [environmentId, props.origin]);
   const feed = useEnvironmentFeed(target);
-  const me = useEnrolmentView(environmentId, props.origin)?.me;
+  const view = useEnrolmentView(environmentId, props.origin);
+  const me = view?.me;
   const outside = me?.admission === "outside";
   const pool = usePoolResources(
     target,
@@ -277,6 +279,7 @@ function CompanyMachines(props: {
                     {machine.thisMachine && environmentId === props.primary ? (
                       <span className="ml-1.5 text-muted-foreground text-xs">This machine</span>
                     ) : null}
+                    <MachinePolicyMark machine={machine} own={view?.machinePolicy} />
                   </p>
                   <p className="truncate text-muted-foreground text-xs">
                     {[
@@ -288,6 +291,7 @@ function CompanyMachines(props: {
                       .filter((part) => part !== "")
                       .join(" \u00b7 ")}
                   </p>
+                  <MachinePolicyNote machine={machine} own={view?.machinePolicy} />
                   {confirming === machine.id && machine.revokedAt === undefined ? (
                     <HeldOrchestrators
                       roles={roles.filter((role) => role.machineId === machine.id)}

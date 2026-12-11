@@ -2,9 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built, not yet run on a real host. The behaviour is in [map/pool-and-shared-machines.md](../map/pool-and-shared-machines.md), "Seats".
+Approved PRD · 2026-12-01. Built, not yet run on a real host. The Offer a machine page previews a removal and shows the command; it appears once the relay lists seats, which the relay does not do yet. The behaviour is in [map/pool-and-shared-machines.md](../map/pool-and-shared-machines.md), "Seats".
 
 - Agent decision, pending review: no seat suspension or expiry timers ship, because their periods were never approved.
+- Agent decision, pending review: the app call for seat removal is the seat list in the pool management view. Nothing starts a removal remotely.
+- Agent decision, pending review: a host lists a seat being removed as `suspended` until its login is locked, so the app does not call it removed while the command is still working.
+- Agent decision, pending review: the relay numbers seats, so the page names no person.
 - Agent decision, pending review: the host revokes the seat's machine by signing its own Leave with the credential in the seat's home; if that fails the seat stays locked, the command exits with an error and `--purge` waits.
 - Agent decision, pending review: a removed seat's account is locked and kept, so its login and UID are never reused; the same person gets a new seat under a new login.
 
@@ -42,7 +45,7 @@ Suspension and automatic expiry of unused seats.
 ## Open points
 
 - Whether the product should offer suspension and automatic expiry, and with what periods. The 7-day and 14-day values in the contract README were never approved. Real unknown.
-- Whether removal should also be started from the Offer a machine page (the relay would only record the request; the host still acts).
+- Whether removal should also be started from the Offer a machine page (the relay would only record the request; the host still acts). Today the page only shows the command.
 
 ## Folds into
 

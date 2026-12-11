@@ -18,6 +18,10 @@ integrated.
 - Memory reminders and the own-copy check take provider file paths from profiles.
 - When the Hub cannot look up a thread's workspace, company sources or company feature policy, the agent session
   gets a company's limits and none of the person's MCP servers ([plugins map](../map/plugins-and-capabilities.md)).
+- A company lock or the person's own switch that turns plugins or provider integrations off applies when a
+  session starts. While a company policy cannot be read, tool calls that change something are refused where no
+  approval list holds them, and the refusal says the settings couldn't be read
+  ([safety map](../map/safety.md)).
 - The [providers map](../map/providers.md) describes the shipped integration.
 
 Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); setup sync,
@@ -46,6 +50,9 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - Agent decision, pending review: a thread whose owner cannot be told, such as one two workspaces claim, counts as company-owned for Antigravity approvals, as it already did for Cursor, but keeps the person's servers.
 - Agent decision, pending review: a broken orchestrator file does not count as a failed lookup, because it says nothing about who owns a thread.
 - Agent decision, pending review: every cause of an unreadable company feature policy counts as a failed lookup alike (unparsable, expired, refused, unverified, a member the Hub must identify again, a damaged saved join).
+- Agent decision, pending review: while a company policy cannot be read, every tool call the company could have turned off is refused, because which ones it turned off is unknown; where an approval list exists the call asks first, as before.
+- Agent decision, pending review: the runtime builds the one feature service and the routes use it, so everything that asks about a switch gets the saved answer, including the scheduled release of held messages.
+- Agent decision, pending review: a settings change refused because the company policy cannot be read gives the same message as a refused tool call, also for a thread whose workspace is unknown and may be personal.
 
 ## For the security review:
 
@@ -54,8 +61,8 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - A project's own `.agents/hooks.json` and `.agents/mcp_config.json` load in a read-only turn.
 - The Hub's server headers reach agy over ACP, like T3's own.
 - A failed company lookup relies on Claude's `--strict-mcp-config` (or `managed-mcp.json`) to keep settings, plugin and connector servers out. No real run has shown it. Servers that Codex plugins add are not covered, and OpenCode 1.x on a shared server switches none off.
-- Sessions read the company feature policy from the enrolment. The feature service is provided above the layer that issues them, so a readable lock that turns plugins or provider integrations off looks unapplied there. This is from the layer wiring, not from a running server.
-- Outside sessions, a damaged saved join still reads as no company rules, and `companyRefuses` refuses nothing while the policy is unreadable.
+- Code under the routes used to get the feature service's default, with every feature on: session issuing ignored the person's plugin switches, and the scheduled release of held messages ignored switched-off features. The runtime builds the service now, and hands the enrolments its check as it starts.
+- Reads are not refused while a company policy cannot be read, only calls that change something.
 
 ## Requirements
 

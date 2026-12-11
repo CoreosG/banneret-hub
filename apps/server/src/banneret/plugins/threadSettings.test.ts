@@ -38,10 +38,12 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
 import { Features, type FeatureService } from "../Features.ts";
+import { BanneretEnrolment, enterpriseWorkspaceId } from "../relay/Enrolment.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { claimedBoxes, refuseMemory, withPendingGrant } from "../memory/memoryGrant.ts";
 import {
   callSetting,
+  companyRefusal,
   forgetThreadMemorySetting,
   OfferedBuiltins,
   personStartedTurn,
@@ -75,6 +77,8 @@ const unclaimed = ProjectId.make("unclaimed-app");
 const byRepository = ProjectId.make("repo-app");
 /** A clone of that repository whose identity cannot be read: git fails or times out. */
 const unreadable = ProjectId.make("unreadable-app");
+/** The project behind a No project thread. */
+const noProject = ProjectId.make("no-project");
 
 interface Turn {
   readonly createdBy?: "user" | "agent" | "system";
@@ -96,6 +100,7 @@ const projects = new Map([
   [unclaimed, project(unclaimed, "/elsewhere")],
   [byRepository, project(byRepository, "/work/clone")],
   [unreadable, project(unreadable, "/work/broken")],
+  [noProject, { ...project(noProject, "/work/scratch"), legacyScratch: true }],
 ]);
 
 function world(
@@ -440,6 +445,9 @@ it.effect("an unreadable company policy or an unknown workspace means Ask", () =
   run(
     Effect.gen(function* () {
       expect(yield* row("company", "relay")).toEqual({ value: "ask", source: "unavailable" });
+      expect(yield* set("company", "relay", "auto").pipe(Effect.flip)).toMatchObject({
+        message: COULD_NOT_READ,
+      });
       expect(yield* row("company", "banneret_chat_post")).toEqual({
         value: "ask",
         source: "unavailable",
@@ -454,6 +462,75 @@ it.effect("an unreadable company policy or an unknown workspace means Ask", () =
     { company: { projectId: company, turn: {} }, unclaimed: { projectId: unclaimed, turn: {} } },
     null,
   ).pipe(withCompanyPolicy),
+);
+
+/** What this machine's enrolment says about the company. Nothing joined unless given. */
+const enrolment = (join?: { featurePolicy?: BanneretFeaturePolicy; damaged?: boolean }) => {
+  const view = {
+    state: "configured" as const,
+    workspaceId: "ent-company",
+    relayOrigin: ORIGIN,
+    ...(join?.featurePolicy !== undefined && { featurePolicy: join.featurePolicy }),
+  };
+  return Effect.provideService(BanneretEnrolment, {
+    ...BanneretEnrolment.defaultValue(),
+    ...(join &&
+      !join.damaged && { list: Effect.succeed([view]), status: () => Effect.succeed(view) }),
+    ...(join?.damaged && {
+      unreadableWorkspaces: Effect.succeed([enterpriseWorkspaceId(ORIGIN)]),
+    }),
+  });
+};
+const refusal = (threadId: string) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService;
+    return yield* companyRefusal(
+      threads,
+      ThreadId.make(threadId),
+      "banneret",
+      "banneret_chat_post",
+    );
+  });
+const refused = (...threadIds: ReadonlyArray<string>) =>
+  Effect.filter(threadIds, (id) => Effect.map(refusal(id), (message) => message !== undefined));
+const COULD_NOT_READ =
+  "Your company's settings couldn't be read, so this is blocked until they can. Try again shortly or ask an admin.";
+const everyKind = {
+  company: { projectId: company, turn: {} },
+  mine: { turn: {} },
+  unclaimed: { projectId: unclaimed, turn: {} },
+  scratch: { projectId: noProject, turn: {} },
+  lost: { projectId: ProjectId.make("missing"), turn: {} },
+};
+
+it.effect.each([
+  { problem: "cannot be parsed", join: { featurePolicy: null } },
+  { problem: "is in a damaged saved join", join: { damaged: true } },
+])("every tool is refused in a company thread while its policy $problem", ({ join }) =>
+  run(
+    // A thread whose owner cannot be told may be the company's.
+    Effect.gen(function* () {
+      expect(yield* refused(...Object.keys(everyKind))).toEqual(["company", "lost"]);
+      // The person cannot change anything, so the agent is not told to ask them to.
+      expect(yield* refusal("company")).toBe(COULD_NOT_READ);
+    }).pipe(enrolment(join)),
+    everyKind,
+  ),
+);
+
+it.effect.each([
+  { machine: "a machine that never joined a company", join: undefined },
+  {
+    machine: "a company with a readable policy and no tool turned off",
+    join: { featurePolicy: {} },
+  },
+])("no tool is refused on $machine", ({ join }) =>
+  run(
+    Effect.gen(function* () {
+      expect(yield* refused(...Object.keys(everyKind))).toEqual([]);
+    }).pipe(enrolment(join)),
+    everyKind,
+  ),
 );
 
 it.effect("a tool source can be turned off for the thread and back on", () =>

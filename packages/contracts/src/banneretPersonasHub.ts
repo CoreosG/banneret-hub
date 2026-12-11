@@ -109,6 +109,19 @@ export const PersonaHubReport = Schema.Struct({
 });
 export type PersonaHubReport = typeof PersonaHubReport.Type;
 
+/** A duty run's report, kept on the holder's machine until the holder posts or discards it. */
+export const PersonaHubHeldReport = Schema.Struct({
+  personaId,
+  personaName: Schema.String,
+  requestId: id,
+  /** What was asked, and who asked it. */
+  request: Schema.String,
+  requester: person,
+  text: Schema.String,
+  at: Schema.String,
+});
+export type PersonaHubHeldReport = typeof PersonaHubHeldReport.Type;
+
 export const PersonaHubApprovals = Schema.Struct({
   personaId,
   personaName: Schema.String,
@@ -216,6 +229,12 @@ export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("release"), ...on, note: PersonaHubNote }),
   Schema.Struct({ kind: Schema.Literal("queue"), ...on }),
   Schema.Struct({ kind: Schema.Literal("judge"), ...on, requestId: id, decision, reason }),
+  /** The duty reports waiting on this machine for their holder. */
+  Schema.Struct({ kind: Schema.Literal("heldReports") }),
+  Schema.Struct({ kind: Schema.Literal("postReport"), ...on, requestId: id }),
+  Schema.Struct({ kind: Schema.Literal("discardReport"), ...on, requestId: id }),
+  /** Posts this duty's later reports without waiting. Off until the holder turns it on. */
+  Schema.Struct({ kind: Schema.Literal("setAutoPost"), ...on, autoPost: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("reports"), ...on }),
   Schema.Struct({ kind: Schema.Literal("approvals") }),
   Schema.Struct({ kind: Schema.Literal("decideRequest"), ...on, requestId: id, decision, reason }),
@@ -251,6 +270,12 @@ export const PersonaHubResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("persona"), item: PersonaHubItem }),
   Schema.Struct({ kind: Schema.Literal("queue"), items: Schema.Array(PersonaHubRequest) }),
   Schema.Struct({ kind: Schema.Literal("reports"), items: Schema.Array(PersonaHubReport) }),
+  Schema.Struct({
+    kind: Schema.Literal("heldReports"),
+    items: Schema.Array(PersonaHubHeldReport),
+    /** The personas whose holder turned auto-post on for the current duty. */
+    autoPost: Schema.Array(personaId),
+  }),
   Schema.Struct({ kind: Schema.Literal("approvals"), items: Schema.Array(PersonaHubApprovals) }),
   Schema.Struct({ kind: Schema.Literal("decided") }),
   Schema.Struct({ kind: Schema.Literal("chatStarted"), threadId: Schema.String }),

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - names a Windows pipe for a plain socket server
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
@@ -6,6 +8,7 @@ import {
   CROSS_WORKSPACE_WS_METHODS,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -58,7 +61,11 @@ it.effect(
           Effect.sync(() => new NodeSqlite.DatabaseSync(`${directory}/${name}.sqlite`)),
           (database) => Effect.sync(() => database.close()),
         );
-        const socket = `${directory}/${name}.sock`;
+        // Windows listens on a named pipe where the others use a socket file.
+        const socket =
+          HostProcess.Platform.defaultValue() === "win32"
+            ? `\\\\.\\pipe\\${NodePath.basename(directory)}-${name}`
+            : `${directory}/${name}.sock`;
         yield* Effect.acquireRelease(
           Effect.callback<ReturnType<typeof serveGrantAuthority>>((resume) => {
             const server = serveGrantAuthority(

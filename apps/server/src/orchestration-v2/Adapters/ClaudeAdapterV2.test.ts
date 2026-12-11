@@ -79,6 +79,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
@@ -2950,7 +2951,7 @@ describe("ClaudeAdapterV2 native fork", () => {
 
       assert.equal(openedQueries[0]?.options.resume, forkedSessionId);
       assert.equal(openedQueries[0]?.options.sessionId, undefined);
-      assert.equal(openedQueries[0]?.options.cwd, NodePath.resolve("/workspace"));
+      assert.equal(openedQueries[0]?.options.cwd, "/workspace");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -7328,56 +7329,59 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     } satisfies ModelSelection;
     const sonnet = { ...opus, model: "claude-sonnet-4-6" } satisfies ModelSelection;
 
-    it.effect("starts the new version, and only for the model change", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const install = yield* makeInstall;
-          const harness = yield* makeWakeHarnessWithOptions({
-            settings: install.settings,
-            close: (messages) => Queue.shutdown(messages),
-            freshQueueOnReopen: true,
-          });
-          const now = yield* DateTime.now;
-          const turn = (ordinal: number, modelSelection: ModelSelection) =>
-            makeClaudeTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now,
-              attemptId: RunAttemptId.make(`attempt-updated-cli:${ordinal}`),
-              text: `Request ${ordinal}`,
-              attachments: [],
-              providerTurnOrdinal: ordinal,
-              modelSelection,
+    // Needs permission to create symlinks (Windows: Developer Mode).
+    it.effect.skipIf(!symlinksSupported)(
+      "starts the new version, and only for the model change",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const install = yield* makeInstall;
+            const harness = yield* makeWakeHarnessWithOptions({
+              settings: install.settings,
+              close: (messages) => Queue.shutdown(messages),
+              freshQueueOnReopen: true,
             });
-          const settle = Effect.gen(function* () {
-            yield* harness.offerAndWait(turnOneResult);
-            yield* Queue.take(harness.terminalReceipts);
-          });
-          yield* harness.runtime.startTurn(turn(1, opus));
-          yield* settle;
+            const now = yield* DateTime.now;
+            const turn = (ordinal: number, modelSelection: ModelSelection) =>
+              makeClaudeTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now,
+                attemptId: RunAttemptId.make(`attempt-updated-cli:${ordinal}`),
+                text: `Request ${ordinal}`,
+                attachments: [],
+                providerTurnOrdinal: ordinal,
+                modelSelection,
+              });
+            const settle = Effect.gen(function* () {
+              yield* harness.offerAndWait(turnOneResult);
+              yield* Queue.take(harness.terminalReceipts);
+            });
+            yield* harness.runtime.startTurn(turn(1, opus));
+            yield* settle;
 
-          // The update alone restarts nothing.
-          install.update();
-          yield* harness.runtime.startTurn(turn(2, opus));
-          yield* settle;
-          assert.lengthOf(harness.processQueues, 1);
+            // The update alone restarts nothing.
+            install.update();
+            yield* harness.runtime.startTurn(turn(2, opus));
+            yield* settle;
+            assert.lengthOf(harness.processQueues, 1);
 
-          yield* harness.runtime.startTurn(turn(3, sonnet));
-          assert.lengthOf(harness.processQueues, 2);
-          assert.equal(harness.getOpenedOptions()?.model, "claude-sonnet-4-6");
-          assert.deepEqual(harness.liveSelectionChanges, []);
-          assert.lengthOf(harness.offeredMessages, 3);
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-              NodeServices.layer,
-              NodeCrypto.layer,
+            yield* harness.runtime.startTurn(turn(3, sonnet));
+            assert.lengthOf(harness.processQueues, 2);
+            assert.equal(harness.getOpenedOptions()?.model, "claude-sonnet-4-6");
+            assert.deepEqual(harness.liveSelectionChanges, []);
+            assert.lengthOf(harness.offeredMessages, 3);
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                IdAllocator.layer,
+                McpProviderSessions.layer,
+                NodeServices.layer,
+                NodeCrypto.layer,
+              ),
             ),
           ),
         ),
-      ),
     );
   });
 

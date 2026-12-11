@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, expect, it } from "vite-plus/test";
 import {
   chatMemory,
@@ -56,7 +57,10 @@ it("keeps a summary short and lives in its own file, mode 0700", () => {
   chats.write("t", "x".repeat(5000), "codex", 1, 1);
   expect(chats.read("t")!.text.length).toBe(chatMemoryLimit);
   expect(chats.file).toBe(NodePath.join(dir, chatMemoryFileName));
-  expect(NodeFS.statSync(dir).mode & 0o777).toBe(0o700);
+  // Windows has no Unix file modes.
+  if (HostProcess.Platform.defaultValue() !== "win32") {
+    expect(NodeFS.statSync(dir).mode & 0o777).toBe(0o700);
+  }
   const text = renderChatSummary({
     goal: "Ship",
     decisions: ["Use SQLite"],

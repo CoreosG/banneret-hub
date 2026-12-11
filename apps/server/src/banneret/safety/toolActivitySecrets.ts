@@ -17,6 +17,7 @@ import {
   WITHHELD_NOTICE,
 } from "./localSecretPolicy.ts";
 import { redactRecordEvent, storedRecords } from "./recordSecrets.ts";
+import { SentMessages } from "./sentMessages.ts";
 import type { SecretScanner } from "./secretScan.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 
@@ -152,6 +153,7 @@ function maskedItem(
 
 export const makeToolActivityRedactor = Effect.gen(function* () {
   const secrets = yield* LocalSecretPolicy;
+  const sentMessages = yield* SentMessages;
   const beforeCreation = yield* makeScratchCreation;
   // Never drops an item: it is stored as it was, masked, or as a notice that says why not.
   const item = (original: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
@@ -200,7 +202,20 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
               : Effect.map(storedRecords(incoming, projection), (stored) => ({ scanners, stored }));
           }),
         ),
-        Effect.flatMap((checked) => Effect.forEach(events(incoming, checked), normalize, options)),
+        Effect.flatMap((checked) => {
+          const safe = events(incoming, checked);
+          incoming.forEach((event, index) => {
+            const stored = safe[index]!;
+            if (event.type === "thread.deleted") sentMessages.forget(event.threadId);
+            else if (
+              event.type === "message.updated" &&
+              stored.type === "message.updated" &&
+              event.payload.role === "user"
+            )
+              sentMessages.hold(event.payload, stored.payload);
+          });
+          return Effect.forEach(safe, normalize, options);
+        }),
       ),
   };
 });

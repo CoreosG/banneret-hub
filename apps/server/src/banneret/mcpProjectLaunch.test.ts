@@ -16,6 +16,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { prepareMcpThreadLaunch } from "./mcpProjectLaunch.ts";
 import { moveProjectToWorkspace } from "./projectWorkspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import { projectPathKey } from "./relay/Facts.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { list, put } from "./Workspaces.ts";
 
@@ -186,7 +187,7 @@ it.live("says when the project does not exist", () =>
 it.live("names the company whose relay did not confirm membership", () =>
   Effect.gen(function* () {
     const root = yield* folder;
-    yield* company([`path:${environmentId}:${root}`]);
+    yield* company([projectPathKey(environmentId, root)]);
     const failure = yield* Effect.flip(launch(root));
     expect(failure.message).toContain("Could not confirm with Company's relay");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -240,7 +241,7 @@ it.live("moving an unclear clone to Default lets agents launch there, and moves 
 it.live("takes a folder a company holds back to Default", () =>
   Effect.gen(function* () {
     const root = yield* folder;
-    const own = `path:${environmentId}:${root}`;
+    const own = projectPathKey(environmentId, root);
     yield* company([own, otherMachine, claimedRepo]);
     expect(yield* move(root, "Personal")).toMatchObject({ from: "Company", to: "Default" });
     expect(yield* claimsOfAll).toEqual({ company: [otherMachine, claimedRepo] });
@@ -252,7 +253,7 @@ it.live("moves a folder into a Solo workspace by its own claim", () =>
     yield* side;
     const root = yield* folder;
     expect(yield* move(root, "Side")).toMatchObject({ from: "Default", to: "Side" });
-    expect(yield* claimsOfAll).toEqual({ side: [`path:${environmentId}:${root}`] });
+    expect(yield* claimsOfAll).toEqual({ side: [projectPathKey(environmentId, root)] });
     expect(yield* move(root, "Default")).toMatchObject({ from: "Side", to: "Default" });
     expect(yield* claimsOfAll).toEqual({ side: [] });
   }).pipe(Effect.scoped, Effect.provide(testLayer)),

@@ -30,7 +30,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import type { PersonaChatContext, Refused } from "../relay/Personas.ts";
+import type { PersonaChatContext, PersonaDesk, Refused } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
@@ -38,7 +38,7 @@ import { writeBundleFiles } from "./bundleFiles.ts";
 import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
-import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
+import { installPersonaTurnGate, revokePersona, type PersonaTurn } from "./turnGate.ts";
 import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Chat = Schema.Struct({
@@ -50,6 +50,8 @@ const Chat = Schema.Struct({
   shared: Schema.Array(Schema.String),
   /** A run of the duty loop: admitted on the duty session, and nothing to share from it. */
   duty: Schema.optionalKey(Schema.Boolean),
+  /** The duty session a loop run belongs to; no later one admits its turns. */
+  dutySession: Schema.optionalKey(Schema.String),
 });
 type Chat = typeof Chat.Type;
 const ChatsFile = Schema.fromJsonString(
@@ -144,7 +146,7 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   const model = yield* modelOf(turn.modelSelection);
   if (!model) return { refusal: turnRefusal({ kind: "modelNotAllowed" }) };
   const context = chat.duty
-    ? yield* desk.duty.open(turn.threadId, chat.personaId, model)
+    ? yield* desk.duty.open(turn.threadId, chat.personaId, model, chat.dutySession ?? "")
     : yield* desk.personal.open(turn.threadId, chat.personaId, model);
   yield* writeFiles(chat.folder, context);
   return {
@@ -165,7 +167,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
   relayOrigin: string,
   personaId: string,
   model: PersonaHubModel,
-  run?: { readonly title: string },
+  run?: { readonly title: string; readonly session: string },
 ) {
   const desk = yield* (yield* BanneretRelayFeed).personaDesk(relayOrigin);
   if (!desk) return { kind: "off" } as const;
@@ -186,7 +188,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const threadId = ThreadId.make(PERSONA_CHAT_PREFIX + (yield* random.uuidV4()));
   const context = run
-    ? yield* desk.duty.open(threadId, personaId, model)
+    ? yield* desk.duty.open(threadId, personaId, model, run.session)
     : yield* desk.personal.open(threadId, personaId, model);
   const { projectId } = yield* (yield* ManagedProjectFolders).ensureScratchProject;
   const settings = yield* (yield* ServerSettingsService).getSettings;
@@ -215,7 +217,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
     personaName: context.personaName,
     folder,
     shared: [],
-    ...(run && { duty: true }),
+    ...(run && { duty: true, dutySession: run.session }),
   }));
   return { kind: "chatStarted", threadId, projectId } as const;
 });
@@ -238,6 +240,7 @@ const threadRunner = (relayOrigin: string) => ({
   start: Effect.fn("PersonaChats.startDutyRun")(function* (task: DutyTask) {
     const thread = yield* openThread(relayOrigin, task.personaId, task.model, {
       title: task.request.text.split("\n")[0]!.slice(0, 60),
+      session: task.session,
     });
     if (thread.kind !== "chatStarted") return yield* new DutyRunError({ reason: thread.kind });
     const random = yield* SecureRandom.SecureRandom;
@@ -265,6 +268,13 @@ const threadRunner = (relayOrigin: string) => ({
     ]);
     return dutyRunState(runs, messages);
   }),
+  stop: Effect.fn("PersonaChats.stopDutyRun")(function* (id: string) {
+    const threadId = ThreadId.make(id);
+    // Its tools go first, so nothing is offered while the agent process is being ended.
+    revokePersona(threadId);
+    const threads = yield* ThreadManagementService;
+    if (yield* threads.getThreadShell(threadId)) yield* threads.forceStopThread({ threadId });
+  }),
 });
 
 /**
@@ -272,7 +282,8 @@ const threadRunner = (relayOrigin: string) => ({
  * on: it starts agent runs on their provider usage without being asked.
  */
 const runDutyLoops = Effect.gen(function* () {
-  const loops = new Map<string, ReturnType<typeof makeDutyLoop<DutyFailure, DutyServices>>>();
+  const loops = new Map<PersonaDesk, ReturnType<typeof makeDutyLoop<DutyFailure, DutyServices>>>();
+  const scope = yield* Effect.scope;
   return yield* Effect.gen(function* () {
     yield* Effect.sleep(DUTY_LOOP_INTERVAL);
     for (const workspace of yield* readForMemory) {
@@ -280,8 +291,18 @@ const runDutyLoops = Effect.gen(function* () {
       if (!origin) continue;
       const desk = yield* (yield* BanneretRelayFeed).personaDesk(origin);
       if (!desk) continue;
-      const loop = loops.get(origin) ?? makeDutyLoop(desk.duty, threadRunner(origin));
-      loops.set(origin, loop);
+      let loop = loops.get(desk);
+      if (!loop) {
+        // Named, or the types are taken from `start` alone and `stop` can fail in more ways.
+        loop = makeDutyLoop<DutyFailure, DutyServices>(desk.duty, threadRunner(origin));
+        loops.set(desk, loop);
+        // A released or reassigned duty stops its run at once, not at the next look.
+        yield* desk.duty.ended.pipe(
+          Effect.andThen(loop.reconcile),
+          Effect.forever,
+          Effect.forkIn(scope),
+        );
+      }
       yield* loop.tick;
     }
   }).pipe(
@@ -296,7 +317,7 @@ const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
   Effect.orElseSucceed(() => false),
 );
 type DutyRunnerOf = ReturnType<typeof threadRunner>;
-type DutyCall = ReturnType<DutyRunnerOf["start"]> | ReturnType<DutyRunnerOf["read"]>;
+type DutyCall = ReturnType<DutyRunnerOf[keyof DutyRunnerOf]>;
 type DutyFailure = Effect.Error<DutyCall>;
 type DutyServices = Effect.Services<DutyCall>;
 

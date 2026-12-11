@@ -51,6 +51,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -654,174 +655,178 @@ describe("AntigravityAdapterV2 session open", () => {
 });
 
 describe("AntigravityAdapterV2 client file system", () => {
-  it.effect("serves confined reads and leaves edits to the agent's diff tools", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const host = yield* ProviderHost.ProviderHost;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      // effect-acp keeps the last handler registered per method; so does this.
-      let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
-      let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
-      const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
-      const requestLog = path.join(logs, "requests.ndjson");
-      const crypto = yield* SecureRandom.SecureRandom;
-      const instanceId = ProviderInstanceId.make("antigravity-containment-test");
-      const adapter = yield* makeAntigravityAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
-            ...input,
-            childProcessSpawner,
-            spawn: {
-              command: process.execPath,
-              args: [mockAgentPath],
-              cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
-            },
-          }).pipe(
-            Effect.provideService(SecureRandom.SecureRandom, crypto),
-            Effect.map((runtime): RuntimeService => ({
-              ...runtime,
-              handleReadTextFile: (handler) =>
-                Effect.sync(() => {
-                  readTextFile = handler;
-                }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
-              handleWriteTextFile: (handler) =>
-                Effect.sync(() => {
-                  writeTextFile = handler;
-                }).pipe(Effect.andThen(runtime.handleWriteTextFile(handler))),
-            })),
-          ),
-        withProcess: (_stop, task) => task,
-        defaultModel: Effect.undefined,
-      });
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-antigravity-workspace-",
-      });
-      const outside = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-antigravity-outside-",
-      });
-      const outsideFile = path.join(outside, "secret.txt");
-      yield* fileSystem.writeFileString(outsideFile, "secret");
-      const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
-      yield* fileSystem.writeFileString(attachment, "pasted");
-
-      const threadId = ThreadId.make("thread-antigravity-containment");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-      const session = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-antigravity-containment"),
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-      const requests = (yield* fileSystem.readFileString(requestLog))
-        .trim()
-        .split("\n")
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              method?: string;
-              params?: {
-                clientCapabilities?: { fs?: unknown };
-                clientInfo?: { name?: string };
-                additionalDirectories?: unknown;
-              };
-            },
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "serves confined reads and leaves edits to the agent's diff tools",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const host = yield* ProviderHost.ProviderHost;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
-      const initialize = requests.find((request) => request.method === "initialize");
-      // agy runs shell commands from its lexicographically first root, so attachments
-      // must reach it through client reads, never as an extra workspace root.
-      assert.isUndefined(
-        requests.find((request) => request.method === "session/new")?.params?.additionalDirectories,
-      );
-      assert.deepEqual(initialize?.params?.clientCapabilities?.fs, {
-        readTextFile: true,
-        writeTextFile: false,
-      });
-      assert.equal(initialize?.params?.clientInfo?.name, "t3-code");
-      assert.isUndefined(writeTextFile);
-      if (readTextFile === undefined) {
-        return yield* Effect.die("Antigravity sessions must serve client file reads");
-      }
-      const context = (method: string) => ({ requestId: `test-${method}`, method });
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        // effect-acp keeps the last handler registered per method; so does this.
+        let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+        let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const crypto = yield* SecureRandom.SecureRandom;
+        const instanceId = ProviderInstanceId.make("antigravity-containment-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleReadTextFile: (handler) =>
+                  Effect.sync(() => {
+                    readTextFile = handler;
+                  }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+                handleWriteTextFile: (handler) =>
+                  Effect.sync(() => {
+                    writeTextFile = handler;
+                  }).pipe(Effect.andThen(runtime.handleWriteTextFile(handler))),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-workspace-",
+        });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-outside-",
+        });
+        const outsideFile = path.join(outside, "secret.txt");
+        yield* fileSystem.writeFileString(outsideFile, "secret");
+        const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
+        yield* fileSystem.writeFileString(attachment, "pasted");
 
-      const insidePath = path.join(workspace, "src", "inside.ts");
-      yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
-      yield* fileSystem.writeFileString(insidePath, "inside");
-      const pasted = yield* readTextFile(
-        { sessionId: "mock-session-1", path: attachment },
-        context("fs/read_text_file"),
-      );
-      assert.equal(pasted.content, "pasted");
-      yield* fileSystem.writeFileString(insidePath, "\uFEFFfirst\né中🙂\nlast");
-      const sliced = yield* readTextFile(
-        { sessionId: "mock-session-1", path: insidePath, line: 2, limit: 1 },
-        context("fs/read_text_file"),
-      );
-      assert.equal(sliced.content, "é中🙂");
-      yield* fileSystem.writeFileString(insidePath, "inside");
-      for (const [name, bytes] of [
-        ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
-        ["data.bin", new Uint8Array([0x61, 0, 0x62])],
-      ] as const) {
-        const binaryPath = path.join(workspace, name);
-        yield* fileSystem.writeFile(binaryPath, bytes);
-        const binaryRead = yield* readTextFile(
-          { sessionId: "mock-session-1", path: binaryPath },
+        const threadId = ThreadId.make("thread-antigravity-containment");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-containment"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        const requests = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: {
+                  clientCapabilities?: { fs?: unknown };
+                  clientInfo?: { name?: string };
+                  additionalDirectories?: unknown;
+                };
+              },
+          );
+        const initialize = requests.find((request) => request.method === "initialize");
+        // agy runs shell commands from its lexicographically first root, so attachments
+        // must reach it through client reads, never as an extra workspace root.
+        assert.isUndefined(
+          requests.find((request) => request.method === "session/new")?.params
+            ?.additionalDirectories,
+        );
+        assert.deepEqual(initialize?.params?.clientCapabilities?.fs, {
+          readTextFile: true,
+          writeTextFile: false,
+        });
+        assert.equal(initialize?.params?.clientInfo?.name, "t3-code");
+        assert.isUndefined(writeTextFile);
+        if (readTextFile === undefined) {
+          return yield* Effect.die("Antigravity sessions must serve client file reads");
+        }
+        const context = (method: string) => ({ requestId: `test-${method}`, method });
+
+        const insidePath = path.join(workspace, "src", "inside.ts");
+        yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
+        yield* fileSystem.writeFileString(insidePath, "inside");
+        const pasted = yield* readTextFile(
+          { sessionId: "mock-session-1", path: attachment },
           context("fs/read_text_file"),
-        ).pipe(Effect.flip);
-        assert.propertyVal(binaryRead, "code", -32602, `${name} is refused as binary`);
-      }
+        );
+        assert.equal(pasted.content, "pasted");
+        yield* fileSystem.writeFileString(insidePath, "\uFEFFfirst\né中🙂\nlast");
+        const sliced = yield* readTextFile(
+          { sessionId: "mock-session-1", path: insidePath, line: 2, limit: 1 },
+          context("fs/read_text_file"),
+        );
+        assert.equal(sliced.content, "é中🙂");
+        yield* fileSystem.writeFileString(insidePath, "inside");
+        for (const [name, bytes] of [
+          ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+          ["data.bin", new Uint8Array([0x61, 0, 0x62])],
+        ] as const) {
+          const binaryPath = path.join(workspace, name);
+          yield* fileSystem.writeFile(binaryPath, bytes);
+          const binaryRead = yield* readTextFile(
+            { sessionId: "mock-session-1", path: binaryPath },
+            context("fs/read_text_file"),
+          ).pipe(Effect.flip);
+          assert.propertyVal(binaryRead, "code", -32602, `${name} is refused as binary`);
+        }
 
-      const outsideRead = yield* readTextFile(
-        { sessionId: "mock-session-1", path: outsideFile },
-        context("fs/read_text_file"),
-      ).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(outsideRead));
-      const linkPath = path.join(workspace, "linked-secret.txt");
-      yield* fileSystem.symlink(outsideFile, linkPath);
-      const linkedRead = yield* readTextFile(
-        { sessionId: "mock-session-1", path: linkPath },
-        context("fs/read_text_file"),
-      ).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(linkedRead), "a read through an escaping symlink is denied");
-      const insideLink = path.join(workspace, "inside-link.ts");
-      yield* fileSystem.symlink(insidePath, insideLink);
-      const viaInsideLink = yield* readTextFile(
-        { sessionId: "mock-session-1", path: insideLink },
-        context("fs/read_text_file"),
-      );
-      assert.equal(viaInsideLink.content, "inside");
-      const relativeInside = yield* readTextFile(
-        { sessionId: "mock-session-1", path: path.join("src", "inside.ts") },
-        context("fs/read_text_file"),
-      );
-      assert.equal(relativeInside.content, "inside");
-      const dotDotFile = path.join(workspace, "..notes.txt");
-      yield* fileSystem.writeFileString(dotDotFile, "dotdot");
-      const dotDotRead = yield* readTextFile(
-        { sessionId: "mock-session-1", path: dotDotFile },
-        context("fs/read_text_file"),
-      );
-      assert.equal(dotDotRead.content, "dotdot");
-      const relativeEscape = yield* readTextFile(
-        { sessionId: "mock-session-1", path: path.relative(workspace, outsideFile) },
-        context("fs/read_text_file"),
-      ).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(relativeEscape), "a relative path escaping cwd is denied");
-    }).pipe(Effect.provide(layerSession)),
+        const outsideRead = yield* readTextFile(
+          { sessionId: "mock-session-1", path: outsideFile },
+          context("fs/read_text_file"),
+        ).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(outsideRead));
+        const linkPath = path.join(workspace, "linked-secret.txt");
+        yield* fileSystem.symlink(outsideFile, linkPath);
+        const linkedRead = yield* readTextFile(
+          { sessionId: "mock-session-1", path: linkPath },
+          context("fs/read_text_file"),
+        ).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(linkedRead), "a read through an escaping symlink is denied");
+        const insideLink = path.join(workspace, "inside-link.ts");
+        yield* fileSystem.symlink(insidePath, insideLink);
+        const viaInsideLink = yield* readTextFile(
+          { sessionId: "mock-session-1", path: insideLink },
+          context("fs/read_text_file"),
+        );
+        assert.equal(viaInsideLink.content, "inside");
+        const relativeInside = yield* readTextFile(
+          { sessionId: "mock-session-1", path: path.join("src", "inside.ts") },
+          context("fs/read_text_file"),
+        );
+        assert.equal(relativeInside.content, "inside");
+        const dotDotFile = path.join(workspace, "..notes.txt");
+        yield* fileSystem.writeFileString(dotDotFile, "dotdot");
+        const dotDotRead = yield* readTextFile(
+          { sessionId: "mock-session-1", path: dotDotFile },
+          context("fs/read_text_file"),
+        );
+        assert.equal(dotDotRead.content, "dotdot");
+        const relativeEscape = yield* readTextFile(
+          { sessionId: "mock-session-1", path: path.relative(workspace, outsideFile) },
+          context("fs/read_text_file"),
+        ).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(relativeEscape), "a relative path escaping cwd is denied");
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 
@@ -994,154 +999,158 @@ describe("AntigravityAdapterV2 workspace changes", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("reads the folders the policy adds until they change or are removed", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const crypto = yield* SecureRandom.SecureRandom;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
-      const instanceId = ProviderInstanceId.make("antigravity-added-folders-test");
-      const adapter = yield* makeAntigravityAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
-            ...input,
-            childProcessSpawner,
-            spawn: {
-              command: process.execPath,
-              args: [mockAgentPath],
-              cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1" },
-            },
-          }).pipe(
-            Effect.provideService(SecureRandom.SecureRandom, crypto),
-            Effect.map((runtime): RuntimeService => ({
-              ...runtime,
-              handleReadTextFile: (handler) =>
-                Effect.sync(() => {
-                  readTextFile = handler;
-                }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
-            })),
-          ),
-        withProcess: (_stop, task) => task,
-        defaultModel: Effect.undefined,
-      });
-      const folderWith = Effect.fn(function* (name: string) {
-        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` });
-        const file = path.join(folder, "note.txt");
-        yield* fileSystem.writeFileString(file, `from ${name}`);
-        return { folder, file };
-      });
-      const primary = yield* folderWith("primary");
-      const added = yield* folderWith("added");
-      const replacement = yield* folderWith("replacement");
-      const linkTarget = yield* folderWith("link-target");
-      const unrelated = yield* folderWith("unrelated");
-      // The user added this folder by a path that is a link to it.
-      const linkedFolder = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
-        "linked",
-      );
-      yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
-      const escapingLink = path.join(added.folder, "escape.txt");
-      yield* fileSystem.symlink(unrelated.file, escapingLink);
-
-      const policyFor = (extraRoots: ReadonlyArray<string>) =>
-        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: primary.folder,
-          ...(extraRoots.length === 0
-            ? {}
-            : {
-                workspace: {
-                  folders: extraRoots.map((folder) => ({
-                    name: path.basename(folder),
-                    path: folder,
-                    isGitRepository: false,
-                  })),
-                  extraRoots,
-                },
-              }),
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "reads the folders the policy adds until they change or are removed",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+        const instanceId = ProviderInstanceId.make("antigravity-added-folders-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleReadTextFile: (handler) =>
+                  Effect.sync(() => {
+                    readTextFile = handler;
+                  }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
         });
-      const threadId = ThreadId.make("thread-antigravity-added-folders");
-      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-      const openPolicy = policyFor([added.folder, linkedFolder]);
-      const session = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-antigravity-added-folders"),
-        modelSelection,
-        runtimePolicy: openPolicy,
-      });
-      const providerThread = yield* session.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: openPolicy,
-      });
-      const handleRead = readTextFile;
-      if (handleRead === undefined) {
-        return yield* Effect.die("Antigravity sessions must serve client file requests");
-      }
-      const read = (filePath: string) =>
-        handleRead(
-          { sessionId: "mock-session-1", path: filePath },
-          { requestId: "test-read", method: "fs/read_text_file" },
-        ).pipe(
-          Effect.match({
-            onFailure: (error) => error.message,
-            onSuccess: (response) => response.content,
-          }),
+        const folderWith = Effect.fn(function* (name: string) {
+          const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` });
+          const file = path.join(folder, "note.txt");
+          yield* fileSystem.writeFileString(file, `from ${name}`);
+          return { folder, file };
+        });
+        const primary = yield* folderWith("primary");
+        const added = yield* folderWith("added");
+        const replacement = yield* folderWith("replacement");
+        const linkTarget = yield* folderWith("link-target");
+        const unrelated = yield* folderWith("unrelated");
+        // The user added this folder by a path that is a link to it.
+        const linkedFolder = path.join(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
+          "linked",
         );
-      const outside = (filePath: string) => `Path '${filePath}' is outside the session workspace.`;
-      const settleTurnWith = Effect.fn(function* (
-        ordinal: number,
-        extraRoots: ReadonlyArray<string>,
-      ) {
-        const terminal = yield* session.events.pipe(
-          Stream.filter((event) => event.type === "turn.terminal"),
-          Stream.runHead,
-          Effect.forkScoped,
-        );
-        yield* session
-          .startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              modelSelection,
-              runtimePolicy: policyFor(extraRoots),
-              now: yield* DateTime.now,
-              ordinal,
+        yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
+        const escapingLink = path.join(added.folder, "escape.txt");
+        yield* fileSystem.symlink(unrelated.file, escapingLink);
+
+        const policyFor = (extraRoots: ReadonlyArray<string>) =>
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: primary.folder,
+            ...(extraRoots.length === 0
+              ? {}
+              : {
+                  workspace: {
+                    folders: extraRoots.map((folder) => ({
+                      name: path.basename(folder),
+                      path: folder,
+                      isGitRepository: false,
+                    })),
+                    extraRoots,
+                  },
+                }),
+          });
+        const threadId = ThreadId.make("thread-antigravity-added-folders");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const openPolicy = policyFor([added.folder, linkedFolder]);
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-added-folders"),
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: openPolicy,
+        });
+        const handleRead = readTextFile;
+        if (handleRead === undefined) {
+          return yield* Effect.die("Antigravity sessions must serve client file requests");
+        }
+        const read = (filePath: string) =>
+          handleRead(
+            { sessionId: "mock-session-1", path: filePath },
+            { requestId: "test-read", method: "fs/read_text_file" },
+          ).pipe(
+            Effect.match({
+              onFailure: (error) => error.message,
+              onSuccess: (response) => response.content,
             }),
-          )
-          .pipe(Effect.forkScoped);
-        yield* Fiber.join(terminal);
-      });
+          );
+        const outside = (filePath: string) =>
+          `Path '${filePath}' is outside the session workspace.`;
+        const settleTurnWith = Effect.fn(function* (
+          ordinal: number,
+          extraRoots: ReadonlyArray<string>,
+        ) {
+          const terminal = yield* session.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* session
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                modelSelection,
+                runtimePolicy: policyFor(extraRoots),
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Fiber.join(terminal);
+        });
 
-      assert.equal(yield* read(added.file), "from added");
-      const viaLinkedFolder = path.join(linkedFolder, "note.txt");
-      assert.equal(yield* read(viaLinkedFolder), "from link-target");
-      assert.equal(yield* read(linkTarget.file), "from link-target");
-      assert.equal(yield* read(escapingLink), outside(escapingLink));
-      assert.equal(yield* read(unrelated.file), outside(unrelated.file));
-      assert.equal(yield* read(replacement.file), outside(replacement.file));
+        assert.equal(yield* read(added.file), "from added");
+        const viaLinkedFolder = path.join(linkedFolder, "note.txt");
+        assert.equal(yield* read(viaLinkedFolder), "from link-target");
+        assert.equal(yield* read(linkTarget.file), "from link-target");
+        assert.equal(yield* read(escapingLink), outside(escapingLink));
+        assert.equal(yield* read(unrelated.file), outside(unrelated.file));
+        assert.equal(yield* read(replacement.file), outside(replacement.file));
 
-      yield* settleTurnWith(1, [replacement.folder]);
-      assert.equal(yield* read(replacement.file), "from replacement");
-      assert.equal(yield* read(added.file), outside(added.file));
-      assert.equal(yield* read(viaLinkedFolder), outside(viaLinkedFolder));
-      assert.equal(yield* read(linkTarget.file), outside(linkTarget.file));
+        yield* settleTurnWith(1, [replacement.folder]);
+        assert.equal(yield* read(replacement.file), "from replacement");
+        assert.equal(yield* read(added.file), outside(added.file));
+        assert.equal(yield* read(viaLinkedFolder), outside(viaLinkedFolder));
+        assert.equal(yield* read(linkTarget.file), outside(linkTarget.file));
 
-      yield* settleTurnWith(2, []);
-      assert.equal(yield* read(replacement.file), outside(replacement.file));
-      assert.equal(yield* read(primary.file), "from primary");
-    }).pipe(Effect.provide(layerSession)),
+        yield* settleTurnWith(2, []);
+        assert.equal(yield* read(replacement.file), outside(replacement.file));
+        assert.equal(yield* read(primary.file), "from primary");
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 

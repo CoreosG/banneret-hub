@@ -11,6 +11,7 @@ import {
   readProviderFile,
   ruleEntries,
 } from "./providerFiles.ts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { loadedFiles, reviewHeld, type LoadedFile } from "./providerMatch.ts";
 import { providerRules } from "./providerRules.ts";
 import { withNotes } from "./store.ts";
@@ -122,35 +123,39 @@ it("cuts a long instruction file only where the provider's profile sets a limit"
   }
 });
 
-it("reads through a linked project or home folder, but follows no link inside one", async () => {
-  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "provider-links-"));
-  try {
-    const repo = NodePath.join(dir, "repo");
-    const dotfiles = NodePath.join(dir, "dotfiles");
-    const root = NodePath.join(dir, "linked-repo");
-    const claudeHome = NodePath.join(dir, ".claude");
-    for (const folder of [repo, dotfiles]) await NodeFSP.mkdir(folder);
-    // Junctions need no extra rights on Windows.
-    await NodeFSP.symlink(repo, root, "junction");
-    await NodeFSP.symlink(dotfiles, claudeHome, "junction");
-    await NodeFSP.writeFile(NodePath.join(repo, "CLAUDE.md"), "Use npm test.");
-    await NodeFSP.writeFile(NodePath.join(dotfiles, "CLAUDE.md"), "Run npm test.");
-    await NodeFSP.writeFile(NodePath.join(dir, "outside.md"), "Never read npm secrets.");
-    await NodeFSP.symlink(NodePath.join(dir, "outside.md"), NodePath.join(repo, "AGENTS.md"));
+// Needs permission to create symlinks (Windows: Developer Mode).
+it.skipIf(!symlinksSupported)(
+  "reads through a linked project or home folder, but follows no link inside one",
+  async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "provider-links-"));
+    try {
+      const repo = NodePath.join(dir, "repo");
+      const dotfiles = NodePath.join(dir, "dotfiles");
+      const root = NodePath.join(dir, "linked-repo");
+      const claudeHome = NodePath.join(dir, ".claude");
+      for (const folder of [repo, dotfiles]) await NodeFSP.mkdir(folder);
+      // Junctions need no extra rights on Windows.
+      await NodeFSP.symlink(repo, root, "junction");
+      await NodeFSP.symlink(dotfiles, claudeHome, "junction");
+      await NodeFSP.writeFile(NodePath.join(repo, "CLAUDE.md"), "Use npm test.");
+      await NodeFSP.writeFile(NodePath.join(dotfiles, "CLAUDE.md"), "Run npm test.");
+      await NodeFSP.writeFile(NodePath.join(dir, "outside.md"), "Never read npm secrets.");
+      await NodeFSP.symlink(NodePath.join(dir, "outside.md"), NodePath.join(repo, "AGENTS.md"));
 
-    const found = await providerFiles({ root, claudeHome, codexHome: undefined });
-    expect(found.map((file) => file.label)).toEqual(["CLAUDE.md", "~/.claude/CLAUDE.md"]);
-    for (const file of found) expect(await readProviderFile(file.path)).toBeDefined();
-    // Reminders cite the path as it was asked for, which is how a file's owner is told.
-    const rules = await providerRules(root, "npm test", dir);
-    expect(rules.map((rule) => rule.path).sort()).toEqual([
-      NodePath.join(claudeHome, "CLAUDE.md"),
-      NodePath.join(root, "CLAUDE.md"),
-    ]);
-  } finally {
-    await NodeFSP.rm(dir, { force: true, recursive: true });
-  }
-});
+      const found = await providerFiles({ root, claudeHome, codexHome: undefined });
+      expect(found.map((file) => file.label)).toEqual(["CLAUDE.md", "~/.claude/CLAUDE.md"]);
+      for (const file of found) expect(await readProviderFile(file.path)).toBeDefined();
+      // Reminders cite the path as it was asked for, which is how a file's owner is told.
+      const rules = await providerRules(root, "npm test", dir);
+      expect(rules.map((rule) => rule.path).sort()).toEqual([
+        NodePath.join(claudeHome, "CLAUDE.md"),
+        NodePath.join(root, "CLAUDE.md"),
+      ]);
+    } finally {
+      await NodeFSP.rm(dir, { force: true, recursive: true });
+    }
+  },
+);
 
 const loaded = (content: string): LoadedFile[] => [
   {

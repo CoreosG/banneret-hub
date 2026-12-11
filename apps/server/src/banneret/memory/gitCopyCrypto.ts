@@ -14,13 +14,16 @@ const MARKER_ID = "banneret-git-copy";
 const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(MemoryCopyEnvelope));
 const encodeEnvelope = Schema.encodeSync(Schema.fromJsonString(MemoryCopyEnvelope));
 
+export const COPY_NEWER =
+  "This repository uses an encryption format this Hub cannot read. Update Banneret Hub. Nothing was copied.";
+export const COPY_ALTERED =
+  "A file in the encrypted copy was changed or damaged. Nothing was copied.";
+
 export function parseMarker(content: string) {
   try {
     return decodeEnvelope(content);
   } catch {
-    throw new Error(
-      "This repository uses an encryption format this Hub cannot read. Update Banneret Hub. Nothing was copied.",
-    );
+    throw new Error(COPY_NEWER);
   }
 }
 
@@ -67,5 +70,5 @@ export function openNoteFile(copyKey: CopyKey, folder: string, name: string, con
   } catch {
     // Reported below without the file's content.
   }
-  throw new Error("A file in the encrypted copy was changed or damaged. Nothing was copied.");
+  throw new Error(COPY_ALTERED);
 }

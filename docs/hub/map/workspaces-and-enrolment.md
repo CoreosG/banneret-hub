@@ -113,6 +113,10 @@ advertised lock support open immediately with no company locks. Leaving or losin
 discards its policy.
 A machine set to [fail closed](relay.md#capabilities) instead turns a pinned company workspace's features
 off while its relay's answers fail verification.
+A damaged saved join counts as a policy that cannot be read, not as no company rules: that workspace's
+features are off and its tool and Memory rules are unreadable until it is joined again or removed. It still
+counts as a company this machine has joined
+[apps/server/src/banneret/Features.ts].
 Policy changes use the same feature-change stream as member edits. Background work and cached tool
 calls check the effective value, and connected agents receive MCP `tools/list_changed`. Turning a
 feature off suspends new work and leaves the safety controls and limits on running work in force.
@@ -412,6 +416,11 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 - Revoking closes the machine's event streams, rebuilds snapshot heads and drops its activity facts
   [enrolment/events.go:357-371].
 - "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:371].
+- With a [signed machine policy](safety.md), a row reads **Policy outdated** or **Policy refused**, with a line
+  saying what that means there; nothing shows when all is well. This machine's row follows what its own Hub
+  verified; other rows follow the fingerprint the relay reports. A machine that refused the policy shows a banner
+  in place of company pages, with **See machine** opening this list
+  [apps/web/src/banneret/MachinePolicyControls.tsx, machinePolicy.logic.ts].
 
 ### Removing a person
 

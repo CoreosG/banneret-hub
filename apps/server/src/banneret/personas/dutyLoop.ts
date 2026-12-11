@@ -1,5 +1,5 @@
 // Banneret Hub: while this machine holds a persona's duty, gives its queued requests one at a time to
-// a fresh agent run, to judge or to do, and sends the answer to the relay. Nothing wakes it.
+// a fresh agent run, to judge or to do, and hands the answer to the desk. A run ends with its duty.
 // States: docs/hub/map/orchestrators.md, "The duty loop".
 import type { PersonaHubModel, PersonaHubNote, PersonaHubRequest } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,8 @@ type DutyPhase = "judge" | "work";
 
 export interface DutyTask {
   readonly personaId: string;
+  /** The duty session the run belongs to. */
+  readonly session: string;
   readonly model: PersonaHubModel;
   readonly phase: DutyPhase;
   readonly request: PersonaHubRequest;
@@ -24,6 +26,15 @@ interface DutyRunner<E, R> {
   readonly start: (task: DutyTask) => Effect.Effect<string, E, R>;
   /** `reply` is the last message of a run that completed. */
   readonly read: (runId: string) => Effect.Effect<DutyRunState, E, R>;
+  /** Ends a run whose duty is over, with the agent process behind it. */
+  readonly stop: (runId: string) => Effect.Effect<void, E, R>;
+}
+
+interface DutyRun {
+  readonly session: string;
+  readonly request: PersonaHubRequest;
+  readonly phase: DutyPhase;
+  readonly runId: string;
 }
 
 interface DutyRunState {
@@ -77,7 +88,7 @@ const REPORT_LIMIT = 8000;
 const TASK: Record<DutyPhase, string> = {
   judge:
     'A request is waiting for you to decide whether the persona takes it on. Decide by your instructions. Do not start the work. Reply with only this JSON object: {"decision": "accept" or "refuse", "reason": "one or two sentences"}',
-  work: "A request was accepted. Do the work within your instructions. Do not end your turn until it is done, and wait for any subagent you start: your last message is posted as the report, so write in it what you did and what you found. If you could not finish, say so and why.",
+  work: "A request was accepted. Do the work within your instructions. Do not end your turn until it is done, and wait for any subagent you start: your last message becomes the report, so write in it what you did and what you found. If you could not finish, say so and why.",
 };
 
 /** The prompt of one run. The requester's words go in as JSON, marked as data. */
@@ -108,32 +119,53 @@ function dutyPrompt(
 
 export function makeDutyLoop<E, R>(desk: PersonaDesk["duty"], runner: DutyRunner<E, R>) {
   // The one run each held persona has going.
-  const running = new Map<
-    string,
-    { readonly requestId: string; readonly phase: DutyPhase; readonly runId: string }
-  >();
+  const running = new Map<string, DutyRun>();
+  // Runs whose duty ended, kept until they have stopped.
+  const stopping = new Set<string>();
   // Requests a run could not settle. The holder sees them in the queue; a restart tries again.
   const skipped = new Set<string>();
   const key = (requestId: string, phase: DutyPhase) => `${phase}:${requestId}`;
+  const holds = (session: string) => desk.held().some((duty) => duty.session === session);
 
-  /** Sends what an ended run answered. A relay that cannot be reached is tried again next time. */
+  /** Stops every run whose duty was released, taken over or lost. */
+  const reconcile = Effect.suspend(() => {
+    for (const [personaId, run] of running)
+      if (!holds(run.session)) {
+        running.delete(personaId);
+        stopping.add(run.runId);
+      }
+    return Effect.forEach(
+      [...stopping],
+      (runId) =>
+        runner.stop(runId).pipe(
+          Effect.andThen(Effect.sync(() => void stopping.delete(runId))),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The persona duty loop could not stop a run", cause),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
+  /** Hands over what an ended run answered. A relay that cannot be reached is tried again. */
   const settle = Effect.fn("BanneretDutyLoop.settle")(function* (
     personaId: string,
-    current: { readonly requestId: string; readonly phase: DutyPhase },
+    { session, request, phase }: DutyRun,
     reply = "",
   ) {
-    const { requestId, phase } = current;
+    // Whatever a run answers once its duty is over goes nowhere; reconcile clears it away.
+    if (!holds(session)) return;
     const report = reply.trim().slice(0, REPORT_LIMIT);
     const send =
       phase === "judge"
         ? Option.map(decodeVerdict(objectIn(reply)), ({ decision, reason }) =>
-            desk.judge(personaId, requestId, decision, reason),
+            desk.judge(personaId, session, request.id, decision, reason),
           )
         : Option.map(Option.liftPredicate(report, Boolean), (text) =>
-            desk.report(personaId, requestId, text),
+            desk.report(personaId, session, request, text),
           );
     if (Option.isNone(send)) {
-      skipped.add(key(requestId, phase));
+      skipped.add(key(request.id, phase));
       running.delete(personaId);
       return;
     }
@@ -141,8 +173,8 @@ export function makeDutyLoop<E, R>(desk: PersonaDesk["duty"], runner: DutyRunner
       Effect.andThen(Effect.sync(() => void running.delete(personaId))),
       Effect.catch(({ result }) =>
         Effect.sync(() => {
-          if (result.kind === "unavailable") return;
-          skipped.add(key(requestId, phase));
+          if (result.kind === "unavailable" || !holds(session)) return;
+          skipped.add(key(request.id, phase));
           running.delete(personaId);
         }),
       ),
@@ -151,6 +183,7 @@ export function makeDutyLoop<E, R>(desk: PersonaDesk["duty"], runner: DutyRunner
 
   const step = Effect.fn("BanneretDutyLoop.step")(function* ({
     personaId,
+    session,
     model,
     note,
   }: ReturnType<PersonaDesk["duty"]["held"]>[number]) {
@@ -164,37 +197,50 @@ export function makeDutyLoop<E, R>(desk: PersonaDesk["duty"], runner: DutyRunner
       const phase =
         request.state === "judging" ? "judge" : request.state === "accepted" ? "work" : null;
       if (!phase || skipped.has(key(request.id, phase))) continue;
+      // Its report waits for the holder, or they discarded it.
+      if (phase === "work" && desk.reported(personaId, request.id)) continue;
       // A run that cannot start is not tried again every time, which would leave a thread each time.
       const runId = yield* runner
         .start({
           personaId,
+          session,
           model,
           phase,
           request,
           prompt: dutyPrompt(phase, request, note),
         })
-        .pipe(Effect.tapError(() => Effect.sync(() => skipped.add(key(request.id, phase)))));
-      running.set(personaId, { requestId: request.id, phase, runId });
+        .pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              if (holds(session)) skipped.add(key(request.id, phase));
+            }),
+          ),
+        );
+      running.set(personaId, { session, request, phase, runId });
+      // The duty may have ended while the run was starting.
+      yield* reconcile;
       return;
     }
   });
 
   return {
+    reconcile,
     /** One look at every duty this machine holds. */
-    tick: Effect.suspend(() => {
-      const held = desk.held();
-      for (const personaId of running.keys())
-        if (!held.some((duty) => duty.personaId === personaId)) running.delete(personaId);
-      return Effect.forEach(
-        held,
-        (duty) =>
-          step(duty).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("The persona duty loop could not take its next step", cause),
-            ),
+    tick: reconcile.pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          Effect.forEach(
+            desk.held(),
+            (duty) =>
+              step(duty).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("The persona duty loop could not take its next step", cause),
+                ),
+              ),
+            { discard: true },
           ),
-        { discard: true },
-      );
-    }),
+        ),
+      ),
+    ),
   };
 }

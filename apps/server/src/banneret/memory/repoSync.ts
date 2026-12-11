@@ -1,6 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - names the key's secret by hash and mints pending ids.
 import * as NodeCrypto from "node:crypto";
-import type { MemoryGitKeyInput, MemoryGitKeyView } from "@t3tools/contracts";
+import {
+  MEMORY_PHRASE_REFUSED,
+  type MemoryGitKeyInput,
+  type MemoryGitKeyView,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -8,6 +12,7 @@ import type * as Secrets from "../../auth/ServerSecretStore.ts";
 import { deriveCopyKey, generateRecoveryPhrase, newCopySalt } from "./copyCrypto.ts";
 import {
   COPY_LOCKED,
+  COPY_UNENCRYPTED,
   copyGate,
   heldCopyKey,
   readCopyMarker,
@@ -18,7 +23,7 @@ import {
   type CopyKeys,
   type VerifyRemote,
 } from "./gitCopy.ts";
-import { opensMarker } from "./gitCopyCrypto.ts";
+import { COPY_ALTERED, COPY_NEWER, opensMarker } from "./gitCopyCrypto.ts";
 import type { CopyKey } from "./relayCopy.ts";
 import { withNotes } from "./store.ts";
 
@@ -38,6 +43,13 @@ const pending = new Map<
   { file: string; url: string; from: CopyKey | undefined; to: CopyKey; expires: number }
 >();
 const PENDING_MS = 15 * 60_000;
+
+/** The saved sync statuses that mean copying has stopped, by reason. */
+const STOPPED = new Map<string, NonNullable<MemoryGitKeyView["stopped"]>>([
+  [COPY_UNENCRYPTED, "missing"],
+  [COPY_ALTERED, "altered"],
+  [COPY_NEWER, "newer"],
+]);
 
 /** One secret per note store and salt. Its value is the 32-byte derived key, nothing else. */
 export function gitCopyKeys(
@@ -112,7 +124,8 @@ export function repoCommands(
       status: s.repo.setting().status,
     }));
     const state = !salt ? "off" : (await ctx.keys?.get(salt)) ? "on" : "locked";
-    return { state, status, ...extra };
+    const stopped = STOPPED.get(status);
+    return { state, status, ...(stopped ? { stopped } : {}), ...extra };
   };
   const destination = async () => {
     if (!ctx.keys) throw new Error("This Hub cannot keep a copy key.");
@@ -164,8 +177,7 @@ export function repoCommands(
     if (!marker) throw new Error("This repository is not encrypted.");
     const { salt } = marker;
     const copyKey = { salt, key: await deriveCopyKey(Redacted.value(phrase), salt) };
-    if (!opensMarker(copyKey, marker))
-      throw new Error("This recovery phrase does not open the repository.");
+    if (!opensMarker(copyKey, marker)) throw new Error(MEMORY_PHRASE_REFUSED);
     await keys.set(copyKey);
     open((s) => s.repo.encrypt(salt));
     await runSync();

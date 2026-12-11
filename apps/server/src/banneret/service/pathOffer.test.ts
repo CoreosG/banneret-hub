@@ -14,6 +14,9 @@ import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
 import { offerPathOnFirstRun } from "./firstRun.ts";
 import { MarkerState, offerPathSetup, shellPathSetup, windowsPathCommand } from "./pathOffer.ts";
 
+// Skipped on Windows: these edit POSIX shell profiles, and Windows keeps PATH in the registry.
+const windows = HostProcess.Platform.defaultValue() === "win32";
+
 const setup = Effect.fn("test.path_offer_setup")(function* (
   options: {
     readonly platform?: NodeJS.Platform;
@@ -59,18 +62,22 @@ const setup = Effect.fn("test.path_offer_setup")(function* (
 const output = Effect.map(TestConsole.logLines, (lines) => lines.join("\n"));
 
 it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH offer", (it) => {
-  it.effect.each([
-    ["linux", "/bin/zsh", ".zshrc", 'export PATH="$PATH:$HOME/.local/bin"'],
-    ["darwin", "/bin/zsh", ".zshrc", 'export PATH="$PATH:$HOME/.local/bin"'],
-    ["linux", "/bin/bash", ".bashrc", 'export PATH="$PATH:$HOME/.local/bin"'],
-    ["darwin", "/bin/bash", ".bash_profile", 'export PATH="$PATH:$HOME/.local/bin"'],
-    [
-      "linux",
-      "/usr/bin/fish",
-      ".config/fish/config.fish",
-      "fish_add_path --append --path $HOME/.local/bin",
-    ],
-  ] as const)("on yes, appends the line for %s %s to %s", ([platform, shell, file, line]) =>
+  it.effect.each(
+    (
+      [
+        ["linux", "/bin/zsh", ".zshrc", 'export PATH="$PATH:$HOME/.local/bin"'],
+        ["darwin", "/bin/zsh", ".zshrc", 'export PATH="$PATH:$HOME/.local/bin"'],
+        ["linux", "/bin/bash", ".bashrc", 'export PATH="$PATH:$HOME/.local/bin"'],
+        ["darwin", "/bin/bash", ".bash_profile", 'export PATH="$PATH:$HOME/.local/bin"'],
+        [
+          "linux",
+          "/usr/bin/fish",
+          ".config/fish/config.fish",
+          "fish_add_path --append --path $HOME/.local/bin",
+        ],
+      ] as const
+    ).filter(() => !windows),
+  )("on yes, appends the line for %s %s to %s", ([platform, shell, file, line]) =>
     Effect.gen(function* () {
       const harness = yield* setup({ platform, shell });
       assert.isTrue(yield* harness.offer());
@@ -84,7 +91,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
     }),
   );
 
-  it.effect("keeps what the file already has, and adds the folder last", () =>
+  it.effect.skipIf(windows)("keeps what the file already has, and adds the folder last", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       const before = 'export PATH="/opt/mine:$PATH"\n# last comment';
@@ -97,10 +104,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
     }),
   );
 
-  it.effect.each([
-    ["no", false],
-    ["quitting the prompt", undefined],
-  ] as const)("on %s, changes no file and prints the line", ([, answer]) =>
+  it.effect.each(
+    (
+      [
+        ["no", false],
+        ["quitting the prompt", undefined],
+      ] as const
+    ).filter(() => !windows),
+  )("on %s, changes no file and prints the line", ([, answer]) =>
     Effect.gen(function* () {
       const harness = yield* setup({ answer });
       yield* harness.write(".zshrc", "mine\n");
@@ -110,24 +121,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
     }),
   );
 
-  it.effect("without a terminal, asks nothing, changes no file and prints the line", () =>
-    Effect.gen(function* () {
-      for (const [platform, shell] of [
-        ["linux", "/bin/zsh"],
-        ["darwin", "/bin/bash"],
-      ] as const) {
-        const harness = yield* setup({ platform, shell, interactive: false });
-        assert.isTrue(yield* harness.offer());
-        assert.deepEqual(harness.questions, []);
-        assert.deepEqual(yield* harness.files, []);
-      }
-      const printed = yield* output;
-      assert.include(printed, `>> ~/.zshrc`);
-      assert.include(printed, `>> ~/.bash_profile`);
-    }),
+  it.effect.skipIf(windows)(
+    "without a terminal, asks nothing, changes no file and prints the line",
+    () =>
+      Effect.gen(function* () {
+        for (const [platform, shell] of [
+          ["linux", "/bin/zsh"],
+          ["darwin", "/bin/bash"],
+        ] as const) {
+          const harness = yield* setup({ platform, shell, interactive: false });
+          assert.isTrue(yield* harness.offer());
+          assert.deepEqual(harness.questions, []);
+          assert.deepEqual(yield* harness.files, []);
+        }
+        const printed = yield* output;
+        assert.include(printed, `>> ~/.zshrc`);
+        assert.include(printed, `>> ~/.bash_profile`);
+      }),
   );
 
-  it.effect.each([[".profile"], [".bash_login"]] as const)(
+  it.effect.each(([[".profile"], [".bash_login"]] as const).filter(() => !windows))(
     "a new ~/.bash_profile loads the %s it would otherwise hide",
     ([hidden]) =>
       Effect.gen(function* () {
@@ -255,7 +268,7 @@ const updatedInPlace = Effect.fn("test.path_offer_updated_in_place")(function* (
 const pathLine = 'export PATH="$PATH:$HOME/.local/bin"';
 
 it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH offer", (it) => {
-  it.effect("asks once, and on yes appends the folder", () =>
+  it.effect.skipIf(windows)("asks once, and on yes appends the folder", () =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace();
       assert.isTrue(yield* harness.firstRun());
@@ -266,7 +279,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect("on no, changes no file, prints the line and does not ask again", () =>
+  it.effect.skipIf(windows)("on no, changes no file, prints the line and does not ask again", () =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace({ answer: false });
       assert.isTrue(yield* harness.firstRun());
@@ -277,7 +290,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect("takes no answer in 30 s as no, and runs the command", () =>
+  it.effect.skipIf(windows)("takes no answer in 30 s as no, and runs the command", () =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace({ answer: "never" });
       const run = yield* Effect.forkChild(harness.firstRun());
@@ -288,7 +301,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect("does not run the command when the person quits the question", () =>
+  it.effect.skipIf(windows)("does not run the command when the person quits the question", () =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace({ answer: undefined });
       assert.isFalse(yield* harness.firstRun());
@@ -310,24 +323,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect("asks nothing again, and does not block, when the marker cannot be written", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const harness = yield* updatedInPlace();
-      const runtimeDir = path.join(harness.home, ".banneret/runtime");
-      // A folder that cannot be written to; opened again so the temporary home can be removed.
-      yield* fs.chmod(runtimeDir, 0o555);
-      yield* Effect.addFinalizer(() => fs.chmod(runtimeDir, 0o755).pipe(Effect.ignore));
-      const state = { failed: false };
-      const attempt = harness.firstRun().pipe(Effect.provideService(MarkerState, state));
-      assert.isTrue(yield* attempt);
-      assert.isTrue(state.failed);
-      assert.isTrue(yield* attempt);
-      assert.isUndefined(yield* harness.read(".zshrc"));
-      // The question comes after the marker, so a marker that cannot be kept means no question.
-      assert.deepEqual(harness.questions, []);
-    }),
+  it.effect.skipIf(windows)(
+    "asks nothing again, and does not block, when the marker cannot be written",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const harness = yield* updatedInPlace();
+        const runtimeDir = path.join(harness.home, ".banneret/runtime");
+        // A folder that cannot be written to; opened again so the temporary home can be removed.
+        yield* fs.chmod(runtimeDir, 0o555);
+        yield* Effect.addFinalizer(() => fs.chmod(runtimeDir, 0o755).pipe(Effect.ignore));
+        const state = { failed: false };
+        const attempt = harness.firstRun().pipe(Effect.provideService(MarkerState, state));
+        assert.isTrue(yield* attempt);
+        assert.isTrue(state.failed);
+        assert.isTrue(yield* attempt);
+        assert.isUndefined(yield* harness.read(".zshrc"));
+        // The question comes after the marker, so a marker that cannot be kept means no question.
+        assert.deepEqual(harness.questions, []);
+      }),
   );
 
   it.effect("asks nothing when the command is on PATH", () =>
@@ -338,7 +353,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect("does not ask after `install` asked in the same home", () =>
+  it.effect.skipIf(windows)("does not ask after `install` asked in the same home", () =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace({ answer: false });
       yield* harness.run(
@@ -352,10 +367,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("first run PATH 
     }),
   );
 
-  it.effect.each([
-    ["a ~/.profile that never loads ~/.bashrc", "export MINE=1\n", ".profile"],
-    ["a ~/.profile that loads ~/.bashrc", ". ~/.bashrc\n", ".bashrc"],
-  ] as const)("for Linux bash with only %s, writes where login reads", ([, profile, file]) =>
+  it.effect.each(
+    (
+      [
+        ["a ~/.profile that never loads ~/.bashrc", "export MINE=1\n", ".profile"],
+        ["a ~/.profile that loads ~/.bashrc", ". ~/.bashrc\n", ".bashrc"],
+      ] as const
+    ).filter(() => !windows),
+  )("for Linux bash with only %s, writes where login reads", ([, profile, file]) =>
     Effect.gen(function* () {
       const harness = yield* updatedInPlace({ shell: "/bin/bash" });
       yield* harness.write(".profile", profile);

@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
-import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import { BanneretEnrolment, enterpriseWorkspaceId } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { retryLockedRename } from "./retryLockedRename.ts";
 
@@ -48,9 +48,12 @@ export interface FeatureService {
     origin?: string,
     localWorkspaceId?: string,
   ) => Effect.Effect<CompanyMemoryPolicy | null | undefined>;
-  /** The companies this machine has joined, including a join in repair that still holds a policy. */
+  /**
+   * The companies this machine has joined, including a join in repair that still holds a policy and a
+   * damaged saved join, whose relay origin is unknown.
+   */
   readonly joinedCompanies: Effect.Effect<
-    ReadonlyArray<{ readonly relayOrigin: string; readonly workspaceId: string }>
+    ReadonlyArray<{ readonly relayOrigin?: string; readonly workspaceId: string }>
   >;
   readonly set: (choice: BanneretFeatureChoice) => Effect.Effect<void, BanneretFeatureError>;
   readonly watch: Stream.Stream<BanneretFeatureSettings>;
@@ -88,6 +91,27 @@ export const machineFeatureEnabled = Effect.fn("BanneretFeatures.forMachine")(
   },
   Effect.orElseSucceed(() => false),
 );
+
+/**
+ * A company workspace's enrolment and feature policy, found by relay origin or else by workspace id.
+ * The policy is `null` when it cannot be read, which includes a damaged saved join: that one reports
+ * "not joined", and would otherwise read as a company with no rules.
+ */
+export const readCompanyPolicy = Effect.fn("BanneretFeatures.companyPolicy")(function* (
+  origin?: string,
+  localWorkspaceId?: string,
+) {
+  const enrolment = yield* BanneretEnrolment;
+  const view =
+    origin !== undefined
+      ? yield* enrolment.status(origin)
+      : localWorkspaceId !== undefined
+        ? (yield* enrolment.list).find((entry) => entry.workspaceId === localWorkspaceId)
+        : undefined;
+  const id = origin !== undefined ? enterpriseWorkspaceId(origin) : localWorkspaceId;
+  const damaged = id !== undefined && (yield* enrolment.unreadableWorkspaces).includes(id);
+  return { view, damaged, policy: damaged ? null : view?.featurePolicy };
+});
 
 export const unavailableMessage = "feature_unavailable: This feature is off in this workspace.";
 
@@ -170,15 +194,21 @@ export const layer = Layer.effect(
         Stream.prepend(Stream.fromSubscription(subscription), [undefined]),
       ),
     );
-    const policiesOf = (views: Effect.Success<typeof enrolment.list>) =>
-      Object.fromEntries(
-        views.flatMap((view) =>
+    const policiesOf = (
+      views: Effect.Success<typeof enrolment.list>,
+      damaged: ReadonlyArray<string>,
+    ) =>
+      Object.fromEntries([
+        ...views.flatMap((view) =>
           // A replacement approval carries the last verified policy until it is set up.
           view.featurePolicy !== undefined ? [[view.workspaceId, view.featurePolicy] as const] : [],
         ),
-      );
+        ...damaged.map((workspaceId) => [workspaceId, null] as const),
+      ]);
     const policyChanges = membershipChanges.pipe(
-      Stream.mapEffect(() => Effect.map(enrolment.list, policiesOf)),
+      Stream.mapEffect(() =>
+        Effect.zipWith(enrolment.list, enrolment.unreadableWorkspaces, policiesOf),
+      ),
       Stream.changes,
       Stream.drop(1),
       Stream.as(undefined),
@@ -186,7 +216,7 @@ export const layer = Layer.effect(
     const visible = Effect.gen(function* () {
       const views = yield* enrolment.list;
       const members = new Map(views.map((view) => [view.workspaceId, member(view)]));
-      const policies = policiesOf(views);
+      const policies = policiesOf(views, yield* enrolment.unreadableWorkspaces);
       return {
         choices: choices.flatMap(({ memberId, ...choice }) =>
           memberId ===
@@ -198,38 +228,43 @@ export const layer = Layer.effect(
         ...(problem !== undefined && { problem }),
       };
     });
-    const viewFor = Effect.fn("BanneretFeatures.view")(function* (
-      origin?: string,
-      localWorkspaceId?: string,
-    ) {
-      return origin !== undefined
-        ? yield* enrolment.status(origin)
-        : localWorkspaceId !== undefined
-          ? (yield* enrolment.list).find((entry) => entry.workspaceId === localWorkspaceId)
-          : undefined;
-    });
-    return {
-      joinedCompanies: Effect.map(enrolment.list, (views) =>
-        views.filter((view) => view.state === "configured" || view.featurePolicy !== undefined),
+    const companyPolicy = (origin?: string, localWorkspaceId?: string) =>
+      readCompanyPolicy(origin, localWorkspaceId).pipe(
+        Effect.provideService(BanneretEnrolment, enrolment),
+      );
+    const service = {
+      joinedCompanies: Effect.zipWith(
+        enrolment.list,
+        enrolment.unreadableWorkspaces,
+        (views, damaged) => {
+          const joined = views.filter(
+            (view) => view.state === "configured" || view.featurePolicy !== undefined,
+          );
+          const known = new Set(joined.map((view) => view.workspaceId));
+          return [
+            ...joined,
+            ...damaged.filter((id) => !known.has(id)).map((workspaceId) => ({ workspaceId })),
+          ];
+        },
       ),
       toolPolicy: Effect.fn("BanneretFeatures.toolPolicy")(function* (origin, localWorkspaceId) {
-        const view = yield* viewFor(origin, localWorkspaceId);
-        return view?.featurePolicy === null ? null : view?.featurePolicy?.tools;
+        const { policy } = yield* companyPolicy(origin, localWorkspaceId);
+        return policy === null ? null : policy?.tools;
       }),
       memoryPolicy: Effect.fn("BanneretFeatures.memoryPolicy")(
         function* (origin, localWorkspaceId) {
-          const view = yield* viewFor(origin, localWorkspaceId);
-          return view?.featurePolicy === null ? null : view?.featurePolicy?.memoryScopes;
+          const { policy } = yield* companyPolicy(origin, localWorkspaceId);
+          return policy === null ? null : policy?.memoryScopes;
         },
       ),
       enabled: Effect.fn("BanneretFeatures.enabled")(function* (feature, origin, localWorkspaceId) {
-        const view = yield* viewFor(origin, localWorkspaceId);
+        const { view, policy } = yield* companyPolicy(origin, localWorkspaceId);
         const workspaceId = view?.workspaceId ?? localWorkspaceId ?? null;
         const memberId = view ? member(view) : null;
         return banneretFeatureEnabled(feature, (key) =>
           banneretFeatureValue(
             key,
-            view?.featurePolicy,
+            policy,
             choices.find(
               (choice) =>
                 choice.workspaceId === workspaceId &&
@@ -304,6 +339,13 @@ export const layer = Layer.effect(
       ),
       changes: Stream.merge(changes, policyChanges),
     } satisfies FeatureService;
+    // Each enrolment asks before it sends usage or board tasks to its relay, and until it is handed
+    // this it sends them regardless. The relay feed hands it over too, but only once the routes start.
+    for (const view of yield* enrolment.list) {
+      const relay = yield* enrolment.relay(view.relayOrigin);
+      if (relay?.installFeatureChoices) yield* relay.installFeatureChoices(service.enabled);
+    }
+    return service;
   }),
 );
 

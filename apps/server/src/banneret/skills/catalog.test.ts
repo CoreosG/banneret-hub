@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { joinText } from "../agents/join.ts";
 import { defaults, defaultsFor, mergeSkills, projectSkills } from "./catalog.ts";
 
@@ -69,16 +70,22 @@ it("leaves the take rules to a workspace's own take-a-task", () => {
   expect(own).toContain("Read take-a-task with banneret_skills_get and follow it.");
 });
 
-it("loads project procedures from the calling checkout and ignores links out of it", async () => {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-skills-"));
-  try {
-    const folder = NodePath.join(root, "skills", "release");
-    await NodeFSP.mkdir(folder, { recursive: true });
-    const text = "---\nname: release\ndescription: Release the app.\n---\nCheck the tag.";
-    await NodeFSP.writeFile(NodePath.join(folder, "SKILL.md"), text);
-    await NodeFSP.symlink(root, NodePath.join(root, "skills", "outside"));
-    expect(await projectSkills(root)).toMatchObject([{ name: "release", text, layer: "project" }]);
-  } finally {
-    await NodeFSP.rm(root, { recursive: true, force: true });
-  }
-});
+// Needs permission to create symlinks (Windows: Developer Mode).
+it.skipIf(!symlinksSupported)(
+  "loads project procedures from the calling checkout and ignores links out of it",
+  async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hub-skills-"));
+    try {
+      const folder = NodePath.join(root, "skills", "release");
+      await NodeFSP.mkdir(folder, { recursive: true });
+      const text = "---\nname: release\ndescription: Release the app.\n---\nCheck the tag.";
+      await NodeFSP.writeFile(NodePath.join(folder, "SKILL.md"), text);
+      await NodeFSP.symlink(root, NodePath.join(root, "skills", "outside"));
+      expect(await projectSkills(root)).toMatchObject([
+        { name: "release", text, layer: "project" },
+      ]);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -50,6 +50,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   fromRunner,
@@ -3563,16 +3564,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             body: "Body",
           });
 
-        // A project opened through a symlink to a subdirectory is still this repository.
-        NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
-        const linkedDir = NodePath.join(yield* makeTempDir("t3code-git-manager-link-"), "app");
-        NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
-        const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
-        yield* open(sibling, "feature/sibling", linkedDir);
-        expect(yield* remoteHead("feature/sibling")).toBe(
-          (yield* runGit(siblingDir, ["rev-parse", "HEAD"])).stdout.trim(),
-        );
-        expect(created(sibling.providerCalls)).toMatchObject([{ headSelector: "feature/sibling" }]);
+        // Needs permission to create symlinks (Windows: Developer Mode).
+        if (symlinksSupported) {
+          // A project opened through a symlink to a subdirectory is still this repository.
+          NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
+          const linkedDir = NodePath.join(yield* makeTempDir("t3code-git-manager-link-"), "app");
+          NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
+          const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
+          yield* open(sibling, "feature/sibling", linkedDir);
+          expect(yield* remoteHead("feature/sibling")).toBe(
+            (yield* runGit(siblingDir, ["rev-parse", "HEAD"])).stdout.trim(),
+          );
+          expect(created(sibling.providerCalls)).toMatchObject([
+            { headSelector: "feature/sibling" },
+          ]);
+        }
 
         // A branch no worktree has checked out is refused, never swapped for the caller's own.
         const refused = yield* makeManager();

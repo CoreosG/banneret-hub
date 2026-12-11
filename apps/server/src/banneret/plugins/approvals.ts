@@ -63,7 +63,7 @@ import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import {
   callSetting,
-  companyRefuses,
+  companyRefusal,
   offMessage,
   personTurnRevision,
   registerBuiltinTool,
@@ -194,8 +194,8 @@ interface Machine {
   answering: (thread: ThreadId) => Effect.Effect<boolean, McpSchema.InvalidParams>;
   /** Whether the person confirmed the device behind a linked machine's session. */
   confirmedDevice: (sessionId: string) => Effect.Effect<boolean>;
-  /** Whether the company's tool policy refuses a built-in tool in this thread. */
-  refuses: (thread: ThreadId, name: string) => Effect.Effect<boolean>;
+  /** What to tell the agent when the company refuses a built-in tool in this thread. */
+  refusal: (thread: ThreadId, name: string) => Effect.Effect<string | undefined>;
   updates: Stream.Stream<number>;
   submit: (
     scope: McpInvocationScope,
@@ -373,8 +373,11 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         if (scope?.client?.linked && scope.client.access === "read-only")
           return yield* error("This link is read only.");
         const machine = scope && machines.get(scope.environmentId);
-        if (scope?.thread && machine && (yield* machine.refuses(scope.thread.threadId, tool.name)))
-          return resultError(offMessage(tool.name));
+        const refusal =
+          scope?.thread && machine
+            ? yield* machine.refusal(scope.thread.threadId, tool.name)
+            : undefined;
+        if (refusal) return resultError(refusal);
         return yield* handle(args).pipe(Effect.provideService(replay, undefined));
       }
       if ((yield* replay) === tool.name) {
@@ -607,10 +610,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             if (ctx.reads ? level === "none" : level !== "read_write")
               return yield* error("This source no longer has write access.");
             // The person or their company may have turned the row Off since the call was held.
-            const off = policy?.approvals
-              ? (yield* callSetting(threads, thread, row.source, row.name)).value === "off"
-              : yield* companyRefuses(threads, thread, row.source, row.name);
-            if (off) return yield* error(offMessage(row.name));
+            const refusal = !policy?.approvals
+              ? yield* companyRefusal(threads, thread, row.source, row.name)
+              : (yield* callSetting(threads, thread, row.source, row.name)).value === "off"
+                ? offMessage(row.name)
+                : undefined;
+            if (refusal) return yield* error(refusal);
           });
           const remote = remoteEnvironment(args, ctx.caller.environmentId);
           if (listed && row.authorized !== "person") return yield* error(sensitiveApprovalRequired);
@@ -935,8 +940,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             Effect.provideContext(services),
             Effect.orElseSucceed(() => false),
           ),
-        refuses: (thread, name) =>
-          companyRefuses(threads, thread, toolkitSource, name).pipe(
+        refusal: (thread, name) =>
+          companyRefusal(threads, thread, toolkitSource, name).pipe(
             Effect.provideContext(services),
           ),
         updates: SubscriptionRef.changes(revision),
@@ -972,12 +977,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             const setting = approvals
               ? yield* callSetting(threads, thread, source, name)
               : undefined;
-            if (
-              setting
-                ? setting.value === "off"
-                : yield* companyRefuses(threads, thread, source, name)
-            )
-              return resultError(offMessage(name));
+            const refusal = !setting
+              ? yield* companyRefusal(threads, thread, source, name)
+              : setting.value === "off"
+                ? offMessage(name)
+                : undefined;
+            if (refusal) return resultError(refusal);
             const records = yield* threads.getThreadRecords(thread, ["runs"], {
               runIds: [shell.activeRunId],
             });

@@ -15,6 +15,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
@@ -199,37 +200,40 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
 });
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
-  it.effect("replaces a legacy symlink with a script that execs the new version", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
-      const launcher = path.join(root, "bin/t3");
-      for (const file of [oldExe, newExe]) {
-        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, "");
-      }
-      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      yield* fs.symlink(oldExe, launcher);
-      const script = path.join(root, "bin/t3-script");
-      yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
-      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "replaces a legacy symlink with a script that execs the new version",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+        const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
+        const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+        const launcher = path.join(root, "bin/t3");
+        for (const file of [oldExe, newExe]) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.writeFileString(file, "");
+        }
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.symlink(oldExe, launcher);
+        const script = path.join(root, "bin/t3-script");
+        yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
+        yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
 
-      const repointed = yield* repointLauncher({
-        launchedAs: launcher,
-        baseDir: root,
-        targetEntryPath: newExe,
-      });
+        const repointed = yield* repointLauncher({
+          launchedAs: launcher,
+          baseDir: root,
+          targetEntryPath: newExe,
+        });
 
-      assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
-      for (const file of [launcher, script]) {
-        assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
-      }
-      // Replaced, not written through.
-      assert.equal(yield* fs.readFileString(oldExe), "");
-    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+        assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
+        for (const file of [launcher, script]) {
+          assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
+        }
+        // Replaced, not written through.
+        assert.equal(yield* fs.readFileString(oldExe), "");
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("repoints a recorded Windows launcher outside PATH", () =>
@@ -350,16 +354,19 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect.each([
-    { name: "no launcher records", recorded: undefined },
-    { name: "an empty launcher record", recorded: "" },
-    { name: "whole launcher records", recorded: "/opt/t3\n" },
-    { name: "Windows launcher records", recorded: "C:\\t3.cmd\r\n" },
-    // An interrupted append cut this record short.
-    { name: "an unterminated launcher record", recorded: "/opt/t" },
-    // Another process's append is cut short after t3 update reads the records.
-    { name: "a record cut short after the read", recorded: "/opt/t3\n", cut: "/opt/t" },
-  ])("keeps the runtime a repointed launcher off PATH points at with $name", ({ recorded, cut }) =>
+  // Every case needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.each(
+    [
+      { name: "no launcher records", recorded: undefined },
+      { name: "an empty launcher record", recorded: "" },
+      { name: "whole launcher records", recorded: "/opt/t3\n" },
+      { name: "Windows launcher records", recorded: "C:\\t3.cmd\r\n" },
+      // An interrupted append cut this record short.
+      { name: "an unterminated launcher record", recorded: "/opt/t" },
+      // Another process's append is cut short after t3 update reads the records.
+      { name: "a record cut short after the read", recorded: "/opt/t3\n", cut: "/opt/t" },
+    ].filter(() => symlinksSupported),
+  )("keeps the runtime a repointed launcher off PATH points at with $name", ({ recorded, cut }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -415,7 +422,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect("leaves a plain copy or a foreign symlink alone", () =>
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)("leaves a plain copy or a foreign symlink alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

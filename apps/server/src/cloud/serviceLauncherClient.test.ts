@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ProcessRunner from "../processRunner.ts";
 import { SERVICE_LOG_MAX_BYTES } from "../serviceLauncher.ts";
 import { BOOT_SERVICE_PLIST_FILE } from "./bootService.ts";
@@ -62,10 +63,13 @@ const makeClient = (host: FakeLauncherProcess, currentVersion: string) =>
   );
 
 // regression: #34502 a remote update never replaces the launcher, so an installed one stays protocol 3
-it.effect.each([
-  { protocol: 3, launcherHome: "service spelling" },
-  { protocol: 3, launcherHome: "symlink to the service home" },
-])(
+// Every case needs permission to create symlinks (Windows: Developer Mode).
+it.effect.each(
+  [
+    { protocol: 3, launcherHome: "service spelling" },
+    { protocol: 3, launcherHome: "symlink to the service home" },
+  ].filter(() => symlinksSupported),
+)(
   "waits for a protocol-$protocol launcher to commit, then moves owned launchers using a $launcherHome",
   ({ protocol, launcherHome }) =>
     Effect.gen(function* () {
@@ -246,7 +250,8 @@ it.effect("ignores launcher context inherited without an IPC channel", () =>
 );
 
 it.layer(NodeServices.layer)("self-update launchers", (it) => {
-  it.effect(
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
     "updates custom install and PATH launchers, including versions older than fromVersion",
     () =>
       Effect.gen(function* () {
@@ -309,33 +314,36 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
-  it.effect("leaves unowned install files and PATH symlinks untouched after self-update", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const installed = path.join(root, ".local/bin/t3");
-      const onPath = path.join(root, "bin/t3");
-      const foreign = path.join(root, "other-home/runtime/versions/1.0.0/t3");
-      const target = path.join(baseDir, "runtime/versions/2.0.0/t3");
-      for (const file of [installed, foreign, target]) {
-        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, "user-owned file");
-      }
-      yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
-      yield* fs.symlink(foreign, onPath);
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "leaves unowned install files and PATH symlinks untouched after self-update",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+        const baseDir = path.join(root, ".t3");
+        const installed = path.join(root, ".local/bin/t3");
+        const onPath = path.join(root, "bin/t3");
+        const foreign = path.join(root, "other-home/runtime/versions/1.0.0/t3");
+        const target = path.join(baseDir, "runtime/versions/2.0.0/t3");
+        for (const file of [installed, foreign, target]) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.writeFileString(file, "user-owned file");
+        }
+        yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
+        yield* fs.symlink(foreign, onPath);
 
-      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          HOME: root,
-          PATH: path.dirname(onPath),
-        }),
-      );
+        yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            HOME: root,
+            PATH: path.dirname(onPath),
+          }),
+        );
 
-      assert.equal(yield* fs.readFileString(installed), "user-owned file");
-      assert.equal(yield* fs.readLink(onPath), foreign);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        assert.equal(yield* fs.readFileString(installed), "user-owned file");
+        assert.equal(yield* fs.readLink(onPath), foreign);
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 });
 

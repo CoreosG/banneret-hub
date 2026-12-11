@@ -204,6 +204,9 @@ const launchCodex = (
     }),
   );
 
+// Agent scopes are Linux cgroups; the tests that read the group's files skip on Windows.
+const windows = HostProcess.Platform.defaultValue() === "win32";
+
 describe("AgentScope service", () => {
   it.effect("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
@@ -225,7 +228,7 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.effect(
+  it.effect.skipIf(windows)(
     "keeps shared Codex scopes running without attributing their OOM to the launch thread",
     () =>
       withFakeSystemd(({ scope, units, calls }) =>
@@ -258,7 +261,7 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect.each([{ oomPolicy: true }, { oomPolicy: false }])(
+  it.effect.each([{ oomPolicy: true }, { oomPolicy: false }].filter(() => !windows))(
     "Force stop kills a thread's own scope but never a shared Codex scope (OOM policy $oomPolicy)",
     ({ oomPolicy }) =>
       withFakeSystemd(
@@ -372,7 +375,7 @@ describe("AgentScope service", () => {
     }),
   );
 
-  it.effect("stops leftover processes only in an active agent scope", () =>
+  it.effect.skipIf(windows)("stops leftover processes only in an active agent scope", () =>
     withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
       Effect.gen(function* () {
         const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });

@@ -22,6 +22,7 @@ import {
   type AssetResource,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
+import { projectPathKey } from "../banneret/relay/Facts.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Workspaces from "../banneret/Workspaces.ts";
 import { issueAssetUrl } from "../assets/AssetAccess.ts";
@@ -141,7 +142,7 @@ const layerRpcRoute = HttpRouter.add(
           ...(companyKind === "enterprise" && {
             relay: { origin: "https://relay.test", displayName: "Company" },
           }),
-          projectKeys: [`path:${env}:${companyRoot}`],
+          projectKeys: [projectPathKey(env, companyRoot)],
           updatedAt: `2026-01-01T00:00:${String(registrations++).padStart(2, "0")}Z`,
         },
       ],

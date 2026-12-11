@@ -3,7 +3,7 @@
 ## Status
 
 Approved PRD · 2026-12-01. Partly built. The Hub service and relay-v1 contract cover pause admission and
-resume. Company UI and deployment of the relay contract are pending.
+resume, and the company UI (R5, and the member's banner) is built. Deployment of the relay contract is pending.
 
 ## Current behaviour
 
@@ -91,6 +91,9 @@ does not, because the person's own pause from Stop is still on.
 
 Agent decision, pending review: force-stopped runs are reported in the pause status and the server log, with no
 new UI.
+
+Agent decision, pending review: the paused-company banner shows to admins too, since their automatic work
+waits as well.
 
 ## Folds into
 

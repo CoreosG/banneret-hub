@@ -28,6 +28,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { LocalSecretPolicy } from "../banneret/safety/localSecretPolicy.ts";
+import { redactRecordEvent } from "../banneret/safety/recordSecrets.ts";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
@@ -147,6 +149,7 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
+  const secrets = yield* LocalSecretPolicy;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -296,11 +299,17 @@ const make = Effect.gen(function* () {
                   "messages",
                   "runs",
                 ]);
-                const changed = thread.messages.flatMap((message, index) =>
-                  stored[index]?.role === message.role && stored[index]?.text === message.text
+                const changed = thread.messages.flatMap((message, index) => {
+                  const events = messageEvents({ threadId, index, message });
+                  const held = stored[index];
+                  if (held?.role !== message.role) return events;
+                  // What is stored is masked where the transcript looked like a secret.
+                  const safe = redactRecordEvent(events[0]!, secrets.scanners(), held);
+                  return held.text === message.text ||
+                    (safe.type === "message.updated" && held.text === safe.payload.text)
                     ? []
-                    : messageEvents({ threadId, index, message }),
-                );
+                    : events;
+                });
                 if (changed.length === 0 && stored.length === thread.messages.length) return true;
                 if (runs.length > 0 || stored.length > thread.messages.length) return false;
                 const events = [

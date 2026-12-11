@@ -43,6 +43,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as Features from "../banneret/Features.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSwitchService from "./ProviderSwitchService.ts";
@@ -451,7 +452,9 @@ export const layer = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
-);
+  // Banneret Hub: sessions apply the feature switches. A layer built without the service gets its
+  // default, which has every feature on.
+).pipe(Layer.provideMerge(Features.layer));
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(
@@ -492,6 +495,9 @@ export const layerProduction = Layer.mergeAll(
       Layer.provide(Layer.merge(ProjectionStore.layer, layerManagedProjectFoldersProvided)),
     ),
   ),
+  // Banneret Hub: below safeguards and scheduled tasks, which ask it, and above the enrolment,
+  // whose company policy it reads. The routes get this one too.
+  Layer.provideMerge(Features.layer),
   Layer.provideMerge(Enrol.layer.pipe(Layer.provide(layerThreadManagementProvided))),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

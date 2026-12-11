@@ -98,10 +98,13 @@ function makeWireTee() {
   let runtimeCount = 0;
   const attachRuntime = () => {
     runtimeCount += 1;
-    if (runtimeCount > 1) wire.push({ direction: "respawn" });
+    const runtime = runtimeCount;
+    if (runtime > 1) wire.push({ direction: "respawn" });
     let incomingBuffer = "";
     const push = (direction: WireMessage["direction"], line: string) => {
-      if (line.trim().length === 0) return;
+      // An older process still talking is only closing its session at shutdown, which
+      // acp-replay-agent answers itself; in the transcript it would read as the newer one's.
+      if (runtime !== runtimeCount || line.trim().length === 0) return;
       wire.push({ direction, message: decodeJson(line) as JsonRpcMessage });
     };
     return {

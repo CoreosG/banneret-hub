@@ -17,8 +17,12 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { rpcHandlers as leaseHandlers } from "./lease/LeaseService.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { makePause } from "./Pause.ts";
-import { Features, layer, machineFeatureEnabled } from "./Features.ts";
-import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import { Features, layer, machineFeatureEnabled, type FeatureService } from "./Features.ts";
+import {
+  BanneretEnrolment,
+  enterpriseWorkspaceId,
+  type RelayEnrolment,
+} from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 it.effect("restores independent Personal and company choices for the enrolled member", () =>
@@ -333,5 +337,81 @@ it.effect("counts a company as joined while the join is set up or still holds it
       "in-repair",
       "unreadable",
     ]);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("treats a damaged saved join as an unreadable policy, not as no company rules", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const origin = "https://relay.example.test";
+    const damaged = enterpriseWorkspaceId(origin);
+    const services = layer.pipe(
+      Layer.provideMerge(
+        Layer.succeed(BanneretEnrolment, {
+          ...BanneretEnrolment.defaultValue(),
+          unreadableWorkspaces: Effect.succeed([damaged]),
+        }),
+      ),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), dir)),
+    );
+    yield* Effect.gen(function* () {
+      const features = yield* Features;
+      expect(yield* features.joinedCompanies).toEqual([{ workspaceId: damaged }]);
+      // Found by relay origin, and by workspace id.
+      for (const [relay, workspaceId] of [
+        [origin, undefined],
+        [undefined, damaged],
+      ]) {
+        expect(yield* features.enabled("boards", relay, workspaceId)).toBe(false);
+        expect(yield* features.toolPolicy(relay, workspaceId)).toBeNull();
+        expect(yield* features.memoryPolicy(relay, workspaceId)).toBeNull();
+      }
+      expect(yield* Stream.runHead(features.watch)).toMatchObject({
+        value: { policies: { [damaged]: null } },
+      });
+      // Personal, a local workspace and another company are as before.
+      for (const [relay, workspaceId] of [
+        [undefined, undefined],
+        [undefined, "solo-personal"],
+        ["https://other.example.test", undefined],
+      ]) {
+        expect(yield* features.enabled("boards", relay, workspaceId)).toBe(true);
+        expect(yield* features.toolPolicy(relay, workspaceId)).toBeUndefined();
+        expect(yield* features.memoryPolicy(relay, workspaceId)).toBeUndefined();
+      }
+    }).pipe(Effect.provide(services));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("hands a joined enrolment the feature switches as soon as the service starts", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const view: BanneretEnrolmentView = {
+      state: "configured",
+      workspaceId: "company",
+      relayOrigin: "https://relay.example.test",
+      featurePolicy: { usageDisplay: { enabled: false } },
+    };
+    let allows: FeatureService["enabled"] | undefined;
+    const services = layer.pipe(
+      Layer.provide(
+        Layer.succeed(BanneretEnrolment, {
+          ...BanneretEnrolment.defaultValue(),
+          list: Effect.succeed([view]),
+          status: () => Effect.succeed(view),
+          relay: () =>
+            Effect.succeed({
+              installFeatureChoices: (enabled: FeatureService["enabled"]) =>
+                Effect.sync(() => {
+                  allows = enabled;
+                }),
+            } as unknown as RelayEnrolment),
+        }),
+      ),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), dir)),
+    );
+    yield* Effect.void.pipe(Effect.provide(services));
+
+    expect(yield* allows!("usageDisplay", view.relayOrigin)).toBe(false);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -270,6 +270,13 @@ const instructions = z.strictObject({
     z.array(fileName).min(1),
     "For a provider whose sessions read no instruction file in a company workspace: the file names the Hub sends itself.",
   ).optional(),
+  ownTerms: z
+    .array(text)
+    .min(1)
+    .optional()
+    .describe(
+      "Features only this provider has. A personal instruction that names one stays in its own file when the Hub merges instructions.",
+    ),
 });
 
 const launchSwitch = z.discriminatedUnion("kind", [
