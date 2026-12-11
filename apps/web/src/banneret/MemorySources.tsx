@@ -1,6 +1,6 @@
 // Banneret Hub: memory and the agents' own files. A note an agent already has in its files can be
 // skipped for that agent, notes can be imported from a file, and an imported note says when its
-// source changes. The app only reads those files. Not wired yet.
+// source changes. The app only reads those files. MemoryFiles wires it.
 import { LinkIcon, TriangleAlertIcon } from "lucide-react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
@@ -54,7 +54,7 @@ export function NoteAlsoIn({
   /** The agent whose own file holds the note. */
   readonly agent: string;
   readonly place: string;
-  /** The agents that get it regardless. */
+  /** The agents with files that get it regardless; empty when each of them has it too. */
   readonly others: string;
   readonly sentAnyway: boolean;
   readonly onSendAnyway: () => void;
@@ -65,7 +65,12 @@ export function NoteAlsoIn({
       <span>
         Also in: {agent} · {place}
       </span>
-      <span>· Sent to: {sentAnyway ? `${agent} and ${others}` : `${others} only`}</span>
+      <span>
+        · Sent to:{" "}
+        {sentAnyway
+          ? `${agent} and ${others || "other agents"}`
+          : `${others || "other agents"} only`}
+      </span>
       <Button
         size="xs"
         variant={sentAnyway ? "link" : "outline"}
@@ -335,7 +340,7 @@ export function ImportMemoryPreviewDialog({
 export function importedNotesToast(count: number, onReview: () => void) {
   return {
     type: "success" as const,
-    title: `${count} notes sent to review`,
+    title: `${count} ${count === 1 ? "note" : "notes"} sent to review`,
     description: "They are used once you confirm them.",
     timeout: 0,
     actionProps: { children: "Review", onClick: onReview },

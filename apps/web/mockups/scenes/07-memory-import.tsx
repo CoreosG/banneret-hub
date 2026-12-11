@@ -15,7 +15,6 @@ import { SettingsPageContainer } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import { Route as MemoryRoute } from "~/routes/_chat.settings.memory";
 import { joinCompany } from "../company";
-import { byText, Inject } from "../Inject";
 import { ShowToast } from "../ShowToast";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
@@ -63,13 +62,51 @@ const view = (empty: boolean) =>
     undo: async () => {},
   }) as unknown as MemoryView;
 
+/** The Memory page with the new pieces in the places the product puts them. */
 function Page({ state }: { readonly state: string }) {
+  const matching = state !== "off" && state !== "empty";
+  const underNote = ({ key }: { readonly key: string }) => {
+    if (key === "checks" && matching)
+      return (
+        <NoteAlsoIn
+          agent="Claude"
+          place="CLAUDE.md line 14"
+          others="Codex"
+          sentAnyway={state === "sentAnyway"}
+          onSendAnyway={noop}
+          onStopSending={noop}
+        />
+      );
+    if (key !== "release-day") return null;
+    return state === "changed" ? (
+      <NoteSourceChanged
+        file="AGENTS.md"
+        before={FACT_NOTES}
+        after="Release notes go out on Thursdays."
+        onUseNew={noop}
+        onKeep={noop}
+      />
+    ) : (
+      <NoteSourceLink file="AGENTS.md" line={8} missing={state === "missing"} onUnlink={noop} />
+    );
+  };
   return (
     <SettingsPageContainer>
       {state === "empty" ? null : (
         <SkipKnownNotesSetting checked={state !== "off"} onCheckedChange={noop} />
       )}
-      <MemoryPage title="Northstar notes" layers={["workspace"]} view={view(state === "empty")} />
+      <MemoryPage
+        title="Northstar notes"
+        layers={["workspace"]}
+        view={view(state === "empty")}
+        noteExtra={underNote}
+        actions={
+          <Button size="xs" variant="outline">
+            <FileTextIcon aria-hidden className="size-3" />
+            Import from a file…
+          </Button>
+        }
+      />
     </SettingsPageContainer>
   );
 }
@@ -87,52 +124,9 @@ const LINES = [
   { line: 11, text: "Prefer small pull requests.", picked: false },
 ];
 
-/** The line under a note's text that says its layer and kind. */
-const noteDetails = (text: string) => () => byText("p", text)?.nextElementSibling;
-const newNoteButton = () => byText("button", "New note");
-
 function Layer({ state }: { readonly state: string }) {
-  const matching = state !== "off" && state !== "empty";
   return (
     <>
-      <Inject anchor={newNoteButton} place="before">
-        <Button size="sm" variant="outline">
-          <FileTextIcon />
-          Import from a file…
-        </Button>
-      </Inject>
-      {matching ? (
-        <Inject anchor={noteDetails(RULE_CHECKS)} place="after">
-          <NoteAlsoIn
-            agent="Claude"
-            place="CLAUDE.md line 14"
-            others="Codex"
-            sentAnyway={state === "sentAnyway"}
-            onSendAnyway={noop}
-            onStopSending={noop}
-          />
-        </Inject>
-      ) : null}
-      {state === "empty" ? null : (
-        <Inject anchor={noteDetails(FACT_NOTES)} place="after">
-          {state === "changed" ? (
-            <NoteSourceChanged
-              file="AGENTS.md"
-              before={FACT_NOTES}
-              after="Release notes go out on Thursdays."
-              onUseNew={noop}
-              onKeep={noop}
-            />
-          ) : (
-            <NoteSourceLink
-              file="AGENTS.md"
-              line={8}
-              missing={state === "missing"}
-              onUnlink={noop}
-            />
-          )}
-        </Inject>
-      )}
       <ImportMemoryFileDialog
         open={state === "choose"}
         files={FILES}

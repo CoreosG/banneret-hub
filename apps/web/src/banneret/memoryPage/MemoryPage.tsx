@@ -3,7 +3,7 @@
 // server-verified person sees the controls that change a note. A deleted note is kept five seconds by
 // the server; Undo brings it back, and after that it is gone.
 import { ArrowLeftIcon, PlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -166,6 +166,7 @@ function Row(props: {
   readonly apply: MemoryView["apply"];
   readonly remove: () => void;
   readonly busy: boolean;
+  readonly extra: ReactNode;
 }) {
   const { note } = props;
   const [editing, setEditing] = useState(false);
@@ -199,6 +200,7 @@ function Row(props: {
         <span>· {note.trust}</span>
         <span>· {note.source}</span>
       </p>
+      {props.extra}
       {props.writable && (
         <div className="flex flex-wrap gap-1.5 text-xs">
           {editing ? (
@@ -270,6 +272,10 @@ export function MemoryPage(props: {
   readonly layers?: readonly NewNote["scope"][];
   readonly title?: string;
   readonly back?: (() => void) | undefined;
+  /** Buttons beside New note. */
+  readonly actions?: ReactNode;
+  /** What else there is to say under a note. */
+  readonly noteExtra?: (note: MemoryReviewNote) => ReactNode;
 }) {
   const { view, layers = LAYERS } = props;
   const [query, setQuery] = useState("");
@@ -330,12 +336,15 @@ export function MemoryPage(props: {
           </Button>
         )}
         <h2 className="font-semibold">{props.title ?? "Memory page"}</h2>
-        {view.writable && (
-          <Button size="xs" className="ml-auto" onClick={() => setAdding(true)}>
-            <PlusIcon aria-hidden className="size-3" />
-            New note
-          </Button>
-        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {props.actions}
+          {view.writable && (
+            <Button size="xs" onClick={() => setAdding(true)}>
+              <PlusIcon aria-hidden className="size-3" />
+              New note
+            </Button>
+          )}
+        </div>
       </div>
       <div className="flex flex-wrap gap-2">
         <input
@@ -417,6 +426,7 @@ export function MemoryPage(props: {
                 apply={view.apply}
                 busy={busy}
                 remove={() => void remove(note)}
+                extra={props.noteExtra?.(note)}
               />
             ))}
           </ul>

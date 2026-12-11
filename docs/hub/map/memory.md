@@ -221,9 +221,18 @@ The Git copy skips a matching note and reports the refusal.
 ### Provider files
 
 Claude and Codex keep instructions and learned memory in files of their own. Memory reads them and never writes
-them. Other providers get every note. The server side is built; it has no screens yet. One person-only call,
-`memory.providerFiles`, serves all of it from an orchestrator chat
-[packages/contracts/src/banneretMemoryFiles.ts], [apps/server/src/banneret/memory/providerLinks.ts].
+them. Other providers get every note. One person-only call, `memory.providerFiles`, serves all of it from an
+orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/src/banneret/memory/providerLinks.ts].
+
+**On screen.** The Memory page opened from the main orchestrator's Memory tab [apps/web/src/banneret/MemoryFiles.tsx:64]:
+
+- At the top, **Skip notes an agent already has**, off by default.
+- **Import from a file…** beside **New note**: pick a file, preview its rules with none ticked, import the picked
+  lines. A file the secret list matches shows nothing of it; a file that changed since the preview imports
+  nothing until reloaded.
+- Under a note, while the switch is on, **Also in** and **Sent to** with **Send anyway**.
+- Under an imported note, the line it came from. If the file now says something else, both wordings with **Use new
+  wording** or **Keep mine and unlink**; if the line is gone, **Unlink**.
 
 **No double loading.** Off by default, turned on per machine. With it on, a note the chat's provider already has
 is left out of that provider's index and path delivery, and still goes to every other provider. Search and read
@@ -895,9 +904,9 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
-- Provider-file matching and import by link have no screens: the "also in" and "sent to" lines, **Send anyway**,
-  the matching switch, the import preview and the changed-source notice. The reminder watcher does not use the
-  matches. Instruction files in folders above or below the project root are not matched, so those notes are sent.
+- The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
+  project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
+  links: the provider-file call needs an orchestrator chat.
 - Planned, not built. The approved direction removes the "New notes go to" picker. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Task-end and ten-message capture still use the chat's provider, or the override in `memory-capture.json`,

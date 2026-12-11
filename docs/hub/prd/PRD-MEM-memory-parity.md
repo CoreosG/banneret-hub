@@ -13,8 +13,11 @@ Chat summaries and rule reminders run on the memory models list (S15, S18). Idle
 fade times (S37) are built on the server, with no screen yet. The remaining memory behavior is specified below
 and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
-S39–S41 are built on the server ([provider files](../map/memory.md#provider-files)), with matching off by default.
-Their screens are not built.
+S39–S41 are built ([provider files](../map/memory.md#provider-files)), with matching off by default. Their screens
+are on the main orchestrator's Memory page.
+
+- Agent decision, pending review: the screens sit on the Memory page opened from the orchestrator, not in Settings,
+  because the provider-file call needs an orchestrator chat.
 
 ## Current behaviour
 
