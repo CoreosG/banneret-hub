@@ -954,8 +954,6 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
       Layer.provide(ServerHttp.layerApiBodyLimit),
-      // The pull request diff route asks the company's file transfer lock.
-      withTransferServices,
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
@@ -984,8 +982,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
-    // Tools that return file text ask the company's file transfer lock.
-    withTransferServices,
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),

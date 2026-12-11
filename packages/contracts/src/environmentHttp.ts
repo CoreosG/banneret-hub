@@ -167,6 +167,8 @@ export type EnvironmentAuthCredentialFailureReason =
 
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",
+  // Banneret Hub: the company that provides this machine keeps its code on it.
+  "company_locked",
 ]);
 export type EnvironmentOperationForbiddenReason = typeof EnvironmentOperationForbiddenReason.Type;
 
@@ -842,7 +844,11 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       headers: OrchestrationProtocolHeaders,
       params: EnvironmentOrchestrationThreadSnapshotParams,
       success: OrchestrationV2ThreadTranscript,
-      error: [EnvironmentRequestInvalidError, ...EnvironmentOrchestrationThreadSnapshotErrors],
+      error: [
+        EnvironmentRequestInvalidError,
+        EnvironmentOperationForbiddenError,
+        ...EnvironmentOrchestrationThreadSnapshotErrors,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

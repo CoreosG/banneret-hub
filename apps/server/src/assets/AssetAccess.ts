@@ -1068,6 +1068,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => Option.none()),
     );
     if (Option.isNone(info) || info.value.type !== "File") return null;
+    // Banneret Hub: a download leaves the host, so a company's lock refuses it. A preview stays.
+    if (claims.download && !(yield* assetFileAllowed(attachmentPath)))
+      return { kind: "locked" } satisfies ResolvedAsset;
     const mcpAppDocumentProof =
       claims.mcpAppDocumentId !== undefined
         ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
@@ -1165,7 +1168,8 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     if (canonicalFile !== claims.filePath) return null;
-    if (!(yield* assetFileAllowed(canonicalFile)))
+    // Banneret Hub: a download leaves the host, so a company's lock refuses it. A preview stays.
+    if (claims.download && !(yield* assetFileAllowed(canonicalFile)))
       return { kind: "locked" } satisfies ResolvedAsset;
     const mimeType = claims.download
       ? "application/octet-stream"
@@ -1194,10 +1198,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       relativePath: claims.relativePath,
     });
     // Checked again here: a link can be repointed after its URL was issued.
-    if (!exactWorkspaceFile || !isWorkspacePreviewEntryPath(exactWorkspaceFile)) return null;
-    return (yield* assetFileAllowed(exactWorkspaceFile))
+    return exactWorkspaceFile && isWorkspacePreviewEntryPath(exactWorkspaceFile)
       ? ({ kind: "file", path: exactWorkspaceFile } satisfies ResolvedAsset)
-      : ({ kind: "locked" } satisfies ResolvedAsset);
+      : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
   const joinedRelativePath =
@@ -1219,8 +1222,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     previewBaseRelativePath: claims.baseRelativePath,
     previewEntry: decodedPath === claims.entryFileName,
   });
-  if (!workspaceFile) return null;
-  return (yield* assetFileAllowed(workspaceFile))
+  return workspaceFile
     ? ({ kind: "file", path: workspaceFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
-    : ({ kind: "locked" } satisfies ResolvedAsset);
+    : null;
 });

@@ -22,11 +22,13 @@ import {
   failEnvironmentInternal,
   failEnvironmentInvalidRequest,
   failEnvironmentNotFound,
+  failEnvironmentOperationForbidden,
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { visibleProjects } from "../banneret/chat/recipeSetupPrivacy.ts";
 import { deviceGateClosed } from "../banneret/deviceGate.ts";
+import { exportAllowed } from "../banneret/files/transferAccess.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -262,6 +264,10 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          // Banneret Hub: a whole transcript is an export, so a company machine's lock refuses it.
+          if (!(yield* exportAllowed)) {
+            return yield* failEnvironmentOperationForbidden("company_locked");
+          }
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
             traceLocalHandlerWork,

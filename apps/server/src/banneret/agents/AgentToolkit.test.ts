@@ -5580,6 +5580,15 @@ describe("agent toolkit listing", () => {
           expect(hits.result?.structuredContent).toMatchObject({
             data: expect.stringContaining('"heading":"Releases"'),
           });
+          // A company machine whose company locks file transfer still lets its agents read.
+          const lockedHits = yield* Effect.acquireUseRelease(
+            Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1")),
+            () => company.call("banneret_kb_search", { query: "amber" }),
+            () => Effect.sync(() => vi.unstubAllEnvs()),
+          );
+          expect(lockedHits.result?.structuredContent).toMatchObject({
+            data: expect.stringContaining('"heading":"Releases"'),
+          });
           expect(yield* solo.tools).not.toContain("banneret_kb_search");
           expect((yield* solo.call("banneret_kb_search", { query: "amber" })).error).toBeDefined();
         }),

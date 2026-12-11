@@ -28,8 +28,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { repositoryTextAllowed } from "../../../banneret/files/assetFileAccess.ts";
-import { requireUnlockedText } from "../../../banneret/files/mcpTextAccess.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -745,8 +743,6 @@ const make = Effect.gen(function* () {
     cursor: ReadCursor | undefined,
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
-    // Banneret Hub: asked before any read, so a patch cached while unlocked is not sent after.
-    if (wants("diff")) yield* requireUnlockedText(repositoryTextAllowed(cwd));
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
     // Detail first: when the checkout's own push left its cached head behind, the read that
     // refreshes it also clears the activity and diff read after it.
@@ -1114,8 +1110,6 @@ const make = Effect.gen(function* () {
           });
         }
         const target = entry.target;
-        // Banneret Hub: the guide is written from the change request's diff.
-        yield* requireUnlockedText(repositoryTextAllowed(project.workspaceRoot));
         const result = yield* reviewGuides.get(guideReference(project, target)).pipe(
           Effect.mapError((error) =>
             entry.project === undefined &&

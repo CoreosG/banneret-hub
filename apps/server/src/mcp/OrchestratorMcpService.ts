@@ -160,7 +160,6 @@ import {
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { HeldOriginals, OUTPUT_NOT_KEPT } from "../banneret/safety/heldOriginals.ts";
-import { requireUnlockedHistory } from "../banneret/files/mcpTextAccess.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1784,9 +1783,7 @@ const make = Effect.gen(function* () {
   const loadProviders = providerRegistry.getProviders;
 
   /** The folder the composer's model picker scans for this thread. */
-  const parentWorkspaceCwd = (parent: {
-    readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">;
-  }) =>
+  const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
       ? Effect.succeed(parent.thread.worktreePath)
       : projects.getById(parent.thread.projectId).pipe(
@@ -3961,18 +3958,6 @@ const make = Effect.gen(function* () {
         newestFirst,
       );
       const page = timeline.items.slice(start, start + items.length);
-      // Banneret Hub: history carries diffs, command output and file search hits.
-      yield* requireUnlockedHistory(page, (threadId) =>
-        (threadId === shell.id
-          ? Effect.succeed(shell)
-          : threadManagement.getThreadShell(threadId)
-        ).pipe(
-          Effect.flatMap((source) =>
-            source === null ? Effect.undefined : parentWorkspaceCwd({ thread: source }),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      );
       const returnedRunIds = new Set(
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );

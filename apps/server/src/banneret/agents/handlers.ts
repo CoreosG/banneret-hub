@@ -25,8 +25,6 @@ import {
   capReached,
 } from "../chat/AnswerTurn.ts";
 import { featureEnabled } from "../Features.ts";
-import { folderTextAllowed, linkedFileAllowed } from "../files/assetFileAccess.ts";
-import { requireUnlockedText } from "../files/mcpTextAccess.ts";
 import { pauseRelayOrigin } from "./pause.ts";
 import { makePause } from "../Pause.ts";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -677,8 +675,6 @@ const make = Effect.gen(function* () {
         const { access } = yield* accessForCaller("search");
         const folders = yield* access.open((s) => s.folders());
         if (!folders.length) return yield* unavailable();
-        // The hits quote the files, so one locked folder refuses the whole search.
-        for (const folder of folders) yield* requireUnlockedText(folderTextAllowed(folder));
         const hits = yield* Effect.tryPromise({
           try: () => searchKnowledge(folders, query),
           catch: () =>
@@ -702,7 +698,6 @@ const make = Effect.gen(function* () {
           if (!note.file || !["confirmed", "trusted", "pinned"].includes(String(note.trust)))
             return note;
           if (!access.root) return yield* unavailable();
-          yield* requireUnlockedText(linkedFileAllowed(access.root, note.file));
           const scan = yield* access.secretScan;
           const platform = yield* HostProcess.Platform;
           const file = yield* Effect.tryPromise({

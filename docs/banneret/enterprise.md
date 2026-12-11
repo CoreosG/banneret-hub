@@ -324,9 +324,10 @@ These work in every workspace, Solo included.
   uses its file picker when it has one. Download from the Files panel, Save in a file preview and Download on a
   chat file link all use this transfer. A folder downloads as a .zip.
 - **Who a company's lock covers.** Your own switch in **Settings → Banneret** hides file transfer. A company's
-  lock applies only on machines the company provides (its pool hosts), which refuse the transfer, and also
-  image, PDF, media and web page previews of the company's files. It never applies on your own computers, even
-  in a company project.
+  lock applies only on machines the company provides (its pool hosts). There it stops files leaving the machine:
+  downloads, guest links, transcript and memory exports, copying files to another machine and moving a thread
+  with its files to another machine. You can still view, search, diff, upload, move and delete files on the
+  machine. It never applies on your own computers, even in a company project.
 
 ## Per-machine updates
 

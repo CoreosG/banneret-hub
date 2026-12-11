@@ -160,27 +160,23 @@ applies, even to a company project; there, as in Personal and Solo, only the per
 company machine refuses at signing and at use; the person's own switch hides the actions. A company does not
 control what a person does with their own devices, as with thread moves.
 
+**The lock stops exports, not viewing.** Owner decision 2026-12-11: no-export, not no-view. On a locked company
+machine the seat's person and their agents still see everything: previews, the editor, diffs, command output,
+search, KB and memory reads and HTML previews. Files can still be uploaded, moved and deleted on the machine. What
+the lock refuses is code leaving the machine through the Hub: downloads, asset and attachment downloads, the
+memory export, the transcript export, guest links, the file copy when adding a project to another machine, and
+handing a thread with its files to another machine. Each refusal carries `company_locked`. The full list is on the
+[pool and shared machines map](../map/pool-and-shared-machines.md).
+
 A malformed `BANNERET_POOL_HOST_ID` stops the Hub at startup, so a company machine never runs as a person's own.
 
 Agent decision, pending review: on a company machine, the lock of the company that provides it covers every
-file, in any project or none, so a copied company file stays locked. That company is the joined company whose
-relay lists the machine in its pool. If none or several do, files are refused.
+export of every file, in any project or none, so a copied company file still cannot leave. That company is the
+joined company whose relay lists the machine in its pool. If none or several do, exports are refused.
 
-Agent decision, pending review: the lock covers text previews as well as downloads, and a locked file answers
-differently from a missing one, so a viewer can say why.
-
-Agent decision, pending review: the lock covers content search and diffs. A search is refused whole when any
-file under the searched folder is locked. A review, thread or pull request diff is refused whole when any file
-in its repository is locked. Neither is filtered, so a result is never partial without saying so.
-
-Agent decision, pending review: the lock covers the Hub's MCP tools that return file contents, search results
-or diffs, for the machine's own agents as well as outside clients, and refuses the whole result.
-
-Agent decision, pending review: in thread history the lock covers diffs, commands, file searches and tool calls.
-Messages stay readable even when they quote a file, so agents can still follow each other's work.
-
-Agent decision, pending review: the lock does not stop a terminal or an agent on a company machine from reading
-a file with its own tools. Keeping those away from files is the sandbox's job.
+Agent decision, pending review: a guest link is checked again at every use, so a link made before the lock stops
+working with it. Linked environments may still read a thread's history, since that is the person viewing their own
+work from another device.
 
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag
