@@ -208,9 +208,10 @@ reconciliation loop per relay when the switch is on.
   so a thread in an earlier root can move into the home. Basis: a company repository checked out at a path ending
   in `.t3/scratch` must stay in its workspace [apps/server/src/banneret/projectShellViews.ts]
   [apps/server/src/banneret/scratchCreation.ts] [apps/web/src/banneret/workspaces.logic.ts].
-- **No project chat titles** are generated without a project name. If a generated title echoes the
-  `No project:` picker label at the start or after the person's own short label, the server removes
-  the picker label. Real project names and labels the person wrote are preserved
+- **No project chat titles** are generated without a project name, in an empty folder named
+  `workspace`. If a generated title echoes the `No project:` picker label or that folder's name as a
+  `workspace:` label, at the start or after the person's own short label, the server removes it.
+  Real project names and labels the person wrote are preserved
   [apps/server/src/banneret/scratchTitleGeneration.ts].
 
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
