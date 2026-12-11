@@ -14,6 +14,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { newThreadProjectLabel } from "../../banneret/sidebarProjectSnapshots";
 import { isWorkspaceScratch } from "../../banneret/workspaces.logic";
 import { useProjects } from "../../state/entities";
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -174,7 +175,8 @@ export function ArchivedThreadsPanel() {
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
           : undefined;
         // Every No project folder, on any machine, is one section: each row names its machine.
-        const noProject = noProjectKeys.has(physicalProjectKey);
+        // The live list may lack an archived thread's project; the archive's own flags count too.
+        const noProject = noProjectKeys.has(physicalProjectKey) || isWorkspaceScratch(project);
         const groupKey = noProject
           ? "no-project"
           : (logicalGroup?.projectKey ?? physicalProjectKey);
@@ -184,7 +186,10 @@ export function ArchivedThreadsPanel() {
         } else {
           groups.set(groupKey, {
             project,
-            title: noProject ? gt`No project` : (logicalGroup?.displayName ?? project.title),
+            // A folder titled "No project" that is not one is named as the sidebar names it.
+            title: noProject
+              ? gt`No project`
+              : (logicalGroup?.displayName ?? newThreadProjectLabel(project.title, project)),
             threads: projectThreads,
           });
         }
