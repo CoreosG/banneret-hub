@@ -297,12 +297,15 @@ help text says [apps/server/src/banneret/instructions/Instructions.ts],
 
 #### A project's files
 
-**Project instructions**, under the personal group: the person picks a project and previews the same merge for the
-files in its root folder. A provider that does not read `AGENTS.md` there but imports files (Claude Code) has its
-own project files turned into pointers. The Hub never writes a file git tracks. When the merge would change one,
-the preview offers **Copy merged text** and **Ask an agent to apply**, which opens a new thread in that project
-with the merged files as its prompt. A merge of untracked files only is applied and undone like the personal one.
-The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files).
+**Project instructions**, under the personal group: the person picks a project and previews the same merge for its
+root folder and each folder below that holds a provider's own instructions file. Each folder is merged into the
+`AGENTS.md` in it. A provider that does not read `AGENTS.md` there but imports files (Claude Code) has its own
+files turned into pointers. The whole project is one preview, one apply and one undo. The Hub never writes a file
+git tracks. When the merge would change one, in any folder, the preview offers **Copy merged text** and **Ask an
+agent to apply**, which opens a new thread in that project with the merged files as its prompt. A merge of
+untracked files only is applied and undone like the personal one. The rules are in
+[project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files)
+[apps/server/src/banneret/instructions/folders.ts], [apps/server/src/banneret/instructions/targets.ts].
 
 ## Interactions
 
@@ -327,6 +330,7 @@ The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.
 | Default skill trust word                        | mechanism                                                                             | `shipped`            | code                                                      | [apps/server/src/banneret/skills/catalog.ts]                                                        |
 | Proposal size 4,096; checkout file 65,536 bytes | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/agents/tools.ts:476-481], [apps/server/src/banneret/skills/catalog.ts:48] |
 | Only the person approves a skill proposal       | fixed rule                                                                            | on                   | code                                                      | [apps/server/src/banneret/memory/store.ts:341-354]                                                  |
+| Folder search 8 deep, 20,000 entries, 50 found  | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/instructions/folders.ts]                                                  |
 
 ## Known gaps
 
@@ -340,8 +344,8 @@ The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- [A project's files](#a-projects-files) are merged in its root folder only, and a provider that neither reads
-  `AGENTS.md` nor imports files gets no help there. See
+- A provider that neither reads `AGENTS.md` nor imports files gets no help with a
+  [project's instructions](#a-projects-files). See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
 - **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].

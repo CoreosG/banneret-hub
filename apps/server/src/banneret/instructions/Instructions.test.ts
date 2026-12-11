@@ -42,6 +42,7 @@ it.live("keeps copies in step when a turn ends, and answers only the person", ()
     const codex = NodePath.join(home, ".codex", "AGENTS.md");
     yield* write(source, "- Be brief.\n");
     yield* write(NodePath.join(repo, "CLAUDE.md"), "- Run the tests.\n");
+    yield* write(NodePath.join(repo, "web", "CLAUDE.md"), "- Use React.\n");
 
     const events = yield* Queue.unbounded<unknown>();
     const layer = Instructions.layer.pipe(
@@ -99,9 +100,10 @@ it.live("keeps copies in step when a turn ends, and answers only the person", ()
 
       const project = yield* ask({ kind: "preview", projectId });
       yield* ask({ kind: "apply", previewId: project.preview!.id, projectId });
-      expect(
-        yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(repo, "AGENTS.md"), "utf8")),
-      ).toBe("- Run the tests.\n");
+      const shared = (...folder: string[]) =>
+        Effect.promise(() => NodeFSP.readFile(NodePath.join(repo, ...folder, "AGENTS.md"), "utf8"));
+      expect(yield* shared()).toBe("- Run the tests.\n");
+      expect(yield* shared("web")).toBe("- Use React.\n");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped),
 );
