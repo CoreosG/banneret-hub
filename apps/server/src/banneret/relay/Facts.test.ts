@@ -899,6 +899,46 @@ describe("Facts", () => {
     ]);
   });
 
+  it("reports an Antigravity thread by the same facts as any other, and nothing it says", () => {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const projectKey = "sha256:" + "0".repeat(64);
+    const facts = Facts.buildActivity({
+      // The fixture's title and folder hold text that must never leave the machine.
+      threads: [
+        thread("th-agy", ENTERPRISE, {
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "gemini-3.5-pro" },
+        }),
+      ],
+      projects: new Map([[ENTERPRISE.id as string, projectKey]]),
+      providers: [
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          version: "1.4.0",
+          auth: { status: "authenticated", email: "ada@example.com" },
+        },
+      ],
+      sessions: new Map(),
+    });
+    // The whole fact: a field added here is a field sent to the company's relay.
+    expect(facts).toEqual([
+      {
+        sessionId: expect.stringMatching(/^s_/),
+        threadId: "th-agy",
+        projectKey,
+        branch: "work/42-guild-invites",
+        provider: "antigravity",
+        providerVersion: "1.4.0",
+        model: "gemini-3.5-pro",
+        state: "working",
+        processRunning: true,
+        startedAt: expect.any(String),
+        lastSeenAt: expect.any(String),
+      },
+    ]);
+  });
+
   it("links a live helper to its parent's session", () => {
     const projects = new Map([[ENTERPRISE.id as string, "sha256:" + "0".repeat(64)]]);
     const parent = thread("th-parent", ENTERPRISE);
