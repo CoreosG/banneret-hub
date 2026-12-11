@@ -1,5 +1,6 @@
 // Banneret Hub: Archive and Remove in a project's sidebar menu, and what an archived project is
 // left out of. Archive keeps the threads and files; Remove is Project settings' own action.
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import type { ContextMenuItem, ContextMenuSource, LocalApi } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
@@ -98,15 +99,19 @@ export function useWithoutArchivedProjects<
   return withoutArchivedProjects(threads, useProjects());
 }
 
-/** The archived project a clone of `remoteUrl` on that machine would duplicate. */
+/** The archived project, with no other on its folder, that a clone of `remoteUrl` would repeat. */
 export function findArchivedProjectOfRepository<
-  TProject extends Pick<Project, "environmentId" | "archivedAt" | "repositoryIdentity">,
+  TProject extends Pick<
+    Project,
+    "environmentId" | "workspaceRoot" | "archivedAt" | "repositoryIdentity"
+  >,
 >(projects: ReadonlyArray<TProject>, environmentId: string, remoteUrl: string) {
   const repository = normalizeGitRemoteUrl(remoteUrl);
-  return projects.find(
+  const onMachine = projects.filter((project) => project.environmentId === environmentId);
+  return onMachine.find(
     (project) =>
-      project.environmentId === environmentId &&
       project.archivedAt != null &&
-      project.repositoryIdentity?.canonicalKey === repository,
+      project.repositoryIdentity?.canonicalKey === repository &&
+      findProjectByPath(onMachine, project.workspaceRoot) === project,
   );
 }

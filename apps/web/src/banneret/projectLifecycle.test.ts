@@ -19,6 +19,7 @@ const project = (id: string, archivedAt: string | null = null) =>
   ({
     id: ProjectId.make(id),
     environmentId,
+    workspaceRoot: `/work/${id}`,
     archivedAt,
     repositoryIdentity: { canonicalKey: `github.com/example/${id}` } as RepositoryIdentity,
   }) as Project;
@@ -91,7 +92,7 @@ describe("an archived project", () => {
     ).toEqual([both[1]]);
   });
 
-  it("is the one a new clone of its repository brings back, on its own machine only", () => {
+  it("is the one a new clone of its repository asks about, on its own machine only", () => {
     const projects = [project("app"), project("old", "2026-01-01T00:00:00.000Z")];
     const find = (url: string, machine: string = environmentId) =>
       findArchivedProjectOfRepository(projects, machine, url)?.id;
@@ -99,5 +100,13 @@ describe("an archived project", () => {
     expect(find("https://github.com/example/old")).toBe("old");
     expect(find("https://github.com/example/app")).toBeUndefined();
     expect(find("https://github.com/example/old", "other")).toBeUndefined();
+    // Once a fresh project holds its folder, there is nothing to bring back.
+    const replaced = [
+      ...projects,
+      { ...project("new"), workspaceRoot: "/work/old", archivedAt: null },
+    ];
+    expect(
+      findArchivedProjectOfRepository(replaced, environmentId, "https://github.com/example/old"),
+    ).toBeUndefined();
   });
 });

@@ -395,6 +395,10 @@ function shouldReplacePhysicalProjectWinner<TProject extends EnvironmentProject>
   existing: TProject,
   candidate: TProject,
 ): boolean {
+  // An archived project never stands for a folder that has one in use.
+  if (isPickableProjectMember(existing) !== isPickableProjectMember(candidate)) {
+    return isPickableProjectMember(candidate);
+  }
   const freshnessDelta = projectFreshnessTime(candidate) - projectFreshnessTime(existing);
   return freshnessDelta > 0 || (freshnessDelta === 0 && candidate.id > existing.id);
 }

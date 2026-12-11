@@ -58,6 +58,8 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  /** Create even where an archived project holds the folder; it stays archived. */
+  readonly startFresh?: boolean | undefined;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -657,6 +659,7 @@ export const make = Effect.gen(function* () {
           projectId: input.projectId,
           title: input.title,
           workspaceRoot,
+          ...(input.startFresh === true ? { startFresh: true } : {}),
           ...(input.defaultModelSelection === undefined
             ? {}
             : { defaultModelSelection: input.defaultModelSelection }),
@@ -693,6 +696,25 @@ export const make = Effect.gen(function* () {
             });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      }
+      // Bringing a project back may not put a second open one on its folder.
+      if (input.archived === false && existing.value.archivedAt !== null) {
+        const holder = Option.getOrUndefined(
+          yield* projects
+            .findActiveByWorkspaceRoot(workspaceRoot)
+            .pipe(
+              Effect.mapError(
+                (cause) => new ProjectOperationError({ operation: "list-projects", cause }),
+              ),
+            ),
+        );
+        if (holder?.archivedAt === null && holder.projectId !== input.projectId) {
+          return yield* new ProjectConflictError({
+            projectId: input.projectId,
+            workspaceRoot,
+            conflictingProjectId: holder.projectId,
+          });
+        }
       }
       const command = {
         type: "project.meta.update",

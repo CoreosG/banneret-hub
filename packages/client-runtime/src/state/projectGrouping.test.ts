@@ -11,6 +11,7 @@ import {
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
+import { findProjectByPath } from "./projects.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
@@ -353,5 +354,28 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("a folder with an archived project and a fresh one", () => {
+  // The archived one was touched last, which on its own would make it stand for the folder.
+  const archived = makeProject("shelved", "/work/app", {
+    archivedAt: "2026-03-01T00:00:00.000Z",
+    updatedAt: "2026-03-01T00:00:00.000Z",
+  });
+  const fresh = makeProject("fresh", "/work/app", { updatedAt: "2026-02-01T00:00:00.000Z" });
+
+  it("shows the one in use", () => {
+    const [group] = buildProjectGroups({
+      projects: [archived, fresh],
+      settings: { sidebarProjectGroupingMode: "separate" },
+    });
+    expect(group?.archived).toBe(false);
+    expect(group?.members.map(({ project }) => project.id)).toEqual([fresh.id]);
+  });
+
+  it("finds the one in use by path, and the archived one when it is alone", () => {
+    expect(findProjectByPath([archived, fresh], "/work/app")?.id).toBe(fresh.id);
+    expect(findProjectByPath([archived], "/work/app")?.id).toBe(archived.id);
   });
 });

@@ -22,10 +22,11 @@ export interface DesktopAppActivationTarget {
 
 export interface DesktopAppActivationDependencies {
   readonly getTarget: () => DesktopAppActivationTarget | null;
+  /** "dismissed": the person closed the question about an archived project on the folder. */
   readonly findProject: (
     environmentId: EnvironmentId,
     workspaceRoot: string,
-  ) => DesktopAppActivationProject | null;
+  ) => Promise<DesktopAppActivationProject | null | "dismissed">;
   readonly createProject: (
     environmentId: EnvironmentId,
     workspaceRoot: string,
@@ -76,7 +77,15 @@ export async function handleDesktopAppActivationRequest(
     );
   }
 
-  let projectId = dependencies.findProject(target.environmentId, request.workspaceRoot)?.id ?? null;
+  const found = await dependencies.findProject(target.environmentId, request.workspaceRoot);
+  if (found === "dismissed") {
+    return failure(
+      request.requestId,
+      "project-create-failed",
+      "The folder has an archived project, and neither choice was made.",
+    );
+  }
+  let projectId = found?.id ?? null;
   if (projectId === null) {
     try {
       projectId = await dependencies.createProject(target.environmentId, request.workspaceRoot);

@@ -1038,13 +1038,14 @@ const deletedProject = (id: ProjectId) => ({
   deletedAt: "2026-01-01T00:00:00.000Z",
 });
 
-it.effect("creating a project at an archived project's folder unarchives it", () =>
+const createOnArchivedFolder = (restoreArchived: boolean | undefined) =>
   Effect.gen(function* () {
     const updated: Array<unknown> = [];
-    let created = 0;
+    const created: Array<unknown> = [];
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
     const archived = {
       ...deletedProject(harness.projectId),
+      title: "Shelved",
       deletedAt: null,
       archivedAt: "2026-01-02T00:00:00.000Z",
     };
@@ -1052,16 +1053,16 @@ it.effect("creating a project at an archived project's folder unarchives it", ()
       harness.dependencies,
       Layer.mergeAll(
         Layer.mock(Project.ProjectService)({
-          getByWorkspaceRoot: () => Effect.succeed(Option.some(archived)),
+          getByWorkspaceRoot: () => Effect.succeedSome(archived),
           update: (input) =>
             Effect.sync(() => {
               updated.push({ projectId: input.projectId, archived: input.archived });
               return { ...archived, archivedAt: null };
             }),
-          create: () =>
+          create: (input) =>
             Effect.sync(() => {
-              created += 1;
-              return archived;
+              created.push({ startFresh: input.startFresh });
+              return { ...archived, id: input.projectId, archivedAt: null };
             }),
         }),
       ),
@@ -1071,14 +1072,46 @@ it.effect("creating a project at an archived project's folder unarchives it", ()
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-
     const result = yield* toolkit
-      .handle("t3_project_create", { title: "Again", workspaceRoot: archived.workspaceRoot })
+      .handle("t3_project_create", {
+        title: "Again",
+        workspaceRoot: archived.workspaceRoot,
+        ...(restoreArchived === undefined ? {} : { restoreArchived }),
+      })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    return { result: result.at(-1)?.result, updated, created, projectId: harness.projectId };
+  });
 
-    expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId });
-    expect(updated).toEqual([{ projectId: harness.projectId, archived: false }]);
-    expect(created).toBe(0);
+it.effect("creating on an archived project's folder asks which, and changes nothing", () =>
+  Effect.gen(function* () {
+    const { result, updated, created, projectId } = yield* createOnArchivedFolder(undefined);
+
+    expect(result).toMatchObject({ code: "invalid_request" });
+    const { message } = result as { message: string };
+    expect(message).toContain(`"Shelved" (${projectId}) is an archived project`);
+    expect(message).toContain("restoreArchived: true");
+    expect(message).toContain("restoreArchived: false");
+    expect(updated).toEqual([]);
+    expect(created).toEqual([]);
+  }),
+);
+
+it.effect("restoreArchived true brings the archived project back", () =>
+  Effect.gen(function* () {
+    const { result, updated, created, projectId } = yield* createOnArchivedFolder(true);
+
+    expect(result).toMatchObject({ id: projectId });
+    expect(updated).toEqual([{ projectId, archived: false }]);
+    expect(created).toEqual([]);
+  }),
+);
+
+it.effect("restoreArchived false starts a new project and leaves the archived one", () =>
+  Effect.gen(function* () {
+    const { updated, created } = yield* createOnArchivedFolder(false);
+
+    expect(updated).toEqual([]);
+    expect(created).toEqual([{ startFresh: true }]);
   }),
 );
 

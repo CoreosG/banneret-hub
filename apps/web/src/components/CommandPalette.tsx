@@ -278,6 +278,11 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import * as Palette from "../banneret/workspacePaletteItems";
+import {
+  askAboutArchivedProject,
+  resolveReAdd,
+  type ArchivedProjectChoice,
+} from "../banneret/archivedProjectChoice";
 import { findArchivedProjectOfRepository } from "../banneret/projectLifecycle";
 import { claimNewProject } from "../banneret/claimNewProject";
 import { useWorkspacesStore } from "../banneret/workspacesStore";
@@ -2189,6 +2194,8 @@ function OpenCommandPaletteDialog(props: {
     readonly rawCwd: string;
     readonly platform: string;
     readonly currentProjectCwd: string | null;
+    /** The answer already given about an archived project on this folder. */
+    readonly archivedChoice?: ArchivedProjectChoice;
   };
   type AddProjectSubmission = {
     readonly isCurrentView: () => boolean;
@@ -2284,13 +2291,18 @@ function OpenCommandPaletteDialog(props: {
     const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd, input.platform);
     if (cwd.length === 0) return;
 
-    const existing = findProjectByPath(
-      projects.filter((project) => project.environmentId === input.environmentId),
-      cwd,
+    const { archivedChoice } = input;
+    const readd = await resolveReAdd(
+      findProjectByPath(
+        projects.filter((project) => project.environmentId === input.environmentId),
+        cwd,
+      ),
+      archivedChoice ? async () => archivedChoice : askAboutArchivedProject,
     );
-    if (existing) {
-      // Adding an archived project's folder again brings the project back.
-      if (existing.archivedAt != null) {
+    if (readd.action === "cancel") return;
+    if (readd.action === "open") {
+      const existing = readd.project;
+      if (readd.restore) {
         void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
@@ -2353,6 +2365,7 @@ function OpenCommandPaletteDialog(props: {
         workspaceRoot: cwd,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
+        ...(readd.startFresh ? { startFresh: true } : {}),
       },
     });
     if (createResult._tag === "Failure") {
@@ -2664,20 +2677,25 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    // Adding an archived project's repository again brings that project back, with no second clone.
+    // Bringing an archived project of this repository back needs no second clone.
     const archived = findArchivedProjectOfRepository(
       projects,
       addProjectCloneFlow.environmentId,
       addProjectCloneFlow.remoteUrl,
     );
     if (archived) {
-      await handleAddProjectForEnvironment({
-        rawCwd: archived.workspaceRoot,
-        environmentId: archived.environmentId,
-        platform: browseEnvironmentPlatform,
-        currentProjectCwd: currentProjectCwdForBrowse,
-      });
-      return;
+      const archivedChoice = await askAboutArchivedProject(archived.title);
+      if (archivedChoice === null) return;
+      if (archivedChoice === "restore") {
+        await handleAddProjectForEnvironment({
+          rawCwd: archived.workspaceRoot,
+          environmentId: archived.environmentId,
+          platform: browseEnvironmentPlatform,
+          currentProjectCwd: currentProjectCwdForBrowse,
+          archivedChoice,
+        });
+        return;
+      }
     }
 
     const paletteAtStart = useCommandPaletteStore.getState();

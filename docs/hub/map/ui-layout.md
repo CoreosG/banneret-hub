@@ -185,16 +185,23 @@ reconciliation loop per relay when the switch is on.
   sidebar.** Right-clicking a project folder offers **Archive project** and **Remove project…**. Archiving keeps
   the project's threads and files and takes the project out of the sidebar, eye on or off, and out of the
   pickers. Removing deletes the project entry and its threads after a confirm that says files on disk are not
-  touched. Both are the actions in Project settings. Adding an archived project's folder again, or cloning its
-  repository again, brings that project back instead of making a second one
+  touched. Both are the actions in Project settings
   [apps/web/src/banneret/projectLifecycle.ts] [apps/web/src/hooks/useRemoveProject.ts].
+- **Owner decision 2026-12-11: adding an archived project's folder or repository again asks first.** **Bring back
+  <project>?** restores it with its threads; **Start fresh** makes a new project and leaves the old one archived.
+  Agents pass `restoreArchived` to `t3_project_create`, and `project add` takes `--restore-archived` or
+  `--no-restore-archived`. Without a choice nothing changes, and the answer names the archived project
+  [apps/web/src/banneret/archivedProjectChoice.ts] [apps/server/src/mcp/toolkits/project/handlers.ts]
+  [apps/server/src/cli/project.ts].
 - _Agent decision, pending review:_ an archived project's threads leave every sidebar list, sidebar search
   included. There is no "archived" filter; Settings → Projects is where a project is unarchived.
 - _Agent decision, pending review:_ **No project** has neither menu item, and **Archive project** shows only
   where the project's machine supports it and the person may operate it.
-- _Agent decision, pending review:_ "the same repository" means cloning it again from the app. Adding a different
-  local folder of that repository still makes its own project. Agent calls that create a project on an archived
-  folder unarchive it too, except from a linked machine [apps/server/src/mcp/toolkits/project/handlers.ts].
+- _Agent decision, pending review:_ closing the question does nothing. After **Start fresh** on the same folder,
+  the old project is not listed, and cannot be unarchived, while the new one is open on that folder.
+- _Agent decision, pending review:_ a repository matches when it is cloned again from the app. Adding another
+  local folder of it, or `t3_project_clone`, makes a project without asking. A linked machine's agent may not
+  choose either answer. The phone apps still bring an archived project back without asking.
 - **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, then the other machines,
