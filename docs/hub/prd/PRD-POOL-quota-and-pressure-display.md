@@ -2,13 +2,20 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built: R1 to R3.
 
 ## Current behaviour
 
-- The Pool page shows host pressure, busy, free slots, and the owner's storage and inode bars [apps/web/src/banneret/PoolPage.tsx:52-83].
-- The host report also carries the seat's warning flags for memory (including a new OOM kill), CPU throttling, PIDs and pressure [scripts/banneret/pool/facts.py:82-88].
-- No web code renders those flags from the Pool row. Memory, CPU and PID bars appear only when the person's desktop has a direct link to the seat [apps/web/src/banneret/ui/MachineResources.tsx:121-131, 196-230].
+- The shared machine's Pool card and the machine resource summary show the viewer's own seat warning flags from the
+  Pool row: "Memory near limit", "Out-of-memory kill", "CPU throttled", "Process limit near", "Under pressure"
+  [apps/web/src/banneret/ui/MachineResources.tsx, `SeatWarnings`] [apps/web/src/banneret/PoolPage.tsx, `HostCard`].
+  A host that is not reporting shows none.
+- A direct reading from the seat wins: each flag is hidden once that reading measures its resource, and the bar
+  shows instead.
+- Both places read only the viewer's own seat (`me.workspaces`), which the relay fills per person.
+- Browser tests cover a card showing the flags with no direct link and dropping them when a direct reading arrives,
+  and another person's machine showing none [apps/web/src/banneret/TeamPage.browser.test.tsx].
+- The flags come from the host report [scripts/banneret/pool/facts.py].
 
 ## Requirements
 
