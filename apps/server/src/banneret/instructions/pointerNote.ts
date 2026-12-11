@@ -36,7 +36,7 @@ export async function sharedFiles(folder: string) {
   return found;
 }
 
-const note = (paths: ReadonlyArray<string>) =>
+export const pointerNote = (paths: ReadonlyArray<string>) =>
   [
     "<banneret_instructions>",
     "This project keeps its instructions in AGENTS.md. Unless you already have their text, read these files and follow them before you start:",
@@ -77,5 +77,5 @@ export const withPointerNote = Effect.fnUntraced(function* (
   told.delete(providerThread.id);
   told.set(providerThread.id, { signature, message: message.messageId });
   if (told.size > 512) told.delete(told.keys().next().value!);
-  return { ...message, text: `${message.text}\n\n${note(paths)}` };
+  return { ...message, text: `${message.text}\n\n${pointerNote(paths)}` };
 });
