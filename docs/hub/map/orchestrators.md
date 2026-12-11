@@ -1080,12 +1080,14 @@ A personal chat and a duty run get the same short list from the Hub's agent tool
 and refuses everything else, including a call made through `tool_call`
 [apps/server/src/banneret/personas/toolAccess.ts].
 
-| Tool                                 | Personal chat | Duty run   | Runs without asking on Claude |
-| ------------------------------------ | ------------- | ---------- | ----------------------------- |
-| `send_to_user`, `tool_search`        | yes           | yes        | yes                           |
-| `tool_call`                          | yes           | yes        | no                            |
-| a `banneret_*` tool the bundle names | yes           | reads only | reads only                    |
-| every other tool, resource or prompt | no            | no         | no                            |
+| Tool                                 | Personal chat | Duty run   | Pre-approved on Claude |
+| ------------------------------------ | ------------- | ---------- | ---------------------- |
+| `send_to_user`, `tool_search`        | yes           | yes        | yes                    |
+| `tool_call`                          | yes           | yes        | no                     |
+| a `banneret_*` tool the bundle names | yes           | reads only | reads only             |
+| every other tool, resource or prompt | no            | no         | no                     |
+
+A tool that is not pre-approved follows the thread's permission mode, so a chat in full access runs it without asking.
 
 So a persona cannot start threads or subagents through the Hub, read or send to other threads, ask for a secret,
 drive the browser or a device, change projects, schedules or MCP servers, or write to issues and pull requests
