@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -356,6 +357,15 @@ function useWorkspaceHeldCalls() {
         )
       : [];
   });
+}
+
+/** The threads with a held call waiting on you, by thread key: a tab marks them as waiting. */
+export function useHeldCallThreadKeys(): ReadonlySet<string> {
+  return new Set(
+    useWorkspaceHeldCalls().map(({ environmentId, call }) =>
+      threadKey({ environmentId, threadId: call.threadId as ThreadId }),
+    ),
+  );
 }
 
 /** The sidebar uses the same scoped calls as the standalone Needs you page. */
