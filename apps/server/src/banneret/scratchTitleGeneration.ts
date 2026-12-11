@@ -93,9 +93,13 @@ export function keepMessageLabel(title: string, message: string): string {
   return head.join(" ") === labelWords.join(" ") ? title : `${label} ${title}`;
 }
 
-function stripNoProjectLabel(title: string, message: string) {
-  const marker = /^no project:\s*/i;
-  if (/no project:/i.test(message)) return title;
+/**
+ * Drops a leading "No project:" or "workspace:" a model copied from where it ran, also after the
+ * person's own label. A message may use either word, so only one it wrote as a label stays.
+ */
+function stripCopiedLabel(title: string, message: string, copied: string) {
+  const marker = new RegExp(`^${copied}:\\s*`, "i");
+  if (message.toLowerCase().includes(`${copied.toLowerCase()}:`)) return title;
   const body = title.replace(marker, "");
   const label = messageLabel(message);
   if (!label || !body.toLowerCase().startsWith(label.toLowerCase())) return body;
@@ -152,17 +156,17 @@ export const scratchTitleCwd = Layer.effect(
           path.basename(cwd),
           ...(noProject ? [path.basename(path.dirname(cwd)), path.basename(input.cwd)] : []),
         ];
-        const title = stripFolderNames(result.title, {
+        let title = stripFolderNames(result.title, {
           message: input.message,
           projectTitle: noProject ? undefined : input.projectTitle,
           folderNames,
         });
+        if (noProject)
+          for (const copied of ["No project", NEUTRAL_TITLE_FOLDER])
+            title = stripCopiedLabel(title, input.message, copied);
         return {
           ...result,
-          title: keepMessageLabel(
-            (noProject ? stripNoProjectLabel(title, input.message) : title) || NO_TITLE,
-            input.message,
-          ),
+          title: keepMessageLabel(title || NO_TITLE, input.message),
         };
       }, Effect.scoped),
     });

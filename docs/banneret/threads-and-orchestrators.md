@@ -47,8 +47,9 @@ usual.
 A No project thread's folder is named after its first message, so its title is written in an empty, plainly named
 folder instead. Every generated title, in or out of a project, then drops words the title model copied from where it
 ran: the folder's name, a No project folder's date and id, the names of the folders the Hub and its providers run
-title models in, and hex ids. A word from the conversation is always kept. If nothing is left, the thread keeps the
-title it has.
+title models in, and hex ids. A word from the conversation is always kept, except a leading "workspace:" or
+"No project:" on a No project thread's title that you did not write that way. If nothing is left, the thread keeps
+the title it has.
 
 ## Delete a No project thread, or move it out
 
