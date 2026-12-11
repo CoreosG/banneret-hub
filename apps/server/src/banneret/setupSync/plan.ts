@@ -20,7 +20,7 @@ import {
   type SetupFile,
   type SetupReader,
 } from "./adapters.ts";
-import { managedHooksFile, sharedSettings } from "./profilePaths.ts";
+import { agentsSettingFile, managedHooksFile, sharedSettings } from "./profilePaths.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import {
   classifyWrite,
@@ -418,6 +418,7 @@ export function declaredPath(
   return [...adapters, ...added].some((adapter) => {
     const allowed = adapter.paths(home, project);
     if (path === allowed.servers || path === allowed.hooks) return true;
+    if (!project && path === agentsSettingFile(adapter.provider, home)) return true;
     if (allowed.prompts && NodePath.dirname(path) === allowed.prompts) {
       return NodePath.basename(path).endsWith(".md") && safeName(NodePath.basename(path));
     }

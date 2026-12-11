@@ -72,6 +72,17 @@ export function setupPaths(provider: Provider, home: string, project: string | n
   };
 }
 
+/** The setting that makes a provider read AGENTS.md, when its profile names one. */
+export function agentsSetting(provider: Provider) {
+  return known(profileOf(provider)?.instructions.hubSessionSettings);
+}
+
+/** The person's own file that setting can be saved in. Null when there is no setting or no file. */
+export function agentsSettingFile(provider: Provider, home: string) {
+  const file = known(profileOf(provider)?.instructions.hubSessionSettingsFile);
+  return file && agentsSetting(provider) ? onDisk(file, home, null) : null;
+}
+
 /** The settings file a team shares in a project: read for its restrictions and never written. */
 export function sharedSettings(provider: Provider, home: string, project: string) {
   const profile = profileOf(provider);
