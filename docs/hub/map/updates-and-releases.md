@@ -56,8 +56,8 @@ Versions always increase, so every updater sees each release as newer [maintaini
 
 Promotion from prerelease to Latest is a manual GitHub step; no workflow does it. Drafts are skipped by every
 lookup [packages/shared/src/cliRelease.ts]. `banneret update <version>` and an exact pick in the dialog
-install a prerelease with either switch on. The prerelease skip covers the stable track only. The mobile apps do
-not read the machine's switch.
+install a prerelease with either switch on. The prerelease skip covers the stable track only. The
+[native phone apps](desktop-service-cli.md#phones), which are out of scope, do not read the machine's switch.
 
 Each release lists the patch-layer size and its change since the previous release, and states that builds are
 unsigned and unofficial [banneret-release.yml:77-96, 302-310].
@@ -233,8 +233,7 @@ The public notice is `docs/banneret/privacy.md`. In short [privacy.md:6-22]:
 
 ## Known gaps
 
-- Releases do not start as prereleases, and lookups do not skip them, until their switches are turned on; the
-  mobile apps' version lookups have no switch:
+- Releases do not start as prereleases, and lookups do not skip them, until their switches are turned on:
   [PRD-MACH-prerelease-then-latest](../prd/PRD-MACH-prerelease-then-latest.md).
 - `docs/user/telemetry.md`, `updating.md` and `docs/operations/03_release.md` describe upstream's telemetry,
   tracks and release process, not the fork's.

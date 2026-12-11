@@ -494,6 +494,10 @@ command on first launch and offers **Add to PATH** under **Settings → About** 
 
 ### Phones
 
+**Owner decision: no Hub work targets the native phone apps** (`apps/mobile`, `apps/mobile-nitro`). They are
+upstream's: people install its store builds, which the fork cannot change. For Banneret Hub, mobile means its web UI
+in a phone browser, and layout fixes there stay in scope where they matter.
+
 The stock T3 phone app pairs with the server over LAN or Tailscale by QR or HTTP(S) pairing URL
 [docs/banneret/mobile.md:1-3; maintaining.md:98]. CI checks that the stock client pinned at upstream v0.1.13
 pairs, opens a company project thread, sends a message and answers a provider request against the built server

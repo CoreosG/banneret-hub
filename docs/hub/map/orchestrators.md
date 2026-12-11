@@ -221,7 +221,8 @@ Failures show inside the card and identify whether creation or saving the answer
 **Create** is refused while a main is set, which a card left open in another window can meet: the card says so, makes nothing else and refreshes the sidebar. Saving the wake setting sends the thread's chat name back as it is. While the machine's enrolments are still loading the card does not claim the company is not joined. A thread made by **Create** stands even when the wake
 or memory setting that follows cannot be saved: a notice says which. On a machine that has not joined the company the
 card shows "Join this company on this machine first." with **Join on this machine…**; with no model it disables
-**Create** and offers **Choose a model**. Mobile has no card.
+**Create** and offers **Choose a model**. The [native phone apps](desktop-service-cli.md#phones), which are out of
+scope, have no setup card, orchestrator or **Move to…** item.
 
 ### How a person designates, retires, replaces and archives
 
@@ -736,9 +737,6 @@ lists nothing and policy does not turn them on for the machine, Settings shows n
 grants on live links are kept [apps/server/src/banneret/crossWorkspacePeers.ts].
 **Limit.** A call is checked against policy for the thread it reaches, but a grant names only the calling thread and
 link. A policy on for the reached thread alone enforces grants that neither list shows.
-**Agent decision.** On mobile, where that section also carries device confirmation, its device notes and
-**Remove confirmation** still show when grants are off, headed **Device confirmation**: device confirmation has
-its own policy.
 
 Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
 message. Hidden threads cannot use up the message results: when the first search's message hits are cut off, it
@@ -1237,7 +1235,6 @@ Besides "Moving a thread", what ships:
   that nobody took over from each other, set before the relay held them, are both left alone.
 - A move into a project that tracks repositories of its own lands in the project's checkout, not in a task
   folder, and a move's new worktree does not run the project's setup script → no PRD.
-- Mobile has no orchestrator, setup card or Move to… item.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
   does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
@@ -1259,9 +1256,6 @@ Besides "Moving a thread", what ships:
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
   R13.
-- The mobile app has no persona screens: no catalog, persona page, approvals or settings, and a persona chat opens
-  there as an ordinary thread, without its private line or **Share to persona reports**. These screens need an
-  approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Proactive checks read the company relay feed. Default has no check source yet.
 - Project orchestrator offer: the main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
   project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
@@ -1271,7 +1265,7 @@ Besides "Moving a thread", what ships:
   project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
   the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
   day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-  orchestrator again**. The mobile app has no card. The server's list also gives each project orchestrator's status,
+  orchestrator again**. The server's list also gives each project orchestrator's status,
   running agents and last report (the newest open item it raised, tagged with its project) and suggests Demote or
   Keep after 14 days with no agents and no report; no screen shows that suggestion yet
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39

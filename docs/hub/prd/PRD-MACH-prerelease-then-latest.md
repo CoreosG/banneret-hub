@@ -43,7 +43,7 @@ R1 and R2 are the fork's default release practice; R4 is a mechanism.
 - Agent decision, pending review: `banneret update` and the update dialog skip prereleases only where `BANNERET_SKIP_PRERELEASES` is set.
 - Agent decision, pending review: while `BANNERET_PRERELEASE_FIRST` is on, a manual run cannot publish straight to Latest; a person promotes it.
 - Agent decision, pending review: only the stable track skips prereleases, since nightly and preview builds are GitHub prereleases.
-- Agent decision, pending review: the mobile apps' lookups get no switch yet.
+- Owner decision, 2026-12-11: no Hub work targets the [native phone apps](../map/desktop-service-cli.md#phones), so their version lookups get no switch. This is not a gap.
 
 ## Open points
 

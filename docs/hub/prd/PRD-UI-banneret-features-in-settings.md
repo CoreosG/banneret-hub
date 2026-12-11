@@ -198,7 +198,7 @@ uses optional additions to the existing capabilities document and stream.
    return `feature_unavailable` without side effects. Run the same case through a configured plugin and a scheduled
    invocation. Changing the workspace in the UI does not change policy for an already running thread.
 6. Choose different values in Personal and two company workspaces. Restart and reconnect web and desktop clients.
-   Verify each workspace's values. Where mobile offers a feature, verify the same effective state and entry-point
+   Verify each workspace's values. In a phone browser, verify the same effective state and entry-point
    removal. Confirm upstream settings and features still work with every Banneret switch off.
 7. Add, change and remove locks through a relay config change. Verify the UI, worker and request enforcement follow
    the signed snapshot, even with no settings page open. Verify the saved choice returns when a lock is removed.
