@@ -339,6 +339,8 @@ export const PersonaHubResult = Schema.Union([
     items: Schema.Array(PersonaHubHeldReport),
     /** The personas whose holder turned auto-post on for the current duty. */
     autoPost: Schema.Array(personaId),
+    /** Whether this machine runs the duty loop, which writes the reports auto-post would send. */
+    dutyLoop: Schema.Boolean,
   }),
   Schema.Struct({ kind: Schema.Literal("approvals"), items: Schema.Array(PersonaHubApprovals) }),
   Schema.Struct({ kind: Schema.Literal("decided") }),

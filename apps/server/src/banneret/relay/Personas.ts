@@ -51,6 +51,8 @@ export interface PersonaRelay {
   ) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
   /** This machine's provider usage on a duty's model; without it a heartbeat reports none. */
   readonly usage?: (model: PersonaHubModel) => Effect.Effect<DutyUsage>;
+  /** Whether this machine runs the duty loop. */
+  readonly dutyLoop?: boolean;
   /** Where held reports outlast a restart; without it a restart loses them. */
   readonly saved?: {
     readonly read: (personaId: string) => Effect.Effect<SavedOutbox | null>;
@@ -661,14 +663,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const versions = yield* send(personaId, { op: "bundles" }, "bundles");
     const newest = versions.items.at(-1);
     if (newest?.bundleHash !== edit.baseHash) return yield* refused({ kind: "changed" });
-    const settingsEdit = edit.settings.trim()
-      ? decodeBundleSettings(edit.settings)
-      : Option.some({});
-    if (Option.isNone(settingsEdit)) return yield* refused({ kind: "invalid" });
+    // Nothing typed means no settings.
+    const parsed = decodeBundleSettings(edit.settings.trim() || "{}");
+    if (Option.isNone(parsed)) return yield* refused({ kind: "invalid" });
     const { instructions, skills, tools } = edit;
     const stored = yield* send(
       personaId,
-      { op: "put_bundle", bundle: { instructions, skills, tools, settings: settingsEdit.value } },
+      { op: "put_bundle", bundle: { instructions, skills, tools, settings: parsed.value } },
       "bundle",
       typed,
     );
@@ -896,6 +897,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
       [...outbox.reports.values()].filter((report) => report !== null),
     ),
     autoPost: [...sessions].filter(([, { outbox }]) => outbox.autoPost).map(([id]) => id),
+    dutyLoop: relay.dutyLoop === true,
   });
 
   const act = (action: PersonaHubAction): Effect.Effect<PersonaHubResult, Refused> => {

@@ -287,7 +287,7 @@ const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings
 
 /** Whether the typed settings can be saved: nothing, or one JSON object. */
 export const isBundleSettings = (text: string) =>
-  !text.trim() || Option.isSome(decodeBundleSettings(text));
+  Option.isSome(decodeBundleSettings(text.trim() || "{}"));
 
 /** "Version 7 approved · Version 8 ready for review". */
 export function bundleStatus(settings: PersonaHubSettings): string {

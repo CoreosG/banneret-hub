@@ -28,6 +28,7 @@ const company = (
   options: {
     viewOnly?: boolean;
     empty?: boolean;
+    dutyLoop?: boolean;
     /** What ada's machine reports about its provider usage. */
     usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
   } = {},
@@ -619,6 +620,16 @@ describe("persona settings", () => {
       expect(settingsOf(yield* save({ models: [model], minimumTier: null })).models).toEqual([
         model,
       ]);
+    }),
+  );
+
+  it.effect("says whether this machine runs the duty loop", () =>
+    Effect.gen(function* () {
+      for (const dutyLoop of [false, true]) {
+        const { people } = yield* company({ dutyLoop });
+        const held = yield* Effect.promise(() => people.ada.run({ kind: "heldReports" }));
+        expect(held).toMatchObject({ dutyLoop });
+      }
     }),
   );
 
