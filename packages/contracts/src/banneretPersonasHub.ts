@@ -171,8 +171,8 @@ const activity = Schema.Struct({
 export const PersonaHubSettings = Schema.Struct({
   personaId,
   name: Schema.String,
-  /** How many models the persona allows; none listed allows any. */
-  modelCount: Schema.Int,
+  /** The models the persona allows, lowest tier first; none listed allows any. */
+  models: Schema.Array(PersonaHubModel),
   minimumTier: Schema.NullOr(Schema.Int),
   repositories: Schema.Array(Schema.String),
   rules: Schema.Array(PersonaHubRule),
@@ -184,6 +184,8 @@ export const PersonaHubSettings = Schema.Struct({
   /** What the newest version holds: the one a manager would approve. */
   bundle: Schema.NullOr(
     Schema.Struct({
+      /** Its content hash; an edit says which one it started from. */
+      hash: Schema.String,
       instructions: Schema.String,
       skills: Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.String })),
       tools: Schema.Array(Schema.String),
@@ -197,6 +199,9 @@ export type PersonaHubSettings = typeof PersonaHubSettings.Type;
 
 /** What one save changes. Everything not named keeps its stored value. */
 export const PersonaHubSettingsChange = Schema.Struct({
+  name: Schema.optionalKey(Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(100))),
+  /** Lowest tier first. A minimum tier above the number of models is refused. */
+  models: Schema.optionalKey(Schema.Array(PersonaHubModel).check(Schema.isMaxLength(20))),
   minimumTier: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   repositories: Schema.optionalKey(
     Schema.Array(Schema.String.check(Schema.isMaxLength(300))).check(Schema.isMaxLength(100)),
@@ -218,6 +223,7 @@ export type PersonaHubTemplate = typeof PersonaHubTemplate.Type;
 const threadId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
 const messageId = Schema.NonEmptyString.check(Schema.isMaxLength(200));
 
+const bundleText = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(100_000));
 const on = { personaId };
 export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("catalog") }),
@@ -252,6 +258,22 @@ export const PersonaHubAction = Schema.Union([
     change: PersonaHubSettingsChange,
   }),
   Schema.Struct({ kind: Schema.Literal("approveBundle"), ...on, bundleHash: id }),
+  /**
+   * Stores a new version with these instructions and skills, keeping its tools and settings. It
+   * waits for approval like any other. `baseHash` is the version the edit started from.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("saveBundle"),
+    ...on,
+    baseHash: id,
+    instructions: bundleText,
+    skills: Schema.Array(
+      Schema.Struct({
+        name: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(100)),
+        text: bundleText,
+      }),
+    ).check(Schema.isMaxLength(50)),
+  }),
   Schema.Struct({ kind: Schema.Literal("decideMemory"), ...on, memoryId: id, decision }),
   Schema.Struct({ kind: Schema.Literal("templates") }),
   /** Creates a persona from a built-in template, with its first version waiting for review. */
@@ -298,6 +320,10 @@ export const PersonaHubResult = Schema.Union([
       "noProvider",
       /** The relay refused what was typed. */
       "invalid",
+      /** Someone saved a newer version while this one was being edited. */
+      "changed",
+      /** An earlier version has exactly this content, so no new version was made. */
+      "duplicate",
       "unavailable",
     ]),
   }),

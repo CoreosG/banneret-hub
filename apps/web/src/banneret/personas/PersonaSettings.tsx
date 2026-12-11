@@ -17,11 +17,19 @@ import type { RelayTarget } from "../enrolmentStore";
 import { QuietLine } from "../ui/QuietLine";
 import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
-import { RulesDialog, ScopeDialog, type RoleChoice } from "./PersonaDialogs";
+import {
+  BundleDialog,
+  ModelsDialog,
+  NameDialog,
+  RulesDialog,
+  ScopeDialog,
+  type RoleChoice,
+} from "./PersonaDialogs";
 import {
   activityLabel,
   bundleStatus,
   handlingLabel,
+  modelText,
   refusalMessage,
   tierChoices,
   tierLabel,
@@ -64,7 +72,9 @@ export function PersonaSettingsView(props: {
   const [settings, setSettings] = useState<PersonaHubSettings | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<"scope" | "rules" | null>(null);
+  const [dialog, setDialog] = useState<"name" | "models" | "bundle" | "scope" | "rules" | null>(
+    null,
+  );
   const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
   const [decided, setDecided] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this persona's settings from the relay while shown
@@ -94,12 +104,22 @@ export function PersonaSettingsView(props: {
     setBusy(false);
     if (result.kind === "settings") setSettings(result.settings);
     setProblem(refusalMessage(result));
+    if (result.kind === "changed") {
+      const read = await runPersonaAction(props.target, { kind: "settings", personaId });
+      if (read.kind === "settings") setSettings(read.settings);
+    }
     return result;
   };
   if (settings === null)
     return problem ? <Problem text={problem} /> : <QuietLine fact="Loading…" />;
   const save = (change: Extract<PersonaHubAction, { kind: "saveSettings" }>["change"]) =>
     apply({ kind: "saveSettings", personaId, change });
+  /** A dialog stays open until the relay takes its change. */
+  const closing = async (applied: ReturnType<typeof apply>) => {
+    const result = await applied;
+    if (result.kind === "settings") setDialog(null);
+    return result;
+  };
   const { bundle, pending } = settings;
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -136,6 +156,17 @@ export function PersonaSettingsView(props: {
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-muted-foreground text-xs">{bundleStatus(settings)}</span>
+            {bundle && (
+              <Button
+                className="ml-auto"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setDialog("bundle")}
+              >
+                Edit instructions and skills
+              </Button>
+            )}
             {pending && (
               <Button
                 size="sm"
@@ -155,29 +186,42 @@ export function PersonaSettingsView(props: {
         </div>
       </Section>
       <Section title="Access and request rules">
-        <Setting name="Allowed models" detail="Use a model on the company’s allowed list.">
-          {settings.modelCount === 0 ? (
-            <span className="text-muted-foreground text-sm">Any model</span>
-          ) : (
-            <Select
-              value={String(settings.minimumTier ?? 1)}
-              onValueChange={(value) => {
-                const tier = Number(value);
-                void save({ minimumTier: tier > 1 ? tier : null });
-              }}
-            >
-              <SelectTrigger aria-label="Minimum model tier" disabled={busy}>
-                {tierLabel(settings.minimumTier ?? 1)}
-              </SelectTrigger>
-              <SelectPopup>
-                {tierChoices(settings).map((tier) => (
-                  <SelectItem key={tier} value={String(tier)}>
-                    {tierLabel(tier)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          )}
+        <Setting name="Name" detail={settings.name}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog("name")}>
+            Edit name
+          </Button>
+        </Setting>
+        <Setting
+          name="Allowed models"
+          detail={
+            <span className="whitespace-pre-wrap">{modelText(settings.models) || "Any model"}</span>
+          }
+        >
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {settings.models.length > 0 && (
+              <Select
+                value={String(settings.minimumTier ?? 1)}
+                onValueChange={(value) => {
+                  const tier = Number(value);
+                  void save({ minimumTier: tier > 1 ? tier : null });
+                }}
+              >
+                <SelectTrigger aria-label="Minimum model tier" disabled={busy}>
+                  {tierLabel(settings.minimumTier ?? 1)}
+                </SelectTrigger>
+                <SelectPopup>
+                  {tierChoices(settings).map((tier) => (
+                    <SelectItem key={tier} value={String(tier)}>
+                      {tierLabel(tier)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            )}
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog("models")}>
+              Edit models
+            </Button>
+          </div>
         </Setting>
         <Setting
           name="Repository access"
@@ -293,26 +337,40 @@ export function PersonaSettingsView(props: {
           </ul>
         )}
       </Section>
+      {dialog === "name" && (
+        <NameDialog
+          name={settings.name}
+          onClose={() => setDialog(null)}
+          onSave={(name) => closing(save({ name }))}
+        />
+      )}
+      {dialog === "models" && (
+        <ModelsDialog
+          models={settings.models}
+          minimumTier={settings.minimumTier}
+          onClose={() => setDialog(null)}
+          onSave={(models) => closing(save({ models }))}
+        />
+      )}
+      {dialog === "bundle" && bundle && (
+        <BundleDialog
+          bundle={bundle}
+          onClose={() => setDialog(null)}
+          onSave={(edit) => closing(apply({ kind: "saveBundle", personaId, ...edit }))}
+        />
+      )}
       {dialog === "scope" && (
         <ScopeDialog
           repositories={settings.repositories}
           onClose={() => setDialog(null)}
-          onSave={async (repositories) => {
-            const result = await save({ repositories });
-            if (result.kind === "settings") setDialog(null);
-            return result;
-          }}
+          onSave={(repositories) => closing(save({ repositories }))}
         />
       )}
       {dialog === "rules" && (
         <RulesDialog
           roles={roles}
           onClose={() => setDialog(null)}
-          onSave={async (rule) => {
-            const result = await save({ rule });
-            if (result.kind === "settings") setDialog(null);
-            return result;
-          }}
+          onSave={(rule) => closing(save({ rule }))}
         />
       )}
     </div>

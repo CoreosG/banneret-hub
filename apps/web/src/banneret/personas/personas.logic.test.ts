@@ -12,6 +12,8 @@ import {
   refusalMessage,
   activityLabel,
   bundleStatus,
+  modelLines,
+  modelText,
   repositoryLines,
   requestTypeId,
   tierChoices,
@@ -137,7 +139,11 @@ describe("settings", () => {
   const settings = {
     personaId: "release-guide",
     name: "Release guide",
-    modelCount: 3,
+    models: [
+      { provider: "codex", id: "small" },
+      { provider: "codex", id: "medium" },
+      { provider: "codex", id: "large" },
+    ],
     minimumTier: null,
     repositories: [],
     rules: [],
@@ -160,6 +166,17 @@ describe("settings", () => {
 
   it("offers one tier for each listed model", () => {
     expect(tierChoices(settings)).toEqual([1, 2, 3]);
+  });
+
+  it("reads the typed models in tier order, and refuses a line that names no provider", () => {
+    const typed = " codex/small \n\nclaudeAgent/vendor/large\ncodex/small";
+    expect(modelLines(typed)).toEqual([
+      { provider: "codex", id: "small" },
+      { provider: "claudeAgent", id: "vendor/large" },
+    ]);
+    expect(modelLines(modelText(settings.models))).toEqual(settings.models);
+    expect(modelLines("")).toEqual([]);
+    for (const line of ["small", "/small", "codex/"]) expect(modelLines(line)).toBeNull();
   });
 
   it("reads typed repositories and request types as the relay's ids", () => {

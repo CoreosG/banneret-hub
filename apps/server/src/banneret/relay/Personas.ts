@@ -520,7 +520,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
       settings: {
         personaId,
         name: config.name,
-        modelCount: config.models.length,
+        models: config.models,
         minimumTier: config.minimumTier ?? null,
         repositories: config.repositories,
         rules: config.requestPolicies,
@@ -532,6 +532,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
             ? { bundleHash: newest.bundleHash, version: newest.version }
             : null,
         bundle: content && {
+          hash: content.bundleHash,
           instructions: content.bundle.instructions,
           skills: content.bundle.skills,
           tools: content.bundle.tools.map(({ name }) => name),
@@ -566,6 +567,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const { config } = yield* send(personaId, { op: "settings" }, "settings");
     const { minimumTier: storedTier, ...rest } = config;
     const tier = change.minimumTier === undefined ? storedTier : change.minimumTier;
+    const models = change.models ?? config.models;
+    // A tier is a place in the model list, so the list cannot be shorter than it.
+    if (typeof tier === "number" && tier > models.length)
+      return yield* refused({ kind: "invalid" });
     const { rule } = change;
     yield* send(
       personaId,
@@ -573,6 +578,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
         op: "configure",
         config: {
           ...rest,
+          name: change.name?.trim() ?? config.name,
+          models,
           ...(tier !== undefined && tier !== null && { minimumTier: tier }),
           repositories: change.repositories ?? config.repositories,
           requestPolicies: rule
@@ -590,6 +597,38 @@ export function makePersonaDesk(relay: PersonaRelay) {
       "configured",
       typed,
     );
+    return yield* settings(personaId);
+  });
+
+  /**
+   * A new version of the bundle with edited instructions and skills; its tools and settings stay.
+   * Nobody runs it until a manager approves it.
+   */
+  const saveBundle = Effect.fn("BanneretPersonas.saveBundle")(function* (
+    personaId: string,
+    edit: Extract<PersonaHubAction, { kind: "saveBundle" }>,
+  ) {
+    const versions = yield* send(personaId, { op: "bundles" }, "bundles");
+    const newest = versions.items.at(-1);
+    if (newest?.bundleHash !== edit.baseHash) return yield* refused({ kind: "changed" });
+    const { bundle } = yield* send(
+      personaId,
+      { op: "read_bundle", bundleHash: edit.baseHash },
+      "bundle_content",
+    );
+    const stored = yield* send(
+      personaId,
+      {
+        op: "put_bundle",
+        bundle: { ...bundle, instructions: edit.instructions, skills: edit.skills },
+      },
+      "bundle",
+      typed,
+    );
+    // The relay adds no version for content it already has, so the newest would not be this one.
+    const earlier = versions.items.some(({ bundleHash }) => bundleHash === stored.bundleHash);
+    if (earlier && stored.bundleHash !== edit.baseHash)
+      return yield* refused({ kind: "duplicate" });
     return yield* settings(personaId);
   });
 
@@ -843,6 +882,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
       case "saveSettings":
         return lockFor("config:" + action.personaId).withPermits(1)(
           saveSettings(action.personaId, action.change),
+        );
+      case "saveBundle":
+        return lockFor("config:" + action.personaId).withPermits(1)(
+          saveBundle(action.personaId, action),
         );
       case "approveBundle":
         return send(

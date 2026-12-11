@@ -996,11 +996,15 @@ or its held reports
 **Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
 
 - **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
-  **Approve version N** while a newer one waits.
-- **Access and request rules**: the minimum model tier (a model's place in the persona's list), the repositories it
-  may work in (**Edit scope**), one rule per request type and role (**Edit rules**: Human approval, Persona judges
-  or Accept automatically), buffering requests while on duty, and showing the holder's usage percentage. Each save
-  changes only what was edited.
+  **Approve version N** while a newer one waits. **Edit instructions and skills** saves them as a new version that
+  keeps the tools and settings and waits for approval. An edit that started from an older version than the newest
+  is refused, and so is putting back the exact content of an earlier version, which the relay would not store again.
+- **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
+  `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
+  in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
+  rules**: Human approval, Persona judges or Accept automatically), buffering requests while on duty, and showing
+  the holder's usage percentage. Each save changes only what was edited. A model list shorter than the minimum tier
+  is refused.
 - **Memory proposals**: **Add to shared memory** or **Keep private**.
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
 
@@ -1017,21 +1021,21 @@ findings and hand over to a human approver after 2 review rounds
 yet. With it on, once a minute the Hub reads the queue of each persona this machine holds, and gives one request at a
 time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
 
-| State   | Event                                                              | Next                                                       |
-| ------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
-| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                     |
-| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                     |
-| judging | the run answers accept or refuse                                   | idle; the relay records the decision                       |
-| working | the run answers with a report                                      | idle; the report is held for the holder                    |
-| working | the same, with auto-post on                                        | idle; the report is posted and the request done            |
-| held    | the holder chooses **Post report**                                 | posted; the request is done                                |
-| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again           |
-| held    | the relay cannot be reached when posting                           | held                                                       |
-| either  | the run is still going, or waits for the holder                    | the same                                                   |
-| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                        |
-| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                  |
-| any     | the duty ends                                                      | idle; the run is stopped and held reports are dropped      |
-| any     | the Hub restarts                                                   | idle; held reports are gone, skipped requests tried again  |
+| State   | Event                                                              | Next                                                      |
+| ------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
+| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                    |
+| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                    |
+| judging | the run answers accept or refuse                                   | idle; the relay records the decision                      |
+| working | the run answers with a report                                      | idle; the report is held for the holder                   |
+| working | the same, with auto-post on                                        | idle; the report is posted and the request done           |
+| held    | the holder chooses **Post report**                                 | posted; the request is done                               |
+| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again          |
+| held    | the relay cannot be reached when posting                           | held                                                      |
+| either  | the run is still going, or waits for the holder                    | the same                                                  |
+| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                       |
+| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                 |
+| any     | the duty ends                                                      | idle; the run is stopped and held reports are dropped     |
+| any     | the Hub restarts                                                   | idle; held reports are gone, skipped requests tried again |
 
 Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
 audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
@@ -1199,8 +1203,8 @@ Besides "Moving a thread", what ships:
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
-- Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
-  remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.
+- Company settings cannot edit a persona's tools, bundle settings or delegated permissions, remove a request
+  rule, or go back to an earlier version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R2, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
