@@ -6,6 +6,7 @@ import {
   type TaskFolderError,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,6 +37,10 @@ export interface TaskFoldersTestState {
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
+  /** The platform the service believes it is on; the host's when absent. */
+  platform?: NodeJS.Platform;
+  /** Takes each layout command in place of running it. */
+  fakeLayoutCommand?: (input: VcsProcess.VcsProcessInput) => void;
   /** Runs in place of forgetting a task folder's record. */
   onForget?: Effect.Effect<void, TaskFolderError>;
   /** Folders of other registered projects. */
@@ -94,7 +99,14 @@ export const layerTaskFoldersWithGit = (
     workspaceRoot: state.workspaceRoot,
     trackedFolders: state.trackedFolders,
   });
-  return TaskFolders.layer.pipe(
+  const layerService = Layer.unwrap(
+    Effect.map(HostProcess.Platform, (host) =>
+      TaskFolders.layer.pipe(
+        Layer.provide(Layer.succeed(HostProcess.Platform, state.platform ?? host)),
+      ),
+    ),
+  );
+  return layerService.pipe(
     Layer.provideMerge(
       Layer.effect(
         TaskFolderStore.TaskFolderStore,
@@ -163,11 +175,26 @@ export const layerTaskFoldersWithGit = (
           Effect.map(VcsProcess.VcsProcess, (processes) =>
             VcsProcess.VcsProcess.of({
               run: (input) =>
-                Effect.suspend(() =>
-                  input.operation === "TaskFolders.worktreeLayout"
-                    ? (state.onLayoutCommand ?? Effect.void)
-                    : Effect.void,
-                ).pipe(Effect.andThen(processes.run(input))),
+                Effect.suspend(() => {
+                  if (input.operation !== "TaskFolders.worktreeLayout") return processes.run(input);
+                  const fake = state.fakeLayoutCommand;
+                  return (state.onLayoutCommand ?? Effect.void).pipe(
+                    Effect.andThen(
+                      fake === undefined
+                        ? processes.run(input)
+                        : Effect.sync(() => {
+                            fake(input);
+                            return {
+                              exitCode: 0,
+                              stdout: "",
+                              stderr: "",
+                              stdoutTruncated: false,
+                              stderrTruncated: false,
+                            } as VcsProcess.VcsProcessOutput;
+                          }),
+                    ),
+                  );
+                }),
             }),
           ),
         ).pipe(Layer.provide(VcsProcess.layer.pipe(Layer.provide(NodeServices.layer)))),
