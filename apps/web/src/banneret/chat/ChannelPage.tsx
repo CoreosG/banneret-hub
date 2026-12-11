@@ -811,7 +811,7 @@ export function Timeline({
     changeDraft(m.text);
     input.current?.focus();
   }
-  const mention = /(?:^|\s)@([\w/-]*)$/.exec(draft);
+  const mention = /(?:^|\s)@([\w./-]*)$/.exec(draft);
   if (read.missing)
     return (
       <QuietLine

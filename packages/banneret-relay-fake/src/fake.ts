@@ -6055,7 +6055,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         )
           throw new RelayError("too_large", "Message is too large.");
         const mentions: ChatMessage["mentions"][number][] = [];
-        for (const mention of new Set(text.match(/@[a-zA-Z0-9-]+(?:\/[a-zA-Z0-9-]+)?/g) ?? [])) {
+        // A login can hold dots, and a final one ends the sentence.
+        const tokens = text.match(/@[a-zA-Z0-9](?:[\w.-]*[\w-])?(?:\/[a-zA-Z0-9-]+)?/g);
+        for (const mention of new Set(tokens ?? [])) {
           const name = mention.slice(1),
             p = peopleByLogin.get(name);
           const h = [...handles.values()].find((h) => label(h.view) === name);

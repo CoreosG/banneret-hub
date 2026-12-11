@@ -1644,6 +1644,8 @@ client accepts new values. Request bodies are closed.
 - Every id is an opaque string matching `^[A-Za-z0-9_-]{1,64}$` (T3's `environmentId` allows up to 128). Clients
   never parse ids.
 - No GitHub numeric id leaves the relay's GitHub adapter; people are `id` plus a display `login`.
+- A `login` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, so it can hold dots and underscores. In message text
+  `@<login>` mentions that person, and a `.` after it is punctuation.
 - Timestamps are RFC 3339 in UTC, ending in `Z`.
 
 ## Contract boundaries
