@@ -10,7 +10,7 @@ import { hostTextAllowed, repositoryTextAllowed } from "./assetFileAccess.ts";
 // A failed MCP call keeps its message and drops its code, so the message leads with the code.
 const LOCKED_PREFIX = "company_locked: ";
 
-export const lockedMcpResult = (
+const lockedMcpResult = (
   detail = "Your company has locked file transfer, so this result cannot be shown.",
 ) => new OrchestratorMcpFailure({ code: "company_locked", message: `${LOCKED_PREFIX}${detail}` });
 
