@@ -106,13 +106,12 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
     workspace: Schema.optional(
       TrimmedNonEmptyString.annotate({
-        description: "Move the project to this workspace (name, id or `Default`).",
+        description: "Move to this workspace: name, id or `Default`.",
       }),
     ),
     shareWithCompany: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "Needed to move it into a company workspace, which shares it. Only if the user asked.",
+        description: "Needed for a company workspace; shares it. Only if the user asked.",
       }),
     ),
   }),
