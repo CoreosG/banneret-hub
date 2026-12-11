@@ -1,6 +1,6 @@
 // Banneret Hub: a machine that has not applied the company's latest signed policy, or refused it. One
 // badge on the machine's row, nothing when all is well. A refusal turns company features off there,
-// so company pages say it too. Not wired yet.
+// so company pages say it too. Props-driven; the Machines list and company pages wire it.
 import { CircleXIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
