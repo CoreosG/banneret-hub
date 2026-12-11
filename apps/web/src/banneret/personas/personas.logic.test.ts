@@ -153,11 +153,13 @@ describe("settings", () => {
     minimumTier: null,
     repositories: [],
     rules: [],
+    delegations: [],
     bufferWhileHeld: false,
     showUsage: false,
     approvedVersion: 7,
     pending: { bundleHash: "b8", version: 8 },
     bundle: null,
+    earlierVersions: [],
     proposals: [],
     activity: [],
   };
