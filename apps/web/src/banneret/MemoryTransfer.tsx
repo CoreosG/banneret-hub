@@ -61,7 +61,7 @@ function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId })
       {!targets ? (
         <Button
           variant="outline"
-          size="sm"
+          size="sm-multiline"
           type="button"
           onClick={async () => {
             const result = await runAtomCommand(appAtomRegistry, loadTargets, {

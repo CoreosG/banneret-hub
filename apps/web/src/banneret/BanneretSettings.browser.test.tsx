@@ -635,3 +635,36 @@ forEachViewport("Banneret settings Memory section", async (at) => {
   expectUnclipped(memorySection()!, "Memory section");
   await at.screenshot();
 });
+
+it("fits the popover and its footer inside a phone-width window", async () => {
+  using resources = new DisposableStack();
+  resources.defer(() => void page.viewport(1280, 800));
+  await page.viewport(390, 844);
+  const { app } = await start(resources, companyWorld());
+  await using _app = app;
+  await userEvent.click(chip());
+  await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
+  const box = popover().element().querySelector("[data-banneret-settings]")!;
+  await vi.waitFor(() => expectUnclipped(box, "the Banneret popover", "x"));
+  expectClickable(
+    page.getByRole("link", { name: "Defaults in Settings → Banneret" }).element(),
+    "the footer link",
+  );
+  const reply = page.getByRole("radiogroup", { name: "Reply in a channel thread" });
+  expectClickable(reply.getByRole("radio", { name: "Off" }).element(), "the Off button");
+  for (const setting of box.querySelectorAll("[data-banneret-setting]"))
+    expect(setting.scrollWidth, "a setting's row is not cut off").toBeLessThanOrEqual(
+      setting.clientWidth + 1,
+    );
+});
+
+it("keeps Settings → Memory's button inside a phone-width window", async () => {
+  using resources = new DisposableStack();
+  resources.defer(() => void page.viewport(1280, 800));
+  await page.viewport(390, 844);
+  const { app } = await start(resources, { thread: {}, personal: {} }, "/settings/memory");
+  await using _app = app;
+  const open = page.getByRole("button", { name: "Manage memory and workflow reviews" }).first();
+  await expect.element(open).toBeVisible();
+  expectUnclipped(open.element(), "the memory button", "x");
+});
