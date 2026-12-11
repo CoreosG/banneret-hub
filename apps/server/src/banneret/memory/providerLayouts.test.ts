@@ -2,13 +2,26 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, expect, it } from "@effect/vitest";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { providerFiles } from "./providerFiles.ts";
 import { providerRules } from "./providerRules.ts";
 
+// A copy of the profiles that a test may take a fact out of.
+vi.mock(
+  "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts",
+  async (importOriginal) => {
+    const actual = await importOriginal<object & { builtInProfileData: unknown }>();
+    return { ...actual, builtInProfileData: structuredClone(actual.builtInProfileData) };
+  },
+);
+
+const claude = builtInProfileData.find(({ id }) => id === "claudeAgent")!;
+const shipped = structuredClone(claude.memory);
 const roots: string[] = [];
 afterEach(async () => {
+  claude.memory = structuredClone(shipped);
   for (const root of roots.splice(0)) await NodeFSP.rm(root, { recursive: true, force: true });
 });
 
@@ -135,4 +148,37 @@ it("reads learned memory for reminders from the files Claude and Codex keep", as
     ]
   `);
   expect(await read(false)).toEqual(["repo/AGENTS.md"]);
+});
+
+it("lists the memory file of Codex's newer folder, which never holds a note back", async () => {
+  const f = await folder();
+  await f.write("codex-home/memories_v2/MEMORY.md");
+  const files = await providerFiles({
+    root: undefined,
+    claudeHome: undefined,
+    codexHome: NodePath.join(f.dir, "codex-home"),
+  });
+  expect(files.map((file) => [file.label, file.learned, file.atStart])).toEqual([
+    ["Codex memories_v2/MEMORY.md", true, undefined],
+  ]);
+});
+
+it("skips the learned memory of a provider whose profile does not say where it is", async () => {
+  const f = await folder();
+  const memory = `home/.claude/projects/${f.encoded}/memory`;
+  await f.write("repo/CLAUDE.md", `${memory}/MEMORY.md`, "home/.codex/memories/MEMORY.md");
+  claude.memory.location = { unknown: "Not documented." };
+
+  const home = NodePath.join(f.dir, "home");
+  const rules = await providerRules(f.root, "pineapple", home);
+  expect(rules.map((rule) => f.short(rule.path)).sort()).toEqual([
+    "home/.codex/memories/MEMORY.md",
+    "repo/CLAUDE.md",
+  ]);
+  const files = await providerFiles({
+    root: f.root,
+    claudeHome: NodePath.join(home, ".claude"),
+    codexHome: undefined,
+  });
+  expect(files.map((file) => file.label)).toEqual(["CLAUDE.md"]);
 });

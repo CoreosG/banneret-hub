@@ -26,30 +26,33 @@ export interface ProviderFile {
    * How much of the file the provider loads when a session starts. Absent for a file it only reads on
    * demand, which therefore never holds a note back.
    */
-  readonly atStart?: { readonly bytes: number; readonly lines?: number };
+  readonly atStart?: { readonly bytes: number; readonly lines?: number | undefined };
   /** A topic file of Claude's memory is one note, not a list of rules. */
   readonly topic?: boolean;
 }
 
 const readLimit = 65536;
 
+// How a provider's learned memory is named to the person.
+const memoryNames: Record<FileDriver, string> = { claudeAgent: "Claude", codex: "Codex" };
+
+const known = <T>(fact: { value: T } | { unknown: string } | undefined) =>
+  fact && "value" in fact ? fact.value : undefined;
+
+const profileOf = (driver: string) => builtInProfileData.find(({ id }) => id === driver);
+
 /**
  * What a provider loads of an instruction file: up to its profile's size limit for that level, and
  * never more than the Hub reads.
  */
 function instructionsAtStart(driver: FileDriver, level: "user" | "project") {
-  const profile = builtInProfileData.find(({ id }) => id === driver)!;
-  const { limit } = profile.instructions.sizeCaps[level];
+  const { limit } = profileOf(driver)!.instructions.sizeCaps[level];
   const cap =
     "value" in limit
       ? limit.value?.amounts.find(({ unit, when }) => unit === "bytes" && !when)
       : undefined;
   return { bytes: Math.min(cap?.amount ?? readLimit, readLimit) };
 }
-
-// Claude loads the first 200 lines of its memory index.
-const claudeIndex = { bytes: 25000, lines: 200 };
-const codexSummary = { bytes: 20000 };
 
 const samePath = (a: string, b: string) =>
   NodePath.sep === "\\" ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -109,8 +112,33 @@ export function loadedPart(content: string, atStart: NonNullable<ProviderFile["a
 }
 
 /**
- * The files each provider has for a project, those that exist. A home left undefined is one the Hub
- * could not resolve, so nothing is read from it.
+ * The learned memory files a provider's profile names, under the home folder that provider is using.
+ * A profile that names no location for its memory has none. A file kept for each project needs one.
+ */
+export function memoryFiles(driver: string, home: string, project: string | undefined) {
+  const profile = profileOf(driver);
+  const homeFolder = profile && known(profile.instructions.homeFolder);
+  if (!profile || !homeFolder || !known(profile.memory.location)) return [];
+  // The profile writes the home folder as its usual path or as the variable that moves it.
+  const prefixes = [`${homeFolder.path}/`, `$${homeFolder.env}/`];
+  return (known(profile.memory.files) ?? []).flatMap((file) => {
+    const prefix = prefixes.find((each) => file.path.startsWith(each));
+    const perProject = file.path.includes("<project>");
+    if (!prefix || (perProject && !project)) return [];
+    // The provider names a project's folder after the path it runs in.
+    const path = NodePath.join(
+      home,
+      file.path
+        .slice(prefix.length)
+        .replace("<project>", project?.replace(/[^a-zA-Z0-9]/g, "-") ?? ""),
+    );
+    return [{ ...file, path, folder: NodePath.dirname(path), perProject }];
+  });
+}
+
+/**
+ * The files each provider has for a project, those that exist, at the places its profile names. A home
+ * left undefined is one the Hub could not resolve, so nothing is read from it.
  */
 export async function providerFiles(input: {
   readonly root: string | undefined;
@@ -130,94 +158,72 @@ export async function providerFiles(input: {
     found.push(file);
     return true;
   };
-  if (root) {
-    for (const name of ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"])
-      await add({
-        driver: "claudeAgent",
-        path: NodePath.join(root, name),
-        label: name,
-        where: "project",
+
+  /** One folder's instruction files: all of them, or only the first that is there. */
+  const addInstructions = async (driver: FileDriver, folder: string, where: "project" | "home") => {
+    const { instructions } = profileOf(driver)!;
+    const rule = where === "project" ? known(instructions.project.names) : known(instructions.user);
+    const homeName = known(instructions.homeFolder)?.path;
+    for (const name of rule?.names ?? []) {
+      const added = await add({
+        driver,
+        path: NodePath.join(folder, name),
+        label: where === "project" ? name : `${homeName}/${name}`,
+        where,
         learned: false,
-        atStart: instructionsAtStart("claudeAgent", "project"),
+        atStart: instructionsAtStart(driver, where === "project" ? "project" : "user"),
       });
-    // In one folder Codex reads the override instead of AGENTS.md.
-    for (const name of ["AGENTS.override.md", "AGENTS.md"])
-      if (
-        await add({
-          driver: "codex",
-          path: NodePath.join(root, name),
-          label: name,
-          where: "project",
-          learned: false,
-          atStart: instructionsAtStart("codex", "project"),
-        })
-      )
-        break;
-  }
-  if (claudeHome) {
-    await add({
-      driver: "claudeAgent",
-      path: NodePath.join(claudeHome, "CLAUDE.md"),
-      label: "~/.claude/CLAUDE.md",
-      where: "home",
-      learned: false,
-      atStart: instructionsAtStart("claudeAgent", "user"),
-    });
-    if (root) {
-      const memory = NodePath.join(
-        claudeHome,
-        "projects",
-        root.replace(/[^a-zA-Z0-9]/g, "-"),
-        "memory",
-      );
-      const names = samePath(await NodeFSP.realpath(memory).catch(() => ""), memory)
-        ? (await NodeFSP.readdir(memory).catch(() => []))
-            .filter((name) => name.endsWith(".md"))
-            .sort()
-            .slice(0, 64)
-        : [];
-      for (const name of names)
-        await add({
-          driver: "claudeAgent",
-          path: NodePath.join(memory, name),
-          label: `Claude memory/${name}`,
-          where: "project",
+      if (added && rule?.take !== "all") break;
+    }
+  };
+
+  const addMemory = async (driver: FileDriver, home: string) => {
+    const files = memoryFiles(driver, home, root);
+    for (const file of files) {
+      const addNamed = (name: string, rest: Pick<ProviderFile, "atStart" | "topic">) =>
+        add({
+          driver,
+          path: NodePath.join(file.folder, name),
+          label: `${memoryNames[driver]} ${NodePath.basename(file.folder)}/${name}`,
+          where: file.perProject ? "project" : "home",
           learned: true,
-          ...(name === "MEMORY.md" ? { atStart: claudeIndex } : { topic: true }),
+          ...rest,
         });
+      const beside = files.filter((each) => each.folder === file.folder);
+      if (NodePath.basename(file.path) === "*.md") {
+        const listed = samePath(await NodeFSP.realpath(file.folder).catch(() => ""), file.folder)
+          ? await NodeFSP.readdir(file.folder).catch(() => [])
+          : [];
+        for (const name of listed
+          .filter((name) => name.endsWith(".md"))
+          .sort()
+          .slice(0, 64)) {
+          const named = beside.find((each) => NodePath.basename(each.path) === name);
+          await addNamed(
+            name,
+            named ? (named.atStart ? { atStart: named.atStart } : {}) : { topic: true },
+          );
+        }
+      } else if (!beside.some((each) => NodePath.basename(each.path) === "*.md")) {
+        // Where every file of a folder is listed, a named one was added with the rest.
+        await addNamed(NodePath.basename(file.path), file.atStart ? { atStart: file.atStart } : {});
+      }
     }
-  }
-  if (codexHome) {
-    for (const name of ["AGENTS.override.md", "AGENTS.md"])
-      if (
-        await add({
-          driver: "codex",
-          path: NodePath.join(codexHome, name),
-          label: `~/.codex/${name}`,
-          where: "home",
-          learned: false,
-          atStart: instructionsAtStart("codex", "user"),
-        })
-      )
-        break;
-    const memories =
-      input.codexMemoryHome === null
-        ? undefined
-        : NodePath.join(codexMemoryHome ?? codexHome, "memories");
-    for (const [name, atStart] of [
-      ["memory_summary.md", codexSummary],
-      ["MEMORY.md", undefined],
-    ] as const) {
-      if (!memories) break;
-      await add({
-        driver: "codex",
-        path: NodePath.join(memories, name),
-        label: `Codex memories/${name}`,
-        where: "home",
-        learned: true,
-        ...(atStart ? { atStart } : {}),
-      });
-    }
+  };
+
+  if (root) for (const driver of fileDrivers) await addInstructions(driver, root, "project");
+  const homes = {
+    claudeAgent: { own: claudeHome, memory: claudeHome },
+    codex: {
+      own: codexHome,
+      memory: input.codexMemoryHome === null ? undefined : (codexMemoryHome ?? codexHome),
+    },
+  };
+  for (const driver of fileDrivers) {
+    const { own, memory } = homes[driver];
+    if (!own) continue;
+    await addInstructions(driver, own, "home");
+    if (memory) await addMemory(driver, memory);
   }
   return found;
 }

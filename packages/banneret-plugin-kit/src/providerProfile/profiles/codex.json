@@ -6,6 +6,12 @@
       "url": "https://learn.chatgpt.com/docs/custom-prompts",
       "checked": "2026-12-11"
     },
+    "hub-memory": {
+      "code": "apps/server/src/banneret/memory/providerFiles.ts",
+      "symbol": "providerFiles",
+      "commit": "b25503b6a4",
+      "checked": "2026-12-11"
+    },
     "agents-md-page": {
       "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
       "checked": "2026-11-28"
@@ -207,6 +213,19 @@
       "value": ["$CODEX_HOME/memories_v2/", "$CODEX_HOME/memories/"],
       "from": ["memories-page"],
       "note": "Which folder is used depends on memories.version and on what already exists."
+    },
+    "files": {
+      "value": [
+        { "path": "$CODEX_HOME/memories_v2/MEMORY.md" },
+        {
+          "path": "$CODEX_HOME/memories/memory_summary.md",
+          "atStart": { "bytes": 20000 },
+          "summary": true
+        },
+        { "path": "$CODEX_HOME/memories/MEMORY.md" }
+      ],
+      "from": ["hub-memory"],
+      "note": "The page names the folders, not the files in them. These are the ones the Hub reads."
     },
     "offAtLaunch": {
       "value": {

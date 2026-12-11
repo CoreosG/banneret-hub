@@ -289,11 +289,24 @@ const launchSwitch = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("argument"), args: z.array(text).min(1) }),
 ]);
 
+const memoryFile = z.strictObject({
+  path: text.describe("A Markdown file in one of the locations. *.md is every other one there."),
+  atStart: z
+    .strictObject({
+      bytes: z.number().int().positive(),
+      lines: z.number().int().positive().optional(),
+    })
+    .optional()
+    .describe("How much of it a session loads when it starts. Absent for a file read on demand."),
+  summary: z.literal(true).optional().describe("It only repeats the other files in short."),
+});
+
 const memory = z.strictObject({
   learns: fact(z.boolean(), "Whether the provider has a memory it writes from past work."),
   onByDefault: fact(z.boolean(), "Whether that memory is on without any setup."),
   writesByItself: fact(z.boolean(), "Whether it saves without asking the person."),
   location: fact(z.array(text).min(1), "Where the memory is stored."),
+  files: fact(z.array(memoryFile).min(1), "The files of the learned memory.").optional(),
   offAtLaunch: fact(
     z.discriminatedUnion("possible", [
       z.strictObject({

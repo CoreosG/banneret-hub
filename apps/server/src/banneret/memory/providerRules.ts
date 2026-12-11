@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { safeMemoryPayload, scanMemory } from "./files.ts";
-import { realFolder } from "./providerFiles.ts";
+import { memoryFiles, realFolder } from "./providerFiles.ts";
 
 const known = <T>(fact: { value: T } | { unknown: string }) =>
   "value" in fact ? fact.value : undefined;
@@ -82,20 +82,35 @@ async function plainBelow(folder: string, path: string) {
   return (await NodeFSP.realpath(path).catch(() => "")) === expected;
 }
 
-function memoryFolders(driver: string, root: string, home: string) {
-  const profile = builtInProfileData.find(({ id }) => id === driver);
-  if (!profile) return [];
-  const folder = known(profile.instructions.homeFolder);
-  const project = NodePath.resolve(root).replace(/[^a-zA-Z0-9]/g, "-");
-  return (known(profile.memory.location) ?? []).map((location) =>
-    NodePath.resolve(
-      home,
-      location
-        .replace(`$${folder?.env}`, folder?.path ?? "")
-        .replace("<project>", project)
-        .replace(/^~\//, ""),
-    ),
+/**
+ * The learned memory a reminder can quote, each file with its provider's home folder, for every
+ * provider whose profile says where it is.
+ */
+async function learnedFiles(root: string, home: string) {
+  const project = await realFolder(root);
+  const found = await Promise.all(
+    builtInProfileData.map(async ({ id }) => {
+      const own = providerHome(id, home);
+      if (!own) return [];
+      // A summary only repeats the other files.
+      const files = memoryFiles(id, own, project).filter((file) => !file.summary);
+      const named = new Set(files.map((file) => file.path));
+      const paths = await Promise.all(
+        files.map(async (file) => {
+          if (NodePath.basename(file.path) !== "*.md") return [file.path];
+          if (!(await plainBelow(own, file.folder))) return [];
+          return (await NodeFSP.readdir(file.folder).catch(() => []))
+            .filter((name) => name.endsWith(".md"))
+            .map((name) => NodePath.join(file.folder, name))
+            .filter((path) => !named.has(path))
+            .sort()
+            .slice(0, 12);
+        }),
+      );
+      return paths.flat().map((path) => [path, own] as const);
+    }),
   );
+  return found.flat();
 }
 
 export async function providerRules(
@@ -105,28 +120,10 @@ export async function providerRules(
   scan = scanMemory,
   includeLearned = true,
 ) {
-  const claudeHome = providerHome("claudeAgent", home)!;
-  const codexHome = providerHome("codex", home)!;
-  // Claude names a project's memory folder after the resolved path it runs in.
-  const memory = memoryFolders("claudeAgent", await realFolder(root), home)[0]!;
-  const topics =
-    includeLearned && (await plainBelow(claudeHome, memory))
-      ? (await NodeFSP.readdir(memory).catch(() => []))
-          .filter((n) => n.endsWith(".md") && n !== "MEMORY.md")
-          .sort()
-          .slice(0, 12)
-      : [];
   // Keyed by path, so a file that two providers name is read once.
   const paths = new Map([
     ...instructionFiles(root, home),
-    ...(includeLearned
-      ? [
-          ...memoryFolders("codex", root, home).map(
-            (folder) => [NodePath.join(folder, "MEMORY.md"), codexHome] as const,
-          ),
-          ...["MEMORY.md", ...topics].map((n) => [NodePath.join(memory, n), claudeHome] as const),
-        ]
-      : []),
+    ...(includeLearned ? await learnedFiles(root, home) : []),
   ]);
   const words = new Set(activity.toLowerCase().match(/[a-z0-9_-]{3,}/g));
   const matches = await Promise.all(
