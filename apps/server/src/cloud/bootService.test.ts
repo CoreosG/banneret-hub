@@ -1184,7 +1184,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
   );
 
   // regression: #17532
-  it.effect("puts the runtime an update installs on the launch agent PATH", () =>
+  // Skips on Windows: the ':' between launch agent PATH entries also splits off a drive letter.
+  it.effect.skipIf(windows)("puts the runtime an update installs on the launch agent PATH", () =>
     Effect.gen(function* () {
       const { makeService, fs, baseDir, runtime } = yield* makeHarness("darwin");
       const path = yield* Path.Path;
@@ -1206,8 +1207,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // Needs permission to create symlinks (Windows: Developer Mode).
-  it.effect.skipIf(!symlinksSupported)(
+  // Skips on Windows for the same drive letter; elsewhere needs permission to create symlinks.
+  it.effect.skipIf(windows || !symlinksSupported)(
     "puts the runtime an update installs on PATH through a symlinked T3 home",
     () =>
       Effect.gen(function* () {
@@ -1255,8 +1256,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // Needs permission to create symlinks (Windows: Developer Mode).
-  it.effect.skipIf(!symlinksSupported)(
+  // Skips on Windows for the same drive letter; elsewhere needs permission to create symlinks.
+  it.effect.skipIf(windows || !symlinksSupported)(
     "leaves the enclosing project off the launch agent PATH from a subdirectory",
     () =>
       Effect.gen(function* () {

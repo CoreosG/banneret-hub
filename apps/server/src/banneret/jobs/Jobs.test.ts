@@ -107,8 +107,11 @@ const fakeSystemd = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("jobs", (it) => {
+  const windows = HostProcess.Platform.defaultValue() === "win32";
   // For a test that runs the Linux job script with a real /bin/sh, which Windows does not have.
-  const withShell = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+  const withShell = it.effect.skipIf(windows);
+  // Fakes Linux, where the ':' that splits PATH also splits a Windows temp folder at its drive letter.
+  const withPosixPath = it.effect.skipIf(windows);
 
   withShell("starts its own unit under the agents' limits and keeps the caller's values", () =>
     Effect.gen(function* () {
@@ -189,20 +192,45 @@ it.layer(NodeServices.layer)("jobs", (it) => {
     }),
   );
 
-  it.effect.each([
-    {
-      without: "Linux, macOS or Windows",
-      platform: "freebsd",
-      says: "only available on Linux, macOS and Windows",
-    },
-    { without: "XDG_RUNTIME_DIR", environment: {}, says: "XDG_RUNTIME_DIR is not set" },
-    { without: "a reachable manager", fails: "probe", says: "No systemd user manager" },
-    { without: "the memory controller", controllers: "cpu io pids", says: "no memory controller" },
-    { without: "the command on PATH", command: "no-such-command", says: "command was not found" },
-    { without: "the command at its path", command: "./missing", says: "command was not found" },
-    { without: "a memory limit", fails: "set-property", says: "memory limit" },
-    { without: "a started unit", fails: "systemd-run", says: "Could not start the job" },
-  ] as const)("starts nothing without $without", (input) =>
+  it.effect.each(
+    (
+      [
+        {
+          without: "Linux, macOS or Windows",
+          platform: "freebsd",
+          says: "only available on Linux, macOS and Windows",
+          onWindows: true,
+        },
+        {
+          without: "XDG_RUNTIME_DIR",
+          environment: {},
+          says: "XDG_RUNTIME_DIR is not set",
+          onWindows: true,
+        },
+        {
+          without: "a reachable manager",
+          fails: "probe",
+          says: "No systemd user manager",
+          onWindows: true,
+        },
+        {
+          without: "the memory controller",
+          controllers: "cpu io pids",
+          says: "no memory controller",
+        },
+        {
+          without: "the command on PATH",
+          command: "no-such-command",
+          says: "command was not found",
+        },
+        { without: "the command at its path", command: "./missing", says: "command was not found" },
+        { without: "a memory limit", fails: "set-property", says: "memory limit" },
+        { without: "a started unit", fails: "systemd-run", says: "Could not start the job" },
+      ] as const
+    )
+      // Windows runs only the rows that fail before PATH is searched (see `withPosixPath`).
+      .filter((input) => !windows || "onWindows" in input),
+  )("starts nothing without $without", (input) =>
     Effect.gen(function* () {
       const systemd = yield* fakeSystemd;
       const fs = yield* FileSystem.FileSystem;
@@ -234,7 +262,7 @@ it.layer(NodeServices.layer)("jobs", (it) => {
     }),
   );
 
-  it.effect("leaves no copy of the environment behind when a start is interrupted", () =>
+  withPosixPath("leaves no copy of the environment behind when a start is interrupted", () =>
     Effect.gen(function* () {
       const systemd = yield* fakeSystemd;
       const fs = yield* FileSystem.FileSystem;
@@ -246,7 +274,7 @@ it.layer(NodeServices.layer)("jobs", (it) => {
     }),
   );
 
-  it.effect("lists how a job ended and stops or forgets it by name, per home", () =>
+  withPosixPath("lists how a job ended and stops or forgets it by name, per home", () =>
     Effect.gen(function* () {
       const systemd = yield* fakeSystemd;
       const fs = yield* FileSystem.FileSystem;

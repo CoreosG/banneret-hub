@@ -46,7 +46,10 @@ const setup = Effect.fn("test.public_command_setup")(function* (
 });
 
 it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) => {
-  it.effect("names the command, never the version folder, when it is on PATH", () =>
+  // Fakes Linux, where the ':' that splits PATH also splits a Windows temp folder at its drive letter.
+  const withPosixPath = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+  withPosixPath("names the command, never the version folder, when it is on PATH", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       assert.equal(
@@ -81,7 +84,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
     }),
   );
 
-  it.effect("leaves another install's command on PATH to upstream's full path", () =>
+  withPosixPath("leaves another install's command on PATH to upstream's full path", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       const fs = yield* FileSystem.FileSystem;
@@ -97,7 +100,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
     }),
   );
 
-  it.effect("repeats --base-dir only for a home a bare command would not use", () =>
+  withPosixPath("repeats --base-dir only for a home a bare command would not use", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       const hint = (baseDir: string, env: NodeJS.ProcessEnv = {}) =>
@@ -121,7 +124,7 @@ it.layer(NodeServices.layer)("printed commands of an installed runtime", (it) =>
     }),
   );
 
-  it.effect("gives root a command it can find", () =>
+  withPosixPath("gives root a command it can find", () =>
     Effect.gen(function* () {
       const harness = yield* setup();
       const root = (env: NodeJS.ProcessEnv) =>

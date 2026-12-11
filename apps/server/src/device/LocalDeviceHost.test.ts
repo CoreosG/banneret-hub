@@ -433,7 +433,10 @@ it.effect.each([
   }),
 );
 
-it.effect("keeps local Android and iOS available without ffmpeg", () =>
+// Fakes macOS, where the ':' that splits PATH also splits a Windows temp folder at its drive letter.
+const withPosixPath = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+withPosixPath("keeps local Android and iOS available without ffmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-ffmpeg-" });
