@@ -2,6 +2,7 @@
 // note while on duty and at release, the reason for a decline, and a manager's edits.
 import type {
   PersonaHubAction,
+  PersonaHubDelegation,
   PersonaHubItem,
   PersonaHubModel,
   PersonaHubNote,
@@ -12,6 +13,7 @@ import type {
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -28,8 +30,13 @@ import { Textarea } from "../../components/ui/textarea";
 import { useEnvironmentProviders } from "../../state/environments";
 import type { RelayTarget } from "../enrolmentStore";
 import {
+  bundleTools,
+  CHANGE_CONDITIONS,
+  delegationDraft,
+  delegationsFrom,
   EMPTY_NOTE,
   handlingLabel,
+  isBundleSettings,
   machineModels,
   modelKey,
   modelLines,
@@ -38,7 +45,9 @@ import {
   refusalMessage,
   repositoryLines,
   requestTypeId,
+  type DelegationDraft,
   type ModelChoice,
+  type ToolDraft,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
 
@@ -437,12 +446,16 @@ export function ModelsDialog(props: {
 
 type BundleEdit = Extract<PersonaHubAction, { kind: "saveBundle" }>;
 
-/** Instructions and skills. Saving makes a new version, which waits for approval. */
+/** A key for a new row of an editable list, unused by the rows there. */
+const nextKey = (rows: ReadonlyArray<{ readonly key: number }>) =>
+  1 + Math.max(-1, ...rows.map((row) => row.key));
+
+/** The whole bundle. Saving makes a new version, which waits for approval. */
 export function BundleDialog(props: {
   readonly bundle: NonNullable<PersonaHubSettings["bundle"]>;
   readonly onClose: () => void;
   readonly onSave: (
-    edit: Pick<BundleEdit, "baseHash" | "instructions" | "skills">,
+    edit: Pick<BundleEdit, "baseHash" | "instructions" | "skills" | "tools" | "settings">,
   ) => Promise<PersonaHubResult>;
 }) {
   // The version this edit started from, even if the screen behind reads a newer one.
@@ -451,23 +464,45 @@ export function BundleDialog(props: {
   const [skills, setSkills] = useState(() =>
     props.bundle.skills.map((skill, key) => ({ ...skill, key })),
   );
+  const [drafts, setDrafts] = useState<ReadonlyArray<ToolDraft & { readonly key: number }>>(() =>
+    props.bundle.tools.map(({ name, repositoryAccess, permission = "" }, key) => ({
+      key,
+      name,
+      repositoryAccess,
+      permission,
+    })),
+  );
+  const [settings, setSettings] = useState(props.bundle.settings);
   const id = useId();
+  const tools = bundleTools(drafts);
+  const names = drafts.map((t) => t.name.trim()).filter(Boolean);
+  const repeated = new Set(names).size < names.length;
+  const settingsValid = isBundleSettings(settings);
   const complete =
-    instructions.trim() !== "" && skills.every((s) => s.name.trim() && s.text.trim());
+    instructions.trim() !== "" &&
+    skills.every((s) => s.name.trim() && s.text.trim()) &&
+    tools !== null &&
+    settingsValid;
   const change = (key: number, field: "name" | "text", value: string) =>
     setSkills(skills.map((s) => (s.key === key ? { ...s, [field]: value } : s)));
+  const changeTool = (key: number, edit: Partial<ToolDraft>) =>
+    setDrafts(drafts.map((t) => (t.key === key ? { ...t, ...edit } : t)));
   const { pending, problem, submit } = useSubmit(() =>
-    props.onSave({
-      baseHash,
-      instructions,
-      skills: skills.map(({ name, text }) => ({ name: name.trim(), text })),
-    }),
+    tools === null
+      ? Promise.resolve({ kind: "invalid" })
+      : props.onSave({
+          baseHash,
+          instructions,
+          skills: skills.map(({ name, text }) => ({ name: name.trim(), text })),
+          tools,
+          settings,
+        }),
   );
   return (
     <Frame onClose={props.onClose}>
       <form className="contents" onSubmit={submit}>
         <DialogHeader>
-          <DialogTitle>Instructions and skills</DialogTitle>
+          <DialogTitle>Edit bundle</DialogTitle>
           <DialogDescription>
             Saving makes a new version. The persona uses it once a manager approves it.
           </DialogDescription>
@@ -514,15 +549,75 @@ export function BundleDialog(props: {
               size="sm"
               variant="outline"
               disabled={skills.length >= 50}
-              onClick={() =>
-                setSkills([
-                  ...skills,
-                  { key: 1 + Math.max(-1, ...skills.map((s) => s.key)), name: "", text: "" },
-                ])
-              }
+              onClick={() => setSkills([...skills, { key: nextKey(skills), name: "", text: "" }])}
             >
               Add skill
             </Button>
+            {drafts.map((tool, index) => (
+              <div key={tool.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-tool-${tool.key}`}>Tool {index + 1}</Label>
+                <Input
+                  id={`${id}-tool-${tool.key}`}
+                  value={tool.name}
+                  maxLength={200}
+                  placeholder="banneret_needs_you"
+                  onChange={(event) => changeTool(tool.key, { name: event.target.value })}
+                />
+                <Input
+                  aria-label={`Tool ${index + 1} permission`}
+                  value={tool.permission}
+                  maxLength={100}
+                  placeholder="Permission the person needs (optional)"
+                  onChange={(event) => changeTool(tool.key, { permission: event.target.value })}
+                />
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    aria-label={`Tool ${index + 1} works on a repository`}
+                    checked={tool.repositoryAccess}
+                    onCheckedChange={(checked) =>
+                      changeTool(tool.key, { repositoryAccess: checked === true })
+                    }
+                  />
+                  Works on a repository
+                </label>
+                <Button
+                  className="self-start"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDrafts(drafts.filter((t) => t.key !== tool.key))}
+                >
+                  Remove tool {index + 1}
+                </Button>
+              </div>
+            ))}
+            {repeated && <Problem text="Two tools have the same name." />}
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              disabled={drafts.length >= 200}
+              onClick={() =>
+                setDrafts([
+                  ...drafts,
+                  { key: nextKey(drafts), name: "", repositoryAccess: false, permission: "" },
+                ])
+              }
+            >
+              Add tool
+            </Button>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-settings`}>Settings (JSON)</Label>
+              <Textarea
+                id={`${id}-settings`}
+                value={settings}
+                maxLength={100_000}
+                placeholder={'{ "maxReviewRounds": 2 }'}
+                onChange={(event) => setSettings(event.target.value)}
+              />
+              {!settingsValid && (
+                <Problem text='Write the settings as one JSON object, such as { "maxReviewRounds": 2 }.' />
+              )}
+            </div>
             <Problem text={problem} />
           </div>
         </DialogPanel>
@@ -629,6 +724,139 @@ export function RulesDialog(props: {
           </Button>
           <Button type="submit" disabled={pending || !type || !chosenRole.trim()}>
             Save rules
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+/** No role condition; not a possible role id. */
+const ANY_ROLE = "*";
+
+/** What the persona may grant to a requester's agent, and when. */
+export function DelegationDialog(props: {
+  readonly delegations: ReadonlyArray<PersonaHubDelegation>;
+  readonly roles: ReadonlyArray<RoleChoice>;
+  readonly onClose: () => void;
+  readonly onSave: (delegations: ReadonlyArray<PersonaHubDelegation>) => Promise<PersonaHubResult>;
+}) {
+  const [drafts, setDrafts] = useState(() =>
+    props.delegations.map((delegation, key) => ({ ...delegationDraft(delegation), key })),
+  );
+  const id = useId();
+  const delegations = delegationsFrom(drafts);
+  const change = (key: number, edit: Partial<DelegationDraft>) =>
+    setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...edit } : draft)));
+  const roleName = (role: string) => props.roles.find((entry) => entry.id === role)?.name ?? role;
+  const { pending, problem, submit } = useSubmit(() =>
+    delegations ? props.onSave(delegations) : Promise.resolve({ kind: "invalid" }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Delegated permissions</DialogTitle>
+          <DialogDescription>
+            The persona may grant these to a requester's agent, if the person on duty holds them
+            too. Saving applies at once, also to grants already given.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            {drafts.map((draft, index) => (
+              <div key={draft.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-${draft.key}`}>Permission {index + 1}</Label>
+                <Input
+                  id={`${id}-${draft.key}`}
+                  value={draft.permission}
+                  maxLength={100}
+                  placeholder="merge.approve"
+                  onChange={(event) => change(draft.key, { permission: event.target.value })}
+                />
+                <span className="text-muted-foreground text-xs">
+                  Only while all of these hold. The first three can hold only for a pull request.
+                </span>
+                {CHANGE_CONDITIONS.map(([kind, label]) => (
+                  <label key={kind} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      aria-label={`Permission ${index + 1}: ${label}`}
+                      checked={draft.changes.includes(kind)}
+                      onCheckedChange={(checked) =>
+                        change(draft.key, {
+                          changes:
+                            checked === true
+                              ? [...draft.changes, kind]
+                              : draft.changes.filter((other) => other !== kind),
+                        })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+                {props.roles.length === 0 ? (
+                  <Input
+                    aria-label={`Permission ${index + 1} requester role`}
+                    value={draft.roles[0] ?? ""}
+                    placeholder="Requester role (optional)"
+                    onChange={(event) => {
+                      const role = event.target.value.trim();
+                      change(draft.key, { roles: role ? [role] : [] });
+                    }}
+                  />
+                ) : (
+                  <Select
+                    value={draft.roles[0] ?? ANY_ROLE}
+                    onValueChange={(role) =>
+                      change(draft.key, { roles: role && role !== ANY_ROLE ? [role] : [] })
+                    }
+                  >
+                    <SelectTrigger aria-label={`Permission ${index + 1} requester role`}>
+                      {draft.roles.map(roleName).join(" and ") || "Any requester role"}
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value={ANY_ROLE}>Any requester role</SelectItem>
+                      {props.roles.map((entry) => (
+                        <SelectItem key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                )}
+                <Button
+                  className="self-start"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDrafts(drafts.filter((other) => other.key !== draft.key))}
+                >
+                  Remove permission {index + 1}
+                </Button>
+              </div>
+            ))}
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              disabled={drafts.length >= 50}
+              onClick={() =>
+                setDrafts([
+                  ...drafts,
+                  { key: nextKey(drafts), permission: "", changes: [], roles: [] },
+                ])
+              }
+            >
+              Add permission
+            </Button>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || delegations === null}>
+            Save permissions
           </Button>
         </DialogFooter>
       </form>

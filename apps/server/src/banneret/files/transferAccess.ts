@@ -19,7 +19,7 @@ export const hostAllowsTransfer = Effect.suspend(() =>
 export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(function* (
   ...paths: ReadonlyArray<string>
 ) {
-  const ownersFor = yield* (yield* DirectoryProjects).owners(paths).pipe(
+  const { ownersFor, roots } = yield* (yield* DirectoryProjects).owners(paths).pipe(
     Effect.mapError(
       () =>
         new WorkspaceFilesError({
@@ -90,7 +90,7 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
     }
   });
 
-  return { check, checkDescendants, ownersFor };
+  return { check, checkDescendants, ownersFor, roots };
 });
 
 export const checkTransfer = (absolutePath: string, workspaceId?: string | null) =>

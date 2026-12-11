@@ -20,6 +20,8 @@ export declare function startPersonaCompany(options?: {
   readonly empty?: boolean;
   readonly dutyTimeoutSeconds?: number;
   readonly clock?: () => number;
+  /** Whether ada's machine runs the duty loop. */
+  readonly dutyLoop?: boolean;
   /** Where ada's machine saves held reports. */
   readonly saved?: PersonaRelay["saved"];
   /** What ada's machine reports about its provider usage. */

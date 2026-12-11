@@ -19,6 +19,7 @@ const NEEDS_KINDS: Readonly<Record<string, string>> = {
   recommendation: "Recommendation",
   handoff_offer: "Hand-off offer",
   handoff_stalled: "Hand-off is waiting",
+  handoff_waiting: "Hand-off is waiting",
 };
 
 /** The label of a needs-you kind; `other` and unknown kinds share the generic one. */

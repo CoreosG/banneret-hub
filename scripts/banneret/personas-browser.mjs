@@ -27,7 +27,7 @@ const config = {
 };
 const bundle = (instructions, settings = {}) => ({ instructions, skills: [], tools: [], settings });
 
-async function enrol(relay, login, role, usage, saved) {
+async function enrol(relay, login, role, usage, saved, dutyLoop) {
   const client = new RelayClient(relay.url);
   const key = generateMachineKey();
   const start = await client.send(key, "POST", "/relay/v1/enroll/start", {
@@ -75,6 +75,7 @@ async function enrol(relay, login, role, usage, saved) {
       post: (personaId, command) => port("POST", "/relay/v1/personas/" + personaId, command),
       ...(usage && { usage }),
       ...(saved && { saved }),
+      ...(dutyLoop && { dutyLoop }),
     });
     desk.capabilities(capabilities);
     return { desk, run: (action) => Effect.runPromise(desk.run(action)) };
@@ -99,7 +100,7 @@ export async function startPersonaCompany(options = {}) {
     const admin = await enrol(relay, "admin", "founder");
     await admin.call("PUT", "roles/persona_operator", OPERATOR);
     const role = options.viewOnly ? "staff" : "persona_operator";
-    const ada = await enrol(relay, "ada", role, options.usage, options.saved);
+    const ada = await enrol(relay, "ada", role, options.usage, options.saved, options.dutyLoop);
     const kim = await enrol(relay, "kim", "persona_operator");
     const ria = await enrol(relay, "ria", "staff");
     const command = (who, body) => who.call("POST", "personas/" + PERSONA_ID, body);

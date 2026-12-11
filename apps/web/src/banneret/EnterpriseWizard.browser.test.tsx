@@ -2,6 +2,7 @@ import { feedRpc } from "./relayFeedStore";
 import { useTrackerLogins } from "./accountIdentity";
 import appCss from "../index.css?inline";
 import {
+  CALM_HOST_PRESSURE,
   EnvironmentId,
   mergeBanneretWorkspaces,
   ProjectId,
@@ -308,6 +309,63 @@ describe("EnterpriseWizard", () => {
     await page.getByRole("button", { name: "Remove saved join" }).click();
     expect(server.spies.leave).toHaveBeenCalledWith(TARGET, "forget", false);
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says what a Windows machine cannot do in the Machines dialog", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    const gib = 1024 ** 3;
+    const unread = { cpu: null, io: null, memory: null };
+    vi.mocked(enrolmentRpc.resources).mockResolvedValue({
+      ok: true,
+      value: {
+        machine: { pressure: CALM_HOST_PRESSURE, memoryTotalBytes: 16 * gib },
+        recentOomKill: false,
+        cpuCores: 1,
+        coreLimit: 8,
+        own: {
+          measuredAt: "2026-12-10T00:00:00.000Z",
+          notMeasured: "windows",
+          // A nearly full drive is what offers the largest folders.
+          disk: { used: 95 * gib, limit: 100 * gib, warn: true },
+          inodes: null,
+          memory: null,
+          cpu: null,
+          pids: null,
+          pressure: unread,
+        },
+        host: {
+          pressure: unread,
+          busy: false,
+          memAvailableBytes: 6 * gib,
+          poolMemoryUsedBytes: null,
+          poolMemoryLimitBytes: null,
+        },
+      },
+    });
+    server.serverWritesWorkspace();
+    await using _screen = await render(<Harness />);
+    await server.setView({
+      ...server.pending,
+      state: "configured",
+      machineId: "m_1",
+      me: {
+        login: "ada-example",
+        id: "p_me",
+        permissions: [],
+        role: { id: "member", name: "Member" },
+        admission: "member",
+      },
+    });
+    await act(() => openWorkspaceDialog({ kind: "machines", origin: ORIGIN }));
+
+    await expect
+      .element(page.getByRole("button", { name: "Show largest folders: Not available on Windows" }))
+      .toBeDisabled();
+    await expect.element(page.getByText("CPU throttling: Not available on Windows")).toBeVisible();
+    // Processes and inodes.
+    expect(page.getByText("Not available on Windows", { exact: true }).elements()).toHaveLength(2);
   });
 
   it("manages each connected machine on the selected company's relay", async () => {

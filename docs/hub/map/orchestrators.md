@@ -892,7 +892,9 @@ The current tab and folded sections are remembered on the device. Empty sections
 - **Agents and chats** lists the agents of the thread's **Subagents** tab, with that tab's status words: each
   agent with the agents under it indented below, including agents on a linked machine. It also lists the other
   chats the orchestrator started, side chats among them. An agent or chat that failed or was interrupted comes
-  first, and an agent moves together with everything under it. [apps/web/src/banneret/orchestratorSurface/workModel.ts]
+  first, and an agent moves together with everything under it. _Agent decision, pending review:_ finished agents
+  are folded behind **N finished**, except those with an unfinished agent under them.
+  [apps/web/src/banneret/orchestratorSurface/workModel.ts]
 - **Memory** shows notes by layer. The main orchestrator has the **To review** queue and can restore dropped
   proposals. A project orchestrator shows what it still holds for its project.
   [Where memory appears](memory.md#where-memory-appears-in-the-ui)
@@ -1100,15 +1102,23 @@ or its held reports
 **Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
 
 - **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
-  **Approve version N** while a newer one waits. **Edit instructions and skills** saves them as a new version that
-  keeps the tools and settings and waits for approval. An edit that started from an older version than the newest
-  is refused, and so is putting back the exact content of an earlier version, which the relay would not store again.
+  **Approve version N** while a newer one waits. **Edit bundle** changes the instructions, the skills, the tools
+  (each with a name, whether it works on a repository, and an optional permission the person running the persona
+  must hold) and the settings, typed as one JSON object. Saving makes a new version that waits for approval. An edit
+  that started from an older version than the newest is refused, and so is putting back the exact content of an
+  earlier version, which the relay would not store again. **Restore this version**, under **Earlier versions**,
+  copies that version into a new one that waits for approval; every earlier version stays. Because the relay stores
+  nothing new for content it already has, the copy's settings also record `restoredFromVersion` and
+  `restoredOverVersion`.
 - **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
   `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
   in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
-  rules**: Human approval, Persona judges or Accept automatically), buffering requests while on duty, and showing
-  the holder's usage percentage. Each save changes only what was edited. A model list shorter than the minimum tier
-  is refused.
+  rules**: Human approval, Persona judges or Accept automatically; **Remove** takes a rule away, so those requests
+  need approval again), what the persona may delegate (**Edit permissions**: each permission it may grant to a
+  requester's agent, with the conditions that must all hold, chosen from checks pass, the review is clear, the branch
+  is up to date and the requester has a role), buffering requests while on duty, and showing the holder's usage
+  percentage. Each save changes only what was edited and applies at once, including delegated permissions, which also
+  bind grants already given. A model list shorter than the minimum tier is refused.
 - **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
   [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
@@ -1186,8 +1196,9 @@ short JSON verdict when it judges, the report itself when it works or finds some
   persona: the holder takes the duty from the Hub the work should run on. This is a rule the Hub follows, read from
   its own environment; the relay does not check where a duty is held.
 - **Auto-post** is off. The holder turns it on with **Auto-post reports** in the Duty card of the persona's page,
-  shown only on the machine that holds the duty [apps/web/src/banneret/personas/PersonasPage.tsx]. Later reports are
-  then posted at once; reports already waiting still wait. It is off again at the next duty.
+  shown only on the machine that holds the duty and only while that machine runs the duty loop
+  [apps/web/src/banneret/personas/PersonasPage.tsx]. Later reports are then posted at once; reports already waiting
+  still wait. It is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed
   sentence unless auto-post is on, so no text a run wrote leaves the machine before the holder releases it.
 
@@ -1213,13 +1224,15 @@ starts with `persona-chat-`, a namespace only the server creates
   `AGENTS.md` and `CLAUDE.md` (instructions, tool list, settings, shared memory and the person's own notes) and one
   `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. A turn
   from any other folder is refused [apps/server/src/banneret/personas/bundleFiles.ts].
-- **Private.** Only the verified person sees the chat: it is left out of other sessions' thread lists, search,
-  agents' thread tools and linked machines. It cannot be forked, moved, handed off or shared
-  [apps/server/src/banneret/chat/recipeSetupPrivacy.ts].
+- **Private.** Only the verified person sees the chat, in their thread list and in search. It is left out of other
+  sessions' thread lists and search, agents' thread tools and linked machines. It cannot be forked, moved, handed
+  off or shared [apps/server/src/banneret/chat/recipeSetupPrivacy.ts]
+  [apps/server/src/banneret/chat/recipeSetupSearch.ts].
 - **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. The
   agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
   servers. The provider's own tools run under the chat's permission mode, as in any thread.
-- **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output.
+- **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output. That
+  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too.
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
 
@@ -1289,11 +1302,21 @@ this hand-off waits for you to accept it.", and the receiver's Needs you item fo
 here** and **Just claim it** still work on the click. Once there is an orchestrator, the next check accepts the offer.
 
 A hand-off already accepted for **Send to my orchestrator**, by rule or by click, whose orchestrator is gone before the
-take, waits too, with nothing claimed. Its card says "No orchestrator is set up, so this hand-off waits. Your Hub takes
-the task once you set one up.", and **Take now** answers "Nothing was taken. No orchestrator is set up." with the **Set
-up orchestrator** action. Once the relay lists it as stalled, that Needs you item gives the reason as well. Each machine
-works this out for itself and keeps it in memory [apps/server/src/banneret/chat/Handoffs.ts]
-[apps/web/src/banneret/chat/HandoffCards.tsx].
+take, waits too, with nothing claimed. Its card says why, and Needs you has an item for it from the next check, without
+waiting for the relay to call it stalled; that item takes the place of the relay's stalled one. **Take now** answers
+"Nothing was taken. No orchestrator is set up." with the **Set up orchestrator** action.
+
+Each of the receiver's machines works this out for itself, every few seconds, and keeps it in memory. The machine chosen
+to take the task knows from its own check. Any other goes by the relay's
+[designations](../../banneret/relay-v1/README.md#orchestrator-designations): the chosen machine holds neither the main
+role nor the one for the task's repository. The choice made by a click never leaves the chosen machine, so only a rule's
+acceptance is sure to send [apps/server/src/banneret/chat/Handoffs.ts]:
+
+| Where it is read          | How it was accepted | The card says                                                                                                                                          |
+| ------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The machine taking it     | rule or click       | "No orchestrator is set up, so this hand-off waits. Your Hub takes the task once you set one up."                                                      |
+| Another of their machines | rule                | "No orchestrator is set up on the machine chosen to take this task, so this hand-off waits. Set one up there."                                         |
+| Another of their machines | click               | "The machine chosen to take this task has no orchestrator. If you sent the task to your orchestrator, this hand-off waits until you set one up there." |
 
 `banneret_route_task` tells the main orchestrator to find the project orchestrator here or on a linked machine,
 and, if none exists, to agree with the person where to create one and ask the person to mark it
@@ -1345,8 +1368,9 @@ Besides "Moving a thread", what ships:
 
 ## Known gaps
 
-- An accepted hand-off that waits for an orchestrator is not in Needs you until the relay lists it as stalled, and its
-  card gives the reason only when read through the machine chosen to take the task →
+- Another machine knows only the orchestrators the relay lists: one it does not list (a second main, or a project no
+  workspace claims) reads as none there. After a click that chose **Start working here** or **Just claim it**, it also
+  shows the conditional line until the chosen machine takes the task →
   [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R50.
 - Default designation is per machine: a person with three machines can have three Default mains, and a Default
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
@@ -1365,20 +1389,23 @@ Besides "Moving a thread", what ships:
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - Needs you shows a newly held report only when it is next opened or the company feed changes, and a held report is
   lost when its duty ends → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- **Auto-post reports** has no approved mockup, and it also shows on a machine whose duty loop is off, where it
-  changes nothing → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- **Auto-post reports** has no approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A proposed memory note raises no notification or Needs you badge, so a manager sees it when they open Needs
   you or the persona's settings; its proposer is not told the decision, and the agent cannot propose one itself
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R22.
-- Company settings cannot edit a persona's tools, bundle settings or delegated permissions, remove a request
-  rule, or go back to an earlier version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R2, R17.
+- A tool's name and a permission are typed, with no list to pick from → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md)
+  R1, R26.
+- A change to delegated permissions needs no second approval, because the relay keeps them in the persona's
+  settings, not in a bundle version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R26, R27.
+- An earlier version cannot be read before it is restored; the copy shows in full before anyone approves it
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R2.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
-  machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
-  search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
-  R13.
+  machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
+- A persona tool call is missing from the audit log when the relay cannot be reached at that moment, or when the
+  Hub has restarted and the chat has had no turn since → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions

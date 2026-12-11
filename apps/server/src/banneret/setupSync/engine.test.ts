@@ -742,6 +742,74 @@ describe("agent setup sync", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("translates declared items for a provider only a local adapter knows", async () => {
+    const f = await fixture();
+    const seen: string[] = [];
+    const server = NodeHttp.createServer((request, response) => {
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => seen.push(chunk));
+      request.on("end", () => response.end(JSON.stringify({ proposal: { text: "Check." } })));
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test port");
+      const register = (contractVersion: number, prompts = ".example/commands") =>
+        f.write(
+          NodePath.join(f.state, "banneret/setup-adapters/example.json"),
+          JSON.stringify({
+            source: "example-adapter",
+            description: "Example setup adapter",
+            capabilities: ["setupTranslation"],
+            contractVersion,
+            setupTranslation: {
+              provider: "example",
+              providerVersions: ["2.0.0"],
+              items: ["prompt"],
+              port: address.port,
+              paths: { personal: { prompts } },
+            },
+          }),
+        );
+      const platform = platformUnderTest;
+      const engine = makeSetupSync(
+        f.state,
+        f.home,
+        platform,
+        (root) => nativeFiles(root, platform, worker),
+        Date.now,
+        localAdapters(f.state, platform, async () => null),
+        undefined,
+        worker,
+      );
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
+      const added = async () =>
+        (await run({ kind: "preview" })).skips.filter(({ provider }) => provider === "example");
+      await f.write(NodePath.join(f.home, ".claude/commands/review.md"), "Check $ARGUMENTS.");
+
+      await register(2);
+      expect((await added())[0]?.detail).toContain("declares contract 2. This machine accepts 1");
+      await register(1, ".claude/commands");
+      expect((await added())[0]?.detail).toContain("registration is invalid");
+
+      await register(1);
+      const first = await run({ kind: "preview" });
+      await run({ kind: "apply", token: first.preview!.token });
+      expect(await added()).toMatchObject([{ id: "prompt:review", source: "Check $ARGUMENTS." }]);
+      const preview = await run({ kind: "localAdapter", id: "prompt:review", provider: "example" });
+      const target = NodePath.join(f.home, ".example/commands/review.md");
+      expect(preview.hooks.map(({ after }) => after.path)).toEqual([target]);
+      expect(seen.join("")).not.toContain(f.home);
+      expect(await f.read(target)).toBeNull();
+      await run({ kind: "approveHook", token: preview.preview!.token, id: "prompt:review" });
+      expect(await f.read(target)).toBe("Check.");
+      expect(await added()).toEqual([]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
 
 describe("setup sync write safety", () => {

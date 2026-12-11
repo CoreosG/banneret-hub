@@ -2,7 +2,13 @@ import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thr
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestRows, projectOrchestratorRow, workRows, workStatus } from "./workModel";
+import {
+  foldFinishedAgents,
+  pullRequestRows,
+  projectOrchestratorRow,
+  workRows,
+  workStatus,
+} from "./workModel";
 
 const NOW = Date.parse("2026-12-06T12:00:00.000Z");
 const shell = (id: string, extra: Record<string, unknown> = {}) =>
@@ -169,6 +175,37 @@ describe("workRows", () => {
     expect(rows[0]?.meta).toBe("Agent · on Mac · running since 12 min ago");
     expect(rows[0]?.thread).toEqual({ environmentId: "mac", threadId: "r" });
     expect(rows[1]?.thread).toBeNull();
+  });
+
+  it("folds finished agents away, except the ones an unfinished agent sits under", () => {
+    const rows = workRows(
+      tree([
+        agent("old", "orch", "completed"),
+        agent("old1", "old", "completed"),
+        agent("done", "orch", "completed"),
+        agent("under", "done", "completed"),
+        agent("live", "under", "running"),
+        agent("aside", "done", "completed"),
+        agent("broken", "orch", "failed"),
+      ]),
+      [chat("talk")],
+      orch,
+      NOW,
+    );
+    const { listed, finished } = foldFinishedAgents(rows);
+    const titles = (some: typeof rows) => some.map((row) => [row.title, row.depth]);
+    expect(titles(listed)).toEqual([
+      ["Agent broken", 0],
+      ["Agent done", 0],
+      ["Agent under", 1],
+      ["Agent live", 2],
+      ["Thread talk", 0],
+    ]);
+    expect(titles(finished).toSorted()).toEqual([
+      ["Agent aside", 1],
+      ["Agent old", 0],
+      ["Agent old1", 1],
+    ]);
   });
 
   it("says when an agent waits for the person", () => {

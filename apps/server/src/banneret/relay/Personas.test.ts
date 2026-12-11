@@ -1,6 +1,10 @@
 // @effect-diagnostics globalDate:off - the fake relay's duty clock is a plain number.
 import { describe, expect, it } from "@effect/vitest";
-import type { PersonaHubResult, PersonaHubSettingsChange } from "@t3tools/contracts";
+import type {
+  PersonaHubAction,
+  PersonaHubResult,
+  PersonaHubSettingsChange,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -28,6 +32,7 @@ const company = (
   options: {
     viewOnly?: boolean;
     empty?: boolean;
+    dutyLoop?: boolean;
     /** What ada's machine reports about its provider usage. */
     usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
   } = {},
@@ -589,6 +594,11 @@ describe("persona settings", () => {
         rules: [rule],
         repositories: ["github.com/example-org/docs"],
       });
+      // Removing a rule takes only the one for that request type and role.
+      const other = { ...rule, role: "persona_operator" };
+      yield* save({ rule: other });
+      const { requestType, role } = rule;
+      expect(settingsOf(yield* save({ removeRule: { requestType, role } })).rules).toEqual([other]);
       expect(settingsOf(yield* save({ minimumTier: null })).minimumTier).toBeNull();
       expect(yield* save({ repositories: ["not a repository"] })).toEqual({ kind: "invalid" });
     }),
@@ -617,7 +627,17 @@ describe("persona settings", () => {
     }),
   );
 
-  it.effect("saves edited instructions and skills as a new version that waits for approval", () =>
+  it.effect("says whether this machine runs the duty loop", () =>
+    Effect.gen(function* () {
+      for (const dutyLoop of [false, true]) {
+        const { people } = yield* company({ dutyLoop });
+        const held = yield* Effect.promise(() => people.ada.run({ kind: "heldReports" }));
+        expect(held).toMatchObject({ dutyLoop });
+      }
+    }),
+  );
+
+  it.effect("saves an edited bundle as a new version that waits for approval", () =>
     Effect.gen(function* () {
       const { people } = yield* company();
       const { ada, ria } = people;
@@ -626,7 +646,16 @@ describe("persona settings", () => {
         settingsOf,
       );
       const before = yield* read;
-      const save = (instructions: string, baseHash: string, as = ada) =>
+      const tools = [
+        { name: "banneret_needs_you", repositoryAccess: false },
+        { name: "release.merge", repositoryAccess: true, permission: "merge.approve" },
+      ];
+      const save = (
+        instructions: string,
+        baseHash: string,
+        as = ada,
+        settings = '{"maxReviewRounds":3}',
+      ) =>
         Effect.promise(() =>
           as.run({
             kind: "saveBundle",
@@ -634,6 +663,8 @@ describe("persona settings", () => {
             baseHash,
             instructions,
             skills: [{ name: "Release notes", text: "Compare them with the tag." }],
+            tools,
+            settings,
           }),
         );
       const first = before.bundle!;
@@ -646,13 +677,75 @@ describe("persona settings", () => {
         bundle: {
           instructions: "Check the dates.",
           skills: [{ name: "Release notes" }],
-          tools: first.tools,
-          settings: first.settings,
+          tools,
+          settings: '{\n  "maxReviewRounds": 3\n}',
         },
       });
+      // Settings that are not one JSON object store nothing.
+      for (const settings of ["[3]", "rounds: 3"])
+        expect(yield* save("Check the tags.", saved.bundle!.hash, ada, settings)).toEqual({
+          kind: "invalid",
+        });
       // An edit that started from the version before is not allowed to replace this one.
       expect(yield* save("Check the links.", first.hash)).toEqual({ kind: "changed" });
       expect((yield* read).bundle?.instructions).toBe("Check the dates.");
+    }),
+  );
+
+  it.effect("restores an earlier version as a new one that waits for approval", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const { ada, ria } = people;
+      const run = (action: PersonaHubAction, as = ada) => Effect.promise(() => as.run(action));
+      const read = Effect.map(run({ kind: "settings", personaId: release }), settingsOf);
+      const first = (yield* read).bundle!;
+      yield* run({
+        kind: "saveBundle",
+        personaId: release,
+        baseHash: first.hash,
+        instructions: "The second.",
+        skills: [],
+        tools: [],
+        settings: "",
+      });
+      const restore = (bundleHash: string, as = ada) =>
+        run({ kind: "restoreBundle", personaId: release, bundleHash }, as);
+      expect(yield* restore(first.hash, ria)).toEqual({ kind: "forbidden" });
+
+      const restored = settingsOf(yield* restore(first.hash));
+      expect(restored).toMatchObject({
+        approvedVersion: 1,
+        pending: { version: 3 },
+        bundle: { instructions: first.instructions, skills: first.skills, tools: first.tools },
+        earlierVersions: [{ version: 2 }, { version: 1, bundleHash: first.hash }],
+      });
+      expect(restored.bundle!.settings).toContain('"restoredFromVersion": 1');
+      // The newest version is not an earlier one.
+      expect(yield* restore(restored.bundle!.hash)).toEqual({ kind: "invalid" });
+      // The same version can be restored again, and still makes a new one.
+      expect(settingsOf(yield* restore(first.hash)).pending).toMatchObject({ version: 4 });
+    }),
+  );
+
+  it.effect("saves what the persona may delegate, replacing the whole list", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const save = (change: PersonaHubSettingsChange) =>
+        Effect.promise(() => people.ada.run({ kind: "saveSettings", personaId: release, change }));
+      const delegations = [
+        {
+          permission: "merge.approve",
+          conditions: [
+            { kind: "checks_passed" as const },
+            { kind: "requester_role" as const, role: "staff" },
+          ],
+        },
+        { permission: "deploy.run", conditions: [] },
+      ];
+      expect(settingsOf(yield* save({ delegations })).delegations).toEqual(delegations);
+      // Another setting leaves them as they are.
+      expect(settingsOf(yield* save({ showUsage: true })).delegations).toEqual(delegations);
+      expect(settingsOf(yield* save({ delegations: [] })).delegations).toEqual([]);
     }),
   );
 
@@ -667,6 +760,8 @@ describe("persona settings", () => {
             baseHash,
             instructions,
             skills: [],
+            tools: [],
+            settings: "",
           }),
         );
       const hash = settingsOf(

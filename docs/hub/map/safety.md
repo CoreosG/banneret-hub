@@ -503,9 +503,10 @@ A run that ignores Stop gets a 30-second grace period. If it is still running th
 with the same internal operation as the thread's **Force stop**, which can end the agent process. A process
 shared with other working threads is left running. Resume during the grace period cancels this, including a
 resume from another of the person's machines. A failed pause read does not cancel it. A second Stop keeps the
-first deadline. The pause status lists the runs force stopped since the last resume, and the server logs each
-one. The pending force stop is held in memory, so a server restart drops it. Threads have no tool for force
-stop: upstream's `t3_thread_force_stop` is offered to outside MCP clients only
+first deadline. A provider that answers the interrupt but never ends the turn has its run marked interrupted, so
+no force stop follows and its session stays open. The pause status lists the runs force stopped since the last
+resume, and the server logs each one. The pending force stop is held in memory, so a server restart drops it.
+Threads have no tool for force stop: upstream's `t3_thread_force_stop` is offered to outside MCP clients only
 [[Pause.ts](../../../apps/server/src/banneret/Pause.ts)].
 
 ### Read guards

@@ -25,12 +25,15 @@ R10 is folded into the [enterprise guide](../../banneret/enterprise.md#adapters)
 and map pages below.
 The Hub reads the workflow document inline from the capabilities response, and the plugin checker takes it with
 `--workflow` (open points 3 and 13).
-R11's contract, Hub server and conformance cases are built and folded into
-[map/tasks-and-leases.md](../map/tasks-and-leases.md); no screen offers the action yet.
+R11 is built, with **Release for** the holder in the card menu and on the Task tab, and folded into
+[map/tasks-and-leases.md](../map/tasks-and-leases.md).
 The plugin checker has behaviour cases for R2's three capabilities, and the join page names their owners
 ([map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md)).
 The contract's `Login` takes dots and underscores, so R3's plain logins are no longer limited to GitHub's shape
 (open point 23); the reference relay still has to match.
+
+- Agent decision, pending review: the delegated release action reuses the Release button and dialog, naming the
+  holder, with no mockup of its own.
 
 ## Current behaviour
 

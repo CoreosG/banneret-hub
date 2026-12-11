@@ -77,6 +77,12 @@ export const companyTools = {
     input: byPerson.extend({ repository: RepoPath }),
     output: z.object({ canRead: z.boolean() }),
   },
+  repoaccess_is_private: {
+    // A Git remote's HTTPS or SSH address.
+    input: z.object({ url: z.string().min(1).max(2000) }),
+    // Null when the repository is not on the provider's host, or it cannot say.
+    output: z.object({ private: z.boolean().nullable() }),
+  },
   repoaccess_grant: {
     input: byPerson.extend({ repository: RepoPath, idempotencyKey }),
     output: z.object({ status: z.literal("granted") }),

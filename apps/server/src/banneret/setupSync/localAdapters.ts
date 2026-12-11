@@ -6,46 +6,98 @@ import type { SetupSyncView } from "@t3tools/contracts";
 import {
   readSetupTranslation,
   setupAdapterContract,
+  type SetupTranslation,
 } from "../../../../../packages/banneret-plugin-kit/src/setupAdapter.ts";
 import { safeText } from "./adapters.ts";
 import { nativeFiles } from "./files.ts";
-import type { Provider } from "./model.ts";
+import { isSynced } from "./model.ts";
 
 type Skip = SetupSyncView["skips"][number];
 
 export type LocalTranslation = { proposal: string } | { refusal: string };
 
+const adapterRoot = (stateDir: string) => NodePath.join(stateDir, "banneret", "setup-adapters");
+
+/** The adapter registered for a provider, a reason it cannot be used, or null when there is none. */
+async function readRegistration(files: ReturnType<typeof nativeFiles>, path: string) {
+  const registration = await files.read(path).catch(() => null);
+  if (!registration) return null;
+  const invalid = { refusal: "The local adapter registration is invalid." };
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(registration.text);
+  } catch {
+    return invalid;
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return invalid;
+  // The version comes first: a later contract may change every other field.
+  const { contractVersion } = manifest as { contractVersion?: unknown };
+  const { lowest, highest } = setupAdapterContract;
+  const declared = Number.isSafeInteger(contractVersion) ? (contractVersion as number) : null;
+  if (declared === null || declared < lowest || declared > highest)
+    return {
+      refusal: `The local adapter declares contract ${declared ?? "invalid"}. This machine accepts ${lowest}–${highest}.`,
+    };
+  const translation = readSetupTranslation(manifest);
+  return translation ? { contractVersion: declared, translation } : invalid;
+}
+
+/** A provider the Hub has no profile for, which a registered adapter adds as a translation target. */
+export type AddedProvider = {
+  provider: string;
+  /** Why nothing can be translated for it. */
+  refusal?: string;
+  items: SetupTranslation["items"];
+  paths(
+    home: string,
+    project: string | null,
+  ): { skills: string | null; prompts: string | null; servers: null; hooks: null };
+};
+
+export async function addedProviders(stateDir: string, platform: NodeJS.Platform) {
+  const files = nativeFiles(null, platform);
+  const root = adapterRoot(stateDir);
+  const added: AddedProvider[] = [];
+  for (const file of await files.list(root).catch(() => [])) {
+    const provider = /^([\w-]{1,64})\.json$/.exec(file)?.[1];
+    if (!provider || isSynced(provider)) continue;
+    const registered = await readRegistration(files, NodePath.join(root, file));
+    if (!registered) continue;
+    const translation = "translation" in registered ? registered.translation : null;
+    if (translation && translation.provider !== provider) continue;
+    added.push({
+      provider,
+      ...("refusal" in registered ? { refusal: registered.refusal } : {}),
+      items: translation?.items ?? [],
+      paths(home, project) {
+        const declared = translation?.paths[project ? "project" : "personal"];
+        const at = (folder: string | undefined) =>
+          folder ? NodePath.join(project ?? home, ...folder.split("/")) : null;
+        return {
+          skills: at(declared?.skills),
+          prompts: at(declared?.prompts),
+          servers: null,
+          hooks: null,
+        };
+      },
+    });
+  }
+  return added;
+}
+
 export function localAdapters(
   stateDir: string,
   platform: NodeJS.Platform,
-  versionFor: (provider: Provider) => Promise<string | null>,
+  versionFor: (provider: string) => Promise<string | null>,
 ) {
-  const root = NodePath.join(stateDir, "banneret", "setup-adapters");
+  const root = adapterRoot(stateDir);
   const files = nativeFiles(null, platform);
   return async (skip: Skip, project: boolean): Promise<LocalTranslation> => {
     if (!skip.source || !safeText(skip.source)) return { refusal: "The source cannot be shared." };
-    const registration = await files
-      .read(NodePath.join(root, skip.provider + ".json"))
-      .catch(() => null);
-    if (!registration) return { refusal: "No local adapter is registered for this provider." };
-    let manifest: unknown;
-    try {
-      manifest = JSON.parse(registration.text);
-    } catch {
-      return { refusal: "The local adapter registration is invalid." };
-    }
-    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
-      return { refusal: "The local adapter registration is invalid." };
-    // The version comes first: a later contract may change every other field.
-    const { contractVersion } = manifest as { contractVersion?: unknown };
-    const { lowest, highest } = setupAdapterContract;
-    const declared = Number.isSafeInteger(contractVersion) ? (contractVersion as number) : null;
-    if (declared === null || declared < lowest || declared > highest)
-      return {
-        refusal: `The local adapter declares contract ${declared ?? "invalid"}. This machine accepts ${lowest}–${highest}.`,
-      };
-    const translation = readSetupTranslation(manifest);
-    if (!translation) return { refusal: "The local adapter registration is invalid." };
+    const registered = await readRegistration(files, NodePath.join(root, skip.provider + ".json"));
+    if (!registered) return { refusal: "No local adapter is registered for this provider." };
+    if ("refusal" in registered) return { refusal: registered.refusal! };
+    const { contractVersion, translation } = registered;
     const { provider, providerVersions, items, port } = translation;
     if (provider !== skip.provider)
       return {
@@ -55,12 +107,13 @@ export function localAdapters(
     const unmapped = { refusal: "The local adapter declares no mapping for this item kind." };
     if (!maps(skip.id.split(":")[0])) return unmapped;
     const version = await versionFor(skip.provider);
-    if (!version || !providerVersions.includes(version))
+    // The Hub cannot read the version of a provider it does not integrate; that adapter checks it.
+    if (version ? !providerVersions.includes(version) : isSynced(provider))
       return { refusal: "The local adapter does not support the installed provider version." };
 
     try {
       const reply = await translate(port, {
-        contractVersion: declared,
+        contractVersion,
         provider: skip.provider,
         providerVersion: version,
         scope: project ? "project" : "personal",

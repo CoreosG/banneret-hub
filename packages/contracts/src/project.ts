@@ -378,6 +378,8 @@ export const ProjectEntriesFailure = Schema.Literals([
   "search_index_scan_timed_out",
   "search_index_search_failed",
   "directory_list_failed",
+  // The company that provides this machine has locked file transfer, so no file text is searched.
+  "company_locked",
 ]);
 export type ProjectEntriesFailure = typeof ProjectEntriesFailure.Type;
 

@@ -91,8 +91,19 @@ export function releaseFormProblem(form: ReleaseForm, listed: ListedReasons): st
   );
 }
 
+/** Someone else's claim this person may release, with who holds it; null when there is none. */
+export function releaseForOther({ actions, lease }: TaskLeaseStatus) {
+  return actions.delegatedRelease && lease
+    ? { ...actions.delegatedRelease, holder: lease.holder }
+    : null;
+}
+export type ReleaseForOther = NonNullable<ReturnType<typeof releaseForOther>>;
+
 /** The release call's input, without the issue reference. */
-export function releaseInput(form: ReleaseForm & { readonly reason: string }) {
+export function releaseInput(
+  form: ReleaseForm & { readonly reason: string },
+  forOther?: ReleaseForOther,
+) {
   const note = releaseNote(form);
   const text = form.otherText.trim();
   return {
@@ -100,6 +111,10 @@ export function releaseInput(form: ReleaseForm & { readonly reason: string }) {
     freeToContinue: form.freeToContinue,
     ...(form.reason === "other" && text !== "" ? { reasonText: text } : {}),
     ...(note === "" ? {} : { note }),
+    // Names the one claim the person saw, so a newer claim is never ended by this press.
+    ...(forOther && {
+      delegatedRelease: { claim: forOther.claim, holderId: forOther.holderId },
+    }),
   };
 }
 

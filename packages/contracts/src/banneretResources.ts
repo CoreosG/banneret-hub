@@ -197,13 +197,11 @@ export const PersonalPoolStatus = S.Struct({
   registered: S.Boolean,
   removed: S.optionalKey(S.Boolean),
   allowlist: S.Array(S.String),
-  signInsUnavailable: S.Boolean,
   pool: S.NullOr(PoolResources),
 });
 export const PersonalHostRuntime = S.Struct({
   hostId: S.String,
   allowlist: S.Array(S.String),
-  signInsUnavailable: S.Boolean,
 });
 export const PersonalPoolSettingsAction = S.Union([
   S.Struct({ kind: S.Literal("read") }),

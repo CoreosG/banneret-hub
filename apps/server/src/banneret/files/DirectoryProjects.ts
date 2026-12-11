@@ -19,7 +19,11 @@ import { ownerOf, ownersByKey } from "../relay/Facts.ts";
 import * as Workspaces from "../Workspaces.ts";
 
 type DirectoryOwners = ReturnType<typeof ownerOf>;
-type Lookup = (realPath: string) => ReadonlySet<DirectoryOwners>;
+type Lookup = {
+  readonly ownersFor: (realPath: string) => ReadonlySet<DirectoryOwners>;
+  /** Every project folder that holds one of the asked paths, or sits inside one. */
+  readonly roots: ReadonlyArray<string>;
+};
 
 export class DirectoryProjects extends Context.Reference<{
   readonly owners: (paths: ReadonlyArray<string>) => Effect.Effect<Lookup, UnknownWorkspaceError>;
@@ -125,14 +129,17 @@ export const layer = Layer.effect(
             add(root, project);
           }
 
-          return (realPath: string) => {
-            const matches = new Set<DirectoryOwners>();
-            for (const [root, owners] of roots) {
-              if (isWithinRoot(path, realPath, root)) {
-                for (const owner of owners) matches.add(owner);
+          return {
+            ownersFor: (realPath: string) => {
+              const matches = new Set<DirectoryOwners>();
+              for (const [root, owners] of roots) {
+                if (isWithinRoot(path, realPath, root)) {
+                  for (const owner of owners) matches.add(owner);
+                }
               }
-            }
-            return matches;
+              return matches;
+            },
+            roots: [...roots.keys()],
           };
         },
         (effect, [cwd = ""]) =>

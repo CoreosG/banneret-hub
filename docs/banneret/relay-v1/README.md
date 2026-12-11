@@ -3138,7 +3138,7 @@ The tools the source check looks for:
 | `tasks` | `tasks_list_boards`, `tasks_list_tasks`, `tasks_read`, `tasks_claim`, `tasks_release` | none |
 | `changes` | `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`, `changes_request_review` | none |
 | `identity` | `identity_list_members`, `identity_is_member`, `identity_second_factor` | none |
-| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_grant`, `repoaccess_revoke` |
+| `repoAccess` | `repoaccess_list`, `repoaccess_can_read` | `repoaccess_is_private`, `repoaccess_grant`, `repoaccess_revoke` |
 
 The other capabilities keep the tool sets the Hub's plugin kit documents.
 

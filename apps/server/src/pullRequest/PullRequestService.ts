@@ -281,6 +281,8 @@ export class PullRequestService extends Context.Service<
     readonly diffFileContents: (
       input: PullRequestDiffFileContentsInput,
     ) => Effect.Effect<PullRequestDiffFileContentsResult, PullRequestError>;
+    /** The checkout a change request is read through, which need not be the project named. */
+    readonly checkoutRoot: (ref: PullRequestRef) => Effect.Effect<string, PullRequestError>;
     readonly filesViewed: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestFilesViewedResult, PullRequestError>;
@@ -4980,6 +4982,9 @@ export const make = Effect.gen(function* () {
     threadComments,
     diff: credentialCached(diff),
     diffFileContents,
+    checkoutRoot: Effect.fn("PullRequestService.checkoutRoot")(function* (ref: PullRequestRef) {
+      return (yield* requireProject(ref)).project.workspaceRoot;
+    }),
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
     changeBreakdown: credentialCached((input) =>

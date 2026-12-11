@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -14,7 +15,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from relay import receive_machine_policy
-from sandbox import Bookings, Podman, pin_mount
+from sandbox import SIGN_IN_FILE_LIMIT, Bookings, Podman, copy_sign_ins, pin_mount
 from sandbox_network import bridge_name, rules
 
 
@@ -487,13 +488,14 @@ class SandboxTest(unittest.TestCase):
                    limits={"cpu": 1, "memory": "1G", "disk": "1G"},
                    sign_ins={"claudeAgent": ".claude"})
         info = {"store": {"graphRoot": str(graph)}, "host": {"security": {"rootless": True}}}
-        with (patch("sandbox.booking_account", return_value=SimpleNamespace(pw_dir=str(home))),
+        with (patch("sandbox.booking_account", return_value=SimpleNamespace(pw_dir=str(home), pw_uid=os.getuid())),
               patch.object(podman, "personal_environment", return_value={}),
               patch.object(podman, "personal_command", return_value=json.dumps(info)),
               patch.object(podman, "clean_mounts"),
               patch.object(podman, "clean_personal_network"),
               patch.object(podman, "mount_source", return_value=home / "locked"),
-              patch.object(podman, "personal_mounts", return_value=({"claudeAgent": (1, 2)}, [])),
+              patch("sandbox.open_sign_in_copy_directory"),
+              patch("sandbox.copy_sign_ins", return_value=({"claudeAgent": (1, 2, 3, 4)}, [])),
               patch.object(podman, "command", return_value="b" * 64) as command,
               patch.object(podman, "verify"),
               patch.object(podman, "verify_personal_network", side_effect=RuntimeError("Firewall missing")),
@@ -505,10 +507,90 @@ class SandboxTest(unittest.TestCase):
         create = next(args for args in calls if args[1] == "create")
         self.assertIn("--userns=auto", create)
         self.assertIn("--no-hosts", create)
-        self.assertIn(f"{home}/locked:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec,idmap", create)
+        self.assertIn(f"{home}/locked:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec", create)
         self.assertIn("BANNERET_SANDBOX_IMAGE=" + job["image"], create)
         self.assertEqual(create[create.index("--network") + 1], job["name"])
         self.assertNotIn("start", [args[1] for args in calls])
+
+    def test_personal_sandbox_reads_a_read_only_copy_of_only_the_sign_in_file(self):
+        base = self.jobs.path.parent
+        home, copies = base / "owner-home", base / "runtime" / "banneret-pool-mounts"
+        copies.parent.mkdir()
+        (home / "storage").mkdir(parents=True)
+        (home / ".claude").mkdir()
+        (home / ".claude" / ".credentials.json").write_text("fake-claude-sign-in")
+        (home / ".claude" / "history.jsonl").write_text("fake history")
+        # A sign-in file that points elsewhere is skipped, and so is a missing folder.
+        (home / ".codex").mkdir()
+        (base / "elsewhere.json").write_text("fake")
+        (home / ".codex" / "auth.json").symlink_to(base / "elsewhere.json")
+        name, container = "banneret-" + "a" * 64, "b" * 64
+        job = dict(id="sandbox", name=name, image="example/image@" + self.digest, uid=os.getuid(),
+                   personal="personal-test", network_allow=[],
+                   limits={"cpu": 1, "memory": "1G", "disk": "1G"},
+                   sign_ins={"claudeAgent": ".claude", "codex": ".codex", "cursor": ".cursor"})
+        copy = copies / name / "claudeAgent"
+        inspection = json.dumps([{
+            "Id": container, "Name": name, "ImageDigest": self.digest,
+            "Config": {"Labels": {"banneret.sandbox": job["id"], "banneret.booking": name}},
+            "State": {"Running": True},
+            "HostConfig": {"UsernsMode": "auto", "NetworkMode": name},
+            "NetworkSettings": {"Networks": {name: {}}},
+            "Mounts": [{"Source": str(copy), "Destination": "/run/banneret-sign-ins/claudeAgent",
+                        "Type": "bind", "RW": False}],
+        }])
+        def command(job, *args):
+            return {"create": container, "ps": container, "container": inspection}.get(args[0], "")
+        podman = Podman()
+        info = {"store": {"graphRoot": str(home / "storage")}, "host": {"security": {"rootless": True}}}
+        account = SimpleNamespace(pw_dir=str(home), pw_uid=os.getuid())
+        with (patch("sandbox.booking_account", return_value=account),
+              patch("sandbox.personal_runtime_root", return_value=copies),
+              patch.object(podman, "personal_environment", return_value={}),
+              patch.object(podman, "personal_command", return_value=json.dumps(info)),
+              patch.object(podman, "clean_personal_network"),
+              patch.object(podman, "command", side_effect=command),
+              patch.object(podman, "verify_personal_network"),
+              patch("sandbox_network.host_routes", return_value=[]),
+              patch("sandbox_network.protected_network", return_value=nullcontext("c" * 64))):
+            self.addCleanup(lambda: [path.chmod(0o700) for path in copies.glob("*/*")])
+            self.assertEqual(podman.create(job), ["codex", "cursor"])
+            self.assertEqual(os.listdir(copy), [".credentials.json"])
+            self.assertEqual((copy / ".credentials.json").read_text(), "fake-claude-sign-in")
+            self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o555)
+            self.assertEqual(stat.S_IMODE((copy / ".credentials.json").stat().st_mode), 0o444)
+            self.assertEqual(stat.S_IMODE(copy.parent.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(copies.stat().st_mode), 0o700)
+            podman.verify(job)
+            (home / ".claude").rename(home / ".old")
+            (home / ".claude").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "sign-in source changed"):
+                podman.verify(job)
+            podman.clean_mounts(job)
+        self.assertFalse(copy.parent.exists())
+        self.assertEqual((home / ".old" / ".credentials.json").read_text(), "fake-claude-sign-in")
+
+    def test_personal_sign_ins_skip_unsafe_sources(self):
+        base = self.jobs.path.parent
+        home, outside, copies = base / "owner-home", base / "outside", base / "copies"
+        for folder in (home / ".claude", home / ".codex", home / ".cursor", outside, copies):
+            folder.mkdir(parents=True)
+        (home / ".claude" / ".credentials.json").write_text("x" * (SIGN_IN_FILE_LIMIT + 1))
+        os.mkfifo(home / ".codex" / "auth.json")
+        (home / ".cursor" / "auth.json").write_text("fake")
+        (outside / "auth.json").write_text("fake")
+        (home / ".linked").symlink_to(outside, target_is_directory=True)
+        # Cursor has no known sign-in file, so nothing of its folder is copied.
+        sign_ins = {"claudeAgent": ".claude", "codex": ".codex", "cursor": ".cursor"}
+        self.assertEqual(copy_sign_ins(str(home), os.getuid(), copies, sign_ins),
+                         ({}, ["claudeAgent", "codex", "cursor"]))
+        for relative in (".linked", "../outside"):
+            self.assertEqual(copy_sign_ins(str(home), os.getuid(), copies, {"codex": relative}),
+                             ({}, ["codex"]))
+        (home / ".claude" / ".credentials.json").write_text("fake")
+        self.assertEqual(copy_sign_ins(str(home), os.getuid() + 1, copies, {"claudeAgent": ".claude"}),
+                         ({}, ["claudeAgent"]))
+        self.assertEqual(os.listdir(copies), [])
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

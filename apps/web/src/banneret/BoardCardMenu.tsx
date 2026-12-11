@@ -12,7 +12,7 @@ import { useId } from "react";
 
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import type { RelayTarget } from "./enrolmentStore";
-import { isFreeToContinue } from "./lease.logic";
+import { isFreeToContinue, releaseForOther } from "./lease.logic";
 import { routeMachine, startLease, takeLabel, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
@@ -58,9 +58,11 @@ function LeaseItems(props: {
     );
   }
   const running = entry?.phase.kind === "running" || status.busy;
+  const forOther = releaseForOther(status);
   const run = (operation: "take" | "takeover" | "release" | "finish" | "withdraw") =>
     startLease(
       {
+        forOther: forOther ?? undefined,
         target,
         taskId: card.task.id,
         title: card.task.title,
@@ -92,6 +94,13 @@ function LeaseItems(props: {
           label: props.project?.releaseStatus
             ? `Release · ${props.project.releaseStatus}…`
             : "Release…",
+          act: () => run("release"),
+        }
+      : null,
+    forOther
+      ? {
+          id: "release-for",
+          label: `Release for ${forOther.holder}…`,
           act: () => run("release"),
         }
       : null,
