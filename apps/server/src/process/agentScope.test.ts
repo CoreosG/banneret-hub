@@ -206,9 +206,11 @@ const launchCodex = (
 
 // Agent scopes are Linux cgroups; the tests that read the group's files skip on Windows.
 const windows = HostProcess.Platform.defaultValue() === "win32";
+// So do those that need the fake systemd found on PATH: ':' splits a Windows path at its drive letter.
+const withPosixPath = it.effect.skipIf(windows);
 
 describe("AgentScope service", () => {
-  it.effect("labels a thread from its newest scope until its next session clears it", () =>
+  withPosixPath("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
       Effect.gen(function* () {
         const first = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
@@ -291,7 +293,7 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("follows a live memory or swap change at the next launch", () => {
+  withPosixPath("follows a live memory or swap change at the next launch", () => {
     memory.total = 16 * GiB;
     memory.swapKb = 2 * 1024 ** 2;
     return withFakeSystemd(({ scope, calls, failingVerbs }) =>
@@ -347,7 +349,7 @@ describe("AgentScope service", () => {
     );
   });
 
-  it.effect("stops agents a killed server left before startup completes", () =>
+  withPosixPath("stops agents a killed server left before startup completes", () =>
     withFakeSystemd(
       ({ scope, calls, stateDir }) =>
         Effect.gen(function* () {

@@ -121,8 +121,11 @@ const fakeLaunchd = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("jobs on macOS", (it) => {
+  const windows = HostProcess.Platform.defaultValue() === "win32";
   // For a test that runs the macOS job script with a real /bin/sh, which Windows does not have.
-  const withShell = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+  const withShell = it.effect.skipIf(windows);
+  // Fakes macOS, where the ':' that splits PATH also splits a Windows temp folder at its drive letter.
+  const withPosixPath = it.effect.skipIf(windows);
 
   withShell("starts its own launchd agent that runs the caller's command and records its end", () =>
     Effect.gen(function* () {
@@ -186,7 +189,7 @@ it.layer(NodeServices.layer)("jobs on macOS", (it) => {
     }),
   );
 
-  it.effect("lists, stops and forgets by name, per home, leaving only logs", () =>
+  withPosixPath("lists, stops and forgets by name, per home, leaving only logs", () =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const fs = yield* FileSystem.FileSystem;
@@ -219,7 +222,7 @@ it.layer(NodeServices.layer)("jobs on macOS", (it) => {
     }),
   );
 
-  it.effect("kills a job that ignores SIGTERM", () =>
+  withPosixPath("kills a job that ignores SIGTERM", () =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const home = launchd.home("a");
@@ -234,7 +237,7 @@ it.layer(NodeServices.layer)("jobs on macOS", (it) => {
     }),
   );
 
-  it.effect("replaces a job that stayed loaded after its process was killed", () =>
+  withPosixPath("replaces a job that stayed loaded after its process was killed", () =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const home = launchd.home("a");
@@ -245,11 +248,17 @@ it.layer(NodeServices.layer)("jobs on macOS", (it) => {
     }),
   );
 
-  it.effect.each([
-    { without: "a login session", fails: "print", says: "No launchd login session" },
-    { without: "the command", command: "no-such-command", says: "command was not found" },
-    { without: "a started job", fails: "bootstrap", says: "Could not start the job" },
-  ] as const)("starts nothing without $without", (input) =>
+  it.effect.each(
+    (
+      [
+        { without: "a login session", fails: "print", says: "No launchd login session" },
+        { without: "the command", command: "no-such-command", says: "command was not found" },
+        { without: "a started job", fails: "bootstrap", says: "Could not start the job" },
+      ] as const
+    )
+      // Only this row needs the fake command found on PATH (see `withPosixPath`).
+      .filter((input) => !windows || input.without !== "a started job"),
+  )("starts nothing without $without", (input) =>
     Effect.gen(function* () {
       const launchd = yield* fakeLaunchd;
       const fs = yield* FileSystem.FileSystem;
