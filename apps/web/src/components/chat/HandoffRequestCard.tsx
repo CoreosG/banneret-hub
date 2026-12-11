@@ -5,6 +5,7 @@ import {
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  uniqueHandoffOptions,
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
@@ -19,9 +20,10 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
+import { Link } from "@tanstack/react-router";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
@@ -90,7 +92,10 @@ function PendingHandoffRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
-  const options = targets.data?.options ?? [];
+  const refreshTargets = targets.refresh;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the folder or a machine can change while the card waits, so opening it asks again
+  useEffect(() => refreshTargets(), [refreshTargets]);
+  const options = uniqueHandoffOptions(targets.data?.options ?? []);
   // Machines this client is connected to and may link the thread's environment to itself.
   const candidates = handoffLinkCandidates(useLinkableMachines(props.environmentId, true));
   const mayLink = useEnvironmentsWithScope(candidates, AuthAccessWriteScope);
@@ -107,6 +112,9 @@ function PendingHandoffRequest(props: {
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
+  // Why the machine the agent named is not already picked.
+  const blocked =
+    target === undefined ? options.find((option) => option.environmentId === wanted) : undefined;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
@@ -241,6 +249,16 @@ function PendingHandoffRequest(props: {
           ))}
         </SelectPopup>
       </Select>
+      {blocked !== undefined && blocked.reason !== null ? (
+        <p className="text-xs text-muted-foreground">{`${blocked.label}: ${blocked.reason}`}</p>
+      ) : targets.data !== null && options.length === 0 && linkable.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {gt`This machine has no linked machines.`}{" "}
+          <Link to="/settings/connections" className="underline">
+            {gt`Link one in Settings`}
+          </Link>
+        </p>
+      ) : null}
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">

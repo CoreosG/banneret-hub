@@ -621,7 +621,7 @@ describe("WorkspaceSwitcher", () => {
     });
     useScratchOwners.setState({ byEnvironment: { [LOCAL]: { [thread.id]: "client" } } });
     try {
-      expect(notificationDescription(thread, true)).toBe("A thread in another workspace finished.");
+      expect(notificationDescription(thread, true)).toBe("A thread in Client work finished.");
       useWorkspacesStore.setState({ activeId: "client" });
       expect(notificationDescription(thread, true)).toBe("Private title");
     } finally {
@@ -650,7 +650,7 @@ describe("WorkspaceSwitcher", () => {
         <span />
       </ToastProvider>,
     );
-    const status = "A thread in another workspace finished.";
+    const status = "A thread in Client work finished.";
     try {
       await act(() => {
         toastManager.add({

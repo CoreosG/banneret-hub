@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { DEFAULT_WORKSPACE_LABEL } from "@t3tools/contracts";
 import { readProject } from "../state/entities";
 import { useScratchOwners } from "./scratchOwnership";
 import { effectiveWorkspaceId, workspaceIdForThread } from "./workspaces.logic";
@@ -12,14 +13,16 @@ const describeNotification = (
 ) => {
   const workspaces = currentWorkspaces(state);
   const project = readProject({ environmentId: thread.environmentId, projectId: thread.projectId });
-  if (
-    (project ? workspaceIdForThread(thread, project, workspaces, owners) : null) ===
-    effectiveWorkspaceId(state.activeId, workspaces)
-  )
-    return thread.title;
-  return completion
-    ? "A thread in another workspace finished."
-    : "A thread in another workspace needs attention.";
+  const id = project ? workspaceIdForThread(thread, project, workspaces, owners) : null;
+  if (id === effectiveWorkspaceId(state.activeId, workspaces)) return thread.title;
+  // Its workspace is named only when known: an unloaded project or an unassigned thread says none.
+  const name = !project
+    ? undefined
+    : id === null
+      ? DEFAULT_WORKSPACE_LABEL
+      : workspaces.find((workspace) => workspace.id === id)?.name;
+  const thing = name === undefined ? "A thread" : `A thread in ${name}`;
+  return completion ? `${thing} finished.` : `${thing} needs attention.`;
 };
 
 /**

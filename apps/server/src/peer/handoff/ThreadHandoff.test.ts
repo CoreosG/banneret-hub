@@ -835,6 +835,32 @@ it.live("a thread outside git does not arrive without its files", () =>
           reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
         },
       ]);
+      // An agent that asks is told why, and no card opens.
+      const refused = yield* Effect.flip(
+        a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: threadId,
+            thread: {
+              threadId,
+              providerSessionId: threadId,
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId },
+        ),
+      );
+      expect(refused.message).toBe(
+        "This thread's folder is not a Git repository with a commit, so it cannot move.",
+      );
+      expect(
+        (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.filter(
+          (item) => item.type === "handoff_request",
+        ),
+      ).toEqual([]);
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,
@@ -1706,13 +1732,24 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      // A folder with no commit: the move is refused only once it departs.
+      // The folder loses its repository after the card is accepted: the move fails once it departs.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
       yield* fileSystem.makeDirectory(boxFolder);
       yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
       yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      yield* git(laptopFolder, ["add", "notes.md"]);
+      yield* git(laptopFolder, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--quiet",
+        "-m",
+        "start",
+      ]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
@@ -1766,6 +1803,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
           turnItemId: (yield* card).id,
         })).state,
       ).toBe("pending");
+      yield* fileSystem.remove(path.join(laptopFolder, ".git"), { recursive: true });
       yield* Queue.offer(releases, undefined);
       const failed = yield* until(
         a.orchestrator,
@@ -1790,6 +1828,61 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(
         woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
       ).toContain(lastError);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread waiting on its move card says it needs the user, after its turn too", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_();
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:ask"),
+        threadId,
+        messageId: MessageId.make("message:ask"),
+        text: "Move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* a.handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        { environmentId: box.environmentId },
+      );
+      yield* Queue.offer(releases, undefined);
+      const done = yield* idle(a.orchestrator, threadId);
+      const waiting = a.orchestrator
+        .getThreadShell(threadId)
+        .pipe(Effect.map((shell) => shell?.pendingRuntimeRequest ?? null));
+      expect(yield* waiting).toMatchObject({ kind: "user_input" });
+      const card = done.turnItems.find((item) => item.type === "handoff_request");
+      if (card === undefined) return yield* Effect.die("No move card");
+      yield* a.handoff.cancel({ threadId, turnItemId: card.id });
+      expect(yield* waiting).toBeNull();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

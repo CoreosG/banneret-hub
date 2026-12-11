@@ -49,14 +49,34 @@ export function handoffRequestDisplay(
 export const HANDOFF_LINK_DEFAULT_ACCESS: AuthMcpClientAccess = "approval-required";
 
 /**
- * Machines the thread's environment has no link to yet, which this client is connected to and
- * knows an address for: it can link them and then move the thread there. Whether its session
- * there may create the link is the caller's check.
+ * Machines the card offers to link before moving. Banneret Hub offers none: a hand-off lists only
+ * linked machines, so one the user unlinked stays out of it.
  */
 export const handoffLinkCandidates = (
-  machines: ReadonlyArray<LinkableMachine>,
-): ReadonlyArray<LinkableMachine> =>
-  machines.filter((machine) => !machine.linked && machine.connected && machine.urls.length > 0);
+  _machines: ReadonlyArray<LinkableMachine>,
+): ReadonlyArray<LinkableMachine> => [];
+
+/**
+ * One entry per machine name: a machine linked again under a new id leaves its old link behind.
+ * An entry that can take the thread hides its namesakes that cannot.
+ */
+export const uniqueHandoffOptions = <
+  Option extends {
+    readonly label: string;
+    readonly reason: string | null;
+    readonly projectSelectionRequired?: boolean;
+  },
+>(
+  options: ReadonlyArray<Option>,
+): ReadonlyArray<Option> => {
+  const eligible = (option: Option) =>
+    option.reason === null || option.projectSelectionRequired === true;
+  return options.filter((option) => {
+    if (eligible(option)) return true;
+    const namesakes = options.filter((other) => other.label === option.label);
+    return !namesakes.some(eligible) && namesakes[0] === option;
+  });
+};
 
 /**
  * The machine the card starts on: the user's pick, else the agent's suggestion, while it can

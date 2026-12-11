@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { uniqueHandoffOptions } from "@t3tools/client-runtime/handoff-request";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -7,7 +8,7 @@ import {
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
@@ -59,7 +60,10 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const options = targets.data?.options ?? [];
+  const refreshTargets = targets.refresh;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the folder or a machine may have changed since the last look, so opening asks again
+  useEffect(() => refreshTargets(), [refreshTargets]);
+  const options = uniqueHandoffOptions(targets.data?.options ?? []);
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(

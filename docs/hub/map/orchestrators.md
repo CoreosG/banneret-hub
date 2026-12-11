@@ -292,6 +292,12 @@ my main orchestrator** on the destination.
   settle, archive, delete or move, it brings the two alike. It removes a record naming a thread it no longer holds,
   and publishes a role the relay lacks. It never replaces a record naming another machine unless the person just
   set the role here.
+- **The request card.** An agent's `t3_thread_handoff` is refused at once when the thread's folder is not a Git
+  repository with a commit. Otherwise a card opens in the thread, starts on the machine the agent named when that
+  machine can take it, and asks the linked machines again each time it is opened. It lists only linked machines,
+  one per name unless two of that name can both take the thread. While it waits, the thread shows that it needs
+  the user [apps/web/src/components/chat/HandoffRequestCard.tsx]
+  [apps/server/src/orchestration-v2/ProjectionStore.ts].
 - **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
   when the relay's record names it. The Hub
