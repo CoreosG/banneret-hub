@@ -6835,6 +6835,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const server = yield* Effect.acquireRelease(
             Effect.sync(() =>
               NodeNet.createServer((socket) => {
+                // Windows resets the connection when the hook is killed.
+                socket.on("error", () => {});
                 sockets.add(socket);
                 connected.resolve();
               }),

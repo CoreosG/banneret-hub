@@ -216,6 +216,8 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           NodeNet.createServer((socket) => {
+            // Windows resets the connection when the filter is killed.
+            socket.on("error", () => {});
             sockets.add(socket);
             connected.resolve(socket);
             // Git can run the filter again while refreshing the staged entry.
