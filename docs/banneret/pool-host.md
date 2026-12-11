@@ -109,7 +109,7 @@ use temporary Linux fixture trees and enrol against the loopback fake relay.
 
 Install the same host kit under `/opt/banneret-pool` on the owner's Linux machine. Put the owner-controlled host file at `~/.config/banneret-pool/host.json`. Use the same `limits`, `sizes`, `warnings` and `runner` sections as a pool host. Set finite `runner.time_limit` and `runner.idle_limit`, and load the configured image digests into the owner's rootless Podman store. The host needs no relay origin, company enrolment or seat account.
 
-From that owner's terminal run `/opt/banneret-pool/banneret pool local run --apply` and leave the runner active. In the Hub's Default workspace open **Settings → Environments → Personal host → Register personal host**. Use **Pool** to book. To allow extra network destinations, choose **Pool → Edit** beside the host's network summary. The saved addresses apply to new personal bookings on that machine. On stock rootless Podman, the form offers **From this machine** so provider sign-ins stay outside the container.
+From that owner's terminal run `/opt/banneret-pool/banneret pool local run --apply` and leave the runner active. In the Hub's Default workspace open **Settings → Environments → Personal host → Register personal host**. Use **Pool** to book. To allow extra network destinations, choose **Pool → Edit** beside the host's network summary. The saved addresses apply to new personal bookings on that machine. With `runner.sign_ins` set, a sandbox on this machine gets a [read-only copy of each sign-in](#personal-sign-ins). Book **From this machine** to keep sign-ins out of the sandbox.
 
 ## Sandbox runner
 
@@ -262,6 +262,10 @@ booking's container and storage layer and leaves the owner's account and preload
 
 Every personal sandbox uses a separate rootless Podman user namespace and bridge. The runner installs and verifies an nftables policy before start. New connections to the host, private networks, tailnet address ranges and other non-default host routes are blocked. The runner removes Podman's host aliases and uses public DNS. To permit a specific routed subnet, add its CIDR to `runner.network_allow`. Use the narrowest range you need. A change to the host routes ends the booking so the next booking starts with a fresh policy.
 
-Personal sign-in mounts use the rootless Podman mount namespace. The runner binds the opened owner directory to an owner-only path under `/run/user/UID`. It reopens the configured source to verify its identity before launch and during operation and recovery. Each bind needs `idmap` so the sandbox can read it without mapping its root to the owner. Stock rootless Podman currently refuses idmapped volume binds. On those installations, leave `runner.sign_ins` empty to book a sandbox, or use a runtime that supports the isolated read-only bind. A refused mount ends startup with no fallback to the owner's UID. The owner signs in on the host.
-
 Real host acceptance 2 and 8 need real host verification. Run a booking as the owner and verify it reaches `running`. Verify cancel, run expiry and idle expiry each remove the container and release its slot. Also verify the firewall blocks LAN and tailnet connections and that the configured exception only opens its listed subnet.
+
+### Personal sign-ins
+
+A personal sandbox gets a copy of each sign-in, because rootless Podman cannot mount the owner's folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, the runner copies one file: `.credentials.json` for Claude, `auth.json` for Codex and Cursor. The copy sits in an owner-only folder under `/run/user/UID` and is mounted read-only. Nothing else in the folder reaches the sandbox, and the sandbox never runs under the owner's user ID.
+
+The folder and the file must belong to the owner, and neither may be a symlink. A missing file, or one over 1 MiB, shows as a missing sign-in on the booking card. The copy is taken when the sandbox starts, so a sign-in refreshed on the host reaches the next booking. Replacing the sign-in folder ends the booking. Cleanup deletes the copy.

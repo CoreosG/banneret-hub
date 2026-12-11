@@ -13,8 +13,8 @@ class PersonalPoolTests(unittest.TestCase):
         self.state = {'enabled': True, 'reported': 10, 'bookings': {}}
         self.launch = {'kind': 'launch', 'hostId': HOST, 'size': 'small', 'image': self.image}
 
-    def test_requires_safe_supported_mode_before_creating_offer(self):
-        self.assertEqual(current_modes({'sign_ins': {'codex': '.codex'}}), ['outside'])
+    def test_requires_an_offered_mode_before_creating_offer(self):
+        self.assertEqual(current_modes({'sign_ins': {'codex': '.codex'}}), ['inside', 'outside'])
         with self.assertRaisesRegex(ValueError, 'does not currently offer'):
             booking_action(self.config, self.state, {**self.launch, 'control': 'inside'}, 20)
         self.assertEqual(self.state['bookings'], {})
