@@ -1201,16 +1201,19 @@ Besides "Moving a thread", what ships:
   there as an ordinary thread, without its private line or **Share to persona reports**. These screens need an
   approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Proactive checks read the company relay feed. Default has no check source yet.
-- Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
-  `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
-  2 agents over 2 days, or 2 chats with watched pull requests) and refuses a light project, one that has an
-  orchestrator, one the person said Never to, a second open offer, and a project declined with Not now until it
-  grows heavier. Only the person's session answers (Use an existing chat, Create one, Not now, Never; the project's
-  thread menu turns offers back on), and that click is the only designation; an agent's `set` of a project slot is
-  refused. The main's list gives each project orchestrator's status, running agents and last report, and suggests
-  Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
-  orchestrator raised, tagged with its project
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
+- Project orchestrator offer: the main orchestrator's tool `banneret_project_orchestrator` raises one offer for a
+  project that has become heavy (3 agents started there, 2 agents over 2 days, or 2 chats with watched pull
+  requests) and refuses a light project, one that has an orchestrator, one the person said Never to, a second open
+  offer, and a project declined with Not now until it grows heavier. The web app shows it as a card at the end of
+  the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
+  project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
+  the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
+  day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
+  orchestrator again**. The mobile app has no card. The server's list also gives each project orchestrator's status,
+  running agents and last report (the newest open item it raised, tagged with its project) and suggests Demote or
+  Keep after 14 days with no agents and no report; no screen shows that suggestion yet
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39
+  [apps/web/src/banneret/ThreadProjectOffers.tsx] [apps/web/src/banneret/projectOfferMenu.ts].
 
 ## Decisions
 

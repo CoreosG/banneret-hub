@@ -1,6 +1,5 @@
 // Banneret Hub: the main orchestrator's offer to give a busy project an orchestrator of its own. The
 // card sits in that chat and only a click sets one up; once answered it shrinks to one line.
-// Not wired yet.
 import { CircleCheckIcon, ClockIcon, CrownIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

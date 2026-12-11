@@ -18,6 +18,7 @@ import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
 import { usePersonaChat } from "./personas/PersonaChat";
 import { ThreadSignIns } from "./SourceSignIns";
+import { ThreadProjectOffers } from "./ThreadProjectOffers";
 import { MemoryRoundupCard } from "./memoryChip/MemoryRoundup";
 import { UsageSwitchCards } from "./usageGuard/UsageSwitchCard";
 import { TimelineCardsContext, type TimelineCard } from "./timelineCards";
@@ -180,6 +181,7 @@ export function ThreadCards({
                   {persona.footer}
                   {footer}
                   <ThreadHeldContinue {...thread} />
+                  <ThreadProjectOffers {...thread} />
                   <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
                   <UsageSwitchCards thread={thread} />
