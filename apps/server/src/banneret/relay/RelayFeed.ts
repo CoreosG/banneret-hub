@@ -986,11 +986,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   ) {
     const sources = yield* needSources;
     const approvals = yield* approvalRequestsEnabled;
-    const items = value.items.filter((item) =>
+    const shown = value.items.filter((item) =>
       item.kind === APPROVAL_REQUEST_NEEDS_KIND
         ? approvals
         : banneretNeedVisible(item, (key) => sources.get(key) === true),
     );
+    const items =
+      handoffs && (yield* enabled("orchestrators"))
+        ? handoffs.explainNeeds(enrolment.origin, shown)
+        : shown;
     if (!filterLocalNeeds) return { ...value, items };
     const workspaceId = (yield* enrolment.status).workspaceId;
     return {
@@ -2226,7 +2230,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       reconciliationChanges,
       Effect.suspend(() =>
         joined && chatFlags.includes("handoffs")
-          ? handoffs.reconcile(enrolment, readTask)
+          ? handoffs.reconcile(enrolment, readTask, Effect.asVoid(bump))
           : Effect.void,
       ),
     ).pipe(Effect.forkIn(layerScope));
@@ -2310,7 +2314,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
                         : channelAction(enrolment.signedChat, action, {
                             chatFlags,
                             pauseSupport: enrolment.pauseSupport,
-                          })
+                          }).pipe(
+                            Effect.map((result) =>
+                              action.kind === "handoffs" && handoffs
+                                ? handoffs.explainList(enrolment.origin, result)
+                                : result,
+                            ),
+                          )
         : Effect.succeed(chatUnavailable);
     }),
     approvalRequests: (action) =>

@@ -20,6 +20,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   PERSON_DEVICE_WS_METHOD,
+  type PoolConfig,
   ProjectId,
   ThreadId,
   WORKSPACE_FILES_WS_METHODS,
@@ -32,8 +33,10 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { RpcClient, RpcSerialization } from "effect/rpc";
+import type { RpcClientError } from "effect/rpc/RpcClientError";
 import { Socket } from "effect/socket";
 
+import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
 import { deviceFingerprint } from "../firstDevice.ts";
 import { projectPathKey } from "./Facts.ts";
 import { bootServer, stopServer } from "./serverFixture.ts";
@@ -193,6 +196,32 @@ it.live(
     }).pipe(Effect.scoped),
 );
 
+/** Joins the fake relay, which approves at once; the server finishes setup on its own schedule. */
+const joinRelay = Effect.fnUntraced(function* (
+  client: RpcClient.FromGroup<typeof WsRpcGroup, RpcClientError>,
+  url: string,
+) {
+  yield* client[BANNERET_RELAY_WS_METHODS.start]({
+    origin: url,
+    label: "Wiring check",
+    kind: "server",
+  });
+  yield* client[BANNERET_RELAY_WS_METHODS.status]({}).pipe(
+    Effect.repeat({
+      until: (list) =>
+        list.enrolments.some(
+          (view) => view.relayOrigin === new URL(url).origin && view.state === "configured",
+        ),
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the server is a subprocess and /ws has no enrolment change stream; status is a local read.
+      schedule: Schedule.spaced("100 millis"),
+    }),
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () => Effect.die(new Error("the machine never finished joining")),
+    }),
+  );
+});
+
 it.live(
   "banneretRelay.today through the real server reads the relay once the machine has joined",
   () =>
@@ -208,27 +237,7 @@ it.live(
       const protocol = yield* webSocketProtocol(server);
       const today = yield* Effect.gen(function* () {
         const client = yield* RpcClient.make(WsRpcGroup);
-        yield* client[BANNERET_RELAY_WS_METHODS.start]({
-          origin: fake.url,
-          label: "Wiring check",
-          kind: "server",
-        });
-        // The fake approves at once; the server finishes setup on its own schedule.
-        yield* client[BANNERET_RELAY_WS_METHODS.status]({}).pipe(
-          Effect.repeat({
-            until: (list) =>
-              list.enrolments.some(
-                (view) =>
-                  view.relayOrigin === new URL(fake.url).origin && view.state === "configured",
-              ),
-            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the server is a subprocess and /ws has no enrolment change stream; status is a local read.
-            schedule: Schedule.spaced("100 millis"),
-          }),
-          Effect.timeoutOrElse({
-            duration: "20 seconds",
-            orElse: () => Effect.die(new Error("the machine never finished joining")),
-          }),
-        );
+        yield* joinRelay(client, fake.url);
         expect(
           yield* client[BANNERET_RELAY_FEED_WS_METHODS.approvalRequests]({
             relayOrigin: fake.url,
@@ -417,22 +426,38 @@ it.live("does not start with a malformed pool host ID", () =>
   }).pipe(Effect.scoped),
 );
 
-// The asset route's transfer check reads references too. Without server.ts's `withTransferServices`
-// a company machine cannot tell who owns a file, and refuses every preview.
-it.live("serves a preview on a company machine, where the asset route checks ownership", () =>
+// The transfer check reads references, on the asset route and in `projects.readFile`. Without their
+// wiring a company machine cannot tell who owns a file or who provides it, and refuses everything.
+it.live("sends files from a company machine once the company's relay lists it", () =>
   Effect.gen(function* () {
+    const fake = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        startFakeRelay({
+          port: 0,
+          retryAfterMs: 50,
+          pool: {
+            ...(poolFixture as PoolConfig),
+            enabled: true,
+            hosts: (poolFixture as PoolConfig).hosts.map((host) => ({
+              ...host,
+              id: "pool-host-1",
+            })),
+          },
+        }),
+      ),
+      (relay) => Effect.promise(() => relay.close()),
+    );
     const server = yield* Effect.acquireRelease(
       Effect.promise(() => bootPoolHost()),
       (booted) => Effect.promise(() => stopServer(booted)),
     );
     const protocol = yield* webSocketProtocol(server);
     const project = NodePath.join(server.home, "project");
-    const owned = NodePath.join(project, "shot.png");
-    const unowned = NodePath.join(server.home, "shot.png");
+    const shot = NodePath.join(project, "shot.png");
     yield* Effect.promise(async () => {
       await NodeFSP.mkdir(project);
-      await NodeFSP.writeFile(owned, "preview");
-      await NodeFSP.writeFile(unowned, "preview");
+      await NodeFSP.writeFile(shot, "preview");
+      await NodeFSP.writeFile(NodePath.join(project, "notes.txt"), "notes");
     });
     yield* Effect.gen(function* () {
       const client = yield* RpcClient.make(WsRpcGroup);
@@ -443,15 +468,21 @@ it.live("serves a preview on a company machine, where the asset route checks own
         title: "Preview",
         workspaceRoot: project,
       });
-      const status = Effect.fnUntraced(function* (path: string) {
+      const preview = Effect.gen(function* () {
         const signed = yield* client[WS_METHODS.assetsCreateUrl]({
-          resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path },
+          resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path: shot },
         });
         return (yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl))).status;
       });
-      expect(yield* status(owned)).toBe(200);
-      // No project owns it, and this machine has joined no company that could allow it.
-      expect(yield* status(unowned)).toBe(404);
+      const read = client[WS_METHODS.projectsReadFile]({ cwd: project, relativePath: "notes.txt" });
+
+      // No company has been joined, so nobody provides this machine yet.
+      expect(yield* preview).toBe(403);
+      expect(yield* Effect.flip(read)).toMatchObject({ failure: "company_locked" });
+
+      yield* joinRelay(client, fake.url);
+      expect(yield* preview).toBe(200);
+      expect(yield* read).toMatchObject({ contents: "notes" });
     }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),
 );

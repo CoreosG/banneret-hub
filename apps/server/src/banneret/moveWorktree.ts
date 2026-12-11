@@ -49,7 +49,8 @@ export const isMoveWorktreeFor = (thread: OrchestrationV2ThreadShell, projectId:
 /**
  * A new worktree from the checkout's branch, when the project's settings or t3.json ask for one.
  * Null when the thread should work in the checkout: not asked, no branch with a commit, or a project
- * that tracks repositories (a move makes no task folder). The setup script is not run.
+ * that tracks repositories (a move makes no task folder). `moveSetupScript.ts` says when the setup
+ * script runs in it.
  */
 export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")(function* (
   threadId: string,

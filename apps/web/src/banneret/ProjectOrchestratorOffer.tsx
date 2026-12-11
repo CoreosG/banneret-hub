@@ -160,6 +160,49 @@ export function ProjectOfferAnswer({
   );
 }
 
+/** The main orchestrator's suggestion to demote a project orchestrator that has gone quiet. */
+export function ProjectDemoteCard({
+  project,
+  reasons,
+  failed = false,
+  onDemote,
+  onKeep,
+}: {
+  readonly project: string;
+  readonly reasons: ReadonlyArray<string>;
+  readonly failed?: boolean;
+  readonly onDemote: () => void;
+  readonly onKeep: () => void;
+}) {
+  return (
+    <OfferFrame title={`Demote the orchestrator of ${project}?`}>
+      <p className="text-muted-foreground text-sm">
+        The project has been quiet. Demoting leaves its chat as an ordinary chat.
+      </p>
+      <ul className="flex flex-wrap gap-1.5">
+        {reasons.map((reason) => (
+          <li key={reason}>
+            <Badge variant="secondary">{reason}</Badge>
+          </li>
+        ))}
+      </ul>
+      {failed ? (
+        <p role="alert" className="text-destructive text-xs">
+          Couldn't save that. Nothing changed. Try again.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={onDemote}>
+          Demote
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onKeep}>
+          Keep
+        </Button>
+      </div>
+    </OfferFrame>
+  );
+}
+
 /** In the project's menu after "Never for this project". */
 export function OfferAgainMenuItem({ onClick }: { readonly onClick: () => void }) {
   return (

@@ -237,8 +237,9 @@ reconciliation loop per relay when the switch is on.
 - **No project chat titles** are generated without a project name, in an empty folder named
   `workspace`. If a generated title echoes the `No project:` picker label or that folder's name as a
   `workspace:` label, at the start or after the person's own short label, the server removes it.
-  Real project names and labels the person wrote are preserved
-  [apps/server/src/banneret/scratchTitleGeneration.ts].
+  The `workspace:` label is removed from a project thread's title too, because Claude writes every title in a
+  folder of that name. Real project names and labels the person wrote are preserved
+  [apps/server/src/banneret/scratchTitleGeneration.ts] [apps/server/src/textGeneration/ClaudeTextGeneration.ts].
 
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
@@ -429,6 +430,9 @@ Both modes draw full-height text tabs; the active one is underlined on the bar's
   while the relay offers chat [apps/web/src/banneret/workspacePaletteItems.tsx:83-115]; also the Ports item, Pause everything /
   Resume automatic work, and Review my workflow [apps/web/src/banneret/workspacePaletteItems.tsx:91-120]. The palette's thread search covers the
   active workspace's threads [apps/web/src/banneret/useWorkspaceScopedThreads.ts:8].
+- **Thread search** (sidebar and palette): a thread handed off to another machine is found once. The copy left
+  behind is found while this app does not list its continuation, as the thread list shows it
+  [packages/client-runtime/src/state/threadSearch.ts].
 
 ### Settings search
 

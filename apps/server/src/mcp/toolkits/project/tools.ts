@@ -71,6 +71,10 @@ const ProjectListTool = Tool.make("t3_project_list", {
     nextCursor: Schema.NullOr(NonNegativeInt),
     /** The project on this page that is No project, which a hand-off names in its own way. */
     noProjectId: Schema.optionalKey(ProjectId),
+    earlierNoProjectIds: Schema.optionalKey(Schema.Array(ProjectId)).annotate({
+      description:
+        "Projects on this page that are an earlier No project folder, such as T3 Code's.",
+    }),
     newProjects: Schema.optionalKey(Schema.Boolean).annotate({
       description: "Whether a thread moving here may ask for a new project.",
     }),

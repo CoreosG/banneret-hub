@@ -367,6 +367,9 @@ its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/sr
   claim. The Hub refuses it when a fresh read shows another claim, except as the repeat of an unanswered
   press, which reuses its key. Agents are offered neither the action nor the tool
   [apps/server/src/banneret/sources/providerLeases.ts], [apps/server/src/banneret/sources/filters.ts].
+- Where the status carries that action, the card menu and the Task tab offer **Release for** the holder. It
+  opens the Release dialog, which names the holder, and sends back the claim the person saw
+  [apps/web/src/banneret/LeaseControls.tsx], [apps/web/src/banneret/BoardCardMenu.tsx].
 - The built-in tracker has no delegated release in the Hub; its fold counts one written on the tracker.
 - When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
   by relay task ID. A Take from an agent or orchestrator links the calling thread. Both tool names use
@@ -487,8 +490,6 @@ through its task interface.
 
 ## Known gaps
 
-- No screen offers delegated release: the server and contract support it, and the button waits for a mockup.
-  → PRD-PLUG-neutral-1-provider-seams R11.
 - The relay does not yet judge agent claims by their heartbeats or advertise `lease_takeover_agent`. Relay
   activation requires agreement across readers → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
 - The relay's fold reads only `claimed`, serves none of `leases.labels.claimed`, `leases.assigneeCountsAsHold` or

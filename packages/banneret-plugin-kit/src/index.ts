@@ -217,7 +217,7 @@ export const capabilityTools = {
   },
   repoAccess: {
     required: ["repoaccess_list", "repoaccess_can_read"],
-    optional: ["repoaccess_grant", "repoaccess_revoke"],
+    optional: ["repoaccess_is_private", "repoaccess_grant", "repoaccess_revoke"],
   },
 } as const satisfies Partial<
   Record<

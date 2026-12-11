@@ -15,7 +15,7 @@ import type { TaskIdentity } from "../taskSurface";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { chatRpc, pageItems, useChatRead } from "./client";
 import { Ending } from "./AgentAskCards";
-import { handoffProblem, handoffStalled, handoffStatus } from "./askEnding";
+import { handoffProblem, handoffStalled, handoffStatus, handoffWaiting } from "./askEnding";
 
 const decode = Schema.decodeUnknownSync(ChatHandoffs);
 export function OfferButton({ target, taskId }: { target: RelayTarget; taskId: string }) {
@@ -152,6 +152,8 @@ function HandoffCard({
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const [busy, setBusy] = useState(false);
   const giver = h.from.id === enrolment.me?.id;
+  // Without orchestrators there is no Accept or Take now here, so the line would point at nothing.
+  const waiting = orchestrators && !giver ? handoffWaiting(h) : null;
   async function change(kind: "advanceHandoff" | "withdrawHandoff" | "declineHandoff") {
     setBusy(true);
     let device = target;
@@ -187,6 +189,10 @@ function HandoffCard({
       } else if ((e as { code?: unknown }).code === "no_orchestrator") {
         setProblem(null);
         showNoOrchestratorToast(device);
+      } else if ((e as { code?: unknown }).code === "handoff_waits_for_orchestrator") {
+        setProblem(null);
+        refresh();
+        showNoOrchestratorToast(device, (e as Error).message);
       } else setProblem(handoffProblem(e));
     }
     setBusy(false);
@@ -238,6 +244,7 @@ function HandoffCard({
         {/* A reason here is what a person typed, so it stays as written. */}
         {h.reason && <p className="whitespace-pre-wrap">{h.reason}</p>}
         {stalled && h.state === "accepted" && <Ending {...handoffStalled} />}
+        {waiting && <Ending {...waiting} />}
         {h.state === "offered" && !giver && (
           <>
             <p>

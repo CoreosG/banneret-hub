@@ -59,6 +59,8 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -153,6 +155,8 @@ function world(options: Options = {}) {
   const commands: Array<{ type: string; threadId?: string; [key: string]: unknown }> = [];
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
   const worktrees = { made: [] as Array<string>, removed: [] as Array<string> };
+  /** The folders a setup script was started in. */
+  const setupRuns: Array<string> = [];
   /** Scheduled tasks bound to a thread, and the project each points at. */
   const tasks: Array<{ threadId: string; projectId: string }> = [];
   const control = {
@@ -169,6 +173,7 @@ function world(options: Options = {}) {
     /** The last turn's checkpoint is still being saved. */
     savingCheckpoint: false,
     askedForCheckpoint: Deferred.makeUnsafe<void>(),
+    setupExit: 0,
     /** A turn that has ended. */
     endedTurn: null as RunId | null,
     /** Runs right after a thread's project changes to the one it joins. */
@@ -266,6 +271,23 @@ function world(options: Options = {}) {
       }),
     }),
     Layer.mock(TaskFolders)({ plan: () => Effect.succeed(null) }),
+    WorktreeSetupTracker.layer,
+    Layer.mock(ProjectSetupScriptRunner)({
+      runForThread: ({ worktreePath }) =>
+        Effect.sync(() => {
+          setupRuns.push(worktreePath);
+          return {
+            status: "started",
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "pnpm install",
+            terminalId: "setup-setup",
+            cwd: worktreePath,
+            async: true,
+            completion: Effect.succeed({ exitCode: control.setupExit, durationMs: 1 }),
+          } as const;
+        }),
+    }),
     Layer.mock(GitWorkflowService)({
       currentBranch: () => Effect.succeed("main"),
       hasCommit: () => Effect.succeed(true),
@@ -409,8 +431,106 @@ function world(options: Options = {}) {
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "thread-move-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { run, threads, commands, tasksMoved, tasks, control, patch, projects, worktrees };
+  return {
+    run,
+    threads,
+    commands,
+    tasksMoved,
+    tasks,
+    control,
+    patch,
+    projects,
+    worktrees,
+    setupRuns,
+  };
 }
+
+const moveInApp = (session: typeof moveSession) =>
+  rpcHandlers(session)[BANNERET_THREAD_MOVE_WS_METHODS.move]({
+    threadId: id("in-company"),
+    projectId: other,
+  });
+
+/** The setup card once the script has ended. */
+const setupEnded = Effect.flatMap(WorktreeSetupTracker.WorktreeSetupTracker, (tracker) =>
+  tracker.stream(id("in-company")).pipe(
+    Stream.filter((snapshot) => snapshot !== null && snapshot.phase !== "running"),
+    Stream.runHead,
+  ),
+);
+
+it.effect.each([
+  { exitCode: 0, status: "done" },
+  { exitCode: 1, status: "failed" },
+])(
+  "a person's move into a new worktree runs its setup script (exit $exitCode)",
+  ({ exitCode, status }) => {
+    const w = world({ worktrees: true });
+    w.control.setupExit = exitCode;
+    return w.run(
+      Effect.gen(function* () {
+        yield* moveInApp(personMoveSession);
+        const snapshot = Option.getOrThrow(yield* setupEnded);
+        expect(w.setupRuns).toEqual(["/wt/1"]);
+        expect(snapshot).toMatchObject({ phase: "done", setupScript: { name: "Setup" } });
+        expect(snapshot?.stages).toMatchObject([
+          { id: "setup-script", status, detail: `exited with ${exitCode}` },
+          { id: "agent", status: "done" },
+        ]);
+        // The move stays, whatever the script did.
+        expect(w.threads.get("in-company")).toMatchObject({
+          projectId: other,
+          worktreePath: "/wt/1",
+        });
+        expect(w.worktrees.removed).toEqual([]);
+      }),
+    );
+  },
+);
+
+it.effect.each([
+  { name: "a session that is not a person's", run: moveInApp(moveSession) },
+  {
+    name: "an agent's move",
+    run: moveHandler(id("in-company"), {
+      action: "move",
+      projectId: other,
+      threadId: id("in-company"),
+    }),
+  },
+  {
+    name: "a move the app did not ask for, such as a linked machine's",
+    run: move({ threadId: id("in-company"), projectId: other }, personMoveSession),
+  },
+  {
+    name: "a person's copy",
+    run: rpcHandlers(personMoveSession)[BANNERET_THREAD_MOVE_WS_METHODS.copy]({
+      threadId: id("in-company"),
+      projectId: other,
+    }),
+  },
+])("no setup script runs for $name", ({ run }) => {
+  const w = world({ worktrees: true });
+  return w.run(
+    Effect.gen(function* () {
+      yield* run;
+      for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+      expect(w.worktrees.made).toEqual(["/wt/1"]);
+      expect(w.setupRuns).toEqual([]);
+    }),
+  );
+});
+
+it.effect("a move to the project's own checkout runs no setup script", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* moveInApp(personMoveSession);
+      for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+      expect(w.setupRuns).toEqual([]);
+    }),
+  );
+});
 
 it.effect("a thread in a project moves to another project and keeps its id", () => {
   const w = world();

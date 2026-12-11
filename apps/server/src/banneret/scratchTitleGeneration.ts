@@ -96,6 +96,8 @@ export function keepMessageLabel(title: string, message: string): string {
 /**
  * Drops a leading "No project:" or "workspace:" a model copied from where it ran, also after the
  * person's own label. A message may use either word, so only one it wrote as a label stays.
+ * "workspace" goes from every title: Claude runs them all in a folder of that name
+ * (ClaudeTextGeneration), whatever folder the thread works in.
  */
 function stripCopiedLabel(title: string, message: string, copied: string) {
   const marker = new RegExp(`^${copied}:\\s*`, "i");
@@ -161,9 +163,10 @@ export const scratchTitleCwd = Layer.effect(
           projectTitle: noProject ? undefined : input.projectTitle,
           folderNames,
         });
-        if (noProject)
-          for (const copied of ["No project", NEUTRAL_TITLE_FOLDER])
-            title = stripCopiedLabel(title, input.message, copied);
+        for (const copied of noProject
+          ? ["No project", NEUTRAL_TITLE_FOLDER]
+          : [NEUTRAL_TITLE_FOLDER])
+          title = stripCopiedLabel(title, input.message, copied);
         return {
           ...result,
           title: keepMessageLabel(title || NO_TITLE, input.message),

@@ -88,7 +88,7 @@ const onHub =
             enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
             toolPolicy: () => Effect.undefined,
             memoryPolicy: () => Effect.undefined,
-            joinedCompanies: Effect.succeed([]),
+            hostAllows: () => Effect.succeed(false),
           }),
         ),
       ),

@@ -760,7 +760,10 @@ changes from them.
   ceiling.
 - **Memory models** are a card under Settings › Memory, per machine, shown when memory is on: who answers now, the
   last fallback, the ordered list with each entry's status and reason (answering now, next in line, unavailable,
-  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. The server identifies
+  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. While the list is empty
+  it names the shipped model of each provider that is on, and says which providers have none. **Add model** offers
+  the providers and, apart from them, the enabled model APIs from Settings → Providers; picking a model API with
+  Same provider only on says it is used only while that is off. The server identifies
   entries that run on this machine. Other sessions see the Same provider only setting as text. With no entry
   able to answer, the card shows the server's warning.
 - **The roundup** setting (Off, Once a day, When I open the main chat) sits under the memory models. The roundup
@@ -926,8 +929,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The trusted threshold, the correction word list (English only), the overlap threshold and the 90-day evidence
   window are fixed in code and cannot be changed by a company or person.
 - Idle learning and the fade times have no screen: they are set in files. No company policy sets them.
-- **Settings → Memory** does not show the shipped memory model while the list is empty, and its **Add model**
-  offers providers only, not model APIs.
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
