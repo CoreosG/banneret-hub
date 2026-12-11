@@ -1144,10 +1144,11 @@ short JSON verdict when it judges, the report itself when it works or finds some
   over. A note a person saves is kept as they wrote it, and a release with an empty note keeps the loop's lines. When
   a list is full, the loop's oldest lines go first.
 - **The settings can say where the work runs.** With `dutyRunsOn` set to `shared`, the loop does work and checks only
-  on a Hub on a [shared machine](pool-and-shared-machines.md) (a seat); with `sandbox`, only on a sandbox's
-  Hub, whose image has to turn the loop on. Elsewhere it still judges, and accepted requests wait for a holder there.
-  Any other value matches no machine. The Hub books and reaches no other machine for a persona: the holder takes the
-  duty from the Hub the work should run on.
+  on a Hub on a [shared machine](pool-and-shared-machines.md) (a seat); with `sandbox`, only on the Hub of a sandbox
+  booked with inside control, whose image has to turn the loop on. Elsewhere it still judges, and accepted requests
+  wait for a holder there. Any other value matches no machine. The Hub books and reaches no other machine for a
+  persona: the holder takes the duty from the Hub the work should run on. This is a rule the Hub follows, read from
+  its own environment; the relay does not check where a duty is held.
 - **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
   and it is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed

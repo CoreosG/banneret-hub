@@ -3,8 +3,8 @@
 import type { PersonaHubNote, PersonaHubRequest } from "@t3tools/contracts";
 
 export interface DutyPlan {
-  /** Where the persona's work runs: "shared" or "sandbox". Absent: wherever the duty is held. */
-  readonly runsOn?: string;
+  /** Where the persona's work runs. Absent: wherever the duty is held. */
+  readonly runsOn?: "shared" | "sandbox" | "nowhere";
   /** How often the duty looks at what its instructions watch. Absent: it does not. */
   readonly watchMinutes?: number;
 }
@@ -15,8 +15,10 @@ const MIN_WATCH_MINUTES = 15;
 export function dutyPlan(settings: Readonly<Record<string, unknown>>): DutyPlan {
   const { dutyRunsOn, dutyWatchMinutes } = settings;
   return {
-    // A place no machine matches keeps the work waiting, rather than running it somewhere else.
-    ...(dutyRunsOn !== undefined && { runsOn: String(dutyRunsOn) }),
+    // A value this build does not know keeps the work waiting, rather than running it anywhere.
+    ...(dutyRunsOn !== undefined && {
+      runsOn: dutyRunsOn === "shared" || dutyRunsOn === "sandbox" ? dutyRunsOn : "nowhere",
+    }),
     ...(typeof dutyWatchMinutes === "number" &&
       dutyWatchMinutes > 0 && {
         watchMinutes: Math.max(MIN_WATCH_MINUTES, dutyWatchMinutes),

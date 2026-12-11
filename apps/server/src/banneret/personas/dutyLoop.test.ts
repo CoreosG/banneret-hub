@@ -630,6 +630,10 @@ describe("a persona's duty settings", () => {
     expect(dutyPlan({ dutyWatchMinutes: 0 })).toEqual({});
   });
 
+  it("keep the work from every machine when they name a place the Hub does not know", () => {
+    expect(dutyPlan({ dutyRunsOn: "own" })).toEqual({ runsOn: "nowhere" });
+  });
+
   it("never check more often than every 15 minutes", () => {
     expect(dutyPlan({ dutyWatchMinutes: 1 })).toEqual({ watchMinutes: 15 });
   });
