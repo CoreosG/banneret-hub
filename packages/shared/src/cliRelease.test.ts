@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  cliReleaseAssetUrl,
+  cliReleaseBaseUrlParts,
+  newestCliReleaseVersion,
+  parseChecksums,
+  releaseAssetUrl,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
@@ -23,6 +30,29 @@ describe("cliRelease", () => {
       "D:\\Win\\System32\\tar.exe",
     );
     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
+  });
+
+  it.each([
+    ["without a query", "https://mirror.example/hub", ""],
+    ["with a trailing slash", "https://mirror.example/hub/", ""],
+    ["with a query", "https://mirror.example/hub", "?sig=a%2Fb&se=2030"],
+    ["with a slash before and inside the query", "https://mirror.example/hub/", "?sig=a/b/"],
+  ])("puts a release file's path before the query of a base %s", (_, base, query) => {
+    const root = "https://mirror.example/hub";
+    expect(releaseAssetUrl(base + query, "latest.yml")).toBe(`${root}/latest.yml${query}`);
+    expect(cliReleaseAssetUrl("1.2.3", "SHA256SUMS", base + query)).toBe(
+      `${root}/v1.2.3/SHA256SUMS${query}`,
+    );
+    expect(cliReleaseBaseUrlParts(base + query)).toEqual({ path: root, query });
+  });
+
+  it("splits the GitHub download base when no mirror is set", () => {
+    for (const unset of [undefined, "", "  "]) {
+      expect(cliReleaseBaseUrlParts(unset)).toEqual({
+        path: "https://github.com/pingdotgg/t3code/releases/download",
+        query: "",
+      });
+    }
   });
 
   it("picks the newest non-draft release on the requested channel", () => {

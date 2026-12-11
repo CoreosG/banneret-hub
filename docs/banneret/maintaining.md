@@ -162,7 +162,7 @@ Set the variable on every machine before turning on prereleases, or those machin
 
 ## Update mirrors
 
-A managed policy's `limits.updates.feedUrl` moves the desktop feed, `banneret update`, the update dialog, `banneret service install` and the SSH hosts the desktop sets up to a company mirror ([managed policy](../user/managed-policy.md#updates)). The installers run before any policy exists and take `BANNERET_RELEASE_BASE_URL`, an https URL standing in for `releases/download`; they still ask GitHub for the newest version unless `BANNERET_VERSION` is set.
+A managed policy's `limits.updates.feedUrl` moves the desktop feed, `banneret update`, the update dialog, `banneret service install` and the SSH hosts the desktop sets up to a company mirror ([managed policy](../user/managed-policy.md#updates)). The installers run before any policy exists and take `BANNERET_RELEASE_BASE_URL`, an https URL standing in for `releases/download`. With it set they never contact GitHub: unless `BANNERET_VERSION` is set, they install the version in the mirror's feed file at its root (`latest.yml`, `latest-mac.yml`, `latest-linux.yml` or `latest-linux-arm64.yml`; `nightly…` with `BANNERET_CHANNEL=nightly`). The URL may carry a query, such as a signed URL's token.
 
 ## Syncing
 

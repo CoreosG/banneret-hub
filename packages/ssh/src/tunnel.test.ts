@@ -131,6 +131,50 @@ describe("ssh tunnel scripts", () => {
     );
   });
 
+  it.each([
+    ["https://mirror.example/t3", ""],
+    ["https://mirror.example/t3/", "?sig=a%2Fb&se=2030"],
+  ])("downloads from %s with the file's path before the query %s", (base, query) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(NodePath.join(root, "home"));
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      // Records every URL asked for; the checksums arrive, the archive does not.
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh\nfor arg; do case "$arg" in https://*) printf '%s\\n' "$arg" >> "$HOME/requests"; case "$arg" in */SHA256SUMS*) : > "$HOME/sums"; exit 0 ;; esac ;; esac; done\nexit 22\n`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-t3.sh");
+      NodeFS.writeFileSync(
+        runner,
+        SshTunnel.buildRemoteT3RunnerScript({ ...ARCHIVE, releaseBaseUrl: base + query }),
+      );
+      NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+        encoding: "utf8",
+        env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+      });
+      const release = `https://mirror.example/t3/v${ARCHIVE.archiveVersion}`;
+      assert.deepEqual(
+        NodeFS.readFileSync(NodePath.join(root, "home", "requests"), "utf8")
+          .trim()
+          .split("\n"),
+        [
+          `${release}/SHA256SUMS${query}`,
+          `${release}/t3-${ARCHIVE.archiveVersion}-linux-x64.tar.gz${query}`,
+        ],
+      );
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("names a mirror without its credentials when its download fails", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
