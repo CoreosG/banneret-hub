@@ -1,12 +1,18 @@
 // Banneret Hub: what search leaves out. A recipe setup chat is never a result. A persona chat, and
 // the threads it delegates to, are results only for the verified person, as in the thread list;
-// agents' tools and other sessions find nothing of them.
+// agents' tools and other sessions find nothing of them. Nor is company work found on a device that
+// still needs its code.
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadSearch, ThreadSearchError } from "../../orchestration-v2/ThreadSearch.ts";
+import { reachableByDevice } from "../deviceGate.ts";
 import { RecipeSetupOwner } from "./recipeSetupPrivacy.ts";
+
+/** Company work is not found on a device that still needs its code. */
+const reachable = <T>(rows: ReadonlyArray<T>, idOf: (row: T) => string) =>
+  reachableByDevice(rows, (row) => ({ threadId: idOf(row) }));
 
 export const layer = Layer.effect(
   ThreadSearch,
@@ -31,23 +37,31 @@ export const layer = Layer.effect(
     >(
       excluded: ReadonlySet<ThreadId>,
       result: T,
-    ): T => ({
-      ...result,
-      matches: result.matches.filter((hit) => !excluded.has(hit.threadId)),
-    });
+    ) =>
+      Effect.map(
+        reachable(
+          result.matches.filter((hit) => !excluded.has(hit.threadId)),
+          (hit) => hit.threadId,
+        ),
+        (matches): T => ({ ...result, matches }),
+      );
     return ThreadSearch.of({
       search: Effect.fn("RecipeSetup.search")(function* (input) {
         const excludedThreadIds = yield* hidden;
         // A variable, not a literal: the service's declared input leaves `excludedThreadIds` out.
         const request = { ...input, excludedThreadIds };
-        return without(excludedThreadIds, yield* search.search(request));
+        return yield* without(excludedThreadIds, yield* search.search(request));
       }),
       searchThreads: Effect.fn("RecipeSetup.searchThreads")(function* (input) {
-        return without(yield* hidden, yield* search.searchThreads(input));
+        return yield* without(yield* hidden, yield* search.searchThreads(input));
       }),
       searchOlderSettled: Effect.fn("RecipeSetup.searchOlderSettled")(function* (input) {
         const excluded = yield* hidden;
-        return (yield* search.searchOlderSettled(input)).filter((id) => !excluded.has(id));
+        const ids = yield* search.searchOlderSettled(input);
+        return yield* reachable(
+          ids.filter((id) => !excluded.has(id)),
+          (id) => id,
+        );
       }),
     });
   }),

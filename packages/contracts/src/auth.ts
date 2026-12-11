@@ -451,6 +451,8 @@ export class EnvironmentAuthorizationError extends Schema.TaggedError<Environmen
     message: Schema.String,
     requiredScope: AuthEnvironmentScope,
     requiredPermission: Schema.optionalKey(Schema.String),
+    /** A company workspace asks this device to be confirmed first. */
+    code: Schema.optionalKey(Schema.Literal("device_unconfirmed")),
   },
 ) {}
 

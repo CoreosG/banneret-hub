@@ -136,6 +136,13 @@ export const isUnconfirmedDevice = Effect.fn("BanneretPersonDevices.unconfirmed"
 export const wasConfirmedDevice = (sessionId: string) =>
   Effect.map(readPersonDevices, (state) => state?.confirmed.includes(sessionId) === true);
 
+/** A linked machine its person has not confirmed here. Unreadable counts as unconfirmed. */
+export const isUnconfirmedLink = (sessionId: string) =>
+  wasConfirmedDevice(sessionId).pipe(
+    Effect.map((confirmed) => !confirmed),
+    Effect.orElseSucceed(() => true),
+  );
+
 export const wasConfirmedPeer = Effect.fn("BanneretPersonDevices.wasConfirmedPeer")(function* (
   sessionId: string,
 ) {
@@ -536,6 +543,7 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
         const first = state?.first;
         const now = yield* Clock.currentTimeMillis;
         return {
+          ...((yield* isUnconfirmedDevice(session, auth)) && { unconfirmed: true as const }),
           firstDeviceAvailable,
           ...(state?.revision && { confirmationRevision: state.revision }),
           confirmedAt: first?.kind === "confirmed" && !firstDeviceAvailable ? first.at : null,
@@ -555,6 +563,7 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
         a.firstDeviceAvailable === b.firstDeviceAvailable &&
         a.confirmationRevision === b.confirmationRevision &&
         a.confirmedAt === b.confirmedAt &&
-        a.challenge === b.challenge,
+        a.challenge === b.challenge &&
+        a.unconfirmed === b.unconfirmed,
     ),
   );

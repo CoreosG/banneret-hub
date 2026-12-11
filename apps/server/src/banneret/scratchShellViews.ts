@@ -1,7 +1,7 @@
 import {
   onlySetupOwnerSnapshot,
-  publicThread,
   RecipeSetupOwner,
+  visibleThreads,
 } from "./chat/recipeSetupPrivacy.ts";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -41,7 +41,7 @@ export const layer = Layer.effect(
           .pipe(
             Effect.flatMap((rows) =>
               Effect.flatMap(RecipeSetupOwner, (owner) =>
-                Effect.map(owner, (verified) => (verified ? rows : rows.filter(publicThread))),
+                Effect.flatMap(owner, (verified) => visibleThreads(rows, verified)),
               ),
             ),
           ),
