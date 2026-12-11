@@ -534,7 +534,7 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [PRD-POOL-sandbox-release-neutral](../prd/PRD-POOL-sandbox-release-neutral.md).
 
 - The external relay still checks the Founder template and `hub.pool` for pool administration.
-  [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
+  [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:169]
 - The Pool card shows only holder and waiting counts. With `showNames` on, the relay also sends person IDs and
   no page lists them, although the host setting reads **Show holder and queue names**
   [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.

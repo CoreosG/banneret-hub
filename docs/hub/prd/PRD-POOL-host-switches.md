@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built: R1 to R6, in this repository (#342) and in the relay (banneret-platform #925).
+Approved PRD · 2026-12-01. Built: R1 to R6, in this repository (#342) and in the relay (banneret-platform #925). The Pool card shows counts only; listing the names that `showNames` allows is a follow-up (#587).
 
 ## Current behaviour
 
