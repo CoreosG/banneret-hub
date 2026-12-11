@@ -17,6 +17,7 @@ import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import * as BanneretRpc from "../rpc.ts";
 import * as Instructions from "./Instructions.ts";
 
 const write = (file: string, text: string) =>
@@ -88,6 +89,8 @@ it.live("keeps copies in step when a turn ends, and answers only the person", ()
         { kind: "preview", projectId },
       ] as const)
         expect(yield* Effect.flip(ask(input, false))).toMatchObject({ reason: "refused" });
+      // No provider has a folder in this home yet: that reads as nothing to show, not as a failure.
+      expect(yield* ask({ kind: "status" })).toMatchObject({ state: "off", drift: [] });
 
       const { preview } = yield* ask({ kind: "preview" });
       yield* ask({ kind: "apply", previewId: preview!.id });
@@ -106,4 +109,22 @@ it.live("keeps copies in step when a turn ends, and answers only the person", ()
       expect(yield* shared("web")).toBe("- Use React.\n");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped),
+);
+
+// A person's WebSocket session sees only the services `sessionServices` hands it; without this one
+// every read fell back to the default and Settings showed "couldn't be read or written".
+it.effect("reaches a person's WebSocket session", () =>
+  Effect.gen(function* () {
+    const served = { run: () => Effect.die("served") } as never;
+    const session = yield* BanneretRpc.sessionServices.pipe(
+      Effect.provideService(Instructions.Instructions, served),
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfig.layerTest(process.cwd(), { prefix: "hub-instructions-rpc-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+      Effect.scoped,
+    );
+    expect(yield* Instructions.Instructions.pipe(Effect.provide(session))).toBe(served);
+  }),
 );
