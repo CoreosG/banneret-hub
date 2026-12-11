@@ -2602,7 +2602,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: [...longPaths, "clean", "-dn", "--", ...scope],
           env: { LC_ALL: "C" },
         });
-        if (/^Would remove /m.test(remaining.stdout)) {
+        // Git starts outside the workspace, so on Windows it lists a wholly untracked one as
+        // `./` to remove even when it is empty, however often it is recreated.
+        const onlyEmptyWorkspace =
+          remaining.stdout.trim() === "Would remove ./" &&
+          (yield* fileSystem.readDirectory(input.cwd).pipe(
+            Effect.map((names) => names.length === 0),
+            Effect.orElseSucceed(() => false),
+          ));
+        if (/^Would remove /m.test(remaining.stdout) && !onlyEmptyWorkspace) {
           yield* resetIndex;
           return yield* new VcsProcessExitError({
             operation,

@@ -19,6 +19,11 @@ import {
 export interface ProcessRunInput {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /**
+   * A script `command`, which is then `cmd.exe`, runs as written; `args` are ignored. As an
+   * argument its quotes would arrive as `\"`, which `cmd` does not understand.
+   */
+  readonly windowsScript?: string | undefined;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
@@ -292,9 +297,10 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       cause,
     });
 
+  const script = input.windowsScript;
   const spawn = spawner
     .spawn(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      ChildProcess.make(script ?? spawnCommand.command, script ? [] : spawnCommand.args, {
         ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
         ...(input.env !== undefined
           ? {
@@ -302,7 +308,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
               extendEnv,
             }
           : {}),
-        shell: spawnCommand.shell,
+        shell: script ? spawnCommand.command : spawnCommand.shell,
         forceKillAfter: FORCE_KILL_AFTER,
       }),
     )
