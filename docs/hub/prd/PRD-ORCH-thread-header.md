@@ -10,6 +10,9 @@ when this pull request merges. Its defaults and the choices under "Open question
 built is described in [orchestrators](../map/orchestrators.md), including R2's agents list from the subagent tree
 (2026-12-10).
 
+Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
+suggestion has no screen yet.
+
 ## Requirements
 
 - Use the existing thread-title menu for Memory, Tool access, Wake settings, Pause new work and Stop all. Place machine actions in a separate group after thread actions. Keep the existing availability and permissions.
@@ -218,6 +221,13 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R40.** A project orchestrator has its own icon: the main orchestrator's mark with a folder badge, tinted with the
   project's colour. It is used everywhere an orchestrator shows: the sidebar, the panel, the thread header, Move to…
   and the new-thread picker. The "Project orchestrator" marker beside the title stays.
+- Agent decision, pending review: an answered card stays as its one line for 24 hours, then leaves the chat. It also
+  leaves as soon as the answer no longer holds (offers turned back on, or the orchestrator demoted).
+- Agent decision, pending review: the card sits at the end of the main orchestrator's chat, beside its open items,
+  and is read again every 20 seconds.
+- Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
+  orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
+  time the menu is opened.
 - **Reconciles.** R34 to R36 add an offer on top of the designation rules and change none of them: a project may
   have one orchestrator, designation is the person's explicit choice, and no agent creates one. R36 and R35 take over
   from the sentence in the `banneret_route_task` prompt that tells the main orchestrator to agree with the person

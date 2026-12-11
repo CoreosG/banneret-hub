@@ -1315,7 +1315,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (!api) return;
       void (async () => {
         const clicked = await settlePromise(() =>
-          Banneret.projectSetupMenu(api, group, router.navigate)(
+          Banneret.projectMenu(api, group, router.navigate)(
             [
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },

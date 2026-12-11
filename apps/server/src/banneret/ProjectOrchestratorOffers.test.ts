@@ -42,8 +42,8 @@ const world = () => {
     projects: {} as Record<string, ThreadId>,
     facts: { ...quiet } as ProjectFacts,
     chats: [
-      { id: ThreadId.make("chat-1"), title: "Billing work" },
-      { id: ThreadId.make("chat-2"), title: "Spike" },
+      { id: ThreadId.make("chat-1"), title: "Billing work", updatedAt: NOW },
+      { id: ThreadId.make("chat-2"), title: "Spike", updatedAt: NOW - DAY },
     ],
     designated: [] as Array<ThreadId | null>,
     created: [] as string[],
@@ -201,7 +201,9 @@ describe("project orchestrator offer", () => {
         answer: { choice: "use_existing", threadId: ThreadId.make("chat-1") },
       });
       expect(state.designated).toEqual([ThreadId.make("chat-1")]);
-      expect(done.offers).toEqual([]);
+      expect(done.offers).toMatchObject([
+        { status: "designated", chosenThread: ThreadId.make("chat-1"), chats: [] },
+      ]);
       expect(done.orchestrators.map((row) => row.thread)).toEqual([ThreadId.make("chat-1")]);
       const closed = yield* Effect.flip(
         offers.act(scope, {
@@ -212,6 +214,44 @@ describe("project orchestrator offer", () => {
         }),
       );
       expect(closed).toMatchObject({ code: "not_found" });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an answered card stays for the person for a day, while the answer holds", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, offers } = world();
+      state.facts = heavy;
+      const answer = (offerId: string, choice: "create" | "not_now" | "never") =>
+        offers.act(scope, {
+          kind: "offer",
+          workspaceId: "personal",
+          offerId,
+          answer: { choice },
+        });
+      const shown = Effect.map(offers.list(scope), (list) => list.offers.map((o) => o.status));
+
+      const first = yield* offers.raise(scope, MAIN, PROJECT);
+      yield* answer(first.id, "never");
+      expect(yield* shown).toEqual(["never"]);
+      // The main orchestrator only ever sees open offers.
+      expect((yield* offers.listForMain(scope, MAIN)).offers).toEqual([]);
+      // Undo takes the line away.
+      yield* offers.act(scope, { kind: "offersOn", workspaceId: "personal", projectId: PROJECT });
+      expect(yield* shown).toEqual([]);
+
+      const second = yield* offers.raise(scope, MAIN, PROJECT);
+      yield* answer(second.id, "create");
+      expect(yield* shown).toEqual(["designated"]);
+      // Demoted since: the line would no longer be true.
+      delete state.projects[PROJECT];
+      expect(yield* shown).toEqual([]);
+
+      const third = yield* offers.raise(scope, MAIN, PROJECT);
+      yield* answer(third.id, "not_now");
+      expect(yield* shown).toEqual(["not_now"]);
+      yield* TestClock.setTime(NOW + DAY);
+      expect(yield* shown).toEqual([]);
     }).pipe(Effect.provide(layer)),
   );
 

@@ -24,6 +24,8 @@ import { workspacesFilePath } from "./Workspaces.ts";
 import { retryLockedRename } from "./retryLockedRename.ts";
 
 const DAY = 86_400_000;
+/** How long an answered offer stays in the person's list, as the one line the card shrinks to. */
+const ANSWER_SHOWN_MS = DAY;
 
 /** What makes a project heavy, and how long a project orchestrator may sit quiet before a demote is suggested. */
 export const OFFER_THRESHOLDS = {
@@ -177,7 +179,9 @@ export interface OfferDeps {
   readonly chats: (
     projectId: ProjectId,
     except: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>>;
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly id: ThreadId; readonly title: string; readonly updatedAt: number }>
+  >;
   /** What the orchestrator's own thread shows. */
   readonly thread: (threadId: ThreadId) => Effect.Effect<
     | {
@@ -220,12 +224,12 @@ export const makeOffers = (deps: OfferDeps) => {
     const roles = yield* deps.designations(scope);
     const chats =
       withChats && offer.status === "open"
-        ? yield* deps.chats(
+        ? (yield* deps.chats(
             projectId,
             [roles.main, ...Object.values(roles.projects)].filter(
               (id): id is ThreadId => id !== null,
             ),
-          )
+          )).map((chat) => ({ ...chat, updatedAt: iso(chat.updatedAt) }))
         : [];
     return {
       id: offer.id as ProjectOrchestratorOffer["id"],
@@ -345,20 +349,35 @@ export const makeOffers = (deps: OfferDeps) => {
     return out;
   });
 
+  /** Whether an answered offer still has a line to show: recent, and not undone since. */
+  const answerStands = (entry: Entry, designated: ThreadId | undefined, now: number): boolean => {
+    const offer = entry.offer;
+    if (offer === null || offer.answeredAt === null || now - offer.answeredAt >= ANSWER_SHOWN_MS)
+      return false;
+    if (offer.status === "never") return entry.never;
+    if (offer.status === "designated") return designated === offer.chosenThread;
+    return true;
+  };
+
   const build = Effect.fn("BanneretProjectOffers.build")(function* (
     scope: OfferScope,
-    withChats: boolean,
+    forPerson: boolean,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const all = (yield* readFile)[scope.key] ?? {};
+    const roles = yield* deps.designations(scope);
     const offers: ProjectOrchestratorOffer[] = [];
     for (const [project, entry] of Object.entries(all)) {
-      if (entry.offer?.status !== "open") continue;
+      if (
+        entry.offer?.status !== "open" &&
+        !(forPerson && answerStands(entry, roles.projects[project], now))
+      )
+        continue;
       const known = yield* deps.project(scope, project as ProjectId);
       const offer =
         known === undefined
           ? undefined
-          : yield* view(scope, project as ProjectId, known.name, entry, withChats);
+          : yield* view(scope, project as ProjectId, known.name, entry, forPerson);
       if (offer !== undefined) offers.push(offer);
     }
     return {
