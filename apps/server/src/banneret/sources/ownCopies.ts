@@ -199,6 +199,48 @@ export function ownOpenCodeCopies(
   return { names: [...names], copies };
 }
 
+/**
+ * The person's Antigravity servers that reach a company source, or hold the name the Hub gives its
+ * copy. `declared` come from T3's settings, so a session can leave them out. `loaded` are in agy's
+ * own config: agy starts those whatever the session says, so they stay on, and the Hub's server
+ * takes a free name beside one called the same.
+ */
+export function ownAntigravityCopies<Entry>(
+  servers: Readonly<Record<string, Entry>>,
+  declared: ReadonlyArray<OwnServer>,
+  loaded: ReadonlyArray<OwnServer>,
+) {
+  const next: Record<string, Entry> = { ...servers };
+  const leaveOut = new Set<string>();
+  const refuse = new Set<string>();
+  const renamed = new Map<string, string>();
+  const copies = marked(servers).flatMap(({ key, sourceId, url }) => {
+    const matches = ([name, server]: OwnServer) => {
+      const { serverUrl, command, args } = record(server);
+      return (
+        name === key ||
+        reaches(server, url) ||
+        reaches({ url: serverUrl, args: [command, ...(Array.isArray(args) ? args : [])] }, url)
+      );
+    };
+    const left = declared.filter(matches);
+    const kept = loaded.filter(matches);
+    for (const [name] of left) leaveOut.add(name);
+    for (const [name] of kept) refuse.add(name);
+    if (kept.some(([name]) => name === key)) {
+      const taken = (name: string) =>
+        Object.hasOwn(next, name) || loaded.some(([other]) => other === name);
+      let free = `${key}-hub`;
+      for (let n = 2; taken(free); n += 1) free = `${key}-hub-${n}`;
+      renamed.set(sourceId, free);
+      next[free] = next[key]!;
+      delete next[key];
+    }
+    return found(sourceId, [...left.map(() => true), ...kept.map(() => false)]);
+  });
+  return { servers: next, leaveOut: [...leaveOut], refuse: [...refuse], renamed, copies };
+}
+
 /** What each thread's latest agent launch did, in memory only. */
 const launched = new Map<ThreadId, ReadonlyMap<string, OwnCopy>>();
 

@@ -3735,6 +3735,25 @@ describe("signed capabilities rollout", () => {
       ),
   );
 
+  it.live("shows the connection as forbidden when the relay refuses the secret patterns", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          relay.intercept = (request) =>
+            request.url === "/relay/v1/chat/secret-patterns"
+              ? relayError(403, "forbidden")
+              : undefined;
+          yield* join(fake, relay);
+          yield* waitFor(status, (view) => view.health === "forbidden");
+          // The heartbeat needs the list to check what it sends.
+          expect(relay.requests.some((request) => request.url === "/relay/v1/facts")).toBe(false);
+          relay.intercept = undefined;
+          yield* waitFor(status, (view) => view.health === "healthy");
+        }).pipe(onFreshHub()),
+      patternsFixture,
+    ),
+  );
+
   it.live("refuses a first pattern document that does not match the signed digest", () =>
     withFake(
       (fake, relay) =>

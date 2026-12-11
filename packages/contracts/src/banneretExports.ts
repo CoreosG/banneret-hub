@@ -9,6 +9,7 @@ export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
 export * from "./banneretOpenItems.ts";
 export * from "./banneretNeedsLocator.ts";
+export * from "./banneretRestartImpact.ts";
 export * from "./banneretLane.ts";
 export * from "./banneretRecipes.ts";
 export * from "./banneretAutoBudgets.ts";
