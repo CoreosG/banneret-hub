@@ -484,8 +484,12 @@ function useSidebarThreads(input: {
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
-  // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
-  readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  // Which folders with no active threads are drawn; `elsewhere` holds the unsettled threads
+  // listed above or below the folders.
+  readonly keepEmptyFolders: (
+    group: SidebarProjectSnapshot,
+    elsewhere: readonly EnvironmentThreadShell[],
+  ) => boolean;
 }) {
   const {
     projectScopeKey,
@@ -589,7 +593,9 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, activeThreads, (group) =>
+          keepEmpty(group, [...pinnedThreads, ...snoozedThreads]),
+        ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -1306,6 +1312,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void startFolderThread(group, scopeProjectRef(target.environmentId, target.id));
   });
   const projectMoveMenu = Banneret.useProjectMoveMenu();
+  const keepSidebarFolder = Banneret.useKeepSidebarFolder();
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1404,7 +1411,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
-    keepEmptyFolders: (group) => Banneret.keepEmptyFolder(group, scopedProjectGroups.length > 0),
+    keepEmptyFolders: (group, elsewhere) =>
+      keepSidebarFolder(group, scopedProjectGroups.length > 0, elsewhere),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -3525,19 +3533,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
+                <>
+                  <SidebarProjectScopeMenu
+                    scopeGroups={scopeGroups}
+                    scopedProjectGroups={scopedProjectGroups}
+                    projectScopeKeys={projectScopeKeys}
+                    showProjectEnvironments={showProjectEnvironments}
+                    primaryEnvironmentId={primaryEnvironmentId}
+                    environmentMachineById={environmentMachineById}
+                    keybindings={keybindings}
+                    onSetProjectScopeKeys={setProjectScopeKeys}
+                    onToggleProjectScopeKey={toggleProjectScopeKey}
+                    onOpenProjectSettings={openProjectSettings}
+                    onOpenAddProject={openAddProjectCommandPalette}
+                  />
+                  {boringSidebarEnabled ? <Banneret.QuietProjectsButton /> : null}
+                </>
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}

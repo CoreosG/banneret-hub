@@ -169,13 +169,19 @@ reconciliation loop per relay when the switch is on.
   how a person tucks them away. Basis: the upstream sync plan keeps the company rows outside that hide list.
 - **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine with No project
   threads has one **No project · <machine>** heading, named with the machine's label and never a folder path. This
-  machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
-  machine's scratch roots share its heading [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
+  machine's heading comes first, the others follow by name, and a machine with no such threads has none unless the
+  eye below is on. All of a machine's scratch roots share its heading [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
   [apps/web/src/banneret/sidebarProjectSnapshots.ts] [apps/web/src/banneret/sidebarSort.ts].
-- **Owner decision 2026-12-11: a project never leaves the sidebar.** In the project folder view, only a **No
-  project** heading hides when every thread in it is settled. A project keeps its folder with all its threads
-  settled, or with none. An archived project stays hidden unless the sidebar is filtered to it or its orchestrator
-  is still active [apps/web/src/banneret/projectOrchestrators.ts].
+- **Owner decision 2026-12-11: the sidebar hides projects with no active threads until the eye is on.** In the
+  project folder view, a project or **No project** heading whose threads are all settled, or that has none, has
+  no folder. The eye in the sidebar header, **Show projects with no active threads**, shows every one of both
+  kinds, and is remembered for each workspace on this device. A project whose ownership is unclear always shows.
+  Hiding changes the folder list only: search, the project picker and its menus, and agent tools still list the
+  project [apps/web/src/banneret/sidebarQuietProjects.tsx].
+- _Agent decision, pending review:_ a project also keeps its folder while the sidebar is filtered to it, while
+  its orchestrator is active, or while one of its threads is pinned or snoozed. A pinned project with nothing
+  active hides like any other. An archived project stays hidden, eye on or off, unless the sidebar is filtered
+  to it or its orchestrator is still active [apps/web/src/banneret/projectOrchestrators.ts].
 - **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, then the other machines,

@@ -27,6 +27,6 @@ export function useWorkspaceScopedThreads<T extends EnvironmentThreadShell>(
 ): ReadonlyArray<T> {
   return useWithoutShownOrchestrators(useScopedThreads(threads));
 }
-export { keepEmptyFolder } from "./projectOrchestrators";
+export { QuietProjectsButton, useKeepSidebarFolder } from "./sidebarQuietProjects";
 export { useWorkspaceBinding } from "./workspaceScope";
 export { useInWorkspaceWindow, useSidebarProjectScope } from "./workspaceWindowSidebar";
