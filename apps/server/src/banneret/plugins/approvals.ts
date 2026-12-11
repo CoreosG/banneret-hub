@@ -207,6 +207,8 @@ interface Machine {
     reads?: boolean,
   ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InvalidParams>;
   target: (id: string) => Effect.Effect<WorkspacePolicyTarget | undefined>;
+  /** A card that waits for a person even where no safeguard is on. */
+  alwaysAsks: (id: string) => boolean;
   list: (threadId?: string) => Effect.Effect<Approval[], McpSchema.InvalidParams>;
   awaitOutcome: (row: Approval) => Effect.Effect<Approval, McpSchema.InvalidParams>;
   decide: (
@@ -928,6 +930,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             try: () => policyTarget(store.get(id)),
             catch: () => error("Call approval not found."),
           }).pipe(Effect.orElseSucceed(() => undefined)),
+        alwaysAsks: (id) => internalCards.get(id)?.always === true,
         answering: (thread) =>
           activeRun(threads, thread).pipe(
             Effect.map(
@@ -1104,7 +1107,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           function* (thread) {
             yield* purgeGone;
             const eligible = yield* Effect.filter(store.list(thread), (row) =>
-              resolveWorkspacePolicy("approvals", policyTarget(row)),
+              internalCards.get(row.id)?.always
+                ? Effect.succeed(true)
+                : resolveWorkspacePolicy("approvals", policyTarget(row)),
             );
             const rows = yield* Effect.forEach(eligible, (row) =>
               row.state === "pending" ? expire(row) : Effect.succeed(row),
@@ -1209,12 +1214,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       machines.set(env, machine);
       yield* Effect.addFinalizer(() => Effect.sync(() => machines.delete(env)));
       const needsCard = Effect.fnUntraced(function* (row: Approval) {
+        const card = internalCards.get(row.id);
+        if (card?.always) return true;
         const target = policyTarget(row);
         const approvals = (yield* workspacePolicyFor(target))?.approvals;
         if (!approvals) return false;
-        const card = internalCards.get(row.id);
-        if (card)
-          return card.always === true || approvals.asksFirst(card.tool ?? { tool: row.name });
+        if (card) return approvals.asksFirst(card.tool ?? { tool: row.name });
         if (row.context === "null" || approvals.asksFirst(safeguardedTool(row.source, row.name)))
           return true;
         const thread = ThreadId.make(row.threadId);

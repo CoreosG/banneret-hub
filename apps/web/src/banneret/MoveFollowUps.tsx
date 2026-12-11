@@ -1,7 +1,6 @@
 // Banneret Hub: what happens around a move to another machine. The orchestrator role goes along, a
 // sleeping machine can be woken from its row, the old copy is hidden, and scheduled tasks that sent to
-// the moved thread pause. The role alert is not shown anywhere: the main orchestrator role does not
-// follow a thread to another machine yet.
+// the moved thread pause. The role alert shows in the move dialog for Personal's main orchestrator.
 import { CalendarClockIcon, CopyIcon, CrownIcon, MonitorUpIcon, PowerIcon } from "lucide-react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";

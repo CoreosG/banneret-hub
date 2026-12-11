@@ -57,6 +57,7 @@ import type { MoveSession } from "./workspaceThreadMove.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
+import { releaseMovedDefaultMain } from "./defaultRoles.ts";
 import {
   releaseDepartedRoles,
   rolesElsewhereQuietly,
@@ -107,6 +108,7 @@ export const releaseDeparted = Effect.fn("BanneretOrchestrator.releaseDeparted")
   _destination: { readonly environmentId: string; readonly threadId: string },
 ) {
   yield* releaseDepartedRoles(threadId);
+  yield* releaseMovedDefaultMain;
   yield* reconcileCompanies;
 });
 
@@ -176,7 +178,12 @@ export const lifecycle = Layer.effectDiscard(
     yield* Effect.andThen(
       Effect.ignoreCause(Effect.andThen(dropDepartedRoles, reconcileCompanies), { log: true }),
       Stream.tick("5 minutes").pipe(
-        Stream.runForEach(() => Effect.ignoreCause(reconcileCompanies, { log: true })),
+        // A person may only now have answered the other machine's question about a moved main.
+        Stream.runForEach(() =>
+          Effect.ignoreCause(Effect.andThen(releaseMovedDefaultMain, reconcileCompanies), {
+            log: true,
+          }),
+        ),
       ),
     ).pipe(Effect.forkScoped);
   }),

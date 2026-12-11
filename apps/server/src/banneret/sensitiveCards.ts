@@ -73,6 +73,7 @@ export interface SensitiveCard {
   readonly waitEnded?: Effect.Effect<string>;
   readonly waitMs?: number;
   readonly tool?: SafeguardedTool;
+  /** Asks even where no safeguard does: only a person may choose this. */
   readonly always?: true;
 }
 
@@ -101,7 +102,7 @@ export const raiseSensitiveCard = Effect.fn("Banneret.dispatchSensitiveCard")(fu
   )
     return false;
   const target = { environmentId, threadId: card.threadId };
-  if (!(yield* toolAsksFirst(card.tool ?? { tool: card.name }, target)))
+  if (!card.always && !(yield* toolAsksFirst(card.tool ?? { tool: card.name }, target)))
     return (yield* card.stillCurrent ?? Effect.succeed(true)) && (yield* card.approve);
   const waitMs = yield* approvalWaitMs(target);
   return yield* machines.get(environmentId)?.({ ...card, waitMs }) ?? Effect.succeed(false);

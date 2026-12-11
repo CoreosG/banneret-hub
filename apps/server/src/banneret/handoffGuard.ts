@@ -57,7 +57,12 @@ import {
   statedRoleToFollow,
   syncCompanyQuietly,
 } from "./OrchestratorRelay.ts";
-import { departingProjectRole, statedDefaultRole } from "./defaultRoles.ts";
+import {
+  departingDefaultRoles,
+  followDefaultMain,
+  recordMoveAuthor,
+  statedDefaultRoles,
+} from "./defaultRoles.ts";
 import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
 import { readRelayDesignations } from "./relay/Designations.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
@@ -103,8 +108,7 @@ const deny = (message: string) =>
 /**
  * A thread that holds a company's orchestrator role moves only when the role can follow it: the company's
  * relay names this thread as the holder, so the machine it lands on can take the role over. A Default
- * role has no relay and holds nothing back: the project role travels with the move (`defaultRoles.ts`),
- * and this machine keeps the main until the person gives it to another thread.
+ * role has no relay and holds nothing back: it travels with the move (`defaultRoles.ts`).
  */
 export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
   threadId: ThreadId,
@@ -259,9 +263,9 @@ const departureCheck = Effect.fn("Banneret.departureCheck")(function* (
   const thread = yield* (yield* ThreadManagementService).getThreadShell(threadId);
   if (!thread) return yield* refused("The thread was not found.");
   const origin = yield* originOf(thread);
-  const role =
-    origin.workspaceId === null ? yield* departingProjectRole(thread, destination) : undefined;
-  return { ...origin, ...(role && { defaultProjectRole: role }) };
+  const roles =
+    origin.workspaceId === null ? yield* departingDefaultRoles(thread, destination) : undefined;
+  return { ...origin, ...(roles && { defaultRoles: roles }) };
 });
 
 export const departureForwarding = Layer.effect(
@@ -273,8 +277,8 @@ export const departureForwarding = Layer.effect(
       if (tool.name !== ProjectToolkit.tools.t3_thread_import.name)
         return forwarding.call(scope, tool, environmentId, params);
       const input = params as OrchestratorMcpThreadImportInput;
-      // Only what this Hub finds goes out about the thread's role.
-      const { defaultProjectRole: _, ...source } = input.source;
+      // Only what this Hub finds goes out about the thread's roles.
+      const { defaultRoles: _, ...source } = input.source;
       return departureCheck(source.threadId, environmentId).pipe(
         Effect.provideContext(context),
         Effect.mapError((cause) => deny(cause.message)),
@@ -410,18 +414,20 @@ export const layer = Layer.effect(
         // Without a card to wait on, only the person's own confirmed device hands a thread off.
         if (!approved && confirmed && (yield* resolveWorkspacePolicy("deviceConfirmation", target)))
           return yield* refused("A confirmed device must approve this handoff.");
-        const start = Effect.scoped(
-          Effect.gen(function* () {
-            yield* reserveHandoffStart(input.threadId);
-            yield* guardHandoffStart(handoff, resolved, true).pipe(
-              Effect.provideContext(context),
-              Effect.mapError((cause) =>
-                cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
-              ),
-            );
-            return yield* handoff.start(resolved);
-          }),
-        );
+        const startBy = (person: boolean) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* reserveHandoffStart(input.threadId);
+              yield* guardHandoffStart(handoff, resolved, true).pipe(
+                Effect.provideContext(context),
+                Effect.mapError((cause) =>
+                  cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
+                ),
+              );
+              yield* recordMoveAuthor(input.threadId, input.environmentId, person);
+              return yield* handoff.start(resolved);
+            }),
+          );
         if (!confirmed) {
           const here = yield* ServerEnvironment.use(
             (environment) => environment.getEnvironmentId,
@@ -442,14 +448,14 @@ export const layer = Layer.effect(
               projectId: resolved.projectId,
               payloadHash: payloadHash(resolved),
             },
-            approve: start.pipe(
+            approve: startBy(true).pipe(
               Effect.as(true),
               Effect.orElseSucceed(() => false),
             ),
           });
           return yield* refused("A confirmed device must approve this handoff.");
         }
-        return yield* start.pipe(Effect.forkIn(lifetime), Effect.flatMap(Fiber.join));
+        return yield* startBy(approved).pipe(Effect.forkIn(lifetime), Effect.flatMap(Fiber.join));
       }),
     });
   }),
@@ -686,6 +692,37 @@ export const importLayer = Layer.effectContext(
         }
         const newName = handoffNewProjectName(input.projectId);
         if (newName !== null) landing = { ...input, projectId: newProjectIdOf(input.source) };
+        // Default has no relay to ask about roles, so there it is the sending Hub's signed word over a
+        // full-access link.
+        const stated =
+          sender === null || claim !== null || input.linkOrigin?.access !== "full-access"
+            ? undefined
+            : yield* statedDefaultRoles(
+                input.source,
+                input.linkOrigin.sessionId,
+                sender,
+                environmentId,
+              );
+        // The main role comes with the thread's first arrival, so a retry changes nothing a person has
+        // since chosen. It never stops the move.
+        const bringsMain =
+          stated?.main === true &&
+          !(yield* threads
+            .getThreadShell(importedThreadId(input.source))
+            .pipe(Effect.mapError(() => deny("This thread cannot be read."))));
+        const takeMain = (
+          project: Parameters<typeof followDefaultMain>[0],
+          arrived: ThreadId,
+          from: EnvironmentId,
+        ) =>
+          withRoleServices(
+            followDefaultMain(
+              project,
+              arrived,
+              { environmentId: from, threadId: input.source.threadId },
+              scratchOwner,
+            ).pipe(Effect.provideService(ThreadManagementService, threads)),
+          ).pipe(Effect.ignoreCause({ log: true }));
         const project = yield* projects
           .getShell(landing.projectId)
           .pipe(Effect.mapError(() => deny("This project cannot be read.")));
@@ -697,14 +734,13 @@ export const importLayer = Layer.effectContext(
             folders.value.namedProjectsRoot,
             newName,
           ).pipe(Effect.provide(NodePath.layer));
-          yield* guardHandoffImport(
-            { id: landing.projectId, workspaceRoot, repositoryIdentity: null },
-            from,
-            { environmentId },
-          );
-          // Nothing here to join or lead yet.
+          const planned = { id: landing.projectId, workspaceRoot, repositoryIdentity: null };
+          yield* guardHandoffImport(planned, from, { environmentId });
+          // Nothing here to join or lead yet; a main orchestrator can still come.
           const { group: _group, ...ungrouped } = landing;
-          return yield* imports.importThread(ungrouped);
+          const made = yield* imports.importThread(ungrouped);
+          if (bringsMain && sender !== null) yield* takeMain(planned, made.threadId, sender);
+          return made;
         }
         if (!toScratch) yield* guardHandoffImport(project.value, from, { environmentId });
         // The thread keeps its group only where every thread of it here is in the same workspace.
@@ -725,17 +761,7 @@ export const importLayer = Layer.effectContext(
           }
         }
         // The roles the source thread holds are the relay's word for the machine this link was made with,
-        // never the payload's claim. Default has no relay, so there it is the sending Hub's signed word
-        // over a full-access link. A link with no record of its machine carries no role.
-        const stated =
-          sender === null || claim !== null || input.linkOrigin?.access !== "full-access"
-            ? undefined
-            : yield* statedDefaultRole(
-                input.source,
-                input.linkOrigin.sessionId,
-                sender,
-                environmentId,
-              );
+        // never the payload's claim. A link with no record of its machine carries no role.
         const roles =
           sender === null
             ? []
@@ -746,12 +772,16 @@ export const importLayer = Layer.effectContext(
                     { environmentId: sender, threadId: input.source.threadId },
                     scratchOwner,
                   );
-                  if (stated === undefined) return company;
+                  if (stated?.project === undefined) return company;
                   return [
                     ...company,
                     ...(yield* statedRoleToFollow(
                       project.value,
-                      { slot: stated, environmentId: sender, threadId: input.source.threadId },
+                      {
+                        slot: stated.project,
+                        environmentId: sender,
+                        threadId: input.source.threadId,
+                      },
                       scratchOwner,
                       importedThreadId(input.source),
                     )),
@@ -763,11 +793,11 @@ export const importLayer = Layer.effectContext(
           yield* withRoleServices(recordScratchOwner(arrived.threadId, scratchOwner)).pipe(
             failing("The thread's workspace could not be recorded. Try again."),
           );
-        // A project role follows only after the relay confirms it. The imported thread can be
-        // made main through the usual person action on this machine.
+        // A company's project role follows only after the relay confirms it.
         yield* withRoleServices(followRoles(project.value, roles, arrived, scratchOwner)).pipe(
           failing("The orchestrator role could not be moved. Try again."),
         );
+        if (bringsMain && sender !== null) yield* takeMain(project.value, arrived.threadId, sender);
         return arrived;
       })) as ThreadImportService["Service"]["importThread"];
     return Context.make(ThreadImportService, ThreadImportService.of({ importThread }));

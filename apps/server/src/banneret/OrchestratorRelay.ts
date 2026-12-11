@@ -371,7 +371,7 @@ const deny = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
 /** Whether a company is the one a thread lands in: its project, or the workspace its No project thread names. */
-const inCompany = (
+export const inCompany = (
   scope: DesignationScope,
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
   scratchWorkspace: string | null,

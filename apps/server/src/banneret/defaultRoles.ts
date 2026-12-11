@@ -1,12 +1,13 @@
-// Banneret Hub: Default has no relay to keep a person's orchestrators, so their linked machines tell each
-// other. A project orchestrator's role travels with its thread as a statement the sending Hub signs with its
-// link key. A main orchestrator is read from the machine that holds it, over this machine's links; nothing
-// takes it over unasked. Both ends need Linked environments (Settings → Labs) and a full-access link.
+// Banneret Hub: Default has no relay, so a person's linked machines tell each other about orchestrators.
+// A role travels with its thread in a statement the sending Hub signs (the main role only on a person's
+// move), and a machine with no main reads a linked one's. Nothing replaces a main unasked. Both ends need
+// Linked environments (Settings → Labs) and a full-access link.
 import {
   EnvironmentId,
   TASK_LEASE_WS_METHODS,
   ThreadId,
   type HandoffRoleStatement,
+  type OrchestrationProjectShell,
   type OrchestratorDesignations,
   type OrchestratorElsewhere,
   type OrchestratorSelection,
@@ -39,10 +40,17 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { linkedDefaultMainPath } from "./httpDispatchCatalog.ts";
 import { signHandoffRole, verifyHandoffRole } from "./linkedOrchestratorProof.ts";
-import { slotOfProject } from "./OrchestratorRelay.ts";
-import { PERSONAL_KEY } from "./OrchestratorScope.ts";
-import { isActiveThread, readDesignations } from "./OrchestratorState.ts";
+import { inCompany, slotOfProject } from "./OrchestratorRelay.ts";
+import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
+import {
+  designationLock,
+  emptyDesignations,
+  isActiveThread,
+  readDesignations,
+  saveDesignations,
+} from "./OrchestratorState.ts";
 import { verifiedKeysOfSession } from "./peerLinkEnvironment.ts";
+import { raiseSensitiveCard, sensitiveCardKey } from "./sensitiveCards.ts";
 
 // A move signs as it sends, so a statement is only ever as old as one upload.
 const STATEMENT_LIFETIME_MS = 5 * 60_000;
@@ -55,19 +63,32 @@ const Claims = Schema.fromJsonString(
     from: EnvironmentId,
     to: EnvironmentId,
     threadId: ThreadId,
+    /** The thread is the sender's main orchestrator, and a person started this move. */
+    main: Schema.optionalKey(Schema.Boolean),
     /** The project's repository, as a company's relay names a project role. */
-    slot: Schema.String,
+    project: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Int,
   }),
 );
 const encodeClaims = Schema.encodeEffect(Claims);
 const decodeClaims = Schema.decodeUnknownOption(Claims);
 
+// The moves a person started, by thread. A move can wait for a turn to end before it is sent, so the fact
+// is kept here; after a restart nobody's is known, and the main role stays behind.
+const personMoves = new Map<ThreadId, EnvironmentId>();
+
+/** Records who started a move: only a person's takes the main orchestrator role along. */
+export const recordMoveAuthor = (threadId: ThreadId, destination: EnvironmentId, person: boolean) =>
+  Effect.sync(() => {
+    if (person) personMoves.set(threadId, destination);
+    else personMoves.delete(threadId);
+  });
+
 /**
- * The statement that goes with a thread leaving for `destination`, when it is the Default orchestrator of
- * its project here. A machine that cannot say so sends the thread without it.
+ * The statement that goes with a thread leaving for `destination`, when it is a Default orchestrator
+ * here. A machine that cannot say so sends the thread without it.
  */
-export const departingProjectRole = Effect.fn("Banneret.departingProjectRole")(
+export const departingDefaultRoles = Effect.fn("Banneret.departingDefaultRoles")(
   function* (
     thread: { readonly id: ThreadId; readonly projectId: ProjectId },
     destination: EnvironmentId,
@@ -87,14 +108,18 @@ export const departingProjectRole = Effect.fn("Banneret.departingProjectRole")(
       return undefined;
     return yield* Effect.gen(function* () {
       const roles = (yield* readDesignations)[PERSONAL_KEY];
-      if (roles?.projects[thread.projectId] !== thread.id) return undefined;
-      const slot = yield* slotOfProject(thread.projectId);
-      if (slot === undefined) return undefined;
+      const main = roles?.main === thread.id && personMoves.get(thread.id) === destination;
+      const project =
+        roles?.projects[thread.projectId] === thread.id
+          ? yield* slotOfProject(thread.projectId)
+          : undefined;
+      if (!main && project === undefined) return undefined;
       const claims = yield* encodeClaims({
         from: yield* environment.value.getEnvironmentId,
         to: destination,
         threadId: thread.id,
-        slot,
+        ...(main && { main }),
+        ...(project !== undefined && { project }),
         expiresAt: (yield* Clock.currentTimeMillis) + STATEMENT_LIFETIME_MS,
       });
       return { claims, signature: yield* signHandoffRole(claims) } satisfies HandoffRoleStatement;
@@ -115,20 +140,20 @@ export const departingProjectRole = Effect.fn("Banneret.departingProjectRole")(
 );
 
 /**
- * The repository slot a move's statement names, when the sending machine signed it with a key this exact
- * link proved, for this thread and this machine. Anything else carries no role.
+ * The roles a move's statement names, when the sending machine signed it with a key this exact link
+ * proved, for this thread and this machine. Anything else carries no role.
  */
-export const statedDefaultRole = Effect.fn("Banneret.statedDefaultRole")(
+export const statedDefaultRoles = Effect.fn("Banneret.statedDefaultRoles")(
   function* (
     source: {
       readonly threadId: ThreadId;
-      readonly defaultProjectRole?: HandoffRoleStatement | undefined;
+      readonly defaultRoles?: HandoffRoleStatement | undefined;
     },
     sessionId: string,
     sender: EnvironmentId,
     here: EnvironmentId,
   ) {
-    const statement = source.defaultProjectRole;
+    const statement = source.defaultRoles;
     if (statement === undefined) return undefined;
     const claims = Option.getOrUndefined(decodeClaims(statement.claims));
     if (
@@ -141,11 +166,72 @@ export const statedDefaultRole = Effect.fn("Banneret.statedDefaultRole")(
       return undefined;
     const keys = yield* verifiedKeysOfSession(sessionId);
     return keys.some((key) => verifyHandoffRole(statement.claims, statement.signature, key))
-      ? claims.slot
+      ? { main: claims.main === true, project: claims.project }
       : undefined;
   },
   Effect.orElseSucceed(() => undefined),
 );
+
+/**
+ * Gives a Default main orchestrator that moved here its role. Where this machine already has one, a
+ * person picks which stays main: the card asks even where no safeguard does, and saying no leaves the
+ * thread that arrived an ordinary one.
+ */
+export const followDefaultMain = Effect.fn("Banneret.followDefaultMain")(function* (
+  project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
+  arrived: ThreadId,
+  source: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  scratchWorkspace: string | null,
+) {
+  const scope = (yield* loadScopes()).find((candidate) => candidate.key === PERSONAL_KEY);
+  if (!scope || !inCompany(scope, project, scratchWorkspace)) return;
+  const threads = yield* ThreadManagementService;
+  const here = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const held = (yield* readDesignations)[PERSONAL_KEY]?.main ?? null;
+  if (held === arrived) return;
+  const holder = held === null ? null : yield* threads.getThreadShell(held);
+  // A role still naming the thread this one was moved from is the same role on its way back.
+  const free =
+    held === null ||
+    (holder?.handoff?.state === "departed" &&
+      holder.handoff.environmentId === source.environmentId &&
+      holder.handoff.threadId === source.threadId);
+  const context = yield* Effect.context<Effect.Services<typeof readDesignations>>();
+  const unchanged = readDesignations.pipe(
+    Effect.map((all) => (all[PERSONAL_KEY]?.main ?? null) === held),
+    Effect.provideContext(context),
+    Effect.orElseSucceed(() => false),
+  );
+  const approve = designationLock
+    .withPermits(1)(
+      Effect.gen(function* () {
+        const stored = (yield* readDesignations)[PERSONAL_KEY] ?? emptyDesignations;
+        const thread = yield* threads.getThreadShell(arrived);
+        if (stored.main !== held || !thread || !isActiveThread(thread)) return false;
+        yield* saveDesignations(PERSONAL_KEY, { ...stored, main: arrived });
+        return true;
+      }),
+    )
+    .pipe(
+      Effect.provideContext(context),
+      Effect.orElseSucceed(() => false),
+    );
+  yield* raiseSensitiveCard(here, {
+    key: sensitiveCardKey("follow-main", arrived, held ?? ""),
+    name: "orchestrator.handoff",
+    tool: { tool: "banneret_thread_move" },
+    threadId: arrived,
+    target: {
+      workspace: PERSONAL_KEY,
+      role: "main",
+      threadId: arrived,
+      source: source.environmentId,
+      ...(!free && { replaces: holder?.title ?? held }),
+    },
+    ...(!free && { always: true as const, stillCurrent: unchanged }),
+    approve,
+  });
+});
 
 const Reply = Schema.Struct({ main: Schema.NullOr(ThreadId) });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
@@ -193,6 +279,33 @@ const readPeer = Effect.fn("Banneret.readLinkedDefaultMain")(function* (
     Effect.flatMap(decodeReply),
   )).main;
 });
+
+/**
+ * A main orchestrator that moved away is given up here once the machine it went to names it as its own.
+ * Until then it shows as offline here, and nothing takes its place unasked.
+ */
+export const releaseMovedDefaultMain = Effect.gen(function* () {
+  const peers = Option.getOrUndefined(yield* Effect.serviceOption(PeerLinks));
+  const http = Option.getOrUndefined(yield* Effect.serviceOption(HttpClient.HttpClient));
+  if (!peers || !http) return;
+  const main = (yield* readDesignations)[PERSONAL_KEY]?.main;
+  if (!main) return;
+  const handoff = (yield* (yield* ThreadManagementService).getThreadShell(main))?.handoff;
+  if (handoff?.state !== "departed" || !(yield* peers.enabled)) return;
+  const there = yield* readPeer(peers, http, handoff.environmentId).pipe(
+    Effect.timeout(PEER_TIMEOUT),
+  );
+  if (there !== handoff.threadId) return;
+  yield* designationLock.withPermits(1)(
+    Effect.gen(function* () {
+      const stored = (yield* readDesignations)[PERSONAL_KEY];
+      if (stored?.main === main) yield* saveDesignations(PERSONAL_KEY, { ...stored, main: null });
+    }),
+  );
+}).pipe(
+  Effect.catch((error) => Effect.logWarning("Could not hand over the main orchestrator", error)),
+  Effect.withSpan("Banneret.releaseMovedDefaultMain"),
+);
 
 /** Each linked machine's last answer, so one that stops answering still shows, as offline. */
 const lastSeen = new WeakMap<PeerLinks["Service"], Map<EnvironmentId, ThreadId>>();

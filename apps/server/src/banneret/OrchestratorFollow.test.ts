@@ -59,8 +59,9 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   defaultMainHandlers,
-  departingProjectRole,
+  departingDefaultRoles,
   linkedDefaultMainRoute,
+  releaseMovedDefaultMain,
 } from "./defaultRoles.ts";
 import { importedThreadId } from "./handoffDestination.ts";
 import { linkedDefaultMainPath } from "./httpDispatchCatalog.ts";
@@ -221,13 +222,17 @@ const hub = Effect.fn(function* (
 ) {
   let projectRow = project(machine.environmentId);
   const departed = new Set<ThreadId>();
+  /** Where a thread of this machine went, for the cases that care which thread it became. */
+  const movedTo = new Map<ThreadId, { environmentId: EnvironmentId; threadId: ThreadId }>();
+  /** Imported threads that already exist here, as after an import that is sent again. */
+  const present = new Set<ThreadId>();
   const working = new Set<ThreadId>();
   const settled: ThreadId[] = [];
   const deleted: ThreadId[] = [];
   const shell = (id: ThreadId): OrchestrationV2ThreadShell => ({
     ...liveThreadShell(id),
     projectId: [...scratchThreads].includes(id) ? scratch : repo,
-    ...(departed.has(id)
+    ...(departed.has(id) || movedTo.has(id)
       ? {
           handoff: {
             state: "departed" as const,
@@ -235,6 +240,7 @@ const hub = Effect.fn(function* (
             environmentId: EnvironmentId.make("elsewhere"),
             label: "Elsewhere",
             threadId: ThreadId.make("moved"),
+            ...movedTo.get(id),
           },
         }
       : {}),
@@ -283,7 +289,8 @@ const hub = Effect.fn(function* (
     }),
     Layer.mock(ThreadManagementService)({
       // A thread an import is about to create is not there yet.
-      getThreadShell: (id) => Effect.succeed(id.startsWith("thread:import:") ? null : shell(id)),
+      getThreadShell: (id) =>
+        Effect.succeed(id.startsWith("thread:import:") && !present.has(id) ? null : shell(id)),
       getThreadRecords: (id) =>
         Effect.succeed({
           thread: shell(id),
@@ -373,6 +380,8 @@ const hub = Effect.fn(function* (
     run,
     link,
     departed,
+    movedTo,
+    present,
     working,
     settled,
     deleted,
@@ -469,7 +478,7 @@ const importing = (
           threadId: old,
           handoffId: "h1",
           ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
-          ...(input.role ? { defaultProjectRole: input.role } : {}),
+          ...(input.role ? { defaultRoles: input.role } : {}),
         },
         projectId: input.projectId,
         title: "Plan",
@@ -1374,7 +1383,7 @@ const defaultMachines = Effect.gen(function* () {
 });
 
 const statement = (source: Hub, to = "machine-b") =>
-  source.run(departingProjectRole({ id: old, projectId: repo }, EnvironmentId.make(to)));
+  source.run(departingDefaultRoles({ id: old, projectId: repo }, EnvironmentId.make(to)));
 
 const decodeImportSource = Schema.decodeUnknownEffect(
   OrchestratorMcpThreadImportInput.fields.source,
@@ -1408,7 +1417,7 @@ const departing = (source: Hub, claimed?: HandoffRoleStatement) =>
               environmentId: "machine-a",
               threadId: old,
               handoffId: "h1",
-              ...(claimed ? { defaultProjectRole: claimed } : {}),
+              ...(claimed ? { defaultRoles: claimed } : {}),
             },
           } as never,
         ),
@@ -1456,7 +1465,7 @@ it.effect("a Default project orchestrator follows its thread to a machine it lin
     Effect.gen(function* () {
       const { source, destination } = yield* defaultMachines;
       const link = yield* provenLink(source, destination);
-      const { defaultProjectRole: role } = yield* departing(source);
+      const { defaultRoles: role } = yield* departing(source);
       expect(role).toBeDefined();
       const lands = importedThreadId({
         environmentId: EnvironmentId.make("machine-a"),
@@ -1552,15 +1561,212 @@ it.effect("a Default project role never replaces the one the destination holds",
   ),
 );
 
-it.effect("only a project role is stated: a main stays the person's to hand over", () =>
+it.effect("a role statement the caller put in the payload does not go out", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { source } = yield* defaultMachines;
-      const stated = (yield* departing(source)).defaultProjectRole;
+      const stated = (yield* departing(source)).defaultRoles;
       expect(stated).toBeDefined();
-      yield* source.run(saveDesignations("personal", { main: old, projects: {} }));
-      // Nor does a statement the caller put in the payload go out.
-      expect((yield* departing(source, stated)).defaultProjectRole).toBeUndefined();
+      yield* source.run(saveDesignations("personal", { main: null, projects: {} }));
+      expect((yield* departing(source, stated)).defaultRoles).toBeUndefined();
+    }),
+  ),
+);
+
+/** Two machines with no company and so no safeguard; `old` is the laptop's main orchestrator. */
+const mainMachines = Effect.gen(function* () {
+  const { origin, home, away } = yield* world;
+  const source = yield* hub(origin, home, false, false);
+  const destination = yield* hub(origin, away, false, false);
+  yield* source.run(saveDesignations("personal", { main: old, projects: {} }));
+  return { source, destination };
+});
+
+/** The laptop moving `old` through the guard, and the role statement that goes out with it. */
+const moveStartedBy = (source: Hub, by: "the person" | "an agent") => {
+  const environmentId = EnvironmentId.make("machine-b");
+  let stated: HandoffRoleStatement | undefined;
+  const fixtures = Layer.merge(
+    Layer.mock(ProjectEnrichmentService)({
+      readRepositoryIdentity: () => Effect.succeed(null),
+    }),
+    Layer.mock(ThreadHandoff)({
+      start: () =>
+        departing(source).pipe(
+          Effect.orDie,
+          Effect.map(({ defaultRoles }) => {
+            stated = defaultRoles;
+            return {
+              state: "departing" as const,
+              handoffId: "h1",
+              label: "Desktop",
+              environmentId,
+              projectId: repo,
+            };
+          }),
+        ),
+    }),
+  );
+  const sessionId = AuthSessionId.make("desktop-bootstrap");
+  const app = webSocketProvenance(
+    { sessionId },
+    {
+      listClientSessions: () =>
+        Effect.succeed([
+          {
+            sessionId,
+            current: true,
+            subject: "desktop-bootstrap",
+            client: { deviceType: "desktop" },
+          } as AuthClientSession,
+        ]),
+    },
+    { dispatchCommand: () => Effect.void, launchThread: () => Effect.void },
+  );
+  return source.run(
+    Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff;
+      const start = handoff.start({ threadId: old, environmentId, projectId: repo });
+      yield* by === "the person" ? app.asCaller(start) : start;
+      return stated;
+    }).pipe(Effect.provide(guardedHandoff.pipe(Layer.provide(fixtures)))),
+  );
+};
+
+const defaultMain = (machine: Hub) =>
+  machine.run(readDesignations).pipe(Effect.map((all) => all.personal?.main ?? null));
+
+/** The move of `old` as the desktop receives it, over a full-access link the laptop proved. */
+const personsMove = Effect.fn(function* (source: Hub, destination: Hub) {
+  return {
+    link: yield* provenLink(source, destination),
+    projectId: repo,
+    workspaceId: null,
+    access: "full-access",
+    role: yield* moveStartedBy(source, "the person"),
+  } as const;
+});
+
+it.effect("a Default main follows its thread when the person starts the move", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source, destination } = yield* mainMachines;
+      // The thread leads its project too, and both roles go.
+      yield* source.run(saveDesignations("personal", { main: old, projects: { [repo]: old } }));
+      const moved = yield* personsMove(source, destination);
+      yield* importing(destination, moved);
+      expect(yield* defaultMain(destination)).toBe(arrived);
+      expect(yield* defaultProjects(destination)).toEqual({ [repo]: arrived });
+      expect(destination.cards).toEqual([]);
+
+      // An import sent again changes nothing the person has chosen since.
+      destination.present.add(
+        importedThreadId({
+          environmentId: EnvironmentId.make("machine-a"),
+          threadId: old,
+          handoffId: "h1",
+        } as never),
+      );
+      yield* destination.run(saveDesignations("personal", { main: null, projects: {} }));
+      yield* importing(destination, { ...moved, projectId: repo });
+      expect(yield* defaultMain(destination)).toBeNull();
+    }),
+  ),
+);
+
+it.effect("a move an agent starts leaves the main orchestrator role behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source } = yield* mainMachines;
+      expect(yield* moveStartedBy(source, "an agent")).toBeUndefined();
+      // Nor does it ride on a move the person started before.
+      expect(yield* moveStartedBy(source, "the person")).toBeDefined();
+      expect(yield* moveStartedBy(source, "an agent")).toBeUndefined();
+    }),
+  ),
+);
+
+it.effect.each(["says yes", "has since picked another"] as const)(
+  "a machine with its own main asks which stays, and the person %s",
+  (answer) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { source, destination } = yield* mainMachines;
+        const own = ThreadId.make("own");
+        yield* destination.run(saveDesignations("personal", { main: own, projects: {} }));
+        const imported = { count: 0 };
+        yield* importing(destination, yield* personsMove(source, destination), imported);
+        // The thread moves either way, and nothing is replaced while the card waits.
+        expect(imported.count).toBe(1);
+        expect(yield* defaultMain(destination)).toBe(own);
+        expect(destination.cards).toHaveLength(1);
+        const card = destination.cards[0]!;
+        expect(card).toMatchObject({
+          always: true,
+          name: "orchestrator.handoff",
+          threadId: arrived,
+          target: { role: "main", replaces: liveThreadShell(own).title },
+        });
+        if (answer === "has since picked another") {
+          const other = ThreadId.make("other");
+          yield* destination.run(saveDesignations("personal", { main: other, projects: {} }));
+          expect(yield* destination.run(card.stillCurrent!)).toBe(false);
+          expect(yield* destination.run(card.approve)).toBe(false);
+          expect(yield* defaultMain(destination)).toBe(other);
+        } else {
+          expect(yield* destination.run(card.approve)).toBe(true);
+          expect(yield* defaultMain(destination)).toBe(arrived);
+        }
+      }),
+    ),
+);
+
+it.effect("a main coming back to the machine it left is not asked about", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source, destination } = yield* mainMachines;
+      // The desktop still names the thread that went to the laptop and is now coming home.
+      const left = ThreadId.make("left");
+      destination.movedTo.set(left, {
+        environmentId: EnvironmentId.make("machine-a"),
+        threadId: old,
+      });
+      yield* destination.run(saveDesignations("personal", { main: left, projects: {} }));
+      yield* importing(destination, yield* personsMove(source, destination));
+      expect(destination.cards).toEqual([]);
+      expect(yield* defaultMain(destination)).toBe(arrived);
+    }),
+  ),
+);
+
+it.effect("a main that moved away is given up once the other machine holds it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source } = yield* mainMachines;
+      source.movedTo.set(old, {
+        environmentId: EnvironmentId.make("machine-b"),
+        threadId: arrived,
+      });
+      let there = ThreadId.make("own");
+      const links = Layer.merge(
+        Layer.mock(PeerLinks)({
+          enabled: Effect.succeed(true),
+          resolve: () =>
+            Effect.succeed({ url: "https://desktop.example.test", token: "bearer" } as never),
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json({ main: there }))),
+          ),
+        ),
+      );
+      const release = source.run(releaseMovedDefaultMain.pipe(Effect.provide(links)));
+      yield* release;
+      expect(yield* defaultMain(source)).toBe(old);
+      there = arrived;
+      yield* release;
+      expect(yield* defaultMain(source)).toBeNull();
     }),
   ),
 );

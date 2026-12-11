@@ -69,7 +69,9 @@ A company sets them per role in Settings → Accounts → Safeguards
 | Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                |
 
 - **Off until a company turns it on.** With no company, or none whose role turns anything on, no card, code or
-  confirmation appears, and the check reads no thread, project or repository.
+  confirmation appears, and the check reads no thread, project or repository. One card asks regardless: which main
+  orchestrator stays, after one moved to a machine that has its own
+  ([orchestrators.md](orchestrators.md), "Following a move").
 - **The list.** A key is a tool name (`pull_request_merge`), `mcp:<server>` or `mcp:<server>/<tool>`. The most
   specific key wins. Anything not listed runs on its own, including tools added later. A tool whose name holds
   a `/` is covered only by `mcp:<server>`. `<server>` is the name the Hub has it under, so an imported server

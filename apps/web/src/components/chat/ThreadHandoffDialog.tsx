@@ -11,6 +11,8 @@ import { T, useGT, Var } from "gt-react";
 import { Fragment, useEffect, useState } from "react";
 
 import { HandoffWake } from "~/banneret/HandoffWake";
+import { RoleMovesAlert } from "~/banneret/MoveFollowUps";
+import { useOrchestratorRole } from "~/banneret/orchestratorSurface/role";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -61,6 +63,9 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  // Banneret Hub: Personal's main orchestrator takes its role along.
+  const role = useOrchestratorRole(threadRef);
+  const roleMoves = role?.role === "main" && role.relayOrigin === "";
   const refreshTargets = targets.refresh;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the folder or a machine may have changed since the last look, so opening asks again
   useEffect(() => refreshTargets(), [refreshTargets]);
@@ -174,6 +179,11 @@ function ThreadHandoffDialog({
               ))}
             </RadioGroup>
           )}
+          {roleMoves && chosen !== undefined ? (
+            <div className="pt-4">
+              <RoleMovesAlert machine={chosen.label} />
+            </div>
+          ) : null}
           {project.picker}
         </DialogPanel>
         <DialogFooter>

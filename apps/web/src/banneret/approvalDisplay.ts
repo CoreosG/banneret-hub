@@ -37,6 +37,13 @@ export function approvalDisplay(call: CallApproval) {
             return "Post a chat message";
           case "t3_project_delete":
             return `Delete a project on ${machine}`;
+          case "orchestrator.handoff": {
+            if (args?.role !== "main") break;
+            const become = `Make ${thread ? threadName : "this thread"} your main orchestrator`;
+            return typeof args.replaces === "string"
+              ? `${become} instead of “${args.replaces}”`
+              : become;
+          }
         }
       }
       const name = call.name.replace(/^(banneret|t3)_/, "").replace(/[_.-]+/g, " ");

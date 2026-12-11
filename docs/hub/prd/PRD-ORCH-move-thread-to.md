@@ -8,8 +8,9 @@ running its setup script when a person moved it), copying it, designating in Per
 and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
 its follow of a move to another machine are built (ORCH-03 in
 [ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there. So is the
-first point of R3, Default's follow over the person's links, which does nothing until Linked environments is on;
-the rest of R3 is what is left. A move to a project's root inside the thread's workspace runs on T3's own workspace move.
+first point of R3: Default's main and project orchestrators follow their thread over the person's links, which does
+nothing until Linked environments is on; the rest of R3 is what is left. A move to a project's root inside the
+thread's workspace runs on T3's own workspace move.
 A hand-off to another machine decides whose the thread is on the machine it leaves, and a thread with no Git
 remote picks its destination from the other machine's list, which filters as you type and offers a Default thread
 a new project there (see "Following a move" and "Moving a thread").
@@ -39,12 +40,9 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
   against a moved thread, so Needs you lists every task still sending to a moved thread.
 - Agent decision, pending review: the toast after a move appears only when tasks were left behind, so a machine
   with none behaves as before. It does not claim the orchestrator role moved.
-- Agent decision, pending review: the approved screen's "Your orchestrator role moves too" alert is not shown,
-  because the main role does not follow a move yet.
 - **R3 (ORCH-03, partly built).** A move carries more of the thread, and the person's other machines learn more:
   - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
-    designation over their links. (Built. A project orchestrator follows; a main is read, and the person gives it
-    to the thread on arrival. See the agent decisions.)
+    designation over their links. (Built.)
   - The thread's Banneret state (role, Memory value, tool levels, lease entries, whether the carried
     conversation may feed the summary) travels in upstream's thread-state carrier once it is released.
   - The chat summary rebuilds on the destination from the carried conversation, only when every carried run was
@@ -110,14 +108,18 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
 - **A relay without the designation routes changes nothing (ORCH-03).** The Hub reads a 404 from them as "no
   support" and keeps designations on the machine; a thread holding a role is then refused a move. There is no
   capability flag. Basis: the routes are small and a flag would touch every enrolment path.
-- **Only a Default project orchestrator follows its thread (ORCH-03).** The main orchestrator's thread moves and
-  arrives without the role, and the person gives it with **Make my main orchestrator**. The source keeps its
-  offline main until then. Basis: this is what a company's main does, and changing a main needs a verified person
-  on the machine that takes it.
 - **A Default role travels as the sending Hub's signed statement (ORCH-03).** A link goes one way, so the
-  destination cannot ask the source. The statement names both machines, the thread and the repository, lasts five
+  destination cannot ask the source. The statement names both machines, the thread and its roles, lasts five
   minutes, and counts only over a full-access link whose pairing proved the signing key; otherwise the thread
-  lands without the role. Basis: it needs no link back and no new pairing step.
+  lands without a role. Basis: it needs no link back and no new pairing step.
+- **Only a move a person starts takes the main role (ORCH-03).** An agent's move takes the thread and leaves the
+  role. A Hub restart before the thread has left also leaves it. Basis: ORCH-01 lets only a person change a main.
+- **A destination with its own main asks, even with no company (ORCH-03).** The card reads **Make thread
+  “`<moved>`” your main orchestrator instead of “`<current>`”**: **Approve once** gives the moved thread the role,
+  **Deny** or no answer in ten minutes keeps the current one, and neither thread is settled. Basis: ORCH-01 forbids
+  replacing a main unasked.
+- **The machine a main left gives it up only once the destination holds it (ORCH-03).** Until then it shows
+  **Offline** there. Basis: giving it up sooner could leave the person with no main.
 - **Default shows a linked machine's main only while this one has none (ORCH-03).** There is no **Conflict**,
   Reclaim or Settle: setting up a main here asks first and leaves the other alone. Basis: Default has no record
   saying which of two mains replaced the other, and ORCH-01 forbids replacing one without the person.
