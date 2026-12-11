@@ -3,6 +3,8 @@
 import { isPersonaChatThread, type ModelSelection, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { mcpRead } from "../dispatchCatalog.ts";
+
 export interface PersonaTurn {
   readonly threadId: ThreadId;
   readonly modelSelection: ModelSelection;
@@ -52,9 +54,24 @@ export const personaTurnRefusal = (turn: PersonaTurn): Effect.Effect<string | nu
   });
 };
 
-/** A persona chat offers only the Banneret tools its approved bundle names. */
-export const personaChatOffers = (threadId: string, tool: string) =>
-  admitted.get(threadId)?.tools.has(tool) === true;
+/** Takes back what the relay admitted, until it admits a turn of this chat again. */
+export const revokePersona = (threadId: string) => void admitted.delete(threadId);
+
+const READ_TOOLS: ReadonlySet<string> = new Set(mcpRead);
+export const isReadTool = (tool: string) => READ_TOOLS.has(tool);
+
+/**
+ * A persona chat offers only the Banneret tools its approved bundle names. A duty run works
+ * unattended on what someone else wrote, so of those it gets the ones that only read.
+ */
+export const personaChatOffers = (threadId: string, tool: string) => {
+  const persona = admitted.get(threadId);
+  return persona?.tools.has(tool) === true && (!persona.duty || isReadTool(tool));
+};
+
+/** The bundle's tools this thread is offered. */
+export const personaOfferedTools = (threadId: string) =>
+  [...(admitted.get(threadId)?.tools ?? [])].filter((tool) => personaChatOffers(threadId, tool));
 
 /** One line pointing the agent at its instructions, sent again when the approved version changes. */
 export function personaReminder(threadId: string, updatedAt: string) {

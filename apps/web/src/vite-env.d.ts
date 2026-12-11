@@ -17,6 +17,8 @@ interface ImportMetaEnv {
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
   readonly T3CODE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly APP_VERSION: string;
+  /** Banneret Hub: set by the dev server that serves the design mockups. */
+  readonly BANNERET_MOCKUPS?: string;
 }
 
 interface ImportMeta {

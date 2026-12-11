@@ -14,8 +14,9 @@ Agents may propose personal or private project skills; the person approves them 
 The fork ships nine **default skills** (layer `default`) as examples a company can replace.
 
 **Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). The Hub reads them to
-list what a chat follows, to look for contradictions and to match memory notes. It writes none of them. The one
-Hub line a company adds to a repository's instructions is the **join line**.
+list what a chat follows, to look for contradictions and to match memory notes. It writes only the personal ones,
+and only on a computer whose person turned [one instructions file](#one-instructions-file) on. The one Hub line a
+company adds to a repository's instructions is the **join line**.
 
 ## Parts
 
@@ -28,6 +29,7 @@ Hub line a company adds to a repository's instructions is the **join line**.
 | Skill proposals (stored as notes of kind `skill`)   | app server            | [apps/server/src/banneret/memory/store.ts:232-244, 427-450]                                               |
 | Solo machine switch "Banneret skills"               | app server + Settings | [apps/server/src/banneret/memory/settings.ts:9, 34-53], [apps/web/src/banneret/MemorySettings.tsx:90-110] |
 | Company skill catalog `GET /relay/v1/skills`        | relay contract        | [docs/banneret/relay-v1/README.md:32]                                                                     |
+| One instructions file (preview, apply, undo)        | app server + Settings | [apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx]            |
 | Served skills installed on a machine (opt-in)       | app server            | [apps/server/src/banneret/skills/served.ts], [apps/server/src/banneret/skills/ServedSkills.ts]            |
 | Join line and join page                             | app server            | [apps/server/src/banneret/agents/join.ts:6-13, 105-133]                                                   |
 | Provider profiles (which files each provider reads) | plugin kit            | [docs/banneret/provider-profiles.md:21-35]                                                                |
@@ -199,14 +201,32 @@ Read-only checks on any machine:
 ### Served skills on a machine
 
 Off on every machine until its person turns it on. Until then the Hub reads the company's set live for each
-chat, as above, and writes no provider file. There is no screen for it yet: the `server.banneretServedSkills`
-RPC takes `status`, `preview`, `enable`, `takeLatest` and `disable`, and every call but `status` needs the
-person [apps/server/src/banneret/skills/ServedSkills.ts].
+chat, as above, and writes no provider file. The screen is **Company skills** in **Settings → Agent setup sync**,
+shown only where the machine has joined the active workspace's company with the `skills` feature on, or already
+installs a company's skills [apps/web/src/banneret/setupSync/CompanySkillsSettings.tsx]. It calls the
+`server.banneretServedSkills` RPC (`status`, `preview`, `enable`, `takeLatest`, `keepMine`, `disable`); every
+call but `status` needs the person [apps/server/src/banneret/skills/ServedSkills.ts].
+
+| Screen shows              | When                                                                        |
+| ------------------------- | --------------------------------------------------------------------------- |
+| Not available yet         | The company serves no installable set                                       |
+| Off, with **Preview**     | It does, and this machine has not turned it on                              |
+| The preview               | Add, Replace or Skipped for each file. Nothing is written until **Turn on** |
+| Preview out of date       | The company published again before **Turn on**: preview again               |
+| In sync                   | Everything installable is installed                                         |
+| Updating                  | A newer set waits for every turn on the machine to end                      |
+| Drift, with a card        | A file was edited: **Take latest** (theirs is backed up) or **Keep mine**   |
+| Keeping yours             | After **Keep mine**; **Compare** opens the card again                       |
+| Download didn't check out | The relay's newest set does not match its hash. The installed version stays |
+| Turn off, confirmed       | Files it added are removed and anything it replaced is put back             |
 
 - **Preview, then enable.** The preview lists each file it would write and writes nothing. Enable names the
   set's hash, so a set that changed in between is refused.
+- **A skill of the person's own** with the same name is marked **Replace** in the preview. Turning it on saves a
+  copy, replaces it, and puts it back when turned off. A same-name file the preview did not list is never
+  replaced.
 - **Where.** `<name>/SKILL.md` in the personal skills folder of each supported provider installed at that time
-  (Claude Code, Codex, Cursor; the folders in [Agent setup sync](#agent-setup-sync)). Linux and macOS.
+  (Claude Code, Codex, Cursor; the folders in [Agent setup sync](#agent-setup-sync)). Linux, macOS and Windows.
 - **One company per machine.** A second relay is refused until the first is turned off.
 - **When it checks.** When the relay's event stream opens (so at Hub start), on `bundle.changed` and `reset`,
   and when a turn ends. No timer.
@@ -218,8 +238,9 @@ person [apps/server/src/banneret/skills/ServedSkills.ts].
   know, whose text runs a command when used (`` !`…` ``), or that looks like it holds a credential. It is
   listed as skipped and the machine stays outdated.
 - **Drift.** A file that differs from both the served text and what the Hub last wrote is never overwritten,
-  including a deleted file and a skill of the same name the person already had. **Take latest** backs the file
-  up under `<stateDir>/banneret/served-skills-backups/`, then replaces it.
+  including a deleted file. **Take latest** backs the file up under
+  `<stateDir>/banneret/served-skills-backups/`, then replaces it. **Keep mine** records the choice, so the card
+  stays closed until the company changes that skill again.
 - **Off.** Each file still as the Hub left it goes back to what was there before; edited files stay. Leaving
   the company stops further writes and keeps the files until the person turns it off.
 - **Setup sync** neither copies nor replaces a file installed this way.
@@ -239,6 +260,35 @@ person [apps/server/src/banneret/skills/ServedSkills.ts].
 | any but off | Person turns it off (no turn is running) | off                                            |
 
 A local edit is found at the next check or status read, not as it is typed.
+
+### One instructions file
+
+**Settings → Memory → Instructions**, one group per connected computer. Off until the person previews and applies
+it there. It keeps their personal instructions in `~/AGENTS.md` and makes each installed provider follow that
+file, as its profile allows: a provider that imports files gets a three-line pointer, one that cannot gets a copy
+in a marked block of its own file, and one without a personal file gets nothing. The
+[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. Nothing a repository
+tracks is written.
+
+The preview sorts the text that would move into **For every agent**, **Only for** that agent (moved to its own
+rules file) and **Said twice**, above each file's changes. A line is an agent's own when it, or a heading above
+it, names the agent, its home folder or a feature its profile lists in `ownTerms`; so is an `@` import.
+
+| Screen state          | When                                                                     | The person can                                |
+| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------- |
+| Off                   | Never applied                                                            | Preview changes                               |
+| Preview               | After **Preview changes**; nothing is written yet                        | Apply, cancel                                 |
+| Applied               | Every file is as the Hub wrote it. Backups are listed for 30 days        | View a backup, undo                           |
+| Needs you, edited     | A pointer or copy block was edited                                       | Move to `AGENTS.md`, keep for the agent, drop |
+| Needs you, other      | A file was deleted, is behind, is hidden by an override or can't be read | Preview and apply again, where that helps     |
+| Undone                | After **Undo**. Files edited since apply are left and named              | Preview changes                               |
+| Reference only        | The computer is marked [reference only](#agent-setup-sync)               | Switch the mark off                           |
+| Couldn't write a file | A write failed during apply; files already written are put back          | Preview again                                 |
+
+Every request is the person's own, including reading the state, because the answers hold their files' text. A
+file that is linked, tracked by a repository, managed, or looks like it holds a secret is left alone and named.
+Files are read when the settings open, with no timer
+[apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx].
 
 ## Interactions
 
@@ -271,14 +321,14 @@ A local edit is found at the next check or status read, not as it is typed.
 - The live relay has no `/skills` route and does not publish `skills.registry`, so the company layer is empty
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- No instructions are served from the relay. Local install and drift reports have no screen, and no view
-  shows each machine's setup state. The live relay serves no `bundleSha`, so nothing installs against it.
+- No instructions are served from the relay. A relay whose
+  `GET /skills` carries no `bundleSha` shows **Not available yet**, and nothing installs against it.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- `AGENTS.md` as the one instructions source, with a per-machine opt-in shim, is not built; its states are
-  specified. See
-  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec).
+- [One instructions file](#one-instructions-file) has no **Keep in step automatically**, and nothing checks its
+  files when a turn ends. In a project, a provider that does not read `AGENTS.md` still gets no help. See
+  [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
 - **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
   Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
@@ -318,8 +368,9 @@ The person may otherwise select a provider and confirm a second preview. Other i
 A machine can be marked **reference only**, which covers every scope on it. Setup sync then refuses preview,
 apply, undo and every other action that leads to a write, drops pending previews and stops polling. A batch
 already being applied stops at its next file. Status, turning a scope off and changing the wait still work.
-The mark is the file `<stateDir>/banneret/reference-only` (RPC action `referenceOnly`); Settings shows
-**Reference-only machine** and has no control to set it yet. Unmarking starts a fresh wait for unsynced edits.
+The mark is the file `<stateDir>/banneret/reference-only` (RPC action `referenceOnly`), switched under
+**Settings → Memory → Instructions → Reference only**; setup sync shows **Reference-only machine**. Unmarking
+starts a fresh wait for unsynced edits.
 
 The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
 under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
@@ -375,9 +426,8 @@ any proposed hook requires its own approval.
 **Compare instructions** shows safe native text alongside the personal or project `AGENTS.md`, even when
 setup sync is off. The comparison reads instruction files on settings open or explicit refresh. Both
 switches off leaves no setup polling active. Personal differences appear as proposals for review and project differences as
-read-only notices. Neither flow writes an instruction file or copies the text to a provider. The
-[canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
-merge and shim workflow.
+read-only notices. Neither flow writes an instruction file or copies the text to a provider; the personal merge
+is [one instructions file](#one-instructions-file).
 
 A local adapter can supplement a built-in target's translation. The operator registers its
 [plugin manifest](../../banneret/plugins.md#setup-translation) in

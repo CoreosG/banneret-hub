@@ -21,6 +21,7 @@ import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import type * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import {
@@ -1384,6 +1385,109 @@ it.live("leaves an approved layout command unrun when policy turns layout comman
       organization: "Example Corp",
       limits: { worktreeLayoutCommands: false },
     },
+  ),
+);
+
+// The command is faked, so both platforms' rules run on any host.
+const launched = (state: TaskFoldersTestState, platform: NodeJS.Platform) => {
+  const inputs: Array<VcsProcess.VcsProcessInput> = [];
+  state.platform = platform;
+  state.fakeLayoutCommand = (input) => inputs.push(input);
+  return inputs;
+};
+
+const withPlatform = <A, E>(
+  platform: NodeJS.Platform,
+  test: (
+    state: TaskFoldersTestState,
+    inputs: ReadonlyArray<VcsProcess.VcsProcessInput>,
+  ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
+) => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  const inputs = launched(state, platform);
+  return test(state, inputs).pipe(Effect.provide(layerFor(state)), Effect.scoped);
+};
+
+it.live("refuses a Windows layout command a branch or base name with cmd's characters", () =>
+  withPlatform("win32", (state, inputs) =>
+    Effect.gen(function* () {
+      const { run, project, writeLayout } = yield* layoutProject;
+      yield* writeLayout("create-1", "remove-1");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+
+      for (const character of ['"', "&", "|", "<", ">", "^", "%", "!", "`", "\n", "\r"]) {
+        const shown = character === "\n" || character === "\r" ? "newline" : character;
+        const branch = yield* create(`a${character}b`, undefined, "main").pipe(Effect.flip);
+        assert.include(
+          branch.message,
+          `This branch name has characters the layout command can't take safely: ${shown}`,
+        );
+        const base = yield* create("fine", undefined, `a${character}b`).pipe(Effect.flip);
+        assert.include(
+          base.message,
+          `This base branch name has characters the layout command can't take safely: ${shown}`,
+        );
+      }
+      assert.lengthOf(inputs, 0);
+      assert.equal(yield* run(project, "branch", "--format=%(refname:short)"), "main");
+    }),
+  ),
+);
+
+it.live("runs a Windows layout command for ordinary branch and base names", () =>
+  withPlatform("win32", (state, inputs) =>
+    Effect.gen(function* () {
+      const { project, writeLayout } = yield* layoutProject;
+      yield* writeLayout("create-1", "remove-1");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+
+      yield* create("feature/ok-1.2_(x)", undefined, "origin/main");
+
+      const [first] = inputs;
+      assert.equal(first?.env?.T3_WORKTREE_BRANCH, "feature/ok-1.2_(x)");
+      assert.equal(first?.env?.T3_WORKTREE_BASE, "origin/main");
+    }),
+  ),
+);
+
+it.live("hands sh any branch and base name as values, never as script", () =>
+  withPlatform("linux", (state, inputs) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, project, writeLayout } = yield* layoutProject;
+      yield* writeLayout("create-1", "remove-1");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+      const script = JSON.parse(yield* fileSystem.readFileString(path.join(project, "t3.json")))
+        .worktreeLayout.create;
+      const branch = "a&b%c!d`e$(f)";
+      const base = 'g"h|i<j>k^l';
+
+      yield* create(branch, undefined, base);
+
+      const [first] = inputs;
+      assert.deepEqual(first?.args, ["-c", script]);
+      assert.equal(first?.env?.T3_WORKTREE_BRANCH, branch);
+      assert.equal(first?.env?.T3_WORKTREE_BASE, base);
+    }),
+  ),
+);
+
+it.live("leaves cmd's characters out of a Windows worktree folder's name", () =>
+  withPlatform("win32", (state) =>
+    Effect.gen(function* () {
+      const { path, repository } = yield* fixture;
+      const project = yield* repository("project");
+      const api = yield* repository("project/api");
+      state.workspaceRoot = project;
+      state.trackedFolders = tracked(api);
+
+      const { taskFolder, branch } = yield* create("a&b%c!d", [{ path: api }]);
+
+      assert.equal(branch, "a&b%c!d");
+      assert.match(path.basename(taskFolder.root), /^a-b-c-d-[0-9a-f]{16}$/);
+    }),
   ),
 );
 

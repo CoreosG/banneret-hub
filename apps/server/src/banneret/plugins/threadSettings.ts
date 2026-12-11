@@ -66,12 +66,12 @@ import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { isLaneWake, isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as AgentRelays from "../agents/AgentRelays.ts";
 import { toolFeatureAvailable, toolOffered } from "../agents/mcp.ts";
-import { Features } from "../Features.ts";
+import { Features, readCompanyPolicy } from "../Features.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
 import { pluginsForThread } from "./session.ts";
 import { strictRepositoryIdentity } from "./strictIdentity.ts";
-import { threadWorkspace } from "./workspace.ts";
+import { threadOwner, threadWorkspace } from "./workspace.ts";
 import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Values = Schema.Record(Schema.String, ToolSettingValue);
@@ -675,15 +675,42 @@ export const callSetting = Effect.fn("ThreadSettings.callSetting")(
   Effect.orElseSucceed(() => unreadableRow),
 );
 
-/** Whether the company turns this tool off here. That holds with or without an approval list. */
+/**
+ * Whether this thread's company has a feature policy that cannot be read, so which tools it turned
+ * off is unknown. A thread whose owner cannot be told counts; a personal one does not.
+ */
+const ownerPolicyUnreadable = Effect.fn("ThreadSettings.ownerPolicyUnreadable")(
+  function* (threads: Threads, threadId: ThreadId) {
+    const env = yield* environment;
+    const shell = yield* threads.getThreadShell(threadId);
+    if (env === null || !shell) return true;
+    // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
+    const found = yield* threadOwner(threadId, shell.projectId, env, strictRepositoryIdentity);
+    if (found === null) return true;
+    const owner = found.owner;
+    if (owner?.kind !== "enterprise") return false;
+    return (yield* readCompanyPolicy(owner.relay?.origin, owner.id)).policy === null;
+  },
+  Effect.orElseSucceed(() => true),
+);
+
+/**
+ * Whether the company turns this tool off here, or may have: while its policy cannot be read every
+ * tool is refused. That holds with or without an approval list.
+ */
 export const companyRefuses = Effect.fn("ThreadSettings.companyRefuses")(function* (
   threads: Threads,
   threadId: ThreadId,
   source: string,
   name: string,
 ) {
-  const views = yield* (yield* BanneretEnrolment).list;
-  // No company turns any tool off: nothing about the thread needs reading.
+  const enrolment = yield* BanneretEnrolment;
+  const views = yield* enrolment.list;
+  const unreadable =
+    views.some((view) => view.featurePolicy === null) ||
+    (yield* enrolment.unreadableWorkspaces).length > 0;
+  if (unreadable && (yield* ownerPolicyUnreadable(threads, threadId))) return true;
+  // No company turns this tool off: nothing about the thread needs reading.
   if (!views.some((view) => view.featurePolicy?.tools?.[name] !== undefined)) return false;
   const row = yield* callSetting(threads, threadId, source, name);
   return row.value === "off" && (row.source === "lock" || row.source === "company");

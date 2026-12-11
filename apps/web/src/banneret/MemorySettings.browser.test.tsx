@@ -187,7 +187,11 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
         ? useFeatureChoices.getState()[local]?.some((choice) => !choice.enabled)
           ? []
           : [thread]
-        : null,
+        : command.tag === "memory.repoSetting"
+          ? { url: "" }
+          : command.tag === "memory.gitCopyKey"
+            ? { state: "off", status: "" }
+            : null,
   }));
   await using screen = await render(<MemoryImportSetting environmentId={local} />);
   const copies = screen.getByRole("heading", { name: "Memory copies" });
@@ -231,9 +235,11 @@ for (const theme of ["light", "dark"]) {
             ? { weekly: true }
             : tag === "memory.repoSetting"
               ? { url: "", enterprise: true }
-              : tag === "memory.getSetting"
-                ? false
-                : null,
+              : tag === "memory.gitCopyKey"
+                ? { state: "off", status: "" }
+                : tag === "memory.getSetting"
+                  ? false
+                  : null,
     }));
     await using screen = await render(
       <div className="flex h-dvh overflow-hidden bg-background text-foreground">
@@ -249,7 +255,7 @@ for (const theme of ["light", "dark"]) {
       .getByRole("button", { name: "Manage memory and workflow reviews" })
       .first()
       .click();
-    const repository = screen.getByRole("textbox", { name: "Private Git repository" });
+    const repository = screen.getByRole("textbox", { name: "Repository address" });
     await expect.element(repository).toBeEnabled();
     const controls = {
       title: screen.getByRole("heading", { name: "Use Banneret memory on Local" }).element(),

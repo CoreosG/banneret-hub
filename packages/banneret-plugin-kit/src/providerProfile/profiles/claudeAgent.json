@@ -46,6 +46,7 @@
     }
   },
   "instructions": {
+    "ownTerms": ["plan mode"],
     "agentsMd": {
       "value": "fallback",
       "from": ["memory-page"],

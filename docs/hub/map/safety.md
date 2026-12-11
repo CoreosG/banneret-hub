@@ -218,6 +218,9 @@ that applies wins:
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
   directly as a workspace transfer reads it. In Default there is no company layer.
+- While a company policy cannot be read (it does not parse or verify, or its saved join is damaged), a tool
+  call that changes something is refused in that company's threads, and in threads whose owner cannot be told,
+  where no approval list holds it [apps/server/src/banneret/plugins/threadSettings.ts].
 - An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
   the company locks them, the screens show a warning, and no change is saved over the file.
 - **Company Off rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities. Only `off` is
@@ -436,6 +439,12 @@ during any pause. A work item already dispatched to the thread queue keeps its p
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
+- **In the app:** someone with `relay.admin`, on a client with maintenance access, gets a **Company** group above
+  Workspace features in Settings → Banneret. **Pause agents…** confirms first; **Resume company work** does not.
+  Against a relay without the pause resource the button is disabled and the group says why. A change that fails
+  is checked against the relay before the group says nothing changed. Everyone in a paused company, admins
+  included, sees a notice above their chats that they can dismiss until the next pause; members get no control
+  [apps/web/src/banneret/CompanyPauseControls.tsx].
 - Project-scoped automatic starts wait when a repository claim could affect ownership and the Hub is still
   resolving the project’s repository identity, or when the workspace file cannot be read or decoded. The Hub
   uses the existing wait for relay pause state and checks ownership again on the next admission attempt.

@@ -13,6 +13,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { SentMessages } from "../banneret/safety/sentMessages.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -138,6 +139,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStoreV2;
+    const sentMessages = yield* SentMessages;
     const sessions = yield* ProviderSessionManagerV2;
     const runtimePolicy = yield* RuntimePolicyV2;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -251,10 +253,12 @@ export const layer: Layer.Layer<
                 providerTurnId: targetTurn.id,
                 attemptId: targetAttempt.id,
               });
-              const message =
+              const stored =
                 attempt === undefined
                   ? undefined
                   : yield* projections.getRunMessage(input.threadId, attempt.runId);
+              // As sent, so that a command still reads as one when the stored text is a notice.
+              const message = stored && sentMessages.asSent(stored);
               return {
                 type: "provider_turn" as const,
                 checkpointId: checkpoint.id,

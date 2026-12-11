@@ -183,7 +183,8 @@ case), when it is a command with that address as an argument, or when it is name
 **When the lookup fails.** If the Hub cannot read who owns a thread, the company's saved sources, or the
 company's feature policy (it does not parse or verify, or the saved join is damaged), the new agent session gets
 a company's limits and the error is logged once. A readable policy that turns plugins or provider integrations
-off is not a failure. No copy can be told apart, so all of the
+off is not a failure: the session gets no company servers and the person's own stay on. A person's own plugin
+switches are not applied when a session starts. After a failed lookup no copy can be told apart, so all of the
 person's MCP servers are off in Claude, Codex and OpenCode. Antigravity leaves out the ones in T3's settings and
 refuses calls to the ones in its own, and offers no "Allow for this thread". Cursor runs as in an Enterprise
 workspace. Codex does not start if it has a server it cannot switch off (a dot or `=` in its name). OpenCode 1.x
@@ -400,9 +401,20 @@ a warning through that date and is refused after it.
 | Version deprecated, date not passed | Accepted                         | Offered; the list result carries a warning with the date     |
 | Version outside the range           | Refused, naming it and the range | Listed with the reason and removable; threads do not get it  |
 
+The Solo plugin list (a Solo workspace's dialog) shows it under the plugin
+[apps/web/src/banneret/PluginVersionNotice.tsx]. The server's own sentence is the tooltip.
+
+| Saved plugin                        | Badge         | Sentence under it                                              |
+| ----------------------------------- | ------------- | -------------------------------------------------------------- |
+| Version deprecated, date not passed | Update needed | "Works until <date>. Ask its maker for a newer version."       |
+| Version outside the range           | Not used      | "New chats don't get it. Remove it, then add a newer version." |
+
+Adding a plugin made for a version outside the range says "Not added. This plugin was made for a version this app
+doesn't accept. Get a newer one from its maker." (error reason `plugin_version`). With every plugin current, which
+is the case today, the list looks as it did.
+
 Agent decision, pending review: a Solo plugin saved without `contractVersion` keeps working, so an update does not
-switch off an installed plugin. The Solo plugin list does not yet show the warning on screen, and the relay does
-not check the version of a company source.
+switch off an installed plugin. The relay does not check the version of a company source.
 
 **Conformance checker.** `node banneret-plugin-check.mjs --manifest plugin.json -- <command>` or `--url <mcp url>`.
 Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. It exits 1 on failure; `--json`
@@ -533,7 +545,7 @@ Product code and documentation use no company-specific names. Providers and host
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
-- The relay checks no source's plugin contract version, and the Solo plugin list shows no deprecation warning on screen. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
+- The relay checks no source's plugin contract version. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - A relay-issued token and the machine key are files the person's OS user can read, so an agent that deliberately reads them can use them. → [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - Company source servers reach Claude, Codex, Cursor, OpenCode and Antigravity sessions, except OpenCode on a server URL the person set. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 

@@ -18,6 +18,9 @@ integrated.
 - Memory reminders and the own-copy check take provider file paths from profiles.
 - When the Hub cannot look up a thread's workspace, company sources or company feature policy, the agent session
   gets a company's limits and none of the person's MCP servers ([plugins map](../map/plugins-and-capabilities.md)).
+- A company lock that turns plugins or provider integrations off applies when a session starts. While a company
+  policy cannot be read, tool calls that change something are refused where no approval list holds them
+  ([safety map](../map/safety.md)).
 - The [providers map](../map/providers.md) describes the shipped integration.
 
 Still open: R3's notice in the thread for OpenCode and Antigravity (needs a mockup); setup sync,
@@ -46,6 +49,8 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - Agent decision, pending review: a thread whose owner cannot be told, such as one two workspaces claim, counts as company-owned for Antigravity approvals, as it already did for Cursor, but keeps the person's servers.
 - Agent decision, pending review: a broken orchestrator file does not count as a failed lookup, because it says nothing about who owns a thread.
 - Agent decision, pending review: every cause of an unreadable company feature policy counts as a failed lookup alike (unparsable, expired, refused, unverified, a member the Hub must identify again, a damaged saved join).
+- Agent decision, pending review: while a company policy cannot be read, every tool call the company could have turned off is refused, because which ones it turned off is unknown; where an approval list exists the call asks first, as before.
+- Agent decision, pending review: a starting session applies the company's locks and not the person's own plugin switches, so personal machines behave as before.
 
 ## For the security review:
 
@@ -54,8 +59,9 @@ config (R4); and a run of the OpenCode and Antigravity integrations against the 
 - A project's own `.agents/hooks.json` and `.agents/mcp_config.json` load in a read-only turn.
 - The Hub's server headers reach agy over ACP, like T3's own.
 - A failed company lookup relies on Claude's `--strict-mcp-config` (or `managed-mcp.json`) to keep settings, plugin and connector servers out. No real run has shown it. Servers that Codex plugins add are not covered, and OpenCode 1.x on a shared server switches none off.
-- Sessions read the company feature policy from the enrolment. The feature service is provided above the layer that issues them, so a readable lock that turns plugins or provider integrations off looks unapplied there. This is from the layer wiring, not from a running server.
-- Outside sessions, a damaged saved join still reads as no company rules, and `companyRefuses` refuses nothing while the policy is unreadable.
+- The feature service is provided above the layer that issues sessions, so they read company locks from the enrolment. A test with the real runtime layer showed locks on plugins and provider integrations were unapplied before that. Other code under that layer that asks the feature service gets its default, and has not been audited.
+- A person's own plugin switches, including a Solo workspace's, are not applied when a session starts.
+- Reads are not refused while a company policy cannot be read, only calls that change something.
 
 ## Requirements
 

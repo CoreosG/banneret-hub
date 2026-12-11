@@ -38,6 +38,8 @@ function hub(start: MemoryRelayCopyView["state"]) {
   respond.mockImplementation(async (_registry, { tag }, { input }) => {
     if (tag === "memory.repoSetting")
       return { _tag: "Success", value: { url: "", projects: false, enterprise: true, status: "" } };
+    if (tag === "memory.gitCopyKey")
+      return { _tag: "Success", value: { state: "off", status: "" } };
     if (tag !== "memory.relayCopy") return { _tag: "Success", value: null };
     calls.push(input);
     const view = (extra: Partial<MemoryRelayCopyView> = {}) => ({
@@ -129,7 +131,7 @@ it("shows the relay copy as not offered, with no actions, when the relay does no
   await expect
     .element(screen.getByRole("heading", { name: "Private Git repository" }))
     .toBeVisible();
-  await expect.element(screen.getByText("Unencrypted")).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Repository address" })).toBeVisible();
   await expect.element(screen.getByText("Company relay")).toBeVisible();
   await expect.element(screen.getByText("Not offered here.", { exact: false })).toBeVisible();
   expect(screen.getByRole("button", { name: "Set up relay copy" }).elements()).toHaveLength(0);
@@ -170,7 +172,7 @@ forEachViewport("Memory copy destinations", async (at) => {
     sync: sync.element(),
     off: screen.getByRole("button", { name: "Turn off" }).element(),
     git: screen.getByRole("heading", { name: "Private Git repository" }).element(),
-    repository: screen.getByRole("textbox", { name: "Private Git repository" }).element(),
+    repository: screen.getByRole("textbox", { name: "Repository address" }).element(),
   };
   expectNoOverlap(parts);
   for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label, "x");

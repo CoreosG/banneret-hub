@@ -31,6 +31,7 @@ import {
   setFeatureCommand,
   useActiveWorkspaceId,
 } from "./featuresStore";
+import { CompanyPauseSettings } from "./CompanyPauseControls";
 import { PauseRecovery, PauseSetting } from "./Pause";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { memberSafeguardsLine } from "./safeguards.logic";
@@ -257,6 +258,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
           </p>
         </div>
       )}
+      {origin && joined && <CompanyPauseSettings key={origin} id={environmentId} origin={origin} />}
       <SettingsSection title="Workspace features">
         <SettingsRow
           id="agentSetupSync"

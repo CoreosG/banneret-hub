@@ -3,9 +3,9 @@
 ## Status
 
 Approved PRD · 2026-12-01. Partly built. The Hub and the pool host verify a signed policy, report it and apply its
-sandbox image pins (R2, R5), and the Hub carries `policy outdated` as data
-[docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side, managed-policy keys (R1, R3,
-R6, acceptance 2), the label in the Machines list (R4) and rotation of the admin key (designed below). Rotation of
+sandbox image pins (R2, R5), and the app shows an outdated or refused policy (R4)
+[docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side (not deployed), managed-policy
+keys (R1, R3, R6, acceptance 2) and rotation of the admin key (designed below). Rotation of
 the relay's own capabilities key is built; this policy does not use that key. The Hub's side of relay-issued tokens
 for company servers is also built (below).
 
@@ -72,7 +72,8 @@ member's machine; a per-person sign-in on the server is what refuses it.
 - Each machine has T3's local **managed policy** (a file or OS policy) and reports its fingerprint to the relay as
   `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430; docs/user/managed-policy.md].
 - No relay publishes a signed policy yet. A machine whose join offered no admin key behaves as if there were none.
-- Nothing on screen tells a person or an admin that a machine runs a different policy than the company wants.
+- The Machines list marks a machine whose policy is outdated or was refused, and company pages say when this one
+  refused it ([map](../map/workspaces-and-enrolment.md#machines-list-and-revocation)).
 
 ## Requirements
 
@@ -116,6 +117,10 @@ member's machine; a per-person sign-in on the server is what refuses it.
 - Agent decision, pending review: the Hub does not apply image pins to bookings on personal hosts.
 - Agent decision, pending review: an outdated Hub books no shared sandbox, and a pool host that has the key but no
   clear answer yet starts none.
+- Agent decision, pending review: this machine's row follows what its own Hub verified, not the relay's report, so a
+  machine that joined without the admin key is not marked on its own screen.
+- Agent decision, pending review: another outdated machine that is connected gets the badge without the "when it's
+  back online" note.
 
 ## Mechanism vs default
 

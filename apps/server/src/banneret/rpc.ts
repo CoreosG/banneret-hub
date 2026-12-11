@@ -69,6 +69,7 @@ import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 import * as ServedSkills from "./skills/ServedSkills.ts";
+import * as Instructions from "./instructions/Instructions.ts";
 import { personaRpcHandlers } from "./personas/PersonaChats.ts";
 
 const isPersonDeviceError = Schema.is(PersonDeviceError);
@@ -132,6 +133,7 @@ export const handlers = Effect.fnUntraced(function* (
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...ServedSkills.rpcHandlers(person),
+    ...Instructions.rpcHandlers(person),
     ...LeaseService.sessionHandlers(session, serverAuth, person),
     ...(yield* crossWorkspaceRpcHandlers(person)),
     ...(yield* linkedAgentActivityHandlers(person)),

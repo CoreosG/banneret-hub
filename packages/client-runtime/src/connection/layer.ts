@@ -145,10 +145,12 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /** Banneret Hub: stands in for the real driver, which the design mockups need. */
+    readonly driver?: ConnectionDriver.ConnectionDriver["Service"];
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
+  const layerOwnDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ConnectionResolver.layer,
@@ -157,6 +159,9 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       ),
     ),
   );
+  const layerDriver: typeof layerOwnDriver = options.driver
+    ? Layer.succeed(ConnectionDriver.ConnectionDriver, options.driver)
+    : layerOwnDriver;
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(

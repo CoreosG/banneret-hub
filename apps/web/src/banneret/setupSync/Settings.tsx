@@ -36,6 +36,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
+import { CompanySkillsSettings } from "./CompanySkillsSettings";
 import { SetupSyncPanel, reasons } from "./Panel";
 
 const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -282,6 +283,9 @@ export function SetupSyncSettings() {
           />
         </SettingsSection>
       )}
+      {environmentId && !isProject ? (
+        <CompanySkillsSettings key={environmentId} environmentId={environmentId} />
+      ) : null}
       {environmentId ? (
         <ScopePanel
           key={`${environmentId}:${project}:${syncDetails}`}

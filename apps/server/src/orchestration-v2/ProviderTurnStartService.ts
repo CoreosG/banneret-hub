@@ -1,4 +1,5 @@
 import { guardTurnStart, providerPromptAuthority } from "../banneret/providerTurn.ts";
+import { NOT_KEPT_FAILURE, notKept, SentMessages } from "../banneret/safety/sentMessages.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -435,6 +436,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const authorizeProviderPrompt = yield* providerPromptAuthority;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const sentMessages = yield* SentMessages;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -719,7 +721,10 @@ export const layer: Layer.Layer<
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const storedMessage = projection.messages.find(
+        (candidate) => candidate.id === run.userMessageId,
+      );
+      const message = storedMessage && sentMessages.asSent(storedMessage);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -911,7 +916,9 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const providerMessage = unsentResumeMessage
+        ? sentMessages.asSent(unsentResumeMessage)
+        : message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -943,6 +950,25 @@ export const layer: Layer.Layer<
           });
         },
       );
+      if (notKept(providerMessage)) {
+        yield* settleRunBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "message-not-kept",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "Message not sent",
+            failure: makeProviderFailure({ class: "validation_error", message: NOT_KEPT_FAILURE }),
+          },
+        });
+        return;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1974,7 +2000,9 @@ export const layer: Layer.Layer<
                 ...(sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
-                ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
+                ...(sourceMessage === undefined
+                  ? {}
+                  : { message: sentMessages.asSent(sourceMessage) }),
               }),
             );
             if (forked._tag === "Success") return forked.success;

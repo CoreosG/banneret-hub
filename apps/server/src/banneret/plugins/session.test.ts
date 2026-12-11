@@ -195,3 +195,25 @@ it.live("counts a thread two workspaces claim as company-owned", () =>
     }),
   ),
 );
+
+const persona = ThreadId.make("persona-chat-session");
+const personaHub = makeHub(McpServer.McpServer)({
+  threadId: persona,
+  url: "https://mcp.fixture.test/mcp",
+});
+
+it.live("switches every server of the person's off for a persona thread", () =>
+  inThread(
+    persona,
+    Effect.gen(function* () {
+      const { issue } = yield* personaHub;
+
+      const plugins = (yield* issue)!;
+
+      expect(plugins).toMatchObject({ companyOwned: true, companyWorkspace: true });
+      expect(plugins.pluginClaude).toEqual({});
+      expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
+      expect(isUnchecked(persona)).toBe(true);
+    }),
+  ),
+);

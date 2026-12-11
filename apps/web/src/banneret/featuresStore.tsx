@@ -1,4 +1,6 @@
 import { featureSection } from "./featureRows";
+import { PolicyRefusedPage } from "./MachinePolicyControls";
+import { policyRefusal } from "./machinePolicy.logic";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readProject, readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
@@ -327,11 +329,15 @@ export function WorkspaceFeaturePage({
   const policy = useFeaturePolicies((state) =>
     environmentId && workspaceId ? state[environmentId]?.[workspaceId] : undefined,
   );
-  const advertised = useEnrolmentStore((state) =>
+  const view = useEnrolmentStore((state) =>
     environmentId && workspaceId
-      ? state.views[environmentId]?.find((view) => view.workspaceId === workspaceId)?.featurePolicy
+      ? state.views[environmentId]?.find((view) => view.workspaceId === workspaceId)
       : undefined,
   );
+  // A refused machine policy leaves the feature policy unreadable, which would read as loading.
+  const refusal = policyRefusal(view?.machinePolicy);
+  if (view && refusal) return <PolicyRefusedPage feature={feature} view={view} refusal={refusal} />;
+  const advertised = view?.featurePolicy;
   if (waitingForPolicy(advertised, policy))
     return (
       <p className="p-6 text-sm" role="status">

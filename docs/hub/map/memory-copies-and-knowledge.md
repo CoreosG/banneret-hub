@@ -38,13 +38,15 @@ Three things that sit next to the [memory](memory.md) store.
 
 Setting it up [docs/banneret/agents.md:547-556], [apps/server/src/banneret/memory/repoSync.ts:201-212]:
 
-1. In an orchestrator thread's memory settings, the person saves the HTTPS or SSH address of a repository. Other
+1. In an orchestrator thread's memory settings, the person saves the HTTPS or SSH address of a repository, and
+   the copy syncs at once. Other
    Git transports, local paths and addresses with a password are refused [apps/server/src/banneret/memory/gitCopy.ts:134-155].
 2. A `github.com` repository must use the HTTPS form, be private and be owned by the signed-in login, checked
    through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:125-132]. A confirmation never skips this check.
-3. Any other host has no check, so settings ask "Is this repository private?" before the address is saved. The
-   confirmation is kept for that exact address and asked again for another one. Without it nothing is cloned
-   or pushed [apps/server/src/banneret/memory/gitCopy.ts:150-155], [apps/web/src/banneret/MemoryRepo.tsx].
+3. Any other host has no check, so a dialog asks "Is this repository private?", naming the address, before it is
+   saved. The confirmation is kept for that exact address and asked again for another one. Without it nothing is
+   cloned or pushed [apps/server/src/banneret/memory/gitCopy.ts:150-155],
+   [apps/web/src/banneret/MemoryGitCopy.tsx:125].
 4. In a company workspace, the relay must allow it: the copy is allowed when the signed capabilities read
    succeeds and either has no `memory` key or has `memory.personalRepo` absent or `true`. Any read failure refuses
    the copy [apps/server/src/banneret/memory/gitCopy.ts:71-80], [apps/server/src/banneret/memory/access.ts:195-209].
@@ -77,8 +79,23 @@ A remote note with a bad name, key or scope stops the sync with an error [apps/s
 
 #### Encrypted Git copy
 
-The `memory.gitCopyKey` RPC sets it up, unlocks it and changes its key. No settings control calls
-it yet.
+The **Private Git repository** row in **Memory copies** offers **Encrypt…** and shows where the copy stands;
+`memory.gitCopyKey` sets it up, unlocks it and changes its key [apps/web/src/banneret/MemoryGitCopy.tsx:61].
+An unencrypted copy stays a choice, labelled _Unencrypted_.
+
+| Row shows               | When                                                    | Action on the row                          |
+| ----------------------- | ------------------------------------------------------- | ------------------------------------------ |
+| No state                | No address is saved                                     | none                                       |
+| Unencrypted             | An address, never encrypted                             | **Encrypt…**                               |
+| Encrypted               | This machine holds the key                              | **Sync now**, **Change phrase…**           |
+| Locked on this computer | The repository is encrypted and this machine has no key | **Unlock…**                                |
+| Stopped, not encrypted  | The repository lost its encryption                      | **Set up again…**                          |
+| Stopped, file changed   | A note file was changed outside the app                 | **Try again**                              |
+| Stopped, newer version  | A newer Hub encrypted it                                | **Update Banneret Hub** (Settings → About) |
+
+The state is the saved address plus what `memory.gitCopyKey` reports: the key this machine holds and, from the
+last sync, why copying stopped [apps/web/src/banneret/gitCopyView.ts:7],
+[apps/server/src/banneret/memory/repoSync.ts:48]. Any other failed sync shows its message under the row.
 
 - **One key per repository.** `banneret-encryption.json` at the root marks the repository as encrypted. It holds
   an envelope v1 with the salt and no note, used to check a phrase [apps/server/src/banneret/memory/gitCopyCrypto.ts:9-39].
@@ -112,8 +129,8 @@ The [relay copy contract](../../banneret/relay-v1/memory-copies.md) defines sign
 a list and note resource scoped to the authenticated person ID, and a versioned ciphertext envelope. The fake relay implements
 the contract for conformance.
 
-Settings → Memory → **Memory copies** lists the copy destinations: **Company relay**, **Private Git repository**
-(labelled _Unencrypted_), and **Recovery** while the relay copy is off. The section shows before an orchestrator
+Settings → Memory → **Memory copies** lists the copy destinations: **Company relay**,
+[**Private Git repository**](#encrypted-git-copy), and **Recovery** while the relay copy is off. The section shows before an orchestrator
 is chosen, with no actions until one is. The relay copy can be set up only when the relay's signed capabilities
 have `memory.relayCopy` true and envelope version 1; otherwise its row says it is not offered.
 
@@ -209,9 +226,8 @@ or turning on. Syncs of one store are serialised.
 
 - No provider plugin offers a "repository is private" check yet, so every host but GitHub relies on the
   person's confirmation. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
-- The encrypted Git copy has no settings control: the section still reads _Unencrypted_. Plaintext Git history
-  is not rewritten, and a Hub older than this feature can still add plaintext in a folder the repository did not
-  have. Changing the relay copy's key or phrase is not built. See
+- Encrypting a Git copy does not rewrite its plaintext history, and a Hub older than this feature can still add
+  plaintext in a folder the repository did not have. Changing the relay copy's key or phrase is not built. See
   [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).
 - The derived key sits in the Hub's own secret store (a private folder), not an operating system keychain.
 - The relay copy holds workspace notes only. Agent decision: project notes belong to the project's own copies.

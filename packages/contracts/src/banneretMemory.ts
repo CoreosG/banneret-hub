@@ -309,10 +309,20 @@ export type MemoryRelayCopyInput = typeof relayCopyInput.Type;
 export const MEMORY_REMOTE_UNCONFIRMED =
   "Confirm that this repository is private before copying notes to it.";
 
+/** What `memory.sync` answers when the copy is up to date. */
+export const MEMORY_SYNCED = "Memory synced.";
+/** `memory.gitCopyKey` answers this error when the phrase is not the repository's. */
+export const MEMORY_PHRASE_REFUSED = "This recovery phrase does not open the repository.";
+
 const gitKeyView = Schema.Struct({
   /** `locked`: the copy is encrypted and this machine needs its recovery phrase. */
   state: Schema.Literals(["off", "on", "locked"]),
   status: Schema.String,
+  /**
+   * Why the last sync wrote nothing: the repository lost its encryption, a file in it was changed,
+   * or a newer Hub encrypted it.
+   */
+  stopped: Schema.optional(Schema.Literals(["missing", "altered", "newer"])),
   error: Schema.optional(Schema.String),
   /** A new key waiting for the person to say they saved its phrase. */
   pendingId: Schema.optional(Schema.String),

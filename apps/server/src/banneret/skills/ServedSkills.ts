@@ -1,7 +1,7 @@
 // Banneret Hub: when the served skills are checked and written. Checks happen when the relay's event
 // stream opens (so at Hub start), on `bundle.changed` and `reset`, and when a turn ends; there is no
 // timer. Writes wait until no turn is running on this machine. A machine that has not opted in
-// reads nothing and writes nothing.
+// writes nothing, and reads the relay's set only when its person opens the settings for it.
 import {
   elsewhereOwners,
   ServedSkillsError,
@@ -25,6 +25,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { Features } from "../Features.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { nativeFiles } from "../setupSync/files.ts";
+import { writableOn } from "../setupSync/model.ts";
 import { makeServedSkills, verifyBundle } from "./served.ts";
 
 export class ServedSkills extends Context.Reference<{
@@ -41,6 +42,8 @@ export class ServedSkills extends Context.Reference<{
 const advertised = Schema.is(
   Schema.Struct({ skills: Schema.Struct({ registry: Schema.Literal(true) }) }),
 );
+/** A set that can be installed names its hash; a relay without one serves skills to chats only. */
+const hashed = Schema.is(Schema.Struct({ bundleSha: Schema.String }));
 const drivers: Record<string, SetupSyncProvider> = {
   claudeAgent: "claudeCode",
   codex: "codex",
@@ -57,8 +60,8 @@ export const layer = Layer.effect(
     const { stateDir } = yield* ServerConfig;
     const home = yield* HostProcess.HomeDirectory;
     const platform = yield* HostProcess.Platform;
-    const supported = platform === "linux" || platform === "darwin";
-    const invocation = platform === "darwin" ? yield* resolveSelfInvocation() : undefined;
+    const supported = writableOn(platform);
+    const invocation = platform === "linux" ? undefined : yield* resolveSelfInvocation();
     const enrolment = yield* BanneretEnrolment;
     const features = yield* Features;
     const threads = yield* ThreadManagementService;
@@ -77,30 +80,31 @@ export const layer = Layer.effect(
       installedSha: null,
       offeredSha: null,
       files: [],
+      current: [],
     };
 
-    /** The relay's current set, verified against its hash. */
-    const fetchBundle = Effect.fn("ServedSkills.fetch")(
-      function* (relayOrigin: string) {
-        const relay = yield* enrolment.relay(relayOrigin);
-        if (!relay || !(yield* features.enabled("skills", relayOrigin)))
-          return yield* fail("unavailable");
-        const capabilities = yield* relay.signedGet("/relay/v1/capabilities");
-        if (
-          capabilities.status !== 200 ||
-          !advertised(capabilities.body) ||
-          elsewhereOwners(capabilities.body)?.skills
-        )
-          return yield* fail("unavailable");
-        const reply = yield* relay.signedGet("/relay/v1/skills");
-        if (reply.status !== 200) return yield* fail("unavailable");
-        return yield* Effect.try({
-          try: () => verifyBundle(reply.body),
-          catch: () => fail("unavailable"),
-        });
-      },
-      Effect.mapError(() => fail("unavailable")),
-    );
+    /**
+     * The relay's current set, verified against its hash. `unavailable`: the company does not offer
+     * one. `rejected`: what it sent does not match its hash. `failed`: it did not answer.
+     */
+    const fetchBundle = Effect.fn("ServedSkills.fetch")(function* (relayOrigin: string) {
+      const relay = yield* enrolment.relay(relayOrigin);
+      if (!relay || !(yield* features.enabled("skills", relayOrigin)))
+        return yield* fail("unavailable");
+      const get = (target: string) =>
+        relay.signedGet(target).pipe(Effect.mapError(() => fail("failed")));
+      const capabilities = yield* get("/relay/v1/capabilities");
+      if (capabilities.status !== 200) return yield* fail("failed");
+      if (!advertised(capabilities.body) || elsewhereOwners(capabilities.body)?.skills)
+        return yield* fail("unavailable");
+      const reply = yield* get("/relay/v1/skills");
+      if (reply.status !== 200) return yield* fail("failed");
+      if (!hashed(reply.body)) return yield* fail("unavailable");
+      return yield* Effect.try({
+        try: () => verifyBundle(reply.body),
+        catch: () => fail("rejected"),
+      });
+    });
 
     /** True while any turn runs here. An unreadable answer counts as busy. */
     const busy = Effect.gen(function* () {
@@ -136,8 +140,10 @@ export const layer = Layer.effect(
       const saved = yield* disk(engine.saved);
       if (saved?.relayOrigin !== relayOrigin) return;
       const bundle = yield* fetchBundle(relayOrigin).pipe(
-        Effect.tapError(() =>
-          Effect.logWarning("Banneret served skills: the company's set could not be read"),
+        Effect.tapError((error) =>
+          Effect.logWarning("Banneret served skills: the company's set could not be read").pipe(
+            Effect.andThen(error.reason === "rejected" ? disk(engine.reject) : Effect.void),
+          ),
         ),
         Effect.option,
       );
@@ -176,10 +182,27 @@ export const layer = Layer.effect(
       return [...found];
     });
 
+    /** What that relay offers now: no hash when it offers no installable set. */
+    const offer = Effect.fn("ServedSkills.offer")(function* (relayOrigin: string) {
+      const origin = (yield* enrolment.relay(relayOrigin))?.origin;
+      if (!origin) return off;
+      const offeredSha = yield* fetchBundle(origin).pipe(
+        Effect.map((bundle) => bundle.bundleSha as string | null),
+        Effect.catchIf(
+          (error) => error.reason === "unavailable",
+          () => Effect.succeed(null),
+        ),
+      );
+      return { ...off, offeredSha };
+    });
+
     const act = Effect.fn("ServedSkills.run")(function* (input: ServedSkillsInput) {
       if (input.kind === "status") {
-        return (yield* disk(engine.rescan)) ?? off;
+        const installing = yield* disk(engine.rescan);
+        if (installing) return installing;
+        return input.relayOrigin && supported ? yield* offer(input.relayOrigin) : off;
       }
+      if (input.kind === "offer") return yield* offer(input.relayOrigin);
       if (!supported) return yield* fail("unsupported");
       if (input.kind === "disable") {
         if (yield* busy) return yield* fail("busy");
@@ -192,6 +215,11 @@ export const layer = Layer.effect(
         const view = yield* disk(() => engine.takeLatest(input.path));
         return view ?? (yield* fail("stale"));
       }
+      // Writes no provider file, so a running turn does not hold it back.
+      if (input.kind === "keepMine") {
+        const view = yield* disk(() => engine.keepMine(input.path));
+        return view ?? (yield* fail("stale"));
+      }
       const origin = (yield* enrolment.relay(input.relayOrigin))?.origin;
       if (!origin) return yield* fail("unavailable");
       const saved = yield* disk(engine.saved);
@@ -202,7 +230,7 @@ export const layer = Layer.effect(
       if (providers.length === 0) return yield* fail("unsupported");
       if (input.kind === "preview") return yield* disk(() => engine.preview(providers, bundle));
       if (bundle.bundleSha !== input.bundleSha) return yield* fail("stale");
-      yield* disk(() => engine.offer(origin, bundle, providers));
+      yield* disk(() => engine.offer(origin, bundle, providers, input.replace ?? []));
       return yield* settle;
     });
 
@@ -220,7 +248,8 @@ export const layer = Layer.effect(
 /** Opting in, taking the latest and turning it off are the person's own; an agent only reads. */
 export const rpcHandlers = (person: Effect.Effect<boolean>) => ({
   [servedSkillsMethod]: Effect.fn("ServedSkills.rpc")(function* (input: ServedSkillsInput) {
-    if (input.kind !== "status" && !(yield* person)) return yield* fail("refused");
+    const reads = input.kind === "status" || input.kind === "offer";
+    if (!reads && !(yield* person)) return yield* fail("refused");
     return yield* (yield* ServedSkills).run(input);
   }),
 });

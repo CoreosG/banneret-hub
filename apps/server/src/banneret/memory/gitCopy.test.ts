@@ -386,6 +386,40 @@ it("encrypts an existing copy and keeps a machine without the phrase from writin
   gitOut(url, "update-ref", "HEAD", gitOut(url, "rev-parse", "HEAD~1").trim());
   expect(await B.sync()).toContain("not encrypted");
   expect(everyObject(url)).not.toContain("typed on the other machine");
+  expect(await B.key({ threadId, action: "read" })).toMatchObject({ stopped: "missing" });
+  // Setting up again is what starts copying again, encrypted.
+  await B.newKey("setup");
+  expect(await B.key({ threadId, action: "read" })).not.toHaveProperty("stopped");
+  expect(everyObject(url)).not.toContain("typed on the other machine");
+});
+
+it("says copying stopped when a newer Hub encrypted the repository", async () => {
+  const { a, url } = setup();
+  const A = hub(a);
+  await A.newKey("setup");
+  const checkout = url + "-checkout";
+  NodeChildProcess.execFileSync("git", ["clone", "--quiet", url, checkout]);
+  NodeFS.writeFileSync(NodePath.join(checkout, "banneret-encryption.json"), '{"version":2}');
+  for (const args of [
+    ["commit", "--quiet", "-am", "newer"],
+    ["push", "--quiet"],
+  ])
+    NodeChildProcess.execFileSync("git", [
+      "-C",
+      checkout,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@localhost",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ]);
+  const head = gitOut(url, "rev-parse", "HEAD");
+
+  expect(await A.sync()).toContain("Update Banneret Hub");
+  expect(await A.key({ threadId, action: "read" })).toMatchObject({ stopped: "newer" });
+  expect(gitOut(url, "rev-parse", "HEAD")).toBe(head);
 });
 
 it("rotates the key: the old phrase stops working and other machines wait for the new one", async () => {
@@ -445,6 +479,7 @@ it("changes nothing when an encrypted file was altered", async () => {
   inCheckout("push", "--quiet");
 
   expect(await B.sync()).toContain("changed or damaged");
+  expect(await B.key({ threadId, action: "read" })).toMatchObject({ stopped: "altered" });
   expect(b.open((s) => s.read("style").text)).toBe("first");
 });
 

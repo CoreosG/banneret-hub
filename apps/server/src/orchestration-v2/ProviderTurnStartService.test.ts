@@ -9,6 +9,7 @@ import {
   ContextHandoffId,
   ContextTransferId,
   GitCommandError,
+  EventId,
   MessageId,
   NodeId,
   ProviderSessionId,
@@ -43,6 +44,13 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import { UNCHECKED_NOTICE, WITHHELD_NOTICE } from "../banneret/safety/localSecretPolicy.ts";
+import {
+  makeSentMessages,
+  NOT_KEPT_FAILURE,
+  SentMessages,
+} from "../banneret/safety/sentMessages.ts";
+import { makeToolActivityRedactor } from "../banneret/safety/toolActivitySecrets.ts";
 import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
@@ -2909,4 +2917,74 @@ effectIt.effect.each([
       expect.objectContaining({ sentByPerson: false }),
     );
   }),
+);
+
+// Built from parts, so a patch of this file matches no pattern. It is not a real secret.
+const pasted = ["gh", "p_", "Z".repeat(36)].join("");
+
+effectIt.effect.each([{ restarted: false }, { restarted: true }])(
+  "stores a sent secret masked and gives the provider what was sent until a restart: %j",
+  ({ restarted }) =>
+    Effect.gen(function* () {
+      const typed = `Use ${pasted} to push.`;
+      const harness = makeLocalCommandHarness({
+        text: typed,
+        manualContinuation: true,
+        steeringRestart: true,
+        nativeResumeUnsupported: true,
+        sideChat: { contextRun: "delivered" },
+      });
+      const sent = harness.projection().messages.find((message) => message.text === typed)!;
+      // What the event sink does with it.
+      const [written] = yield* (yield* makeToolActivityRedactor).normalizeEvents(
+        [
+          {
+            id: EventId.make("event:sent"),
+            type: "message.updated",
+            threadId: sent.threadId,
+            occurredAt: sent.createdAt,
+            payload: sent,
+          },
+        ],
+        Effect.succeed,
+        { concurrency: 1 },
+      );
+      const stored = written!.payload as typeof sent;
+      expect(stored.text).not.toContain(pasted);
+      harness.setProjection({
+        ...harness.projection(),
+        messages: harness
+          .projection()
+          .messages.map((message) => (message.id === stored.id ? stored : message)),
+      });
+
+      yield* restarted
+        ? harness.start.pipe(Effect.provideService(SentMessages, makeSentMessages()))
+        : harness.start;
+
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        restarted ? stored.text : typed,
+      );
+    }),
+);
+
+effectIt.effect.each([UNCHECKED_NOTICE, WITHHELD_NOTICE])(
+  "fails the run instead of sending the provider only a notice: %s",
+  (notice) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({ text: notice });
+
+      yield* harness.start.pipe(Effect.provideService(SentMessages, makeSentMessages()));
+
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect(harness.settledRuns).toEqual(["failed"]);
+      expect(harness.projection().turnItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "error",
+            failure: expect.objectContaining({ message: NOT_KEPT_FAILURE }),
+          }),
+        ]),
+      );
+    }),
 );

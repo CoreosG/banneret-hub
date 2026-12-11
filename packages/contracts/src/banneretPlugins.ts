@@ -23,6 +23,10 @@ const summary = Schema.Struct({
   contractVersion: Schema.optionalKey(Schema.Number),
   /** The contract version is deprecated, or this Hub no longer accepts it and threads do not get it. */
   warning: Schema.optionalKey(Schema.String),
+  /** Which of the two `warning` is about. A `refused` plugin is listed so it can be removed. */
+  versionStatus: Schema.optionalKey(Schema.Literals(["retiring", "refused"])),
+  /** For `retiring`: the last day the version is accepted, as YYYY-MM-DD. */
+  worksUntil: Schema.optionalKey(Schema.String),
 });
 const result = {
   success: Schema.Array(summary),

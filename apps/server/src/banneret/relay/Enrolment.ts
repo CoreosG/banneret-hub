@@ -32,6 +32,7 @@ import {
   CapabilitiesStamp,
   CapabilitiesTrust,
   RelayPauseCapability,
+  ServedSetupState,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
@@ -425,10 +426,21 @@ const MachinesReply = Schema.Struct({
       revocable: Schema.optional(Schema.Boolean),
       revokedAt: Schema.optional(Schema.String),
       policyFingerprint: Schema.optional(Schema.NullOr(Schema.String)),
+      setup: Schema.optional(
+        Schema.Struct({ state: Schema.String, bundleSha: Schema.optional(Schema.String) }),
+      ),
     }),
   ),
   nextCursor: Schema.NullOr(Schema.String),
 });
+const isSetupState = Schema.is(ServedSetupState);
+/** A state this Hub does not know is left out rather than failing the whole list. */
+function machineSetup(setup: { readonly state: string; readonly bundleSha?: string | undefined }) {
+  const { state, bundleSha } = setup;
+  return isSetupState(state)
+    ? { setup: { state, ...(bundleSha !== undefined && { bundleSha }) } }
+    : {};
+}
 export const RepositoriesReply = Schema.Struct({
   items: Schema.Array(Schema.Struct({ projectKey: Schema.String, name: Schema.String })),
   nextCursor: Schema.NullOr(Schema.String),
@@ -2433,6 +2445,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         revocable: machine.revocable ?? false,
         ...(machine.revokedAt === undefined ? {} : { revokedAt: machine.revokedAt }),
         thisMachine: machine.id === from.machineId,
+        ...(machine.setup && machineSetup(machine.setup)),
         ...(advertisedPolicy !== undefined &&
           machine.revokedAt === undefined &&
           machine.policyFingerprint !== advertisedPolicy && { policyOutdated: true as const }),

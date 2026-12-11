@@ -13,6 +13,8 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { useEnvironmentScope } from "../state/session";
 import { enrolmentRpc, relayKey, type RelayTarget } from "./enrolmentStore";
+import { SeatRemovalSection } from "./SeatRemovalControls";
+import { settleSeatRemovals } from "./seatRemovalStore";
 import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { PageHeader } from "./ui/PageHeader";
 import { Section } from "./ui/Section";
@@ -199,29 +201,41 @@ function SeatCommand({ personId }: { personId: string }) {
   );
 }
 
-function Controls({ target }: { target: RelayTarget }) {
+function Controls({ target, company }: { target: RelayTarget; company: string }) {
   const [view, setView] = useState<PoolFounderView | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const { environmentId, relayOrigin } = target;
+  const key = relayKey(target);
+  const show = (value: PoolFounderView) => {
+    setView(value);
+    settleSeatRemovals(key, value.seats);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the selected company's founder view on entry
   useEffect(() => {
     let active = true;
     void enrolmentRpc.poolFounder({ environmentId, relayOrigin }).then((result) => {
       if (!active) return;
-      if (result.ok) setView(result.value);
-      else setError(result.message);
+      if (result.ok) {
+        setView(result.value);
+        settleSeatRemovals(key, result.value.seats);
+      } else setError(result.message);
       setBusy(false);
     });
     return () => {
       active = false;
     };
-  }, [environmentId, relayOrigin]);
+  }, [environmentId, relayOrigin, key]);
+  // A quiet read while a removal waits for the host: the page stays usable.
+  const reread = async () => {
+    const result = await enrolmentRpc.poolFounder({ environmentId, relayOrigin });
+    if (result.ok) show(result.value);
+  };
   const submit = async (action?: PoolFounderAction) => {
     setBusy(true);
     setError("");
     const result = await enrolmentRpc.poolFounder(target, action);
-    if (result.ok) setView(result.value);
+    if (result.ok) show(result.value);
     else setError(result.message);
     setBusy(false);
   };
@@ -294,6 +308,15 @@ function Controls({ target }: { target: RelayTarget }) {
               </div>
             ))}
           </Section>
+          {view.seats && (
+            <SeatRemovalSection
+              target={target}
+              company={company}
+              hosts={view.hosts.map((host) => host.requested.limits.id)}
+              seats={view.seats}
+              reread={reread}
+            />
+          )}
           {view.hosts.map((host) => (
             <Limits key={JSON.stringify(host)} host={host} submit={submit} />
           ))}
@@ -316,7 +339,11 @@ export function PoolFounderPage() {
         {company.workspace.name} / Offer a machine
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Controls key={relayKey(company.target) + me.login} target={company.target} />
+        <Controls
+          key={relayKey(company.target) + me.login}
+          target={company.target}
+          company={company.workspace.name}
+        />
       </div>
     </SidebarInset>
   );

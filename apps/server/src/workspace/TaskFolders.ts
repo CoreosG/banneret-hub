@@ -65,6 +65,8 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 const REPOSITORY_CONCURRENCY = 4;
 const LAYOUT_COMMAND_TIMEOUT_MS = 600_000;
 const BRANCH_NAME_ATTEMPTS = 50;
+// `cmd` expands `%VAR%` before it parses the line, so a command's quotes do not contain these.
+const CMD_SPECIAL_CHARACTERS = /["&|<>^%!`\r\n]/g;
 
 /** What a new task folder will hold, decided before anything is created. */
 export interface TaskFolderPlan {
@@ -337,6 +339,14 @@ interface ClearedLayoutCommand {
 const layoutRefusedDetail = (refusal: string) =>
   `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
 
+/** Why `cmd` cannot be handed `name`, or null when it can. */
+const unsafeForCmd = (label: "branch" | "base branch", name: string) => {
+  const found = new Set(name.match(CMD_SPECIAL_CHARACTERS));
+  if (found.size === 0) return null;
+  const listed = [...found].map((character) => (/[\r\n]/.test(character) ? "newline" : character));
+  return `This ${label} name has characters the layout command can't take safely: ${[...new Set(listed)].join(" ")}`;
+};
+
 const failureDetail = (cause: unknown) =>
   typeof cause === "object" &&
   cause !== null &&
@@ -526,6 +536,11 @@ const make = Effect.gen(function* () {
     layoutLocks.withLock(
       taskFolder.projectRoot,
       Effect.gen(function* () {
+        // `sh` takes the names as values of its variables and never reads them as script.
+        const unsafe = onWindows
+          ? (unsafeForCmd("branch", branch) ?? unsafeForCmd("base branch", baseBranch ?? ""))
+          : null;
+        if (unsafe !== null) return yield* new TaskFolderError({ operation, detail: unsafe });
         const noteStart = yield* inItsTurn;
         if (noteStart === null) return null;
         // The wait for a turn can be long: who asked, the file and the approval are read again
@@ -945,9 +960,11 @@ const make = Effect.gen(function* () {
       Digest.sha256,
       new TextEncoder().encode(`${taskPlan.projectId}\0${taskPlan.anchor}\0${branch}`),
     );
+    // The folder's path reaches layout commands too, so on Windows its name leaves these out.
+    const flat = branch.replace(/\//g, "-");
     // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
     let prefix = "";
-    for (const character of branch.replace(/\//g, "-")) {
+    for (const character of onWindows ? flat.replace(CMD_SPECIAL_CHARACTERS, "-") : flat) {
       if (Buffer.byteLength(prefix + character) > 23) break;
       prefix += character;
     }

@@ -25,7 +25,7 @@ export function checkContractVersion(
   declared: unknown,
   today: string,
   versions = PLUGIN_CONTRACT_VERSIONS,
-): { readonly refused?: string; readonly warning?: string } {
+): { readonly refused?: string; readonly warning?: string; readonly removalDate?: string } {
   const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
   const numbers = accepted.map((v) => v.version);
   const range = `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
@@ -36,13 +36,17 @@ export function checkContractVersion(
   return match.removalDate
     ? {
         warning: `Plugin contract version ${declared} is deprecated. This Hub accepts it until ${match.removalDate}.`,
+        removalDate: match.removalDate,
       }
     : {};
 }
 
 /** A plugin saved before manifests declared a version has none, and keeps working. */
-const checkSaved = (declared: number | undefined, today: string) =>
-  declared === undefined ? {} : checkContractVersion(declared, today);
+const checkSaved = (
+  declared: number | undefined,
+  today: string,
+  versions?: typeof PLUGIN_CONTRACT_VERSIONS,
+) => (declared === undefined ? {} : checkContractVersion(declared, today, versions));
 const currentDate = DateTime.now.pipe(Effect.map(DateTime.formatIsoDateUtc));
 
 const manifestSchema = Schema.Struct({
@@ -127,12 +131,26 @@ const checkWorkspace = Effect.fn("SoloPlugins.workspace")(
   Effect.mapError((e) => (isTaskError(e) ? e : storeFailure())),
 );
 
+/** What the list says about a saved plugin's contract version: nothing while it is current. */
+export function versionNotice(
+  declared: number | undefined,
+  today: string,
+  versions?: typeof PLUGIN_CONTRACT_VERSIONS,
+) {
+  const { refused, warning, removalDate } = checkSaved(declared, today, versions);
+  if (refused) return { warning: refused, versionStatus: "refused" as const };
+  return warning && removalDate
+    ? { warning, versionStatus: "retiring" as const, worksUntil: removalDate }
+    : {};
+}
+
 /** Lists refused plugins too, with the reason as the warning, so they can be removed. */
 const summary = (items: ReadonlyArray<Installation>, today: string) =>
-  items.map(({ manifest, endpoint }) => {
-    const { refused, warning = refused } = checkSaved(manifest.contractVersion, today);
-    return { ...manifest, endpoint, ...(warning && { warning }) };
-  });
+  items.map(({ manifest, endpoint }) => ({
+    ...manifest,
+    endpoint,
+    ...versionNotice(manifest.contractVersion, today),
+  }));
 const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: string) {
   if (!(yield* featureEnabled("plugins", undefined, id)))
     return yield* new TaskLeaseError({
@@ -194,7 +212,10 @@ export const pluginHandlers = {
     const { endpoint, json } = fetched;
     const declared = (json as { contractVersion?: unknown } | null)?.contractVersion;
     const { refused } = checkContractVersion(declared, yield* currentDate);
-    if (refused) return yield* failure(refused);
+    if (refused)
+      return yield* typeof declared === "number"
+        ? new TaskLeaseError({ reason: "plugin_version", detail: refused })
+        : failure(refused);
     const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
     // Checked here, not in the schema, so a plugin saved earlier still loads.
     if (manifest.source.toLowerCase().startsWith("co-"))

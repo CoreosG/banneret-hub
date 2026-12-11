@@ -8,7 +8,7 @@
 
 Team is the company page that shows who is in the company, what their agents are doing and which tasks they
 hold. It reads the relay's team files and draws them in two views: **Office** (a drawn isometric office, the
-default) and **List** (text). A **room** is one board; a **desk** is the place, in that room, of a person who holds
+default) and **List** (text). A third view, [Setup](#setup-view), shows each company machine's company skills. A **room** is one board; a **desk** is the place, in that room, of a person who holds
 a claim or runs an agent there. A person's agents are small robots in front of their desk. Clicking a person opens
 a side panel with their agents and tasks.
 
@@ -163,7 +163,7 @@ are on, in **My presence…**; other people's machines are listed in the person 
   agent activity, agent counts, **Message**. **Group by room** (a switch in the list's own header) adds a 48 px
   heading row per room, then the Hallway. The card stops at its rows and fades at the bottom while more is below.
   [apps/web/src/banneret/offices/TeamView.tsx:312-358, 526-600]
-- The header holds the title, a one-line summary, the Office/List toggle and Search, nothing else. Filters (find a
+- The header holds the title, a one-line summary, the Office/List(/Setup) toggle and Search, nothing else. Filters (find a
   person, rooms, agent states, presence when on) appear in one row under it for a company of five or more people
   only; with no match one quiet line offers **Clear filters**. A presence filter in the address is ignored while
   presence is off. Filters live in the URL
@@ -175,8 +175,33 @@ are on, in **My presence…**; other people's machines are listed in the person 
 
 The choice of view is kept per workspace on this device under `banneret.team.view.<workspace>`. The URL wins, then
 the saved choice; with neither, Office opens, except that reduced motion, forced colours or a window under 480 px
-open List. A saved value other than Office or List (an earlier release saved Floor) counts as no choice
+open List. A saved value other than Office, List or Setup (an earlier release saved Floor) counts as no choice
 [apps/web/src/banneret/offices/TeamView.tsx:240-250].
+
+### Setup view
+
+Offered while the workspace's `skills` feature is on. It reads once when opened and changes nothing
+[apps/web/src/banneret/TeamSetupPanel.tsx]: the set the company offers now (`bundleSha`) and `GET /machines`,
+whose `setup {state, bundleSha}` each machine reports once its person turns on
+[company skills](skills-and-instructions.md#served-skills-on-a-machine). Revoked machines are left out; an
+outside member without `hub.machinesAll` sees their own.
+
+| Row     | Second line                     | When                                      |
+| ------- | ------------------------------- | ----------------------------------------- |
+| In sync |                                 | Up to date, on the set offered now        |
+| In sync | Updating after the current turn | The machine says `updating`               |
+| Drift   | Behind the latest version       | `outdated`, or up to date on an older set |
+| Drift   | Changed on this machine         | The machine says `changed`                |
+| Off     | Not turned on                   | No `setup`                                |
+
+Drifted machines come first, machines without company skills last. Each row shows the first 7 characters of its
+version, with the full value on hover. Instead of the table:
+
+| Shown                                                | When                     | Action                   |
+| ---------------------------------------------------- | ------------------------ | ------------------------ |
+| "No machine installs company skills yet."            | Every machine is off     | Turn on for this machine |
+| "Your company doesn't serve skills to machines yet." | No installable set       | Open company settings    |
+| "Couldn't load machine setup"                        | The relay did not answer | Try again                |
 
 ### Person panel
 
