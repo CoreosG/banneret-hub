@@ -37,11 +37,13 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 
 ### Storage cleanup
 
-Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by default; runs on startup, on change, and hourly). Projects can set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
+Automatic cleanup is on by default and runs on startup, on change, and hourly. Change it in **Settings → Worktrees → Cleanup**. It starts with four rules: remove when the pull request is merged or closed, when the thread is settled, after 7 idle days, and with deleted threads. Projects can set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
+
+Whatever you choose, a worktree with uncommitted changes, untracked files, or commits that are on no remote is never removed automatically, and neither is one whose submodules have any of these. Ignored files, such as build output and `.env` copies, go with the worktree.
 
 - **Triggers**: Inactive days, days after settlement (`0` = next cleanup), merged PRs (including GitHub squash/rebase merges into the default branch), or settled/archived threads with no commits beyond the default branch.
-- **Safety**: Active sessions and shared worktrees are never removed. **Keep worktrees with local changes** defaults to **Uncommitted changes** (protects tracked edits and untracked files; removes ignored files like `.env`/build output). Choose **Any local files** (also protects ignored files except `node_modules`) or **Edited tracked files** (protects tracked edits only).
-- **Delete with deleted threads**: Enable **Delete worktrees with deleted threads** to automatically clean up safe worktrees once their last thread is deleted.
+- **Safety**: Active sessions and shared worktrees are never removed. **Keep worktrees with local changes** defaults to **Uncommitted changes** (protects tracked edits and untracked files; removes ignored files like `.env`/build output). Choose **Any local files** to also protect ignored files except `node_modules`. **Edited tracked files** keeps untracked files too, because of the rule above.
+- **Delete with deleted threads**: **Delete worktrees with deleted threads** cleans up safe worktrees once their last thread is deleted.
 - **Scratch folders**: Inactive and settled rules also apply to [no-project scratch folders](./thread-sidebar.md#start-without-a-project) (skipped if they contain a Git repo or enabled scheduled task). Because scratch files aren't in Git, deleted files cannot be recovered.
 - **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted).
 - **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.

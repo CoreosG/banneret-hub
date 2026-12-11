@@ -985,3 +985,97 @@ describe("the removal log", () => {
     ),
   );
 });
+
+describe("a worktree with a submodule, which Git removes only with force", () => {
+  const author = ["-c", "user.email=janitor@example.test", "-c", "user.name=Janitor test"];
+
+  /** A pushed worktree with a pushed submodule at `module/`. */
+  const submoduleWorld = Effect.fnUntraced(function* () {
+    const world = yield* janitorWorld();
+    const library = yield* world.temporary("janitor-library-");
+    const published = yield* world.temporary("janitor-library-origin-");
+    yield* world.command(published, ["init", "--bare", "-b", "main"]);
+    yield* world.command(library, ["init", "-b", "main"]);
+    yield* world.command(library, [...author, "commit", "--allow-empty", "-m", "library"]);
+    yield* world.command(library, ["push", published, "main"]);
+    yield* world.command(world.worktree, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      published,
+      "module",
+    ]);
+    yield* world.command(world.worktree, ["commit", "-m", "add library"]);
+    yield* world.command(world.worktree, ["push"]);
+    return { ...world, module: `${world.worktree}/module` };
+  });
+
+  it.live("is removed when both are clean", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* submoduleWorld();
+        expect((yield* world.sweep)?.outcome).toBe("removed");
+      }),
+    ),
+  );
+
+  type SubmoduleWorld = Effect.Success<ReturnType<typeof submoduleWorld>>;
+  const work: ReadonlyArray<[string, (world: SubmoduleWorld) => Effect.Effect<unknown>]> = [
+    [
+      "a file",
+      (world) =>
+        world.fs.writeFileString(`${world.module}/notes.txt`, "irreplaceable\n").pipe(Effect.orDie),
+    ],
+    [
+      "a commit",
+      (world) =>
+        world
+          .command(world.module, [...author, "commit", "--allow-empty", "-m", "local only"])
+          .pipe(Effect.orDie),
+    ],
+  ];
+
+  it.live.each(work)("is kept for %s made in the submodule after the last check", ([, make]) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* submoduleWorld();
+        let previous = "";
+        let made = false;
+        world.setBeforeCommand((args) => {
+          const command = args.join(" ");
+          // The removal asks for the repository, then the admin directory, after its other checks.
+          const removing =
+            previous === "rev-parse --git-common-dir" && command === "rev-parse --absolute-git-dir";
+          previous = command;
+          if (made || !removing) return Effect.void;
+          made = true;
+          return make(world).pipe(Effect.asVoid);
+        });
+        const entry = yield* world.sweep;
+        expect(made).toBe(true);
+        expect(entry?.outcome).toBe("kept");
+        expect(yield* world.fs.exists(world.module)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("is kept for a file in a deinitialized submodule folder, whatever the setting", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* submoduleWorld();
+        world.setSettings({
+          ...world.settings(),
+          storageCleanup: {
+            ...world.settings().storageCleanup,
+            worktreeKeepWhen: "tracked-changes",
+          },
+        });
+        yield* world.command(world.worktree, ["submodule", "deinit", "module"]);
+        yield* world.fs.writeFileString(`${world.module}/notes.txt`, "irreplaceable\n");
+        expect((yield* world.sweep)?.outcome).toBe("kept");
+        expect(yield* world.fs.readFileString(`${world.module}/notes.txt`)).toBe("irreplaceable\n");
+      }),
+    ),
+  );
+});
