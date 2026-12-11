@@ -66,7 +66,10 @@ export function makeSentMessages(limit = 200, maxLength = 20_000_000) {
       if (entry.length > maxLength) return;
       held.set(key, entry);
       length += entry.length;
-      while (held.size > limit || length > maxLength) drop(held.keys().next().value!);
+      for (const oldest of held.keys()) {
+        if (held.size <= limit && length <= maxLength) break;
+        drop(oldest);
+      }
     },
     /** A deleted thread's messages will not be delivered. */
     forget: (threadId: Message["threadId"]): void => {
