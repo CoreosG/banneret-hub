@@ -18,7 +18,10 @@ Approved PRD · 2026-12-01. Partly built.
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
   personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
-  skills, tools and settings. An edited bundle is a new version that waits for approval.
+  skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
+  earlier version that a manager restores.
+- R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
+  conditions, and Needs you shows grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R13 is built on the Hub side: tool calls of persona chats, duty runs and their subagent threads reach the audit
   log. Delivery is best effort.
@@ -55,6 +58,11 @@ Approved PRD · 2026-12-01. Partly built.
   list models their own machine does not have.
 - Agent decision, pending review: a tool is typed by name and bundle settings are typed as one JSON object,
   because the relay lists no tools and fixes no setting names.
+- Agent decision, pending review: delegated permissions are saved with the access settings and apply at once,
+  because the relay keeps them in the persona's settings and versions only the bundle.
+- Agent decision, pending review: restoring a version writes its content as a new version with
+  `restoredFromVersion` and `restoredOverVersion` in its settings, because the relay stores no new version for
+  content it already has.
 - Agent decision, pending review: an edit to the bundle is saved unapproved, even by a manager who
   could approve it, so approving stays a separate step.
 - Agent decision, pending review: a proposed memory note is decided by someone with `persona.manage`, as R23 and
