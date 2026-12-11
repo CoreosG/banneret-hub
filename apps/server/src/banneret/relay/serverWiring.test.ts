@@ -627,6 +627,9 @@ it.live("sends files from a company machine once the company's relay lists it", 
           number: pullRequest.number,
         }),
       );
+      // A new project's remote is read in the background, and until then the guide tool finds no
+      // checkout to refuse. Listing the projects reads it now.
+      expect(yield* Effect.promise(() => mcp("t3_project_list", {}))).toContain("example/example");
 
       // No company has been joined, so nobody provides this machine yet.
       expect(yield* guide).toContain("company_locked");
