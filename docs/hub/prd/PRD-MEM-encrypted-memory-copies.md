@@ -4,8 +4,8 @@
 
 Draft, partly built: relay copy encryption, setup with a recovery phrase and restore are in the
 [map](../map/memory-copies-and-knowledge.md#relay-copy). The
-[encrypted Git copy](../map/memory-copies-and-knowledge.md#encrypted-git-copy) and its key rotation are built
-without settings controls. Open: its settings controls, and rotating the relay copy's key.
+[encrypted Git copy](../map/memory-copies-and-knowledge.md#encrypted-git-copy), its key rotation and its
+settings controls are built. Open: rotating the relay copy's key.
 Agent decision based on the encryption follow-up and the private, personal opt-in
 in [RELAY-05](../decisions/RELAY-05-opt-in-features-safety-on.md).
 
@@ -14,6 +14,8 @@ in [RELAY-05](../decisions/RELAY-05-opt-in-features-safety-on.md).
 - Agent decision, pending review: once a copy is encrypted, only turning the Git copy off lets that store write plaintext again.
 - Agent decision, pending review: no separate feature flag; a copy is encrypted only after a person sets up a phrase.
 - Agent decision, pending review: rotation covers the Git copy only; relay copy rotation waits for its own design.
+- Agent decision, pending review: saving a repository address syncs at once, so the row can say whether the
+  repository is already encrypted.
 
 ## Requirements
 

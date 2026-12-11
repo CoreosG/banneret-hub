@@ -1,5 +1,5 @@
 // Banneret Hub: encryption for the Git memory copy. The row offers it, a recovery phrase opens the
-// copy on another machine, and each way copying can stop says so on the row. Not wired yet.
+// copy on another machine, and each way copying can stop says so on the row. MemoryGitCopy wires it.
 import { CopyIcon, LockIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -44,6 +44,8 @@ export type GitCopyState =
 export function GitCopyRow({
   state,
   address,
+  upToDate,
+  projectNotes,
   includeProjects,
   onAddressChange,
   onIncludeProjectsChange,
@@ -57,6 +59,10 @@ export function GitCopyRow({
 }: {
   readonly state: GitCopyState;
   readonly address: string;
+  /** The last sync of an encrypted copy worked. */
+  readonly upToDate: boolean;
+  /** A company workspace chooses whether project notes are copied. */
+  readonly projectNotes: boolean;
   readonly includeProjects: boolean;
   readonly onAddressChange: (value: string) => void;
   readonly onIncludeProjectsChange: (value: boolean) => void;
@@ -94,7 +100,8 @@ export function GitCopyRow({
     encrypted: {
       text: (
         <>
-          <span className="text-success-foreground">Encrypted</span> · Up to date
+          <span className="text-success-foreground">Encrypted</span> ·{" "}
+          {upToDate ? "Up to date" : "Not up to date"}
         </>
       ),
       actions: (
@@ -160,10 +167,12 @@ export function GitCopyRow({
           onChange={(event) => onAddressChange(event.target.value)}
         />
       </label>
-      <label className="flex items-center gap-2 text-sm">
-        <Switch size="sm" checked={includeProjects} onCheckedChange={onIncludeProjectsChange} />
-        Include project notes
-      </label>
+      {projectNotes ? (
+        <label className="flex items-center gap-2 text-sm">
+          <Switch size="sm" checked={includeProjects} onCheckedChange={onIncludeProjectsChange} />
+          Include project notes
+        </label>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={onSave}>
           Save

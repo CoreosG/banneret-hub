@@ -4,7 +4,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
-import { MEMORY_REMOTE_UNCONFIRMED, type MemoryCopyEnvelope } from "@t3tools/contracts";
+import {
+  MEMORY_REMOTE_UNCONFIRMED,
+  MEMORY_SYNCED,
+  type MemoryCopyEnvelope,
+} from "@t3tools/contracts";
 import { formatNote, parseNote, scanMemory, isMemoryFileError, type MemoryScan } from "./files.ts";
 import {
   GIT_COPY_MARKER,
@@ -25,6 +29,8 @@ const HUB_FILE = /^(personal|[^/]+\/workspace|[^/]+\/project\/[^/]+)\/(MEMORY\.m
 const INDEX_MARK = "<!-- Banneret index -->";
 export const COPY_LOCKED =
   "This copy is encrypted. Unlock it with its recovery phrase to sync on this machine.";
+export const COPY_UNENCRYPTED =
+  "This repository is not encrypted. Set up encryption for it, or clear the address and save to start again.";
 
 const hash = (s: string | undefined) =>
   s === undefined ? "" : NodeCrypto.createHash("sha256").update(s).digest("hex");
@@ -361,10 +367,7 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
     const { marker } = repository;
     const required = open((s) => s.repo.encryption());
     // Plaintext goes only to a repository with no marker that this store never saw encrypted.
-    if (!marker && required)
-      throw new Error(
-        "This repository is not encrypted. Set up encryption for it, or clear the address and save to start again.",
-      );
+    if (!marker && required) throw new Error(COPY_UNENCRYPTED);
     if (marker) open((s) => s.repo.encrypt(marker.salt));
     const copyKey = marker && (await heldCopyKey(ctx, marker));
     if (marker && !copyKey) {
@@ -505,6 +508,6 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
                 s.repo.remember(url, r.folder, r.key, r.digest, r.digest);
           });
     }
-    return [...issues].join(" ") || "Memory synced.";
+    return [...issues].join(" ") || MEMORY_SYNCED;
   });
 }
