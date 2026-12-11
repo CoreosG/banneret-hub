@@ -290,7 +290,7 @@ export function MemoryPage(props: {
     MemoryView,
     "notes" | "chat" | "error" | "writable" | "apply" | "add" | "remove" | "undo"
   > &
-    Partial<Pick<MemoryView, "counts" | "toPersonal" | "fromPersonal">>;
+    Partial<Pick<MemoryView, "counts" | "toPersonal" | "fromPersonal" | "off">>;
   readonly layers?: readonly NewNote["scope"][];
   readonly title?: string;
   readonly back?: (() => void) | undefined;
