@@ -97,6 +97,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   - **Access:** the access this orchestrator has been given and the access it has given, each with a **Remove** action.
   - **Rules and skills:** the rules and skills in force, each with its source (the layer it comes from).
 - **R5.** A section with nothing in it is hidden. A tab with nothing to show says so in one line.
+  Agent decision, pending review: while the company's relay is unreachable, Setup shows **Machines** with one
+  notice line instead of hiding it, because a hidden section reads as having no machines.
 - **R6.** The panel remembers, for each person on this device, the open tabs, the active inner tab, which sections are
   collapsed and the width. Nothing is sent to the relay.
 - **R7.** On narrow windows, including a phone browser, the panel opens as a sheet over the thread.
