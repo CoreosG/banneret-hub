@@ -5,6 +5,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthSessionId,
+  CAPABILITIES_PATH,
   EnvironmentId,
   OrchestratorMcpFailure,
   ProjectId,
@@ -16,6 +18,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
@@ -44,6 +47,8 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { withThreadScope, withUpstreamOverrides } from "./agents/transport.ts";
+import { bindLocalThreadCli, threadWorkspaceFlag } from "./localThreadCli.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
@@ -74,7 +79,9 @@ const hidden = [
   },
   shellOf(unassigned),
 ];
-const everyShell = [...shells, ...hidden];
+/** A thread the company thread delegated, in its own workspace. */
+const companyChild = ThreadId.make("company-child");
+const everyShell = [...shells, ...hidden, shellOf(companyChild)];
 
 const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
   environmentId,
@@ -98,6 +105,32 @@ const client = caller({
   client: { sessionId: "cli", label: "A client", access: "full-access" },
 });
 
+/** The company's relay, answering that this machine's owner is a member. */
+const me = {
+  id: "owner",
+  login: "owner",
+  role: { id: "founder", name: "Founder" },
+  admission: "member",
+  permissions: [],
+} as const;
+const memberRelay = {
+  status: Effect.succeed({
+    state: "configured",
+    health: "healthy",
+    workspaceId: company.id,
+    relayOrigin: "https://relay.example",
+    machineId: "machine",
+    me,
+  }),
+  signedGet: (target: string) =>
+    Effect.succeed({
+      status: 200,
+      etag: undefined,
+      bytes: new Uint8Array(),
+      body: target === CAPABILITIES_PATH ? { me } : {},
+    }),
+} as unknown as RelayEnrolment;
+
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "tool-call-overrides-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -113,6 +146,7 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "tool-call-ove
 const makeServices = () => {
   const ran: string[] = [];
   const forwarded: string[] = [];
+  const dispatched: string[] = [];
   const layer = Layer.mergeAll(
     Layer.mock(ThreadManagementService)({
       getThreadShell: (id) => Effect.succeed(everyShell.find((shell) => shell.id === id) ?? null),
@@ -127,10 +161,18 @@ const makeServices = () => {
         Effect.succeed({
           thread: everyShell.find((shell) => shell.id === input.threadId)!,
           runtimeRequests: [{ id: "question", kind: "user_input", status: "pending" }],
+          turnItems: [{ type: "user_input_request", requestId: "question", questions: [] }],
         } as never),
-      dispatch: () => Effect.succeed({ sequence: 0 } as never),
+      dispatch: (command) =>
+        Effect.sync(() => {
+          dispatched.push(command.type);
+          return { sequence: 0 } as never;
+        }),
     }),
-    Layer.mock(OrchestratorV2)({}),
+    Layer.mock(OrchestratorV2)({
+      getThreadRecords: () => Effect.succeed({ thread: { guestShare: null } } as never),
+    }),
+    Layer.mock(BanneretEnrolment)({ relay: () => Effect.succeed(memberRelay) }),
     Layer.mock(ThreadSearch)({}),
     Layer.mock(ThreadImportService)({}),
     Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) }),
@@ -173,7 +215,7 @@ const makeServices = () => {
     ServerSettings.layerTest({ linkedEnvironmentsEnabled: true, threadGroupsEnabled: true }),
     NodeCrypto.layer,
   );
-  return { layer, ran, forwarded };
+  return { layer, ran, forwarded, dispatched };
 };
 
 /** Serves `registrations` over HTTP and returns a way to call their tools as `scope`. */
@@ -235,6 +277,7 @@ const setUp = Effect.fn("test.setUp")(function* (shared: boolean) {
   if (shared) {
     yield* put({ workspaces: [company] });
     yield* recordScratchOwner(companyThread, company.id);
+    yield* recordScratchOwner(companyChild, company.id);
     yield* recordScratchOwner(unassigned, UNASSIGNED_SCRATCH_OWNER);
   }
   // The tables the scoped views read, empty.
@@ -289,6 +332,80 @@ it.live.each([personaChat, personaChild, unassigned])(
         '"requestIds":["question"]',
       );
     }).pipe(overHttp),
+);
+
+it.live.each([personaChat, personaChild, unassigned])(
+  "keeps a hidden thread from forking itself over HTTP (%s)",
+  (self) =>
+    Effect.gen(function* () {
+      yield* setUp(true);
+      const { layer, dispatched } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+        threadCaller(self),
+        (yield* Layer.build(layer)) as never,
+        false,
+      );
+      const result = yield* call("t3_thread_transfer", { action: "fork", threadId: self });
+      expect(result).toContain('"isError":true');
+      expect(dispatched).toEqual([]);
+    }).pipe(overHttp),
+);
+
+it.live("reads a delegated thread in its own company workspace over HTTP", () =>
+  Effect.gen(function* () {
+    yield* setUp(true);
+    const { layer } = makeServices();
+    const call = yield* serve(
+      withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+      threadCaller(companyThread),
+      (yield* Layer.build(layer)) as never,
+      true,
+    );
+    expect(yield* call("t3_pending_request", { action: "list", threadId: companyChild })).toContain(
+      '"requestIds":["question"]',
+    );
+  }).pipe(overHttp),
+);
+
+// `t3 thread send` first asks whether the thread waits on a question, and answers it if so.
+it.live.each([
+  ["the person's CLI", Option.some(Option.none<string>()), '"requestIds":["question"]', true],
+  [
+    "the person's CLI, narrowed to another workspace",
+    Option.some(Option.some("personal")),
+    "That thread is in another workspace.",
+    false,
+  ],
+  ["another client", Option.none(), "The thread was not found.", false],
+] as const)("answers a company thread's question over HTTP as %s", ([, cli, listed, answers]) =>
+  Effect.gen(function* () {
+    yield* setUp(true);
+    const sql = yield* SqlClient;
+    yield* sql`CREATE TABLE auth_sessions (session_id TEXT, revoked_at TEXT, expires_at TEXT)`;
+    const { layer, dispatched } = makeServices();
+    const call = yield* serve(
+      withThreadScope(withUpstreamOverrides(McpHttpServer.layerThreadToolkit)) as never,
+      client,
+      (yield* Layer.build(layer)) as never,
+      true,
+    );
+    if (Option.isSome(cli))
+      yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+        Effect.provideService(threadWorkspaceFlag, cli.value),
+      );
+    expect(
+      yield* call("t3_pending_request", { action: "list", threadId: companyThread }),
+    ).toContain(listed);
+    const answered = yield* call("t3_pending_request", {
+      action: "respond",
+      threadId: companyThread,
+      requestId: "question",
+      answers: {},
+    });
+    if (!answers) expect(answered).toContain(listed);
+    expect(dispatched).toEqual(answers ? ["runtime-request.respond"] : []);
+  }).pipe(overHttp),
 );
 
 it.live.each(machines)(

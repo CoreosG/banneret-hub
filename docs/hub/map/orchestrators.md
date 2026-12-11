@@ -598,8 +598,8 @@ in their own workspace (`<name>`) and No project only." A copy an agent asks for
 through MCP, not by a person in the app. A person's menu has no such limit. Agent thread lists filter to the
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread. A thread hidden from every agent (a personal persona chat,
-a thread it delegated, or a No project thread nobody has assigned) still reaches itself
-[apps/server/src/banneret/agentWorkspaceThreads.ts].
+a thread it delegated, or a No project thread nobody has assigned) still reaches itself, but cannot fork, merge back,
+or move itself [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
 These limits apply to a tool call over any transport. An HTTP call carries the server's own unlimited services, so
 the Hub gives its limited ones to every call, not only to the tool when it is registered. Upstream's tools get the
@@ -636,7 +636,7 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   verified, nothing is granted and each thread keeps its own workspace
   [apps/server/src/banneret/crossWorkspace.ts; docs/banneret/grant-authority.md].
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Default and company
-  workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
+  workspaces. A `thread send` to a thread waiting on a question answers it, under the same rule. Enterprise access and MCP launches into Enterprise projects require a current member response
   from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
   owner. If Git confirms that the project folder has no repository or remote, the CLI uses the folder's claim.
   When a repository claim could apply, the CLI requires a verified identity or a confirmed absence.
