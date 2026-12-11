@@ -289,7 +289,8 @@ The codes are fixed: `malformed`, `search_query_too_long`, `secret_detected` (40
 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused` (401); `forbidden`, `network_identity_mismatch`, `feature_unavailable`, `not_offered` (403); `not_found` (404); `too_large` (413);
 `rate_limited`, `capacity` (429); `unavailable` (503); `internal` (500). `429` and `503` carry `Retry-After`. `message` is for
 people; clients act on `code` and `retryable` only. A write refused because a person's
-[private memory copy](memory-copies.md#capacity) is full is `capacity` with status 409 and is not retryable.
+[private memory copy](memory-copies.md#capacity) is full, or because they are at the limit on
+[orchestrator designation](#orchestrator-designations) records, is `capacity` with status 409 and is not retryable.
 
 **Body limit.** A request body over 1 MiB (1,048,576 bytes) is refused with 413 `too_large`. [Orchestrator]
 
@@ -324,6 +325,10 @@ machine: a machine cannot name another machine as holder. `DELETE` takes the cur
 query parameter so the request signature covers it; the rules are those of [memory copies](memory-copies.md): 428
 `revision_required` without it, 412 `revision_mismatch` when it does not match, 201 for a new record, and no tombstone
 after a delete. A DELETE of an empty slot is 404 `not_found`. The record holds no title, path or project name.
+
+A `PUT` that would exceed the relay's limit on a person's designation records answers 409 `capacity` and is not
+retryable, the same status and code as a full [private memory copy](memory-copies.md#capacity). The Hub must show
+the refusal and keep the current holder. It must not retry.
 
 The relay does not know whether a machine still holds the thread. A Hub that reads a record whose holder is not
 connected (see `GET /machines`) shows it as offline and never replaces it by itself. A relay that has not built these
