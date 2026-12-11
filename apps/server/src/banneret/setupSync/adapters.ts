@@ -70,8 +70,11 @@ export const safeName = (name: string) =>
 export const unsupportedName = (label: string, index: number) =>
   `${label} with an unsupported name (${index})`;
 
+// After a key word, `:` or `=` starts a value. A space does only before a word that looks like one
+// (six or more characters with a digit), so prose such as "the secret store" or "never print a token"
+// is not taken for a credential, while "password hunter2" or "token is 1234abcd" still is.
 const credential =
-  /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]|\s)\s*["']?[^\s$]|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
+  /(?:bearer\s+|-----BEGIN |[a-z][a-z\d+.-]*:\/\/[^/\s]+@|(?:api[-_ ]?key|token|password|passwd|secret|authorization|credential|cookie|private[-_]?key)\s*["']?\s*(?:[:=]\s*["']?[^\s$]|\s+(?:(?:is|was)\s+)?["']?(?![$"'])(?=[^\s"']*\d)[^\s"']{6,})|\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
 
 const opaqueToken =
   /\b(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Z])(?=[A-Za-z0-9+_-]*[a-z])[A-Za-z0-9+_-]{36,}\b/;
