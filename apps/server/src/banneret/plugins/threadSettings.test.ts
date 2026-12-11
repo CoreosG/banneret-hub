@@ -43,7 +43,7 @@ import * as Workspaces from "../Workspaces.ts";
 import { claimedBoxes, refuseMemory, withPendingGrant } from "../memory/memoryGrant.ts";
 import {
   callSetting,
-  companyRefuses,
+  companyRefusal,
   forgetThreadMemorySetting,
   OfferedBuiltins,
   personStartedTurn,
@@ -445,6 +445,9 @@ it.effect("an unreadable company policy or an unknown workspace means Ask", () =
   run(
     Effect.gen(function* () {
       expect(yield* row("company", "relay")).toEqual({ value: "ask", source: "unavailable" });
+      expect(yield* set("company", "relay", "auto").pipe(Effect.flip)).toMatchObject({
+        message: COULD_NOT_READ,
+      });
       expect(yield* row("company", "banneret_chat_post")).toEqual({
         value: "ask",
         source: "unavailable",
@@ -478,13 +481,20 @@ const enrolment = (join?: { featurePolicy?: BanneretFeaturePolicy; damaged?: boo
     }),
   });
 };
-const refused = (...threadIds: ReadonlyArray<string>) =>
+const refusal = (threadId: string) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
-    return yield* Effect.filter(threadIds, (id) =>
-      companyRefuses(threads, ThreadId.make(id), "banneret", "banneret_chat_post"),
+    return yield* companyRefusal(
+      threads,
+      ThreadId.make(threadId),
+      "banneret",
+      "banneret_chat_post",
     );
   });
+const refused = (...threadIds: ReadonlyArray<string>) =>
+  Effect.filter(threadIds, (id) => Effect.map(refusal(id), (message) => message !== undefined));
+const COULD_NOT_READ =
+  "Your company's settings couldn't be read, so this is blocked until they can. Try again shortly or ask an admin.";
 const everyKind = {
   company: { projectId: company, turn: {} },
   mine: { turn: {} },
@@ -501,6 +511,8 @@ it.effect.each([
     // A thread whose owner cannot be told may be the company's.
     Effect.gen(function* () {
       expect(yield* refused(...Object.keys(everyKind))).toEqual(["company", "lost"]);
+      // The person cannot change anything, so the agent is not told to ask them to.
+      expect(yield* refusal("company")).toBe(COULD_NOT_READ);
     }).pipe(enrolment(join)),
     everyKind,
   ),

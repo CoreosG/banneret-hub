@@ -182,9 +182,10 @@ case), when it is a command with that address as an argument, or when it is name
 
 **When the lookup fails.** If the Hub cannot read who owns a thread, the company's saved sources, or the
 company's feature policy (it does not parse or verify, or the saved join is damaged), the new agent session gets
-a company's limits and the error is logged once. A readable policy that turns plugins or provider integrations
-off is not a failure: the session gets no company servers and the person's own stay on. A person's own plugin
-switches are not applied when a session starts. After a failed lookup no copy can be told apart, so all of the
+a company's limits and the error is logged once. Turning plugins or provider integrations off, by a readable
+company policy or by the person's own switch for the workspace, is not a failure: the session gets none of the
+servers that switch covers, and the person's own MCP servers stay on [apps/server/src/banneret/Features.ts;
+apps/server/src/orchestration-v2/runtimeLayer.ts]. After a failed lookup no copy can be told apart, so all of the
 person's MCP servers are off in Claude, Codex and OpenCode. Antigravity leaves out the ones in T3's settings and
 refuses calls to the ones in its own, and offers no "Allow for this thread". Cursor runs as in an Enterprise
 workspace. Codex does not start if it has a server it cannot switch off (a dot or `=` in its name). OpenCode 1.x

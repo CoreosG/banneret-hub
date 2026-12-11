@@ -1,6 +1,5 @@
-// What a session started by the real runtime layer gets. As in server.ts, the feature service is not
-// there: `Features.layer` is provided in banneret/routes.ts, above the layer that issues sessions.
-// The harness repeats the one in ThreadMove.runtime.test.ts.
+// What a session started by the real runtime layer gets, under the company's locks and the person's
+// own switches. The harness repeats the one in ThreadMove.runtime.test.ts.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -24,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
@@ -43,6 +43,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { Features } from "../Features.ts";
 import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { external, ORIGIN } from "../sources/company.testkit.ts";
@@ -53,8 +54,10 @@ import { put } from "../Workspaces.ts";
 const environment = "environment:mcp-test";
 const COMPANY = ProjectId.make("session-start-company");
 const PERSONAL = ProjectId.make("session-start-personal");
+const SOLO = ProjectId.make("session-start-solo");
 const roots = new Map([
   [COMPANY, "/tmp/session-start/company"],
+  [SOLO, "/tmp/session-start/solo"],
   [PERSONAL, "/tmp/session-start/personal"],
 ]);
 const projects = [...roots].map(([id, workspaceRoot]) => ({
@@ -80,6 +83,13 @@ const layerEnrolment = Layer.succeed(BanneretEnrolment, {
       relayOrigin: ORIGIN,
       machineId: "m_1",
       label: "machine-a",
+      me: {
+        id: "member-1",
+        login: "member-1",
+        admission: "member" as const,
+        permissions: [],
+        role: { id: "staff", name: "Staff" },
+      },
     })),
 });
 
@@ -172,6 +182,13 @@ const startSession = Effect.fn("Test.startSession")(function* (name: string, pro
         projectKeys: [`path:${environment}:${roots.get(COMPANY)}`],
         relay: { origin: ORIGIN, displayName: "Example" },
       },
+      {
+        id: "solo-fixture",
+        name: "Side project",
+        kind: "solo",
+        updatedAt: "2026-01-01T00:00:00Z",
+        projectKeys: [`path:${environment}:${roots.get(SOLO)}`],
+      },
     ],
   });
   yield* writeSavedOwnership(ORIGIN, {
@@ -228,15 +245,38 @@ const startSession = Effect.fn("Test.startSession")(function* (name: string, pro
   });
   const set = vi.spyOn(yield* McpProviderSessions.McpProviderSessions, "set");
   yield* Effect.addFinalizer(() => Effect.sync(() => set.mockRestore()));
-  yield* (yield* ProviderSessionManager.ProviderSessionManagerV2)
-    .open({
-      threadId,
-      providerSessionId: ProviderSessionId.make(name),
-      modelSelection,
-      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd() },
-    })
-    .pipe(Effect.exit);
-  return set.mock.calls[0]![0].soloPlugins!;
+  yield* (
+    (yield* ProviderSessionManager.ProviderSessionManagerV2)
+      .open({
+        threadId,
+        providerSessionId: ProviderSessionId.make(name),
+        modelSelection,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        },
+      })
+      // The session must take its switches from the runtime layer, not from whoever asks for it.
+      .pipe(Effect.provideService(Features, Features.defaultValue()), Effect.exit)
+  );
+  return set.mock.calls.findLast(([session]) => session.threadId === threadId)![0].soloPlugins!;
+});
+
+/** The person's own switch for one of their workspaces, as the settings screen saves it. */
+const choose = (workspaceId: string, feature: "plugins" | "providerIntegrations", on: boolean) =>
+  Effect.flatMap(Features, (features) => features.set({ workspaceId, feature, enabled: on }));
+
+/** Installs one plugin in the Solo workspace, as adding it in settings does. */
+const installSoloPlugin = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.make;
+  yield* secrets.set(
+    // "solo-plugins-" and the SHA-256 of the workspace id.
+    "solo-plugins-b8cdf0aa02d12879085aa1f1eefbbda4cc71c0ab7319cb8fb4851e7f9d73aa00",
+    new TextEncoder().encode(
+      '[{"manifest":{"source":"notes","description":"Notes","auth":"service","capabilities":["search"]},"endpoint":"https://plugin.fixture.test/mcp","token":"fixture"}]',
+    ),
+  );
 });
 
 it.layer(layerRuntime)("a session started by the runtime layer", (it) => {
@@ -264,13 +304,48 @@ it.layer(layerRuntime)("a session started by the runtime layer", (it) => {
       }),
   );
 
+  it.effect.each(["plugins", "providerIntegrations"] as const)(
+    "gets no company servers while the person has %s switched off",
+    (feature) =>
+      Effect.gen(function* () {
+        featurePolicy = {};
+        yield* startSession(`before-${feature}`, COMPANY);
+        yield* choose("ent-fixture", feature, false);
+
+        const off = yield* startSession(`own-off-${feature}`, COMPANY);
+        yield* choose("ent-fixture", feature, true);
+        const on = yield* startSession(`own-on-${feature}`, COMPANY);
+
+        expect(off.companyWorkspace).toBe(true);
+        expect(off.pluginClaude).toEqual({});
+        expect(Object.keys(on.pluginClaude!)).toEqual(["co-fixture-gw"]);
+      }),
+  );
+
+  it.effect("gives a Solo workspace its plugins only while the person has them switched on", () =>
+    Effect.gen(function* () {
+      yield* installSoloPlugin;
+      const before = yield* startSession("solo-before", SOLO);
+      yield* choose("solo-fixture", "plugins", false);
+
+      const off = yield* startSession("solo-off", SOLO);
+      yield* choose("solo-fixture", "plugins", true);
+      const on = yield* startSession("solo-on", SOLO);
+
+      expect(Object.keys(before.pluginClaude!)).toEqual(["banneret-plugin-notes"]);
+      expect(off.pluginClaude).toEqual({});
+      expect(Object.keys(on.pluginClaude!)).toEqual(["banneret-plugin-notes"]);
+    }),
+  );
+
   it.effect("keeps a personal chat personal under a company's locks", () =>
     Effect.gen(function* () {
       featurePolicy = { plugins: { enabled: false } };
 
       const plugins = yield* startSession("personal", PERSONAL);
 
-      expect(plugins).toMatchObject({ companyWorkspace: false, pluginClaude: {} });
+      expect(plugins.companyWorkspace).toBe(false);
+      expect(plugins.pluginClaude).toEqual({});
     }),
   );
 });
