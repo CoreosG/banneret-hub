@@ -8,7 +8,7 @@ interface CompanyPerson {
   readonly me: { readonly id: string; readonly login: string };
   readonly desk: Pick<
     PersonaDesk,
-    "heartbeat" | "feature" | "personal" | "duty" | "create" | "sendToolCalls"
+    "heartbeat" | "feature" | "personal" | "duty" | "seat" | "create" | "sendToolCalls"
   >;
   /** A signed call to the relay, answering with the reply body. */
   readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;

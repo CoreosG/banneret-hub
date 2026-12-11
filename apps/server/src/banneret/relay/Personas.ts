@@ -1009,6 +1009,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
 
   /** What the duty loop may do with the duties this machine holds. */
   const duty = {
+    /** Who this machine holds the persona's duty as. */
+    operator: (personaId: string) => sessions.get(personaId)?.operatorId,
     held: () =>
       [...sessions].map(([personaId, { proof, note, log, plan }]) => ({
         personaId,
@@ -1329,6 +1331,33 @@ export function makePersonaDesk(relay: PersonaRelay) {
     }),
   };
 
+  /** True while the company shows the person this machine is joined as holding the duty. */
+  const seatHeld = (personaId: string, operatorId: string) =>
+    Effect.map(
+      entryOf(personaId),
+      (entry) => operatorId === meId && entry.duty?.operator.id === operatorId,
+    );
+  /**
+   * Duty runs the person's own other machine sends to this shared one. This machine holds no duty,
+   * so the company admits each turn as a personal session of the person on duty.
+   */
+  const seat = {
+    held: seatHeld,
+    open: Effect.fn("BanneretPersonas.openSeatRun")(function* (
+      chatId: string,
+      personaId: string,
+      model: PersonaHubModel,
+      operatorId: string,
+    ) {
+      if (!(yield* seatHeld(personaId, operatorId))) return yield* refused({ kind: "notHolding" });
+      const context = yield* open(chatId, personaId, model);
+      if (dutyPlan(context.bundle.settings).runsOn !== "shared")
+        return yield* refused({ kind: "forbidden" });
+      // The run's report goes to whoever asked, so the person's own notes stay out of it.
+      return { ...context, notes: context.notes.filter(({ shared }) => shared) };
+    }),
+  };
+
   return {
     /** Off until the relay advertises personas; refusals come back as results, never failures. */
     run: (action: PersonaHubAction): Effect.Effect<PersonaHubResult> =>
@@ -1367,6 +1396,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     toolCallsWaiting: toolCalls.woken,
     personal,
     duty,
+    seat,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
     interval: () => (feature === null ? 60_000 : heartbeatMillis(feature)),
     /** Resolves when something asks for a beat now (a new hold, a reload, a changed interval). */
