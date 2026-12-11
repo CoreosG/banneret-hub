@@ -105,16 +105,27 @@ export function makeToolCallQueue(relay: Pick<PersonaRelay, "post" | "toolCalls"
         };
       }).pipe(Effect.asVoid),
     /** Saves one call, under the chat's live session or the one it had before a restart. */
-    add: (chatId: string, call: { callId: string; tool: string }, live: ChatSession | undefined) =>
-      change((calls) => {
+    add: Effect.fn("BanneretPersonas.saveToolCall")(function* (
+      chatId: string,
+      call: { readonly callId: string; readonly tool: string },
+      live: ChatSession | undefined,
+    ) {
+      let dropped: string | undefined;
+      yield* change((calls) => {
         const session = live ?? calls.sessions[chatId];
-        if (!session || calls.unsent.some(({ callId }) => callId === call.callId)) return calls;
+        if (!session) {
+          dropped = "its chat has no relay session";
+          return calls;
+        }
+        if (calls.unsent.some(({ callId }) => callId === call.callId)) return calls;
         const { personaId, proof } = session;
-        return {
-          ...calls,
-          unsent: [...calls.unsent, { ...call, personaId, proof }].slice(-KEPT_CALLS),
-        };
-      }).pipe(Effect.andThen(Effect.sync(wake))),
+        const unsent = [...calls.unsent, { ...call, personaId, proof }];
+        if (unsent.length > KEPT_CALLS) dropped = "too many are waiting";
+        return { ...calls, unsent: unsent.slice(-KEPT_CALLS) };
+      });
+      if (dropped) yield* Effect.logWarning(`A persona tool call will not be recorded: ${dropped}`);
+      wake();
+    }),
     send,
     wake,
     /** Resolves when something asks for a send now. */

@@ -1216,7 +1216,7 @@ starts with `persona-chat-`, a namespace only the server creates
   | none        | a tool call finishes                                     | saved, under the chat's relay session |
   | saved       | the relay records it                                     | gone                                  |
   | saved       | the relay cannot be reached, or its answer is lost       | saved; sent again every minute        |
-  | saved       | the relay answers again, or the Hub starts               | sent                                  |
+  | saved       | the Hub restarts                                         | saved; sent once the relay answers    |
   | saved       | sent a second time                                       | the relay keeps one entry for it      |
   | saved       | the relay refuses it, such as after a permission is lost | dropped, with a line in the Hub's log |
   | saved       | 1,000 newer calls are waiting                            | dropped, oldest first                 |

@@ -93,6 +93,7 @@ it.layer(layer)("persona chat actions", (it) => {
 
 /** What reached the relay's audit log, and whose lineage was read. */
 const audited: Array<ReadonlyArray<string>> = [];
+const uses = new Set<string>();
 const lineageReads: string[] = [];
 const auditLayer = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({
@@ -108,8 +109,11 @@ const auditLayer = Layer.mergeAll(
     personaDesk: () =>
       Effect.succeed({
         personal: {
-          toolUsed: (chatId: string, tool: string) =>
-            Effect.sync(() => void audited.push([chatId, tool])),
+          toolUsed: (chatId: string, tool: string, use: string) =>
+            Effect.sync(() => {
+              uses.add(use);
+              audited.push([chatId, tool]);
+            }),
         },
       } as unknown as PersonaDesk),
   }),
@@ -162,6 +166,11 @@ it.layer(auditLayer)("persona audit", (it) => {
         ["persona-chat-1", "web_search"],
         ["persona-chat-1", "command_execution"],
       ]);
+      // Two threads can give their calls the same item id: they are still two calls.
+      yield* audit(toolCall("persona-chat-1", "item_0", "web_search"));
+      yield* audit(toolCall("child-thread", "item_0", "web_search"));
+      expect(audited).toHaveLength(5);
+      expect(uses.size).toBe(5);
       // A thread's lineage is read once.
       yield* audit(toolCall("someone-else", "another", "file_change"));
       expect(lineageReads).toEqual(["child-thread", "child-of-child", "someone-else"]);

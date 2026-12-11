@@ -477,16 +477,18 @@ export const makePersonaAudit = Effect.sync(() => {
     const item = event.payload;
     const tool = toolOfItem(item);
     if (!tool || (item.status !== "completed" && item.status !== "failed")) return;
-    if (recorded.has(item.id)) return;
+    // A provider's item ids repeat between threads, so a call is named by its thread and run too.
+    const use = [event.threadId, item.runId, item.id].join(" ");
+    if (recorded.has(use)) return;
     const chatId = yield* chatIdFor(event.threadId);
     if (!chatId) return;
-    recorded.add(item.id);
+    recorded.add(use);
     keep(recorded);
     const chat = yield* chatOf(chatId);
     if (!chat) return;
     const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
     // Under the chat's own relay session: a delegated thread has none.
-    if (desk) yield* desk.personal.toolUsed(chatId, tool, item.id);
+    if (desk) yield* desk.personal.toolUsed(chatId, tool, use);
   });
 });
 
