@@ -162,9 +162,7 @@ it("says why a thread cannot be shown, and opens a company one once the device i
   stack.use(
     installFakeEnvironment([held], { extraProjects: [{ id: held.projectId, title: "held" }] }),
   );
-  // The thread asks again five seconds after it was refused.
-  await expect
-    .element(page.getByText("held-thread: question 0"), { timeout: 10_000 })
-    .toBeVisible();
+  // Asked for again at once: the next timed retry is five seconds after the refusal.
+  await expect.element(page.getByText("held-thread: question 0"), { timeout: 3_000 }).toBeVisible();
   await expect.element(prompt).not.toBeInTheDocument();
 });
