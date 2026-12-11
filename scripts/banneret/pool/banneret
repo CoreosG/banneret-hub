@@ -195,17 +195,19 @@ def main():
                 bookings.end_accounts({s["name"] for s in recorded if not in_service(s)}, recorded)
             all_seats = [s for s in recorded if in_service(s)]
             seats = [s for s in all_seats if s["ready"]]
+            # A seat being removed stays listed, as suspended, until its login is locked.
+            listed = seats + [s for s in recorded if s.get("removing")]
             flags = previous.get("flags", ())
             quotas = []
             for flag, scale in (("-b", 1024), ("-i", 1)):
                 report = ""
-                if seats and root == Path("/") and mounted(run, Path(IMAGE), Path(HOMES)):
+                if listed and root == Path("/") and mounted(run, Path(IMAGE), Path(HOMES)):
                     report = run("xfs_quota", "-x", "-c", f"report -p -n -N {flag}", HOMES)
                 elif root != Path("/"):
                     path = root / ("quota" + flag)
                     report = path.read_text() if path.exists() else ""
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
-            facts = collect(root, config, warnings, seats, quotas, history, utc(),
+            facts = collect(root, config, warnings, listed, quotas, history, utc(),
                             oom_kill="oom_kill" in previous.get("flags", ()))
             if personal:
                 runtime = personal_pool.describe(runner)

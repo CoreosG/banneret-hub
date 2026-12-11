@@ -35,7 +35,23 @@ export const PoolFounderAction = S.Union([
   S.Struct({ action: S.Literal("limits"), requested: PoolCeilings }),
 ]);
 export type PoolFounderAction = typeof PoolFounderAction.Type;
+/** A seat a shared machine reports. */
+export const PoolSeat = S.Struct({
+  hostId: S.String,
+  personId: S.String,
+  /** The relay's number for the seat, the same for as long as the host reports it. */
+  number: S.Int.check(S.isGreaterThan(0)),
+  /** The person's sandboxes running on that host. */
+  sandboxes: S.Int.check(S.isGreaterThanOrEqualTo(0)),
+  /** The host is removing the seat: it reports it as suspended. */
+  removing: S.Boolean,
+  /** When the host sent the report that lists the seat. */
+  reportedAt: S.String,
+});
+export type PoolSeat = typeof PoolSeat.Type;
 export const PoolFounderView = S.Struct({
+  /** Absent from a relay that does not list seats. */
+  seats: S.optionalKey(S.Array(PoolSeat)),
   enrolments: S.Array(S.Struct({ pairingId: S.String, hostId: S.String })),
   hosts: S.Array(
     S.Struct({

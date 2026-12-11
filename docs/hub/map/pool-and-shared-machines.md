@@ -281,8 +281,8 @@ Requests and approvals persist in the relay store. Seat rows are rebuilt from ea
 `/opt/banneret-pool/banneret pool seat-remove <person> --apply` [scripts/banneret/pool/provision.py, `remove_seat`].
 It touches only that seat, and running it again finishes a removal that stopped part way.
 
-1. The seat is marked `removing`. It takes no new sandbox, and the pool service ends its bookings through
-   normal cleanup. The command waits up to two minutes for that.
+1. The seat is marked `removing`. It takes no new sandbox, the host reports it as `suspended`, and the pool
+   service ends its bookings through normal cleanup. The command waits up to two minutes for that.
 2. The seat service is stopped and disabled, the account is locked, expired and given no shell, its processes
    end, and its unit and slice limits are removed.
 3. The seat is marked `removed`. The next host report leaves it out, so the relay drops its row and its place
@@ -303,6 +303,15 @@ It touches only that seat, and running it again finishes a removal that stopped 
 | removed                     | `seat-remove --purge`, no machine left to revoke    | purged   |
 
 No timer suspends, expires or purges a seat.
+
+**From the app.** When the relay lists seats, **Offer a machine** shows them per host. **Remove…** previews the
+removal, with deleting files as a separate tick, then shows the two commands to run on the host: the preview and
+`--apply`. The app runs nothing there. After **I've run it** the seat reads **Removing** and the page re-reads
+every 15 s: a seat no longer listed is reported removed, with a way to what to do if the command could not leave
+the company; **Show command** on a seat still reported more than three minutes later says to run it again. What
+the admin said they ran is kept in the window only; a removal the host reports shows as Removing to anyone. A seat whose person ID is not a plain name is not listed, since the ID goes into a root command.
+A relay that sends no seat list shows nothing new
+[apps/web/src/banneret/SeatRemovalControls.tsx, seatRemoval.logic.ts].
 
 ### Sandboxes
 

@@ -3750,6 +3750,28 @@ components:
       - hosts
       - requests
       properties:
+        seats:
+          description: Seats the hosts report. Absent from a relay that does not list them.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [hostId, personId, number, sandboxes, removing, reportedAt]
+            properties:
+              hostId: {$ref: '#/components/schemas/Id'}
+              personId: {$ref: '#/components/schemas/Id'}
+              number:
+                type: integer
+                minimum: 1
+                description: The relay's number for the seat, unique on its host and unchanged while the host reports it.
+              sandboxes:
+                type: integer
+                minimum: 0
+                description: The person's sandboxes running on that host.
+              removing:
+                type: boolean
+                description: The host is removing the seat, which it reports as suspended until the removal is done.
+              reportedAt: {$ref: '#/components/schemas/Timestamp'}
         enrolments:
           type: array
           items:

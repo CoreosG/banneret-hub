@@ -3019,6 +3019,12 @@ Recompute effective switches and ceilings immediately and on every report.
 Warnings continue to come from the pool configuration.
 
 Workspace request rows identify the request, host, requester and state (asked or approved).
+A relay may also list `seats`: each seat the hosts report, with its host, `personId`, a `number` unique on that
+host that stays while the host reports the seat, the person's running `sandboxes` there, whether the host is
+`removing` it, and `reportedAt`, the time of the host report that lists it. The Hub shows seats and how to remove one only when the list is sent.
+Removal itself is a command the host administrator runs; the relay has no call for it. A host lists a seat
+being removed as `suspended` until the removal is done.
+
 Only the management response exposes the seat requester's `personId`, which is required even if
 `showNames` is off so a `pool.manage` caller can approve the right request and prepare the seat.
 POST `{action:"approve",requestId}` to reserve a workspace within effective capacity.

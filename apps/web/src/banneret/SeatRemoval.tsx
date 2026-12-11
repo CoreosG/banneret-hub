@@ -1,6 +1,6 @@
 // Banneret Hub: removing a seat from a shared machine, on Offer a machine. The app shows what removal
 // will do and the command to run there; it does not run it, since that needs administrator rights on
-// that machine. Not wired yet: the page has no call that lists seats.
+// that machine. Props-driven; SeatRemovalControls.tsx wires it.
 import {
   ClockIcon,
   CopyIcon,
@@ -87,13 +87,33 @@ export function SeatList({
   );
 }
 
-export function SeatRemovedAlert({ seat }: { readonly seat: number }) {
+export function SeatRemovedAlert({
+  seat,
+  deletedFiles = false,
+  onProblem,
+}: {
+  readonly seat: number;
+  readonly deletedFiles?: boolean;
+  /** The command can still fail after the seat leaves the list: it leaves the company last. */
+  readonly onProblem?: () => void;
+}) {
   return (
     <Alert variant="success">
       <CircleCheckIcon />
       <AlertTitle>Seat {seat} removed</AlertTitle>
       <AlertDescription>
-        Its files are kept on the machine. Its place is free for a new seat.
+        {deletedFiles
+          ? "The command deletes its files last."
+          : "Its files are kept on the machine."}{" "}
+        Its place is free for a new seat.
+        {onProblem ? (
+          <>
+            {" "}
+            <button type="button" className="underline underline-offset-2" onClick={onProblem}>
+              The command said it couldn't leave the company
+            </button>
+          </>
+        ) : null}
       </AlertDescription>
     </Alert>
   );
@@ -258,6 +278,7 @@ export function SeatRemovalProblemDialog({
   problem,
   company,
   personId,
+  deleteFiles = false,
   onCopy,
   onOpenMachines,
   onClose,
@@ -267,6 +288,7 @@ export function SeatRemovalProblemDialog({
   readonly problem: "stopped" | "stillInCompany";
   readonly company: string;
   readonly personId: string;
+  readonly deleteFiles?: boolean;
   readonly onCopy: (value: string) => void;
   readonly onOpenMachines: () => void;
   readonly onClose: () => void;
@@ -298,7 +320,7 @@ export function SeatRemovalProblemDialog({
                     It picks up where it stopped. Steps already done are skipped.
                   </AlertDescription>
                 </Alert>
-                <CommandLine value={command(personId, false, true)} onCopy={onCopy} />
+                <CommandLine value={command(personId, deleteFiles, true)} onCopy={onCopy} />
               </>
             ) : (
               <>
