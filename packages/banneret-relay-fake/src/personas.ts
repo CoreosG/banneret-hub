@@ -240,8 +240,10 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
   ) => {
     if (Date.parse(input.expiresAt) <= now())
       access.fail("persona_grant_condition_failed", "The grant has expired.");
-    const companyConditions = Object.hasOwn(p.config.delegatePermissions, input.permission)
-      ? p.config.delegatePermissions[input.permission]
+    // Only the approved bundle delegates; a version still waiting for approval changes nothing.
+    const delegated = (p.approvedHash && p.bundles.get(p.approvedHash)?.delegatePermissions) || {};
+    const companyConditions = Object.hasOwn(delegated, input.permission)
+      ? delegated[input.permission]
       : undefined;
     if (!companyConditions || !access.has(operator.id, input.permission))
       return access.fail("forbidden", "The persona cannot delegate this permission.");

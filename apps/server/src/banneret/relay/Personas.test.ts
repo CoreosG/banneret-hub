@@ -2,6 +2,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type {
   PersonaHubAction,
+  PersonaHubDelegation,
   PersonaHubResult,
   PersonaHubSettingsChange,
 } from "@t3tools/contracts";
@@ -727,26 +728,73 @@ describe("persona settings", () => {
     }),
   );
 
-  it.effect("saves what the persona may delegate, replacing the whole list", () =>
-    Effect.gen(function* () {
-      const { people } = yield* company();
-      const save = (change: PersonaHubSettingsChange) =>
-        Effect.promise(() => people.ada.run({ kind: "saveSettings", personaId: release, change }));
-      const delegations = [
-        {
-          permission: "merge.approve",
-          conditions: [
-            { kind: "checks_passed" as const },
-            { kind: "requester_role" as const, role: "staff" },
-          ],
-        },
-        { permission: "deploy.run", conditions: [] },
-      ];
-      expect(settingsOf(yield* save({ delegations })).delegations).toEqual(delegations);
-      // Another setting leaves them as they are.
-      expect(settingsOf(yield* save({ showUsage: true })).delegations).toEqual(delegations);
-      expect(settingsOf(yield* save({ delegations: [] })).delegations).toEqual([]);
-    }),
+  it.live("keeps what the persona may delegate in the bundle, waiting for approval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { people } = yield* company();
+        const { ada, ria } = people;
+        const run = (action: PersonaHubAction, as = ada) => Effect.promise(() => as.run(action));
+        const delegations: ReadonlyArray<PersonaHubDelegation> = [
+          {
+            permission: "merge.approve",
+            conditions: [{ kind: "checks_passed" }, { kind: "requester_role", role: "staff" }],
+          },
+          { permission: "deploy.run", conditions: [] },
+        ];
+        const delegate = (baseHash: string, list = delegations, as = ada) =>
+          run({ kind: "saveDelegations", personaId: release, baseHash, delegations: list }, as);
+
+        const first = settingsOf(yield* run({ kind: "settings", personaId: release })).bundle!;
+        expect(first.delegations).toEqual([]);
+        expect(yield* delegate(first.hash, delegations, ria)).toEqual({ kind: "forbidden" });
+
+        const saved = settingsOf(yield* delegate(first.hash));
+        expect(saved).toMatchObject({
+          approvedVersion: 1,
+          pending: { version: 2, changesDelegations: true },
+          bundle: { instructions: first.instructions, tools: first.tools, delegations },
+        });
+        // An edit that started from the version before is not allowed to replace this one.
+        expect(yield* delegate(first.hash, [])).toEqual({ kind: "changed" });
+        const bundleHash = saved.bundle!.hash;
+        expect(
+          settingsOf(yield* run({ kind: "approveBundle", personaId: release, bundleHash })),
+        ).toMatchObject({ approvedVersion: 2, pending: null });
+        // The approved hash covers the delegations, so a chat still opens on it.
+        expect(yield* ada.desk.personal.open("persona-chat-1", release, model)).toMatchObject({
+          bundle: { delegatePermissions: { "deploy.run": [] } },
+        });
+
+        // Taking them all away gives the first version's content, and still makes one to approve.
+        expect(settingsOf(yield* delegate(bundleHash, []))).toMatchObject({
+          approvedVersion: 2,
+          pending: { version: 3, changesDelegations: true },
+          bundle: { instructions: first.instructions, delegations: [] },
+        });
+
+        // Restoring brings them back, and editing the rest of the bundle keeps them.
+        const restored = settingsOf(
+          yield* run({ kind: "restoreBundle", personaId: release, bundleHash }),
+        );
+        expect(restored).toMatchObject({
+          pending: { version: 4, changesDelegations: false },
+          bundle: { delegations },
+        });
+        const edited = yield* run({
+          kind: "saveBundle",
+          personaId: release,
+          baseHash: restored.bundle!.hash,
+          instructions: "Check the dates.",
+          skills: [],
+          tools: [],
+          settings: "",
+        });
+        expect(settingsOf(edited)).toMatchObject({
+          pending: { version: 5, changesDelegations: false },
+          bundle: { instructions: "Check the dates.", delegations },
+        });
+      }),
+    ),
   );
 
   it.effect("says so when an edit puts an earlier version's content back", () =>
