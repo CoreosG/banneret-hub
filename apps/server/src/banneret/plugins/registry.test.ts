@@ -727,7 +727,10 @@ it.live.each([true, false])(
           unguarded,
           // The list for a whole workspace reads these; one thread's does not.
           Effect.provide(
-            Layer.merge(Layer.mock(ManagedProjectFolders)({}), Layer.mock(OrchestratorV2)({})),
+            Layer.merge(
+              Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+              Layer.mock(OrchestratorV2)({}),
+            ),
           ),
         );
         const mainCard = Option.getOrThrow(asked)!;
