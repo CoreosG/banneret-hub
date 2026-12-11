@@ -245,6 +245,8 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     ...ProjectCreatePayload.fields,
+    // Banneret Hub: create beside an archived project on the same folder, leaving it archived.
+    startFresh: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("project.update"),

@@ -139,18 +139,19 @@ export function resolveProjectPathForDispatch(
   return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
 }
 
-export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(
-  projects: ReadonlyArray<T>,
-  candidatePath: string,
-): T | undefined {
+/** The project on a folder: the one in use, else an archived one. */
+export function findProjectByPath<
+  T extends { workspaceRoot?: string; cwd?: string; archivedAt?: string | null | undefined },
+>(projects: ReadonlyArray<T>, candidatePath: string): T | undefined {
   const normalizedCandidate = normalizeProjectPathForComparison(candidatePath);
   if (normalizedCandidate.length === 0) {
     return undefined;
   }
-  return projects.find((project) => {
+  const matches = projects.filter((project) => {
     const cwd = project.workspaceRoot ?? project.cwd;
     return cwd ? normalizeProjectPathForComparison(cwd) === normalizedCandidate : false;
   });
+  return matches.find((project) => project.archivedAt == null) ?? matches[0];
 }
 
 export function isScratchProject(

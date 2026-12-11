@@ -137,4 +137,17 @@ describe("project removal confirmation", () => {
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
   });
+
+  it("says what removing a whole project deletes and what it keeps", () => {
+    const note = "Deletes the project entry and its threads. Files on disk are not touched.";
+    const plan = planProjectRemoval({
+      members: [local],
+      groupMemberCount: 1,
+      hasOtherMembers: false,
+      displayName: "Repo",
+      threads: [],
+      wholeProjectNote: note,
+    });
+    expect(plan.confirmationMessage.split("\n")).toContain(note);
+  });
 });

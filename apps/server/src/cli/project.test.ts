@@ -338,7 +338,7 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
 });
 
 it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, named: false }])(
-  "adding an archived project's folder again unarchives it and $label",
+  "--restore-archived unarchives the project on the folder and $label",
   ({ args, expectedTitle, named }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -360,6 +360,7 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
         "project",
         "add",
         workspaceRoot,
+        "--restore-archived",
         ...args,
         ...(named ? ["--track", kept.path, "--track", added.path] : []),
         "--base-dir",
@@ -384,6 +385,59 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
         ],
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+const archiveFixtureProject = Effect.fn("ProjectCliTest.archiveFixtureProject")(function* () {
+  const fixture = yield* makeProjectLookupFixture();
+  yield* withProjectService(fixture.baseDir, (projects) =>
+    projects.update({
+      commandId: CommandId.make("project-cli-archive"),
+      projectId: fixture.project.id,
+      archived: true,
+    }),
+  );
+  return fixture;
+});
+
+it.effect("adding an archived project's folder without a choice asks for one", () =>
+  Effect.gen(function* () {
+    const { baseDir, workspaceRoot, project } = yield* archiveFixtureProject();
+
+    const error = yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]).pipe(
+      Effect.flip,
+    );
+
+    assert.include(error.message, project.id);
+    assert.include(error.message, "--restore-archived");
+    assert.include(error.message, "--no-restore-archived");
+    const projects = (yield* readProjects(baseDir)).projects;
+    assert.equal(projects.length, 1);
+    assert.isNotNull(projects[0]?.archivedAt);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.effect("--no-restore-archived adds a new project and leaves the archived one", () =>
+  Effect.gen(function* () {
+    const { baseDir, workspaceRoot, project } = yield* archiveFixtureProject();
+
+    yield* runCli([
+      "project",
+      "add",
+      workspaceRoot,
+      "--no-restore-archived",
+      "--base-dir",
+      baseDir,
+    ]);
+
+    const projects = (yield* readProjects(baseDir)).projects;
+    assert.deepEqual(
+      projects.map((entry) => [entry.id === project.id, entry.archivedAt != null]).sort(),
+      [
+        [false, false],
+        [true, true],
+      ],
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
