@@ -30,9 +30,14 @@ const registration = (name: string, calls: string[]) =>
     handle: () => Effect.sync(() => (calls.push(name), { content: [] })),
   }) as unknown as Parameters<typeof holdWrite>[0];
 
-const call = (name: string, thread: string, calls: string[]) =>
+const call = (
+  name: string,
+  thread: string,
+  calls: string[],
+  extra: Partial<McpInvocationScope> = {},
+) =>
   holdWrite(registration(name, calls))({} as never).pipe(
-    Effect.provideService(McpInvocationContext, scope(thread)),
+    Effect.provideService(McpInvocationContext, { ...scope(thread), ...extra }),
     Effect.result,
   ) as unknown as Effect.Effect<{ _tag: "Success" | "Failure"; failure?: { message?: string } }>;
 
@@ -65,13 +70,9 @@ it.effect("a recipe run's other write tools wait too, whatever the first message
 it.effect("a listed tool still asks a caller in Full access", () =>
   Effect.gen(function* () {
     const calls: string[] = [];
-    const held = yield* holdWrite(registration("banneret_chat_post", calls))({} as never).pipe(
-      Effect.provideService(McpInvocationContext, {
-        ...scope("thread-agent"),
-        runtimeModeCeiling: "full-access",
-      }),
-      Effect.result,
-    );
+    const held = yield* call("banneret_chat_post", "thread-agent", calls, {
+      runtimeModeCeiling: "full-access",
+    });
     expect(held._tag).toBe("Failure");
     expect(calls).toEqual([]);
   }).pipe(withCompanyPolicy),
