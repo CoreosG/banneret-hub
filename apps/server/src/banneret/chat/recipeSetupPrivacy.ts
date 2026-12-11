@@ -168,16 +168,21 @@ export const visibleSnapshot = <
   snapshot: T,
   owner: boolean,
 ) =>
-  Effect.gen(function* () {
-    return {
-      ...snapshot,
-      threads: yield* visibleThreads(snapshot.threads, owner),
-      ...(snapshot.archivedThreads && {
-        archivedThreads: yield* visibleThreads(snapshot.archivedThreads, owner),
-      }),
-      ...(snapshot.projects && { projects: yield* visibleProjects(snapshot.projects) }),
-    } as T;
-  });
+  Effect.all([
+    visibleThreads(snapshot.threads, owner),
+    visibleThreads(snapshot.archivedThreads ?? [], owner),
+    visibleProjects(snapshot.projects ?? []),
+  ]).pipe(
+    Effect.map(
+      ([threads, archivedThreads, projects]) =>
+        ({
+          ...snapshot,
+          threads,
+          ...(snapshot.archivedThreads && { archivedThreads }),
+          ...(snapshot.projects && { projects }),
+        }) as T,
+    ),
+  );
 
 function filterSetupShell(
   owner: Effect.Effect<boolean>,
