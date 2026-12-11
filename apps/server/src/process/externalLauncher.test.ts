@@ -800,9 +800,17 @@ it.effect.each([
       ),
     );
 
+    const powershell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    // Only a Windows host has a powershell.exe, so only there does that launch go through.
+    const launchesPowerShell = testCase.reveal === "powershell" && windowsHost;
     assert.deepEqual(
       spawned.map((command) => command.command),
-      Array("lookups" in testCase ? testCase.lookups : 3).fill("C:\\Windows\\System32\\reg.exe"),
+      [
+        ...Array("lookups" in testCase ? testCase.lookups : 3).fill(
+          "C:\\Windows\\System32\\reg.exe",
+        ),
+        ...(launchesPowerShell ? [powershell] : []),
+      ],
     );
     assert.deepEqual(
       desktopReveals,
@@ -817,7 +825,7 @@ it.effect.each([
         : [],
     );
     assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\t3\\my project"] : []);
-    if (testCase.reveal !== "powershell") {
+    if (testCase.reveal !== "powershell" || launchesPowerShell) {
       assert.isTrue(Exit.isSuccess(exit));
     } else {
       // The PowerShell launch is reached; this host has no powershell.exe to run it.
@@ -827,7 +835,7 @@ it.effect.each([
         assert.instanceOf(error, ExternalLauncher.ExternalLauncherCommandNotFoundError);
         assert.equal(
           (error as ExternalLauncher.ExternalLauncherCommandNotFoundError).command,
-          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          powershell,
         );
       }
     }
@@ -955,52 +963,58 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([
-  { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
-] as const)(
-  "discovers and launches $editor from a versioned macOS bundle",
-  ({ editor, installPath }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-versioned-" });
-      const executable = path.join(home, installPath);
-      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-      yield* fs.writeFileString(executable, "#!/bin/sh\n");
-      yield* fs.chmod(executable, 0o755);
+// macOS only: a Windows file has no executable bit for the bundle lookup to find.
+it.effect.each(
+  (
+    [
+      {
+        editor: "webstorm",
+        installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm",
+      },
+    ] as const
+  ).filter(() => !windowsHost),
+)("discovers and launches $editor from a versioned macOS bundle", ({ editor, installPath }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-versioned-" });
+    const executable = path.join(home, installPath);
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
 
-      let spawned: ChildProcess.StandardCommand | undefined;
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        assert.include(yield* launcher.resolveAvailableEditors(), editor);
-        yield* launcher.launchEditor({
-          editor,
-          cwd: "/workspace with spaces/file.ts:12:4",
-          projectRoot: "/workspace with spaces",
-        });
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            platform: "darwin",
-            env: { HOME: home, PATH: path.join(home, "empty") },
-            onSpawn: (command) => {
-              spawned = command;
-            },
-          }),
-        ),
-      );
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), editor);
+      yield* launcher.launchEditor({
+        editor,
+        cwd: "/workspace with spaces/file.ts:12:4",
+        projectRoot: "/workspace with spaces",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { HOME: home, PATH: path.join(home, "empty") },
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
 
-      assert.ok(spawned);
-      assert.equal(spawned.command, executable);
-      assert.deepEqual(spawned.args, [
-        "/workspace with spaces",
-        "--line",
-        "12",
-        "--column",
-        "3",
-        "/workspace with spaces/file.ts",
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    assert.deepEqual(spawned.args, [
+      "/workspace with spaces",
+      "--line",
+      "12",
+      "--column",
+      "3",
+      "/workspace with spaces/file.ts",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {

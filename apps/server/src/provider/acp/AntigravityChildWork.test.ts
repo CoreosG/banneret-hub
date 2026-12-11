@@ -17,6 +17,7 @@ import {
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
@@ -138,26 +139,29 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("reads no transcript outside the child's own profile path", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-outside-" });
-      const secret = path.join(outside, "transcript.jsonl");
-      yield* fs.writeFileString(secret, JSON.stringify(transcriptLines[3]) + "\n");
-      const named = yield* makeProfile({
-        steps: () => autoApproved(NodeURL.pathToFileURL(secret).href),
-      });
-      const [namedChild] = yield* read(named.profile, `${ROOT}:1`);
-      expect(namedChild?.role).toBe(LAUNCH.role);
-      expect(namedChild?.steps).toBeNull();
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "reads no transcript outside the child's own profile path",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-outside-" });
+        const secret = path.join(outside, "transcript.jsonl");
+        yield* fs.writeFileString(secret, JSON.stringify(transcriptLines[3]) + "\n");
+        const named = yield* makeProfile({
+          steps: () => autoApproved(NodeURL.pathToFileURL(secret).href),
+        });
+        const [namedChild] = yield* read(named.profile, `${ROOT}:1`);
+        expect(namedChild?.role).toBe(LAUNCH.role);
+        expect(namedChild?.steps).toBeNull();
 
-      const linked = yield* makeProfile({ steps: autoApproved });
-      yield* fs.remove(linked.transcriptPath);
-      yield* fs.symlink(secret, linked.transcriptPath);
-      const [linkedChild] = yield* read(linked.profile, `${ROOT}:1`);
-      expect(linkedChild?.steps).toBeNull();
-    }),
+        const linked = yield* makeProfile({ steps: autoApproved });
+        yield* fs.remove(linked.transcriptPath);
+        yield* fs.symlink(secret, linked.transcriptPath);
+        const [linkedChild] = yield* read(linked.profile, `${ROOT}:1`);
+        expect(linkedChild?.steps).toBeNull();
+      }),
   );
 
   it.effect("reads only the tail of a large transcript", () =>
@@ -608,7 +612,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
-  it.effect(
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
     "detects unread high-priority inbox wakes and trailing waking SYSTEM_MESSAGE steps",
     () =>
       Effect.gen(function* () {

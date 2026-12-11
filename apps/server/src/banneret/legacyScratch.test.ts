@@ -92,11 +92,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("legacy scratch",
         const claimed = project("claimed", legacy);
         const elsewhere = project("elsewhere", earlier);
         const classify = yield* classifier(home, "linux", path.join(temp, "hub"), temp);
-        const flagged = [project("legacy", legacy + path.sep), project("earlier", earlier)];
+        // A Windows folder is the same one in any case, even to the Linux rules.
+        const cased = project("cased", path.join(home, ".T3", "scratch"));
+        const windows = HostProcess.Platform.defaultValue() === "win32";
+        const flagged = [
+          project("legacy", legacy + path.sep),
+          project("earlier", earlier),
+          ...(windows ? [cased] : []),
+        ];
         const ordinary = [
           project("other", path.join(temp, "other", ".t3", "scratch")),
           project("company", path.join(temp, "work", "company", ".t3", "scratch")),
-          project("cased", path.join(home, ".T3", "scratch")),
+          ...(windows ? [] : [cased]),
           project("child", path.join(legacy, "thread")),
           project("notes", legacy + "-notes"),
           project("home", path.join(temp, "hub", "scratch")),
@@ -160,7 +167,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("legacy scratch",
           platform === "win32" ? "D:\\work\\.t3\\scratch" : "/work/.t3/scratch",
         );
         expect(yield* classify([other])).toEqual([other]);
-      }),
+        // A macOS home needs POSIX paths, also when the host is Windows.
+      }).pipe(Effect.provide(platform === "darwin" ? Path.layer : Layer.empty)),
   );
 
   it.effect("leaves the home the server uses now to its own flag", () =>

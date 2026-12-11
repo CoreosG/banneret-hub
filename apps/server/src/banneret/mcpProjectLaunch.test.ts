@@ -14,6 +14,7 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { prepareMcpThreadLaunch } from "./mcpProjectLaunch.ts";
+import { projectPathKey } from "./relay/Facts.ts";
 import { put } from "./Workspaces.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -182,7 +183,7 @@ it.live("says when the project does not exist", () =>
 it.live("names the company whose relay did not confirm membership", () =>
   Effect.gen(function* () {
     const root = yield* folder;
-    yield* company([`path:${environmentId}:${root}`]);
+    yield* company([projectPathKey(environmentId, root)]);
     const failure = yield* Effect.flip(launch(root));
     expect(failure.message).toContain("Could not confirm with Company's relay");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),

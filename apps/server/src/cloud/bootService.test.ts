@@ -16,6 +16,7 @@ import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
@@ -357,8 +358,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   };
 });
 
+// systemd takes no Windows path, so the tests that install the Linux service skip there.
+const windows = HostProcess.Platform.defaultValue() === "win32";
+
 it.layer(NodeServices.layer)("boot service install", (it) => {
-  it.effect(
+  it.effect.skipIf(windows)(
     "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>
       Effect.gen(function* () {
@@ -388,29 +392,31 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect("enables lingering before installing and repairs stopped or disabled services", () =>
-    Effect.gen(function* () {
-      const { service, commands, control } = yield* makeHarness();
-      control.linger = "no";
-      yield* service.install();
-      expect(control.linger).toBe("yes");
-      expect(commands.indexOf("loginctl enable-linger --no-ask-password 501")).toBeLessThan(
-        commands.indexOf("systemctl --user daemon-reload"),
-      );
+  it.effect.skipIf(windows)(
+    "enables lingering before installing and repairs stopped or disabled services",
+    () =>
+      Effect.gen(function* () {
+        const { service, commands, control } = yield* makeHarness();
+        control.linger = "no";
+        yield* service.install();
+        expect(control.linger).toBe("yes");
+        expect(commands.indexOf("loginctl enable-linger --no-ask-password 501")).toBeLessThan(
+          commands.indexOf("systemctl --user daemon-reload"),
+        );
 
-      control.enabled = false;
-      control.active = false;
-      expect(yield* service.status).toMatchObject({
-        current: false,
-        problems: ["service-disabled", "service-stopped"],
-      });
-      yield* service.install();
-      expect((yield* service.status).current).toBe(true);
-    }),
+        control.enabled = false;
+        control.active = false;
+        expect(yield* service.status).toMatchObject({
+          current: false,
+          problems: ["service-disabled", "service-stopped"],
+        });
+        yield* service.install();
+        expect((yield* service.status).current).toBe(true);
+      }),
   );
 
   // regression: #29881
-  it.effect.each([{ logind: "does not know the user", linger: undefined }])(
+  it.effect.each([{ logind: "does not know the user", linger: undefined }].filter(() => !windows))(
     "enables lingering to bring up an unreachable user manager when logind $logind",
     ({ linger }) =>
       Effect.gen(function* () {
@@ -425,7 +431,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect("does not enable lingering for root under sudo", () =>
+  it.effect.skipIf(windows)("does not enable lingering for root under sudo", () =>
     Effect.gen(function* () {
       const { makeService, commands, control } = yield* makeHarness();
       control.linger = undefined;
@@ -441,7 +447,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
   );
 
   // regression: #29881
-  it.effect.each([{ manager: "starts after three probes", upAfterPauses: 3, pauses: 3 }])(
+  it.effect.each(
+    [{ manager: "starts after three probes", upAfterPauses: 3, pauses: 3 }].filter(() => !windows),
+  )(
     "waits a bounded time for the user manager lingering starts when it $manager",
     ({ upAfterPauses, pauses }) =>
       Effect.gen(function* () {
@@ -479,9 +487,11 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect.each([
-    { command: "systemctl --user show-environment", problem: "user-manager-unavailable" },
-  ])("reports failed prerequisite probes without installing: $command", ({ command, problem }) =>
+  it.effect.each(
+    [{ command: "systemctl --user show-environment", problem: "user-manager-unavailable" }].filter(
+      () => !windows,
+    ),
+  )("reports failed prerequisite probes without installing: $command", ({ command, problem }) =>
     Effect.gen(function* () {
       const { service, fs, statePath, control } = yield* makeHarness();
       control.failCommand = command;
@@ -493,15 +503,19 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect.each([
-    "unset",
-    "empty",
-    "relative",
-    "relocated",
-    "shell-only",
-    "manager-only",
-    "manager-unavailable",
-  ] as const)("installs, discovers, restarts, and uninstalls with $XDG_CONFIG_HOME %s", (setting) =>
+  it.effect.each(
+    (
+      [
+        "unset",
+        "empty",
+        "relative",
+        "relocated",
+        "shell-only",
+        "manager-only",
+        "manager-unavailable",
+      ] as const
+    ).filter(() => !windows),
+  )("installs, discovers, restarts, and uninstalls with $XDG_CONFIG_HOME %s", (setting) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
@@ -582,7 +596,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect.each(["linux"] as const)(
+  it.effect.each((["linux"] as const).filter(() => !windows))(
     "reports the installed version across launcher protocols on %s",
     (platform) =>
       Effect.gen(function* () {
@@ -607,29 +621,29 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect.each(["linux", "darwin"] as const)(
-    "installs an older CLI after the newer service was uninstalled on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        const { service, fs, statePath } = yield* makeHarness(platform);
-        yield* service.install();
-        yield* fs.writeFileString(
-          statePath,
-          `{"protocol":${SERVICE_LAUNCHER_PROTOCOL},"activeVersion":"1.2.4"}`,
-        );
-        expect(yield* service.uninstall).toBe(true);
-        expect((yield* service.status).installed).toBe(false);
+  it.effect.each(
+    (["linux", "darwin"] as const).filter((platform) => platform === "darwin" || !windows),
+  )("installs an older CLI after the newer service was uninstalled on %s", (platform) =>
+    Effect.gen(function* () {
+      const { service, fs, statePath } = yield* makeHarness(platform);
+      yield* service.install();
+      yield* fs.writeFileString(
+        statePath,
+        `{"protocol":${SERVICE_LAUNCHER_PROTOCOL},"activeVersion":"1.2.4"}`,
+      );
+      expect(yield* service.uninstall).toBe(true);
+      expect((yield* service.status).installed).toBe(false);
 
-        yield* service.install();
+      yield* service.install();
 
-        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.2.3",
-        });
-      }),
+      expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+      });
+    }),
   );
 
-  it.effect.each(["linux"] as const)(
+  it.effect.each((["linux"] as const).filter(() => !windows))(
     "preserves a newer version that finishes updating during stop on %s",
     (platform) =>
       Effect.gen(function* () {
@@ -669,7 +683,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect.each(["linux"] as const)(
+  it.effect.each((["linux"] as const).filter(() => !windows))(
     "install with start=false rewrites files, preserves service.env, and marks a restart pending on %s",
     (platform) =>
       Effect.gen(function* () {
@@ -725,147 +739,153 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect("pauses only this home's running service for maintenance, even when it fails", () =>
-    Effect.gen(function* () {
-      const { service, commands, control, makeService, markersAtStop } = yield* makeHarness();
-      yield* service.install();
-      const failure = yield* service
-        .withStopped(Effect.failSync(() => (control.active ? "running" : "repair failed")))
-        .pipe(Effect.flip);
-      expect(failure).toBe("repair failed");
-      expect(markersAtStop).toEqual([false]);
-      expect(control.active).toBe(true);
+  it.effect.skipIf(windows)(
+    "pauses only this home's running service for maintenance, even when it fails",
+    () =>
+      Effect.gen(function* () {
+        const { service, commands, control, makeService, markersAtStop } = yield* makeHarness();
+        yield* service.install();
+        const failure = yield* service
+          .withStopped(Effect.failSync(() => (control.active ? "running" : "repair failed")))
+          .pipe(Effect.flip);
+        expect(failure).toBe("repair failed");
+        expect(markersAtStop).toEqual([false]);
+        expect(control.active).toBe(true);
 
-      control.failCommand = "systemctl --user stop t3code.service";
-      let ran = false;
-      const stopFailure = yield* service
-        .withStopped(
-          Effect.sync(() => {
-            ran = true;
-          }),
-        )
-        .pipe(Effect.flip);
-      expect(stopFailure).toMatchObject({
-        _tag: "BootServiceCommandError",
-        step: "stopping the installed service",
-      });
-      expect(ran).toBe(false);
-      expect(control.active).toBe(true);
-      control.failCommand = undefined;
+        control.failCommand = "systemctl --user stop t3code.service";
+        let ran = false;
+        const stopFailure = yield* service
+          .withStopped(
+            Effect.sync(() => {
+              ran = true;
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(stopFailure).toMatchObject({
+          _tag: "BootServiceCommandError",
+          step: "stopping the installed service",
+        });
+        expect(ran).toBe(false);
+        expect(control.active).toBe(true);
+        control.failCommand = undefined;
 
-      control.active = false;
-      commands.length = 0;
-      yield* service.withStopped(Effect.sync(() => commands.push("repair")));
-      expect(commands).toEqual([
-        "systemctl --user is-enabled t3code.service",
-        "systemctl --user is-active t3code.service",
-        "systemctl --user stop t3code.service",
-        "repair",
-        "systemctl --user reset-failed t3code.service",
-        "systemctl --user restart t3code.service",
-      ]);
-      expect(control.active).toBe(true);
-      control.enabled = false;
-      yield* service.withStopped(Effect.void);
-      expect(control).toMatchObject({ active: true, enabled: false });
-      control.active = false;
-      control.enabled = false;
-      commands.length = 0;
-      yield* service.withStopped(Effect.sync(() => commands.push("repair")));
-      expect(commands).toContain("systemctl --user stop t3code.service");
-      expect(commands).not.toContain("systemctl --user restart t3code.service");
-      expect(control.active).toBe(false);
-      control.enabled = true;
-      control.active = true;
+        control.active = false;
+        commands.length = 0;
+        yield* service.withStopped(Effect.sync(() => commands.push("repair")));
+        expect(commands).toEqual([
+          "systemctl --user is-enabled t3code.service",
+          "systemctl --user is-active t3code.service",
+          "systemctl --user stop t3code.service",
+          "repair",
+          "systemctl --user reset-failed t3code.service",
+          "systemctl --user restart t3code.service",
+        ]);
+        expect(control.active).toBe(true);
+        control.enabled = false;
+        yield* service.withStopped(Effect.void);
+        expect(control).toMatchObject({ active: true, enabled: false });
+        control.active = false;
+        control.enabled = false;
+        commands.length = 0;
+        yield* service.withStopped(Effect.sync(() => commands.push("repair")));
+        expect(commands).toContain("systemctl --user stop t3code.service");
+        expect(commands).not.toContain("systemctl --user restart t3code.service");
+        expect(control.active).toBe(false);
+        control.enabled = true;
+        control.active = true;
 
-      const fs = yield* FileSystem.FileSystem;
-      const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-other-" });
-      const other = yield* makeService(undefined, "1.2.3", otherHome);
-      commands.length = 0;
-      expect(yield* other.withStopped(Effect.sync(() => control.active))).toBe(true);
-      expect(commands).toEqual([]);
-    }),
+        const fs = yield* FileSystem.FileSystem;
+        const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-other-" });
+        const other = yield* makeService(undefined, "1.2.3", otherHome);
+        commands.length = 0;
+        expect(yield* other.withStopped(Effect.sync(() => control.active))).toBe(true);
+        expect(commands).toEqual([]);
+      }),
   );
 
-  it.effect("restart and install leave a service that serves another T3 home alone", () =>
-    Effect.gen(function* () {
-      const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
-      const plan = yield* service.install();
-      const unit = yield* fs.readFileString(plan.unitPath);
-      const path = yield* Path.Path;
-      const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-other-home-" });
+  it.effect.skipIf(windows)(
+    "restart and install leave a service that serves another T3 home alone",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
+        const plan = yield* service.install();
+        const unit = yield* fs.readFileString(plan.unitPath);
+        const path = yield* Path.Path;
+        const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-other-home-" });
 
-      const other = yield* makeService(undefined, "1.2.3", path.join(otherHome, ".t3"));
-      commands.length = 0;
-      expect(yield* other.restart).toBe("skipped");
-      const refused = yield* other.install().pipe(Effect.flip);
-      expect(refused._tag).toBe("BootServiceOtherBaseDirError");
-      // The CLI prints a user message without a stack trace.
-      expect(CliError.getUserMessage(refused)).toBe(refused.message);
-      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
-      expect(commands).toEqual([]);
-      expect((yield* other.status).otherBaseDir).toBe(baseDir);
+        const other = yield* makeService(undefined, "1.2.3", path.join(otherHome, ".t3"));
+        commands.length = 0;
+        expect(yield* other.restart).toBe("skipped");
+        const refused = yield* other.install().pipe(Effect.flip);
+        expect(refused._tag).toBe("BootServiceOtherBaseDirError");
+        // The CLI prints a user message without a stack trace.
+        expect(CliError.getUserMessage(refused)).toBe(refused.message);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+        expect(commands).toEqual([]);
+        expect((yield* other.status).otherBaseDir).toBe(baseDir);
 
-      const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'T3 "Data"'));
-      commands.length = 0;
-      const unloadable = yield* quoted.install().pipe(Effect.flip);
-      expect(unloadable._tag).toBe("BootServiceBaseDirUnsupportedError");
-      expect(CliError.getUserMessage(unloadable)).toBe(unloadable.message);
-      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
-      expect(commands).toEqual([]);
-    }),
+        const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'T3 "Data"'));
+        commands.length = 0;
+        const unloadable = yield* quoted.install().pipe(Effect.flip);
+        expect(unloadable._tag).toBe("BootServiceBaseDirUnsupportedError");
+        expect(CliError.getUserMessage(unloadable)).toBe(unloadable.message);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+        expect(commands).toEqual([]);
+      }),
   );
 
-  it.effect("hands the whole install to systemd without changing the running service", () =>
-    Effect.gen(function* () {
-      const { fs, commands, invocations, control, makeService } = yield* makeHarness();
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-" });
-      const baseDir = path.join(home, "T3 Data 100%", "${UNSET}", "$literal");
-      const outside = yield* makeService(undefined, "1.2.3", baseDir);
-      const plan = yield* outside.install();
-      const statePath = path.join(baseDir, "runtime", "service-state.json");
-      const state = yield* fs.readFileString(statePath);
-      const unit = yield* fs.readFileString(plan.unitPath);
-      const inside = yield* makeService(undefined, "1.2.4", baseDir, true);
-      commands.length = 0;
-      invocations.length = 0;
+  it.effect.skipIf(windows)(
+    "hands the whole install to systemd without changing the running service",
+    () =>
+      Effect.gen(function* () {
+        const { fs, commands, invocations, control, makeService } = yield* makeHarness();
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-handoff-" });
+        const baseDir = path.join(home, "T3 Data 100%", "${UNSET}", "$literal");
+        const outside = yield* makeService(undefined, "1.2.3", baseDir);
+        const plan = yield* outside.install();
+        const statePath = path.join(baseDir, "runtime", "service-state.json");
+        const state = yield* fs.readFileString(statePath);
+        const unit = yield* fs.readFileString(plan.unitPath);
+        const inside = yield* makeService(undefined, "1.2.4", baseDir, true);
+        commands.length = 0;
+        invocations.length = 0;
 
-      const result = yield* inside.install({ allowDowngrade: true });
+        const result = yield* inside.install({ allowDowngrade: true });
 
-      expect(yield* fs.readFileString(statePath)).toBe(state);
-      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
-      expect(commands).not.toContain("systemctl --user stop t3code.service");
-      expect(result).toMatchObject({ handedOff: true, logPath: plan.logPath });
-      const handoffs = invocations.filter(({ command }) => command === "systemd-run");
-      expect(handoffs).toHaveLength(1);
-      expect(handoffs[0]?.args).toEqual([
-        "--user",
-        "--collect",
-        "--quiet",
-        `--property=StandardOutput=append:${plan.logPath}`,
-        `--property=StandardError=append:${plan.logPath}`,
-        "--setenv=T3_BOOT_SERVICE_UNIT=",
-        pinnedRuntimePaths(path, baseDir, "1.2.4", "linux").entryPath,
-        "service",
-        "install",
-        "--base-dir",
-        path.join(home, "T3 Data 100%", "$${UNSET}", "$$literal"),
-        "--allow-downgrade",
-      ]);
+        expect(yield* fs.readFileString(statePath)).toBe(state);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+        expect(commands).not.toContain("systemctl --user stop t3code.service");
+        expect(result).toMatchObject({ handedOff: true, logPath: plan.logPath });
+        const handoffs = invocations.filter(({ command }) => command === "systemd-run");
+        expect(handoffs).toHaveLength(1);
+        expect(handoffs[0]?.args).toEqual([
+          "--user",
+          "--collect",
+          "--quiet",
+          `--property=StandardOutput=append:${plan.logPath}`,
+          `--property=StandardError=append:${plan.logPath}`,
+          "--setenv=T3_BOOT_SERVICE_UNIT=",
+          pinnedRuntimePaths(path, baseDir, "1.2.4", "linux").entryPath,
+          "service",
+          "install",
+          "--base-dir",
+          path.join(home, "T3 Data 100%", "$${UNSET}", "$$literal"),
+          "--allow-downgrade",
+        ]);
 
-      const handoff = handoffs[0]!;
-      control.failCommand = `${handoff.command} ${handoff.args.join(" ")}`;
-      const error = yield* inside.install({ allowDowngrade: true }).pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "BootServiceCommandError", exitCode: 1 });
-      expect(yield* fs.readFileString(statePath)).toBe(state);
-      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
-      expect(control.active).toBe(true);
-      expect(commands).not.toContain("systemctl --user stop t3code.service");
-    }),
+        const handoff = handoffs[0]!;
+        control.failCommand = `${handoff.command} ${handoff.args.join(" ")}`;
+        const error = yield* inside.install({ allowDowngrade: true }).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "BootServiceCommandError", exitCode: 1 });
+        expect(yield* fs.readFileString(statePath)).toBe(state);
+        expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+        expect(control.active).toBe(true);
+        expect(commands).not.toContain("systemctl --user stop t3code.service");
+      }),
   );
 
-  it.effect(
+  it.effect.skipIf(windows)(
     "queues an in-service restart without stopping the caller, even on handoff failure",
     () =>
       Effect.gen(function* () {
@@ -929,7 +949,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect("restarts without overwriting a pending remote update", () =>
+  it.effect.skipIf(windows)("restarts without overwriting a pending remote update", () =>
     Effect.gen(function* () {
       const { service, fs, statePath, commands } = yield* makeHarness();
       yield* service.install();
@@ -1186,27 +1206,30 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("puts the runtime an update installs on PATH through a symlinked T3 home", () =>
-    Effect.gen(function* () {
-      const { makeService, fs, home, baseDir, runtime } = yield* makeHarness("darwin");
-      const path = yield* Path.Path;
-      const linkedBaseDir = path.join(home, "t3-link");
-      yield* fs.symlink(baseDir, linkedBaseDir);
-      const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
-      // The update runs through the link while PATH still names 1.2.3 by its physical path.
-      const updated = yield* makeService(
-        `/usr/bin:${runtime.versionDir}:/bin`,
-        "1.2.4",
-        linkedBaseDir,
-        false,
-        pinnedRuntimePaths(path, linkedBaseDir, "1.2.3", "darwin").entryPath,
-      );
-      const plan = yield* updated.install();
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "puts the runtime an update installs on PATH through a symlinked T3 home",
+    () =>
+      Effect.gen(function* () {
+        const { makeService, fs, home, baseDir, runtime } = yield* makeHarness("darwin");
+        const path = yield* Path.Path;
+        const linkedBaseDir = path.join(home, "t3-link");
+        yield* fs.symlink(baseDir, linkedBaseDir);
+        const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
+        // The update runs through the link while PATH still names 1.2.3 by its physical path.
+        const updated = yield* makeService(
+          `/usr/bin:${runtime.versionDir}:/bin`,
+          "1.2.4",
+          linkedBaseDir,
+          false,
+          pinnedRuntimePaths(path, linkedBaseDir, "1.2.3", "darwin").entryPath,
+        );
+        const plan = yield* updated.install();
 
-      expect(yield* fs.readFileString(plan.unitPath)).toContain(
-        `    <key>PATH</key>\n    <string>/usr/bin:${installed}:/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
-      );
-    }),
+        expect(yield* fs.readFileString(plan.unitPath)).toContain(
+          `    <key>PATH</key>\n    <string>/usr/bin:${installed}:/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
+        );
+      }),
   );
 
   it.effect("leaves project and package runner directories off the launch agent PATH", () =>
@@ -1232,39 +1255,45 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("leaves the enclosing project off the launch agent PATH from a subdirectory", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-boot-service-project-" });
-      const project = path.join(root, "project");
-      const linked = path.join(root, "linked");
-      yield* fs.makeDirectory(path.join(project, ".git"), { recursive: true });
-      yield* fs.makeDirectory(path.join(project, "packages", "app"), { recursive: true });
-      yield* fs.symlink(project, linked);
-      const { service } = yield* makeHarness(
-        "darwin",
-        [
-          "/opt/homebrew/bin",
-          `${project}/bin`,
-          `${project}/..tools`,
-          `${linked}/bin`,
-          `${root}/tools`,
-          "/usr/bin",
-        ].join(":"),
-        undefined,
-        undefined,
-        undefined,
-        path.join(linked, "packages", "app"),
-      ).pipe(
-        Effect.provideService(HostProcess.WorkingDirectory, path.join(project, "packages", "app")),
-      );
-      const plan = yield* service.install();
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "leaves the enclosing project off the launch agent PATH from a subdirectory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-boot-service-project-" });
+        const project = path.join(root, "project");
+        const linked = path.join(root, "linked");
+        yield* fs.makeDirectory(path.join(project, ".git"), { recursive: true });
+        yield* fs.makeDirectory(path.join(project, "packages", "app"), { recursive: true });
+        yield* fs.symlink(project, linked);
+        const { service } = yield* makeHarness(
+          "darwin",
+          [
+            "/opt/homebrew/bin",
+            `${project}/bin`,
+            `${project}/..tools`,
+            `${linked}/bin`,
+            `${root}/tools`,
+            "/usr/bin",
+          ].join(":"),
+          undefined,
+          undefined,
+          undefined,
+          path.join(linked, "packages", "app"),
+        ).pipe(
+          Effect.provideService(
+            HostProcess.WorkingDirectory,
+            path.join(project, "packages", "app"),
+          ),
+        );
+        const plan = yield* service.install();
 
-      expect(yield* fs.readFileString(plan.unitPath)).toContain(
-        `    <key>PATH</key>\n    <string>/opt/homebrew/bin:${root}/tools:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>`,
-      );
-    }),
+        expect(yield* fs.readFileString(plan.unitPath)).toContain(
+          `    <key>PATH</key>\n    <string>/opt/homebrew/bin:${root}/tools:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>`,
+        );
+      }),
   );
 
   it.effect("ignores a bootout for an agent that is not loaded", () =>

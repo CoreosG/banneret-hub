@@ -519,7 +519,8 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
       { port: 5173, pid: 1234, processName: "node", url: "http://localhost:5173" },
     ]);
     expect(requests).toEqual([]);
-  }).pipe(Effect.provide(layer));
+    // The scan reads the environment as it runs; the host's own SystemRoot differs in case.
+  }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
 });
 
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {

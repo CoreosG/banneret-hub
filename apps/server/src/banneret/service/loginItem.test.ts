@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Runs the real script, as launchd would.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -46,23 +47,26 @@ it("still reads the runtime as the program the agent runs", () => {
 });
 
 it.layer(NodeServices.layer)("the login item script", (it) => {
-  it.effect("becomes the program it is given, in the same process", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "bn login item " });
-      yield* writeLoginItem(fs, path, home);
-      yield* writeLoginItem(fs, path, home);
-      const script = loginItemPath(home);
-      assert.equal((yield* fs.stat(script)).mode & 0o777, 0o755);
-      assert.deepEqual(yield* fs.readDirectory(path.dirname(script)), ["Banneret Hub"]);
-      const run = NodeChildProcess.spawnSync(
-        script,
-        ["/bin/sh", "-c", 'echo "$$ $1"', "sh", "two words"],
-        { encoding: "utf8" },
-      );
-      assert.equal(run.stdout, `${run.pid} two words\n`);
-    }),
+  // Skipped on Windows: the item is a macOS shell script that needs Unix file modes to run.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "becomes the program it is given, in the same process",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "bn login item " });
+        yield* writeLoginItem(fs, path, home);
+        yield* writeLoginItem(fs, path, home);
+        const script = loginItemPath(home);
+        assert.equal((yield* fs.stat(script)).mode & 0o777, 0o755);
+        assert.deepEqual(yield* fs.readDirectory(path.dirname(script)), ["Banneret Hub"]);
+        const run = NodeChildProcess.spawnSync(
+          script,
+          ["/bin/sh", "-c", 'echo "$$ $1"', "sh", "two words"],
+          { encoding: "utf8" },
+        );
+        assert.equal(run.stdout, `${run.pid} two words\n`);
+      }),
   );
 
   it.effect("is missing its item only where launchd starts it", () =>

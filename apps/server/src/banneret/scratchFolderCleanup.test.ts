@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
@@ -124,18 +125,21 @@ it.layer(NodeServices.layer)("deleted thread's No project folder", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a folder that is a link is refused, and its target is never touched", () =>
-    Effect.gen(function* () {
-      const w = yield* world;
-      const target = w.path.join(w.outside, "elsewhere");
-      yield* w.fs.makeDirectory(target);
-      const link = w.folder("2026-12-01-notes-deleted4");
-      yield* w.fs.symlink(target, link);
-      w.thread("deleted4", link, true);
-      yield* w.deleted("deleted4");
-      expect(yield* w.exists(link)).toBe(true);
-      expect(yield* w.exists(target)).toBe(true);
-    }).pipe(Effect.scoped),
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "a folder that is a link is refused, and its target is never touched",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* world;
+        const target = w.path.join(w.outside, "elsewhere");
+        yield* w.fs.makeDirectory(target);
+        const link = w.folder("2026-12-01-notes-deleted4");
+        yield* w.fs.symlink(target, link);
+        w.thread("deleted4", link, true);
+        yield* w.deleted("deleted4");
+        expect(yield* w.exists(link)).toBe(true);
+        expect(yield* w.exists(target)).toBe(true);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("a folder another live thread works in stays, and so does every other folder", () =>
@@ -179,46 +183,49 @@ it.layer(NodeServices.layer)("deleted thread's No project folder", (it) => {
 });
 
 it.layer(NodeServices.layer)("sweep of orphaned No project folders at start", (it) => {
-  it.effect("removes only old, empty folders that no live thread works in", () =>
-    Effect.gen(function* () {
-      const w = yield* world;
-      yield* TestClock.setTime(NOW);
-      const orphan = yield* w.make("2026-11-01-old-orphan01");
-      const withFile = yield* w.make("2026-11-01-old-orphan02");
-      yield* w.fs.writeFileString(w.path.join(withFile, "notes.md"), "keep me");
-      const hubFileOnly = yield* w.make("2026-11-01-old-orphan03");
-      yield* w.fs.writeFileString(w.path.join(hubFileOnly, ".t3-setup-AbC12345.nu"), "rm it");
-      // Writing a file bumps the folder's time; they stay because they hold files, not for age.
-      for (const old of [withFile, hubFileOnly]) yield* w.fs.utimes(old, OLD, OLD);
-      const young = yield* w.make("2026-12-01-new-orphan04", RECENT);
-      const live = yield* w.make("2026-11-01-old-livethr5");
-      w.thread("livethr5", live);
-      const unnamed = yield* w.make("my-own-folder");
-      const target = w.path.join(w.outside, "elsewhere");
-      yield* w.fs.makeDirectory(target);
-      const link = w.folder("2026-11-01-old-orphan06");
-      yield* w.fs.symlink(target, link);
-      const logs: Array<ReadonlyArray<unknown>> = [];
-      const logger = Logger.make<unknown, void>(({ message }) => {
-        logs.push(message as ReadonlyArray<unknown>);
-      });
-      yield* w.sweep.pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-      expect(yield* w.exists(orphan)).toBe(false);
-      for (const kept of [withFile, hubFileOnly, young, live, unnamed, link, target])
-        expect(yield* w.exists(kept)).toBe(true);
-      // An audit can tell from the log alone that nothing with content was removed.
-      expect(logs).toEqual([
-        ["Removed the No project folder", { folder: orphan, files: 0 }],
-        [
-          "Swept No project folders",
-          {
-            root: w.root,
-            removed: 1,
-            kept: 6,
-            keptBy: { "not-empty": 2, "too-young": 1, "in-use": 1, "not-a-scratch-folder": 2 },
-          },
-        ],
-      ]);
-    }).pipe(Effect.scoped),
+  // Needs permission to create symlinks (Windows: Developer Mode).
+  it.effect.skipIf(!symlinksSupported)(
+    "removes only old, empty folders that no live thread works in",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* world;
+        yield* TestClock.setTime(NOW);
+        const orphan = yield* w.make("2026-11-01-old-orphan01");
+        const withFile = yield* w.make("2026-11-01-old-orphan02");
+        yield* w.fs.writeFileString(w.path.join(withFile, "notes.md"), "keep me");
+        const hubFileOnly = yield* w.make("2026-11-01-old-orphan03");
+        yield* w.fs.writeFileString(w.path.join(hubFileOnly, ".t3-setup-AbC12345.nu"), "rm it");
+        // Writing a file bumps the folder's time; they stay because they hold files, not for age.
+        for (const old of [withFile, hubFileOnly]) yield* w.fs.utimes(old, OLD, OLD);
+        const young = yield* w.make("2026-12-01-new-orphan04", RECENT);
+        const live = yield* w.make("2026-11-01-old-livethr5");
+        w.thread("livethr5", live);
+        const unnamed = yield* w.make("my-own-folder");
+        const target = w.path.join(w.outside, "elsewhere");
+        yield* w.fs.makeDirectory(target);
+        const link = w.folder("2026-11-01-old-orphan06");
+        yield* w.fs.symlink(target, link);
+        const logs: Array<ReadonlyArray<unknown>> = [];
+        const logger = Logger.make<unknown, void>(({ message }) => {
+          logs.push(message as ReadonlyArray<unknown>);
+        });
+        yield* w.sweep.pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+        expect(yield* w.exists(orphan)).toBe(false);
+        for (const kept of [withFile, hubFileOnly, young, live, unnamed, link, target])
+          expect(yield* w.exists(kept)).toBe(true);
+        // An audit can tell from the log alone that nothing with content was removed.
+        expect(logs).toEqual([
+          ["Removed the No project folder", { folder: orphan, files: 0 }],
+          [
+            "Swept No project folders",
+            {
+              root: w.root,
+              removed: 1,
+              kept: 6,
+              keptBy: { "not-empty": 2, "too-young": 1, "in-use": 1, "not-a-scratch-folder": 2 },
+            },
+          ],
+        ]);
+      }).pipe(Effect.scoped),
   );
 });

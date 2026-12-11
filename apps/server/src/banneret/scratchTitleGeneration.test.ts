@@ -22,7 +22,7 @@ const FIRST_MESSAGE = "UITEST X1: reply with OK only.";
 // How ManagedProjectFolders names the folder for that first message.
 const FOLDER = "2026-12-04-uitest-x1-reply-with-ok-only-eaa5139f";
 const basename = (folder: string) => folder.split(/[\\/]/).at(-1) ?? "";
-const parentName = (folder: string) => basename(folder.slice(0, folder.lastIndexOf("/")));
+const parentName = (folder: string) => folder.split(/[\\/]/).at(-2) ?? "";
 const slugParts = /\d{4}-\d{2}-\d{2}|uitest|reply-with|eaa5139f/i;
 
 const world = (reply: (cwd: string) => string = () => "OK Reply") =>
