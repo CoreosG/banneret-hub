@@ -143,6 +143,8 @@ export function refusalMessage(result: PersonaHubResult): string | null {
       return "No provider on this machine runs that model. Choose another.";
     case "invalid":
       return "The company relay did not accept that. Check the entries and try again.";
+    case "secret":
+      return "That looks like it holds a password or key. Remove it and try again.";
     case "changed":
       return "Someone saved a newer version while you were editing. Copy your text, close this and edit again.";
     case "duplicate":

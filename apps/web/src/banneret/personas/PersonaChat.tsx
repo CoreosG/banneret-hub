@@ -1,12 +1,13 @@
 // Banneret Hub: what a personal persona chat adds to an ordinary thread: the line saying only the
-// person reads it, and "Share to persona reports" after each reply.
+// person reads it, "Propose a memory note" beside it, and "Share to persona reports" after each
+// reply.
 import { isPersonaChatThread, type PersonaHubChat, type ScopedThreadRef } from "@t3tools/contracts";
 import { LockIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useQuietThreadProjection } from "../../state/entities";
 import type { TimelineCard } from "../timelineCards";
-import { ShareDialog } from "./PersonaDialogs";
+import { MemoryDialog, ShareDialog } from "./PersonaDialogs";
 import { personaRpc } from "./personasStore";
 
 const NONE: { readonly footer: ReactNode; readonly cards: ReadonlyArray<TimelineCard> } = {
@@ -45,15 +46,18 @@ export function usePersonaChat(thread: ScopedThreadRef) {
   );
   return {
     footer: (
-      <p className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
-        <LockIcon aria-hidden className="size-3.5 shrink-0" />
-        {!mine
-          ? "Persona session"
-          : mine.duty
-            ? `Duty run for ${mine.personaName}`
-            : `Personal session with ${mine.personaName}`}{" "}
-        · Only you can read this chat
-      </p>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
+        <p className="flex items-center gap-1.5">
+          <LockIcon aria-hidden className="size-3.5 shrink-0" />
+          {!mine
+            ? "Persona session"
+            : mine.duty
+              ? `Duty run for ${mine.personaName}`
+              : `Personal session with ${mine.personaName}`}{" "}
+          · Only you can read this chat
+        </p>
+        {mine && !mine.duty && <ProposeMemory key={threadId} thread={thread} />}
+      </div>
     ),
     cards:
       mine && !mine.duty
@@ -71,6 +75,42 @@ export function usePersonaChat(thread: ScopedThreadRef) {
           }))
         : [],
   };
+}
+
+function ProposeMemory(props: { readonly thread: ScopedThreadRef }) {
+  const [open, setOpen] = useState(false);
+  const [sent, setSent] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="underline underline-offset-3 hover:text-foreground"
+        onClick={() => {
+          setSent(false);
+          setOpen(true);
+        }}
+      >
+        Propose a memory note
+      </button>
+      {sent && <span role="status">Note sent for approval</span>}
+      {open && (
+        <MemoryDialog
+          onClose={() => setOpen(false)}
+          onPropose={async (text) => {
+            const result = await personaRpc.run(
+              { environmentId: props.thread.environmentId, relayOrigin: "" },
+              { kind: "proposeMemory", threadId: props.thread.threadId, text },
+            );
+            if (result.kind === "proposed") {
+              setOpen(false);
+              setSent(true);
+            }
+            return result;
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 function ShareReply(props: {

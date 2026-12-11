@@ -268,6 +268,59 @@ describe("persona desk against the fake relay", () => {
     ),
   );
 
+  it.live("shares a note proposed from a personal chat only once a manager accepts it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { people } = yield* company();
+        const { ada, kim, ria } = people;
+        const waiting = Effect.promise(() => ada.run({ kind: "memoryProposals" }));
+        const notes = (who: typeof ada, chat: string) =>
+          Effect.map(who.desk.personal.open(chat, release, model), (context) => context.notes);
+        const decide = (memoryId: string, decision: "accept" | "refuse") =>
+          Effect.promise(() =>
+            ada.run({ kind: "decideMemory", personaId: release, memoryId, decision }),
+          );
+        const propose = (text: string) =>
+          kim.desk.personal.propose("persona-chat-kim", release, model, text);
+
+        yield* propose("Check the changelog links.");
+        yield* propose("I like short notes.");
+        // Proposing shares nothing: another person's chat does not get either note.
+        expect(yield* notes(ada, "persona-chat-ada")).toEqual([]);
+        const proposed = yield* waiting;
+        if (proposed.kind !== "memoryProposals") throw new Error(proposed.kind);
+        expect(proposed.items).toMatchObject([
+          {
+            personaId: release,
+            personaName: "Release guide",
+            text: "Check the changelog links.",
+            proposedBy: { login: "kim" },
+          },
+          { text: "I like short notes." },
+        ]);
+        // Someone who does not manage personas sees no notes, and no error.
+        expect(yield* Effect.promise(() => ria.run({ kind: "memoryProposals" }))).toEqual({
+          kind: "memoryProposals",
+          items: [],
+        });
+
+        const [shared, kept] = proposed.items;
+        yield* decide(shared!.id, "accept");
+        yield* decide(kept!.id, "refuse");
+        expect(yield* waiting).toEqual({ kind: "memoryProposals", items: [] });
+        expect(yield* notes(ada, "persona-chat-ada")).toEqual([
+          { text: "Check the changelog links.", shared: true },
+        ]);
+        // A note kept private stays in the chats of the person who proposed it.
+        expect(yield* notes(kim, "persona-chat-kim")).toEqual([
+          { text: "Check the changelog links.", shared: true },
+          { text: "I like short notes.", shared: false },
+        ]);
+        expect(yield* decide(kept!.id, "accept")).toEqual({ kind: "closed" });
+      }),
+    ),
+  );
+
   it.live("refuses a personal chat without the use permission", () =>
     Effect.scoped(
       Effect.gen(function* () {

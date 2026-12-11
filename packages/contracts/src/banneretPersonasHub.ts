@@ -130,6 +130,16 @@ export const PersonaHubApprovals = Schema.Struct({
 });
 export type PersonaHubApprovals = typeof PersonaHubApprovals.Type;
 
+/** A note someone proposed for a persona's shared memory, waiting for a manager's decision. */
+export const PersonaHubMemoryProposal = Schema.Struct({
+  personaId,
+  personaName: Schema.String,
+  id,
+  text: Schema.String,
+  proposedBy: person,
+});
+export type PersonaHubMemoryProposal = typeof PersonaHubMemoryProposal.Type;
+
 /**
  * A personal chat with a persona is an ordinary thread in a reserved id namespace. Only the server
  * creates one; the prefix keeps it private to the person and out of their memory.
@@ -250,6 +260,14 @@ export const PersonaHubAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("chat"), threadId }),
   /** Posts one reply of a personal chat to the persona's reports. The server reads its text. */
   Schema.Struct({ kind: Schema.Literal("shareReply"), threadId, messageId }),
+  /** Proposes a note from a personal chat for the persona's shared memory. */
+  Schema.Struct({
+    kind: Schema.Literal("proposeMemory"),
+    threadId,
+    text: noteText.check(Schema.isPattern(/\S/)),
+  }),
+  /** The notes waiting for a decision, across personas (`persona.manage`). */
+  Schema.Struct({ kind: Schema.Literal("memoryProposals") }),
   /** The settings screen and its changes: all `persona.manage`. */
   Schema.Struct({ kind: Schema.Literal("settings"), ...on }),
   Schema.Struct({
@@ -300,6 +318,12 @@ export const PersonaHubResult = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("approvals"), items: Schema.Array(PersonaHubApprovals) }),
   Schema.Struct({ kind: Schema.Literal("decided") }),
+  /** The note was proposed; nothing is shared until a manager accepts it. */
+  Schema.Struct({ kind: Schema.Literal("proposed") }),
+  Schema.Struct({
+    kind: Schema.Literal("memoryProposals"),
+    items: Schema.Array(PersonaHubMemoryProposal),
+  }),
   Schema.Struct({ kind: Schema.Literal("chatStarted"), threadId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("chat"), chat: PersonaHubChat }),
   Schema.Struct({ kind: Schema.Literal("shared"), chat: PersonaHubChat }),
@@ -320,6 +344,8 @@ export const PersonaHubResult = Schema.Union([
       "noProvider",
       /** The relay refused what was typed. */
       "invalid",
+      /** The relay found what looks like a secret in what was typed. */
+      "secret",
       /** Someone saved a newer version while this one was being edited. */
       "changed",
       /** An earlier version has exactly this content, so no new version was made. */

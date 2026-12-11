@@ -19,6 +19,8 @@ Approved PRD · 2026-12-01. Partly built.
   They also edit a persona's name, model list (R4), instructions and skills; an edited bundle is a new version that
   waits for approval.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
+- R22 is partly built: a person [proposes a memory note](../map/orchestrators.md#proposed-memory) from a personal
+  chat, and a persona manager decides it in Needs you. The agent does not propose notes by itself.
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
 - The web persona screens have a layout for narrow windows. The mobile app has no persona screens.
 
@@ -43,6 +45,9 @@ Approved PRD · 2026-12-01. Partly built.
   list models their own machine does not have.
 - Agent decision, pending review: an edit to instructions or skills is saved unapproved, even by a manager who
   could approve it, so approving stays a separate step.
+- Agent decision, pending review: a proposed memory note is decided by someone with `persona.manage`, as R23 and
+  the relay require; the duty holder decides one only if they have that permission too.
+- Agent decision, pending review: the person writes the memory note themselves; nothing is taken from the chat.
 - Agent decision, pending review: the duty loop is off until the holder's machine sets
   `BANNERET_PERSONA_DUTY_LOOP=1`, because it spends their usage unattended on text other people wrote. That setting
   is also how the holder allows work on their machine (R25).
