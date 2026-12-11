@@ -299,3 +299,24 @@ it("requests an instruction scan only when the person refreshes from the panel",
   await screen.getByRole("button", { name: "Refresh instructions" }).click();
   expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "status", includeInstructions: true });
 });
+
+it("offers the AGENTS.md setting with sync off, and writes only after its preview", async () => {
+  const offered: SetupSyncView = {
+    ...off,
+    agentsSetting: { state: "off", providers: ["claudeCode"] },
+  };
+  const setting = { ...change, id: "setting:AGENTS.md", approval: "confirm" } as const;
+  const { Example, send } = harness(offered, (action) =>
+    action.kind === "agentsSetting"
+      ? { ...offered, preview: preview("setting", [setting]) }
+      : offered,
+  );
+  await using screen = await render(<Example />);
+  await screen.getByRole("button", { name: "Preview change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review settings change" });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(send.mock.calls).toEqual([
+    [{ kind: "agentsSetting", on: true }],
+    [{ kind: "cancel", token: "setting-preview" }],
+  ]);
+});
