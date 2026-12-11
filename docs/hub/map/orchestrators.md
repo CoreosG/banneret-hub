@@ -1102,7 +1102,7 @@ or its held reports
 **Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
 
 - **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
-  **Approve version N** while a newer one waits. **Edit bundle** changes the instructions, the skills, the tools
+  **Approve version N** while a newer one waits. What the persona may delegate is part of the version too. **Edit bundle** changes the instructions, the skills, the tools
   (each with a name, whether it works on a repository, and an optional permission the person running the persona
   must hold) and the settings, typed as one JSON object. Saving makes a new version that waits for approval. An edit
   that started from an older version than the newest is refused, and so is putting back the exact content of an
@@ -1114,11 +1114,15 @@ or its held reports
   `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
   in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
   rules**: Human approval, Persona judges or Accept automatically; **Remove** takes a rule away, so those requests
-  need approval again), what the persona may delegate (**Edit permissions**: each permission it may grant to a
-  requester's agent, with the conditions that must all hold, chosen from checks pass, the review is clear, the branch
-  is up to date and the requester has a role), buffering requests while on duty, and showing the holder's usage
-  percentage. Each save changes only what was edited and applies at once, including delegated permissions, which also
-  bind grants already given. A model list shorter than the minimum tier is refused.
+  need approval again), buffering requests while on duty, and showing the holder's usage percentage. Each save
+  changes only what was edited and applies at once. A model list shorter than the minimum tier is refused.
+- **Delegated permissions**, in the same list but part of the bundle: **Edit permissions** sets each permission the
+  persona may grant to a requester's agent, with the conditions that must all hold, chosen from checks pass, the
+  review is clear, the branch is up to date and the requester has a role. Saving makes a new version that waits for
+  approval; until then the approved version decides, and the screen says so. Approving a version makes the person on
+  duty reload the persona and refuses the grants already given (`persona_bundle_outdated`). Editing the rest of the
+  bundle keeps the delegations, and restoring an earlier version brings back its own. Taking permissions away saves
+  a version even when its content matches an earlier one, as a restored copy of it.
 - **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
   [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
@@ -1379,8 +1383,6 @@ Besides "Moving a thread", what ships:
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R22.
 - A tool's name and a permission are typed, with no list to pick from → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md)
   R1, R26.
-- A change to delegated permissions needs no second approval, because the relay keeps them in the persona's
-  settings, not in a bundle version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R26, R27.
 - An earlier version cannot be read before it is restored; the copy shows in full before anyone approves it
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R2.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a

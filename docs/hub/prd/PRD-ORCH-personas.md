@@ -21,7 +21,8 @@ Approved PRD · 2026-12-01. Partly built.
   skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
   earlier version that a manager restores.
 - R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
-  conditions, and Needs you shows grants to approve.
+  conditions, as part of the bundle, so a change takes effect once that version is approved, and Needs you shows
+  grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R13 is built on the Hub side: tool calls of persona chats, duty runs and their subagent threads reach the audit
   log. Delivery is best effort.
@@ -58,8 +59,9 @@ Approved PRD · 2026-12-01. Partly built.
   list models their own machine does not have.
 - Agent decision, pending review: a tool is typed by name and bundle settings are typed as one JSON object,
   because the relay lists no tools and fixes no setting names.
-- Agent decision, pending review: delegated permissions are saved with the access settings and apply at once,
-  because the relay keeps them in the persona's settings and versions only the bundle.
+- Agent decision, pending review: delegated permissions are part of the bundle, not the persona's settings, so
+  widening what a persona may grant needs an approval and has history and restore. Delegations saved before this are
+  dropped until an approved bundle carries them.
 - Agent decision, pending review: restoring a version writes its content as a new version with
   `restoredFromVersion` and `restoredOverVersion` in its settings, because the relay stores no new version for
   content it already has.

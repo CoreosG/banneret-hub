@@ -2,7 +2,6 @@
 // note while on duty and at release, the reason for a decline, and a manager's edits.
 import type {
   PersonaHubAction,
-  PersonaHubDelegation,
   PersonaHubItem,
   PersonaHubModel,
   PersonaHubNote,
@@ -731,18 +730,24 @@ export function RulesDialog(props: {
   );
 }
 
+type DelegationEdit = Extract<PersonaHubAction, { kind: "saveDelegations" }>;
+
 /** No role condition; not a possible role id. */
 const ANY_ROLE = "*";
 
 /** What the persona may grant to a requester's agent, and when. */
 export function DelegationDialog(props: {
-  readonly delegations: ReadonlyArray<PersonaHubDelegation>;
+  readonly bundle: NonNullable<PersonaHubSettings["bundle"]>;
   readonly roles: ReadonlyArray<RoleChoice>;
   readonly onClose: () => void;
-  readonly onSave: (delegations: ReadonlyArray<PersonaHubDelegation>) => Promise<PersonaHubResult>;
+  readonly onSave: (
+    edit: Pick<DelegationEdit, "baseHash" | "delegations">,
+  ) => Promise<PersonaHubResult>;
 }) {
+  // The version this edit started from, even if the screen behind reads a newer one.
+  const [baseHash] = useState(props.bundle.hash);
   const [drafts, setDrafts] = useState(() =>
-    props.delegations.map((delegation, key) => ({ ...delegationDraft(delegation), key })),
+    props.bundle.delegations.map((delegation, key) => ({ ...delegationDraft(delegation), key })),
   );
   const id = useId();
   const delegations = delegationsFrom(drafts);
@@ -750,7 +755,7 @@ export function DelegationDialog(props: {
     setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...edit } : draft)));
   const roleName = (role: string) => props.roles.find((entry) => entry.id === role)?.name ?? role;
   const { pending, problem, submit } = useSubmit(() =>
-    delegations ? props.onSave(delegations) : Promise.resolve({ kind: "invalid" }),
+    delegations ? props.onSave({ baseHash, delegations }) : Promise.resolve({ kind: "invalid" }),
   );
   return (
     <Frame onClose={props.onClose}>
@@ -759,7 +764,8 @@ export function DelegationDialog(props: {
           <DialogTitle>Delegated permissions</DialogTitle>
           <DialogDescription>
             The persona may grant these to a requester's agent, if the person on duty holds them
-            too. Saving applies at once, also to grants already given.
+            too. Saving makes a new version. Once a manager approves it, the person on duty has to
+            reload the persona, and grants already given are refused.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
