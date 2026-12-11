@@ -1,5 +1,6 @@
-// Banneret Hub: what the Orchestrator surface remembers, for each person on this device: the inner
-// tab and the folded sections. Nothing goes to a relay. The panel's width is the right panel's own.
+// Banneret Hub: what the Orchestrator surface remembers on this device: for each person the inner tab
+// and the folded sections, and for each orchestrator thread whether its Needs you strip is folded.
+// Nothing goes to a relay. The panel's width is the right panel's own.
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -18,6 +19,9 @@ const FRESH: Remembered = { tab: "work", folded: [] };
 interface SurfaceStateStore {
   readonly byPerson: Readonly<Record<string, Remembered>>;
   readonly openingProjects: Readonly<Record<string, ScopedProjectRef | null>>;
+  /** Scoped keys of the threads whose Needs you strip is folded. A strip starts open. */
+  readonly foldedStrips: ReadonlyArray<string>;
+  readonly toggleStrip: (threadKey: string) => void;
   readonly setOpeningProject: (key: string, project: ScopedProjectRef | null) => void;
   readonly setTab: (key: string, tab: SurfaceTab) => void;
   readonly toggleFolded: (key: string, section: string) => void;
@@ -32,6 +36,13 @@ export const useSurfaceState = create<SurfaceStateStore>()(
     (set) => ({
       byPerson: {},
       openingProjects: {},
+      foldedStrips: [],
+      toggleStrip: (key) =>
+        set((s) => ({
+          foldedStrips: s.foldedStrips.includes(key)
+            ? s.foldedStrips.filter((x) => x !== key)
+            : [...s.foldedStrips, key],
+        })),
       setOpeningProject: (key, project) =>
         set((s) => ({ openingProjects: { ...s.openingProjects, [key]: project } })),
       setTab: (key, tab) =>
@@ -53,7 +64,7 @@ export const useSurfaceState = create<SurfaceStateStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      partialize: (s) => ({ byPerson: s.byPerson }),
+      partialize: (s) => ({ byPerson: s.byPerson, foldedStrips: s.foldedStrips }),
     },
   ),
 );
@@ -64,7 +75,11 @@ export function useRemembered(key: string): Remembered {
   return { tab: SURFACE_TABS.includes(tab) ? tab : "work", folded };
 }
 
+export const useStripFolded = (threadKey: string) =>
+  useSurfaceState((s) => s.foldedStrips.includes(threadKey));
+
 /** Plain calls for components, which must not hold the store hook as a value. */
+export const toggleStrip = (threadKey: string) => useSurfaceState.getState().toggleStrip(threadKey);
 export const setSurfaceTab = (key: string, tab: SurfaceTab) =>
   useSurfaceState.getState().setTab(key, tab);
 export const toggleSurfaceFolded = (key: string, section: string) =>

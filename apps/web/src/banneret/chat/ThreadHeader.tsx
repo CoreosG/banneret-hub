@@ -34,6 +34,7 @@ import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { ThreadWakeSettings } from "./AgentSettings";
 import { HeaderActions } from "./headerMenu";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./memoryPanel";
+import { NeedsYouCount } from "../orchestratorSurface/NeedsYouStrip";
 import { OrchestratorIcon } from "../orchestratorSurface/OrchestratorIcon";
 import { useOrchestratorRole } from "../orchestratorSurface/role";
 import { openOrchestratorSurface } from "../orchestratorSurface/surface";
@@ -262,6 +263,7 @@ function ThreadHeader({
           </Badge>
         )}
         {!embedded && !hidden && outside && <OutsideChatHeader thread={thread} />}
+        {showOrchestrator && <NeedsYouCount thread={thread} role={role} />}
         {showOrchestrator && (
           <Button
             type="button"

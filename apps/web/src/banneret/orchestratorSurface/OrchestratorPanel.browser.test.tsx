@@ -14,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
+import { NeedsYouStrip } from "./NeedsYouStrip";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { personKey, useSurfaceState } from "./surfaceState";
 import { agent, call, cleanUp, item, places, setUp, shell, thread } from "./surface.testkit";
@@ -129,6 +130,22 @@ it("expands an open item, reads it in full, and answers with the recommended opt
   await expect
     .poll(() => acted.at(-1))
     .toEqual({ id: ID1, action: "answer", option: "o2", revision: 2 });
+  await expect.element(page.getByText("Closed · 1")).toBeVisible();
+});
+
+it("resolves an item answered in the chat's Needs you strip in the panel too", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const { acted } = setUp({ items: [item()] });
+  await using panel = await mount();
+  await using chat = await render(<NeedsYouStrip {...thread} />);
+  const rows = () => panel.container.querySelectorAll("[data-open-item]").length;
+  await expect.element(chat.getByTestId("needs-you-strip")).toBeVisible();
+  await expect.poll(rows).toBe(1);
+  await chat.getByRole("button", { name: /The retry test fails/ }).click();
+  await chat.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID1, action: "answer" });
+  await expect.element(chat.getByTestId("needs-you-strip")).not.toBeInTheDocument();
   await expect.element(page.getByText("Closed · 1")).toBeVisible();
 });
 
