@@ -22,6 +22,8 @@ interface GrantChallenge extends ApprovalChallenge {
   readonly canRestore: boolean;
 }
 interface GrantAuthorityService {
+  /** Whether this Hub is set up with an authority at all, reachable or not. */
+  readonly configured: boolean;
   readonly challenge: (
     target: GrantTarget,
     revocationId?: string,
@@ -76,6 +78,7 @@ export const connectGrantAuthority = (socketPath: string | undefined): GrantAuth
     }).pipe(Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.undefined }));
   }
   return {
+    configured: !!socketPath,
     challenge: ({ threadId, linkId }, revocationId) =>
       request("challenge", { threadId, linkId, revocationId }).pipe(
         Effect.map((value) => {

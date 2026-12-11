@@ -217,7 +217,7 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
                 VALUES (${link}, ${threadId})`;
         }),
       ),
-    revoke: (revocation: GrantRevocation) =>
+    revoke: (revocation: GrantRevocation, linkEnded = false) =>
       sql.withTransaction(
         Effect.gen(function* () {
           const { id, threadId, linkId } = revocation;
@@ -240,6 +240,10 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
           }
           // Only a revoke of a signed grant leaves a person something to acknowledge or restore.
           const held = signed !== undefined;
+          // An ended link's unsigned row gives no access, and with no authority set up there is
+          // nobody to tell: a pending revocation would only stay behind.
+          if (linkEnded && !held && !authority.configured)
+            return { id, status: "absent", held } as const;
           // The authority hears of every revoke, grant here or not: an approval it holds that this
           // database lost, or one signed and still on its way, must not apply afterwards.
           const receipt = yield* authority.revoke({ id, threadId, linkId, grant: signed });

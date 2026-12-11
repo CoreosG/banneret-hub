@@ -17,6 +17,7 @@ import * as ServerConfig from "../config.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { connectGrantAuthority, GrantAuthority } from "./grantAuthority.ts";
+import { seededGrant } from "./grantAuthority.testkit.ts";
 import { serveGrantAuthority } from "./grantAuthorityCompanion.ts";
 import { personRequests } from "./personRequests.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
@@ -79,6 +80,7 @@ it.effect(
       let socketAuthority = live;
       let reachable = true;
       const authority: typeof live = {
+        configured: true,
         challenge: (...args) => socketAuthority.challenge(...args),
         verify: (grant) => socketAuthority.verify(grant),
         apply: (grant) => socketAuthority.apply(grant),
@@ -353,4 +355,26 @@ it.effect(
       Effect.provide(storage),
       Effect.provideService(WorkspacePolicySource, () => ({ crossWorkspaceGrants: true })),
     ),
+);
+
+it.effect("with no grant authority, cleaning up an ended link owes it only signed grants", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const grants = yield* crossWorkspaceGrants;
+    const requests = yield* personRequests;
+    yield* requests.ready;
+    // A row from before grants were signed, and one that holds a proof.
+    yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id)
+      VALUES (${linkId}, ${threadId})`;
+    const signed = ThreadId.make("signed-thread");
+    yield* grants.grant(signed, linkId, seededGrant(signed, linkId));
+    yield* requests.deleteLink(linkId, (yield* ServerConfig.ServerConfig).stateDir);
+    expect(yield* sql`SELECT thread_id FROM banneret_cross_workspace_link_grants`).toEqual([]);
+    expect(yield* sql`SELECT target FROM banneret_pending_grant_revocations`).toEqual([
+      { target: JSON.stringify([linkId, signed]) },
+    ]);
+  }).pipe(
+    Effect.provideService(GrantAuthority, connectGrantAuthority(undefined)),
+    Effect.provide(storage),
+  ),
 );
