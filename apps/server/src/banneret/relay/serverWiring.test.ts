@@ -421,8 +421,9 @@ it.live("does not start with a malformed pool host ID", () =>
 // a company machine cannot tell who owns a file, and refuses every preview.
 it.live("serves a preview on a company machine, where the asset route checks ownership", () =>
   Effect.gen(function* () {
-    const server = yield* Effect.acquireRelease(Effect.promise(bootPoolHost), (booted) =>
-      Effect.promise(() => stopServer(booted)),
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootPoolHost()),
+      (booted) => Effect.promise(() => stopServer(booted)),
     );
     const protocol = yield* webSocketProtocol(server);
     const project = NodePath.join(server.home, "project");
