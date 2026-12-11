@@ -1,9 +1,9 @@
-import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { useOpenThreadFamily, useThreadLoadFailure } from "../components/ThreadRouteView";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { useEnvironmentThread } from "../state/threads";
-import { isThreadRouteSnapshotAuthoritative } from "../threadRoutes";
+import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../threadRoutes";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useThreadTargetProject } from "./useRouteProject";
 import { useWorkspaceRouteDecision } from "./WorkspacesHost";
@@ -25,8 +25,21 @@ export function useWorkspaceThreadRoute() {
     shell === null ? (ref?.environmentId ?? null) : null,
     shell === null ? (ref?.threadId ?? null) : null,
   );
-  // A removed chat has no workspace to wait for. The route view has to see it to leave it.
-  const removed =
-    routed === null && (draftId !== null ? promoted === null : detail.status === "deleted");
-  return { ...route, shownTarget: decision === null || removed ? route.shownTarget : null };
+  const loadFailure = useThreadLoadFailure(
+    shell === null ? ref : null,
+    resolveThreadRouteRenderState({
+      bootstrapComplete: isThreadRouteSnapshotAuthoritative(status),
+      serverThreadExists: false,
+      serverThreadDeleted: false,
+      unlistedThreadDetail: detail,
+      draftThreadExists: false,
+    }),
+    detail.error,
+  );
+  // A chat that was removed or will not load has no workspace to wait for. The route view has to
+  // see it, to leave it or to say why.
+  const unplaced =
+    routed === null &&
+    (draftId !== null ? promoted === null : detail.status === "deleted" || loadFailure !== null);
+  return { ...route, shownTarget: decision === null || unplaced ? route.shownTarget : null };
 }
