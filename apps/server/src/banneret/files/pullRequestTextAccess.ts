@@ -9,26 +9,22 @@ import { isCompanyMachine } from "../relay/Enrolment.ts";
 import { repositoryTextAllowed } from "./assetFileAccess.ts";
 
 /** Runs `read` for a client unless the company's lock covers the change request's checkout. */
-export const unlockedPullRequestText = <A, E, R>(
+export const unlockedPullRequestText = Effect.fnUntraced(function* <A, E, R>(
   pullRequests: PullRequestService.PullRequestService["Service"],
   operation: "diff" | "diffFileContents",
   ref: PullRequestRef,
   read: Effect.Effect<A, E, R>,
-) =>
+) {
   // Asked before the read, so a patch cached while unlocked is not sent after the lock.
-  isCompanyMachine()
-    ? pullRequests.checkoutRoot(ref).pipe(
-        Effect.flatMap(repositoryTextAllowed),
-        Effect.flatMap((allowed) =>
-          allowed
-            ? read
-            : Effect.fail(
-                new PullRequestOperationError({
-                  operation,
-                  detail: "Your company has locked file transfer, so this diff cannot be shown.",
-                  reason: "company_locked",
-                }),
-              ),
-        ),
-      )
-    : read;
+  if (isCompanyMachine()) {
+    const checkout = yield* pullRequests.checkoutRoot(ref);
+    if (!(yield* repositoryTextAllowed(checkout))) {
+      return yield* new PullRequestOperationError({
+        operation,
+        detail: "Your company has locked file transfer, so this diff cannot be shown.",
+        reason: "company_locked",
+      });
+    }
+  }
+  return yield* read;
+});

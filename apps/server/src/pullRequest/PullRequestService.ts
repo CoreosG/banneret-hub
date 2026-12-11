@@ -4982,8 +4982,9 @@ export const make = Effect.gen(function* () {
     threadComments,
     diff: credentialCached(diff),
     diffFileContents,
-    checkoutRoot: (ref) =>
-      requireProject(ref).pipe(Effect.map(({ project }) => project.workspaceRoot)),
+    checkoutRoot: Effect.fn("PullRequestService.checkoutRoot")(function* (ref: PullRequestRef) {
+      return (yield* requireProject(ref)).project.workspaceRoot;
+    }),
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
     changeBreakdown: credentialCached((input) =>
