@@ -21,6 +21,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import { ServiceLauncherClient } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -94,7 +95,8 @@ export function scopedOtherProcesses(
 
 /**
  * Without scopes: what runs below an agent's CLI. Terminal shells and the server's own helpers are
- * not agent CLIs, so nothing below them is counted.
+ * not agent CLIs, so nothing below them is counted. Nor is the console host that Windows adds to a
+ * console program.
  */
 export function treeOtherProcesses(
   processes: ReadonlyArray<AgentProcess>,
@@ -105,7 +107,12 @@ export function treeOtherProcesses(
     .map((process) => process.pid);
   const clis = withDescendants(processes, spawned, isProvider);
   const below = withDescendants(processes, clis, () => true);
-  return processes.filter((process) => below.has(process.pid) && !clis.has(process.pid));
+  return processes.filter(
+    (process) =>
+      below.has(process.pid) &&
+      !clis.has(process.pid) &&
+      process.name.toLowerCase() !== "conhost.exe",
+  );
 }
 
 /** `replies` and `terminalCommands` name the thread of each one. */
@@ -154,6 +161,7 @@ const makeCount = Effect.gen(function* () {
   const telemetry = Option.getOrUndefined(
     yield* Effect.serviceOption(ResourceTelemetry.ResourceTelemetry),
   );
+  const sessions = Option.getOrUndefined(yield* Effect.serviceOption(ProviderSessionManagerV2));
   const config = yield* ServerConfig.ServerConfig;
   const agentScope = yield* AgentScope;
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
@@ -164,7 +172,7 @@ const makeCount = Effect.gen(function* () {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // A host without these cannot count, which reads as unknown.
-  if (!threads || !terminals || !telemetry) {
+  if (!threads || !terminals || !telemetry || !sessions) {
     return (_restart: BanneretRestartKind): Effect.Effect<RestartImpactHere> =>
       Effect.succeed(null);
   }
@@ -210,6 +218,9 @@ const makeCount = Effect.gen(function* () {
       );
       return scopedOtherProcesses(members.flat(), spawners);
     }
+    // The tree cannot tell a session's CLI from one the server runs to check its provider, which
+    // starts processes of its own. With no session open there are only those.
+    if (!(yield* sessions.anyLive)) return [];
     const snapshot = yield* telemetry.refresh;
     const { status } = snapshot.health.native;
     if (status !== "healthy" && status !== "degraded") {
