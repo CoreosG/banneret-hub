@@ -44,6 +44,7 @@ import {
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  turnItemWorkEndedAt,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -1021,7 +1022,28 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 }
 
 function timelineEntryEnd(entry: TimelineEntry): string {
-  return entry.kind === "message" ? entry.message.updatedAt : entry.createdAt;
+  if (entry.kind === "message") return entry.message.updatedAt;
+  const item =
+    entry.kind === "work"
+      ? entry.entry.projectedItem?.item
+      : entry.kind === "event"
+        ? entry.projectedItem.item
+        : undefined;
+  return (item && turnItemWorkEndedAt(item)) ?? entry.createdAt;
+}
+
+/**
+ * When the work in these entries ended. They are ordered by start, so any of them can end last.
+ * Anything still going when the agent replied ran in the background and adds no time.
+ */
+function latestWorkEnd(entries: ReadonlyArray<TimelineEntry>): string | null {
+  const lastReply = entries.findLastIndex(
+    (entry) => entry.kind === "message" && entry.message.role === "assistant",
+  );
+  return entries
+    .slice(Math.max(lastReply, 0))
+    .map(timelineEntryEnd)
+    .reduce<string | null>(maxIsoTimestamp, null);
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -1317,6 +1339,8 @@ function deriveTurnFolds(input: {
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
+  // A command that Stop cut short only records when it began, so the Stop's own item ends the turn.
+  const stoppedAtByRunId = new Map<RunId, string>();
   for (const entry of input.timelineEntries) {
     if (
       entry.kind === "event" &&
@@ -1325,6 +1349,9 @@ function deriveTurnFolds(input: {
         entry.projectedItem.item.type === "run_interrupt_result")
     ) {
       interruptedRunIds.add(entry.projectedItem.item.runId);
+      if (entry.projectedItem.item.type === "run_interrupt_result") {
+        stoppedAtByRunId.set(entry.projectedItem.item.runId, entry.createdAt);
+      }
     }
   }
   const { groupsByRunId, runlessKey } =
@@ -1396,8 +1423,8 @@ function deriveTurnFolds(input: {
       interruptedRunIds.has(runId) ||
       (input.latestRun?.runId === runId && input.latestRun.status === "interrupted");
     // A turn cut short by a steer leaves trailing work entries behind its
-    // terminal message — take whichever ended last. A subagent card after it was
-    // spawned by background work once the turn settled, so it adds no turn time.
+    // terminal message. A subagent card after it was spawned by background work
+    // once the turn settled, so it adds no turn time.
     const lateSubagentIds = new Set(
       group.entries.flatMap((entry, index) =>
         index > terminalEntryIndex &&
@@ -1407,15 +1434,18 @@ function deriveTurnFolds(input: {
           : [],
       ),
     );
-    const lastTurnEntry =
-      group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
-    const lastEntryEnd = timelineEntryEnd(lastTurnEntry);
+    const workEndOf = (entries: ReadonlyArray<TimelineEntry>) =>
+      latestWorkEnd(entries.filter((entry) => !lateSubagentIds.has(entry.id)));
+    const lastOutputEnd =
+      maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, workEndOf(group.entries)) ??
+      lastEntry.createdAt;
+    const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     const elapsedMs =
       input.latestRun?.runId === runId && input.latestRun.startedAt && input.latestRun.completedAt
         ? computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
-            maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
+            maxIsoTimestamp(lastOutputEnd, stoppedAt) ?? lastOutputEnd,
           );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
@@ -1447,10 +1477,10 @@ function deriveTurnFolds(input: {
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
       const segmentMs = computeElapsedMs(
         steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+        maxIsoTimestamp(
+          workEndOf(entries),
+          index === group.steerSegments.length - 1 ? stoppedAt : null,
+        ) ?? steer.createdAt,
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),

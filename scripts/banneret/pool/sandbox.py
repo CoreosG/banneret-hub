@@ -1,5 +1,6 @@
 """Durable host bookings. Container commands run through the member's user manager."""
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -8,7 +9,6 @@ import re
 import stat
 from contextlib import ExitStack, nullcontext
 import subprocess
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +26,13 @@ SIGN_IN_ENV = {
     "codex": "CODEX_HOME",
     "cursor": "CURSOR_DATA_DIR",
 }
+# The file that signs each provider in. A personal host copies this file and nothing else, so a
+# provider with no known file gets no sign-in there.
+SIGN_IN_FILES = {
+    "claudeAgent": ".credentials.json",
+    "codex": "auth.json",
+}
+SIGN_IN_FILE_LIMIT = 1024 * 1024
 SIGN_IN_ROOT = "/run/banneret-sign-ins"
 HOST_MOUNTS = Path("/run/banneret-pool-mounts")
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -125,39 +132,86 @@ def personal_runtime_root(uid):
     return runtime / "banneret-pool-mounts"
 
 
-def personal_mount_operation(action, name, home, payload):
-    if os.getuid() != 0 or not re.fullmatch(r"banneret-[0-9a-f]{64}", name):
-        raise RuntimeError("Invalid sandbox mount operation")
-    inside, uid, _ = map(int, Path("/proc/self/uid_map").read_text().splitlines()[0].split())
-    if inside != 0 or uid <= 0:
-        raise RuntimeError("Personal sign-ins require the rootless Podman namespace")
-    root = Path("/run/user") / str(uid) / "banneret-pool-mounts"
-    if action == "prepare":
-        root.mkdir(mode=0o700, exist_ok=True)
-    for path in (root, root / name):
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
+def personal_sign_in_directory(job):
+    """The owner-only tmpfs folder that holds one personal booking's sign-in copies."""
+    if not re.fullmatch(r"banneret-[0-9a-f]{64}", job["name"]):
+        raise RuntimeError("Invalid sandbox mount directory")
+    return personal_runtime_root(job["uid"]) / job["name"]
+
+
+def open_sign_in_copy_directory(job):
+    directory = personal_sign_in_directory(job)
+    root = directory.parent
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != job["uid"] or info.st_mode & 0o077:
+        raise RuntimeError("Unsafe personal sign-in directory")
+    directory.mkdir(mode=0o700)
+    return directory
+
+
+def read_sign_in(folder, uid, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except (FileNotFoundError, PermissionError):
+        return None
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        return None
+    with ExitStack() as opened:
+        opened.callback(os.close, fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as file:
+            data = file.read(SIGN_IN_FILE_LIMIT + 1)
+    return data if len(data) <= SIGN_IN_FILE_LIMIT else None
+
+
+def copy_sign_ins(home, uid, directory, sign_ins):
+    """Personal hosts: rootless Podman cannot idmap the owner's folder, so the sandbox gets a copy.
+
+    The sandbox runs under subordinate IDs, never the owner's, so it reads the copy through the
+    "other" bits and owns nothing it could change. `directory` keeps everyone else on the host out.
+    """
+    identities, missing = {}, []
+    with ExitStack() as opened:
+        for provider, relative in sign_ins.items():
+            name = SIGN_IN_FILES.get(provider)
+            folder = None if name is None else sign_in_source(home, uid, relative, opened)
+            data = None if folder is None else read_sign_in(folder, uid, name)
+            if data is None:
+                missing.append(provider)
+                continue
+            copy = directory / provider
+            copy.mkdir(mode=0o700)
+            with open(copy / name, "xb") as file:
+                os.fchmod(file.fileno(), 0o444)
+                file.write(data)
+            copy.chmod(0o555)
+            identities[provider] = (*inode(os.fstat(folder)), *inode(copy.lstat()))
+    return identities, missing
+
+
+def verify_sign_in_copy(home, uid, relative, copy, identity):
+    with ExitStack() as opened:
+        folder = sign_in_source(home, uid, relative, opened)
+        if folder is None or (*inode(os.fstat(folder)), *inode(copy.lstat())) != tuple(identity):
+            raise RuntimeError("Personal sandbox sign-in source changed")
+
+
+def remove_sign_in_copies(directory):
+    if not directory.exists():
+        return
+    for provider, name in SIGN_IN_FILES.items():
+        copy = directory / provider
+        if not copy.exists():
             continue
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
-            raise RuntimeError("Unsafe personal sign-in mount directory")
-    directory = root / name
-    if action == "clean":
-        remove_mounts(directory)
-        return
-    if action == "prepare":
-        directory.mkdir(mode=0o700)
-        return stage_sign_ins(home, 0, directory, payload)
-    if action == "verify":
-        with ExitStack() as opened:
-            for provider, (relative, identity) in payload.items():
-                fd = sign_in_source(home, 0, relative, opened)
-                source = directory / provider
-                if (fd is None or inode(os.fstat(fd)) != tuple(identity)
-                        or inode(source.lstat()) != tuple(identity)):
-                    raise RuntimeError("Personal sandbox sign-in source changed")
-        return
-    raise RuntimeError("Invalid sandbox mount operation")
+        copy.chmod(0o700)
+        (copy / name).unlink(missing_ok=True)
+        copy.rmdir()
+    directory.rmdir()
 
 
 def stage_sign_ins(home, uid, directory, sign_ins):
@@ -210,16 +264,9 @@ class Podman:
         except subprocess.SubprocessError:
             raise RuntimeError("Personal sandbox runtime command failed") from None
 
-    def personal_mounts(self, job, action, payload=None):
-        account = booking_account(job)
-        result = self.personal_command(job, "unshare", "/usr/bin/python3",
-                                       str(Path(__file__).resolve()), action,
-                                       job["name"], account.pw_dir, json.dumps(payload))
-        return json.loads(result) if result else None
-
     def mount_source(self, job, provider):
         if job.get("personal"):
-            return personal_runtime_root(job["uid"]) / job["name"] / provider
+            return personal_sign_in_directory(job) / provider
         return mount_directory(job) / provider
 
     def command(self, job, *args, input=None):
@@ -284,10 +331,10 @@ class Podman:
                     or mount.get("RW") is not False
                     or (not personal and inode(source.stat()) != tuple(identity))):
                 raise RuntimeError("Sandbox sign-in mount changed")
-        if personal and expected:
-            self.personal_mounts(job, "verify", {
-                provider: (configured[provider], identity) for provider, identity in expected.items()
-            })
+            if personal:
+                account = booking_account(job)
+                verify_sign_in_copy(account.pw_dir, account.pw_uid, configured[provider],
+                                    source, identity)
 
     def start(self, job):
         try:
@@ -322,19 +369,17 @@ class Podman:
         self.clean_mounts(job)
         mounts, missing, identities = [], [], {}
         if sign_ins := job.get("sign_ins"):
+            account = booking_account(job)
             if job.get("personal"):
-                identities, missing = self.personal_mounts(job, "prepare", sign_ins)
+                identities, missing = copy_sign_ins(account.pw_dir, account.pw_uid,
+                                                    open_sign_in_copy_directory(job), sign_ins)
             else:
-                account = booking_account(job)
                 identities, missing = stage_sign_ins(account.pw_dir, account.pw_uid,
                                                      open_mount_directory(job), sign_ins)
             for provider in identities:
                 source = self.mount_source(job, provider)
                 target = f"{SIGN_IN_ROOT}/{provider}"
-                options = "ro,nosuid,nodev,noexec"
-                if job.get("personal"):
-                    options += ",idmap"
-                mounts.extend(["--volume", f"{source}:{target}:{options}",
+                mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
                                "-e", f"{SIGN_IN_ENV[provider]}={target}"])
         isolation, firewall = [], nullcontext(None)
         if job.get("personal"):
@@ -442,7 +487,7 @@ class Podman:
     def clean_mounts(self, job):
         if job.get("personal"):
             if job.get("sign_ins"):
-                self.personal_mounts(job, "clean")
+                remove_sign_in_copies(personal_sign_in_directory(job))
         else:
             remove_mounts(mount_directory(job))
 
@@ -826,13 +871,3 @@ class Bookings:
         else:
             job.update(phase="quarantined" if stale else "report_cleanup", outcome=outcome, stale=stale)
         self.persist()
-
-
-if __name__ == "__main__":
-    try:
-        action, name, home, data = sys.argv[1:]
-        result = personal_mount_operation(action, name, home, json.loads(data))
-        if result is not None:
-            print(json.dumps(result))
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
-        sys.exit("Personal sign-in mount operation failed")

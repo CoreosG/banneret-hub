@@ -169,6 +169,13 @@ relay lists the machine in its pool. If none or several do, files are refused.
 Agent decision, pending review: the lock covers text previews as well as downloads, and a locked file answers
 differently from a missing one, so a viewer can say why.
 
+Agent decision, pending review: the lock covers content search and diffs. A search is refused whole when any
+file under the searched folder is locked. A review, thread or pull request diff is refused whole when any file
+in its repository is locked. Neither is filtered, so a result is never partial without saying so.
+
+Agent decision, pending review: the lock does not stop a terminal or an agent on a company machine from reading
+a file. Keeping those away from files is the sandbox's job.
+
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag
 and send `capabilities.changed`. The relay also enforces company-locked off features on its member-facing

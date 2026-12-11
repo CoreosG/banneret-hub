@@ -2,6 +2,7 @@
 // skipped for that agent, notes can be imported from a file, and an imported note says when its
 // source changes. The app only reads those files. MemoryFiles wires it.
 import { LinkIcon, TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
@@ -157,6 +158,7 @@ export interface MemoryFile {
 
 export function ImportMemoryFileDialog({
   open,
+  picker,
   files,
   selected,
   onSelect,
@@ -164,6 +166,8 @@ export function ImportMemoryFileDialog({
   onPreview,
 }: {
   readonly open: boolean;
+  /** Chooses another project to take the files from. */
+  readonly picker?: ReactNode;
   readonly files: ReadonlyArray<MemoryFile>;
   readonly selected: string;
   readonly onSelect: (id: string) => void;
@@ -180,6 +184,10 @@ export function ImportMemoryFileDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {picker ? <div className="mb-3">{picker}</div> : null}
+          {files.length === 0 ? (
+            <p className="text-muted-foreground text-sm">No agent files here.</p>
+          ) : null}
           <RadioGroup
             aria-label="File to import"
             value={selected}
@@ -205,7 +213,7 @@ export function ImportMemoryFileDialog({
           <Button size="sm" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button size="sm" onClick={onPreview}>
+          <Button size="sm" disabled={!selected} onClick={onPreview}>
             Preview
           </Button>
         </DialogFooter>

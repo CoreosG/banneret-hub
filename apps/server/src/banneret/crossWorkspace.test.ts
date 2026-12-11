@@ -233,6 +233,7 @@ it.effect("hides another workspace's active thread from a restricted peer that s
                   pinOrderKey: null,
                   snoozedUntil: null,
                   mayBeLive: true,
+                  mayBeStuck: false,
                   hasRemoteTasks: false,
                 })),
               ),

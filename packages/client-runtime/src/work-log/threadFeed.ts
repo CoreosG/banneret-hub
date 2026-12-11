@@ -36,6 +36,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  turnItemWorkEndedAt,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -1554,6 +1555,27 @@ function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
   );
 }
 
+/**
+ * When the work in these entries ended. They are ordered by start, so any of them can end last.
+ * Anything still going when the agent replied ran in the background and adds no time.
+ */
+function latestFeedWorkEnd(entries: ReadonlyArray<ThreadFeedEntry>): string | null {
+  const lastReply = entries.findLastIndex(
+    (entry) => entry.type === "message" && entry.message.role === "assistant",
+  );
+  return entries
+    .slice(Math.max(lastReply, 0))
+    .flatMap((entry) => {
+      if (entry.type === "message") return [entry.message.updatedAt];
+      if (entry.type !== "activity-group") return [entry.createdAt];
+      return entry.activities.flatMap(({ createdAt, projectedItem: { item } }) =>
+        // A subagent card after the reply was spawned by background work.
+        lastReply >= 0 && item.type === "subagent" ? [] : [turnItemWorkEndedAt(item) ?? createdAt],
+      );
+    })
+    .reduce<string | null>(maxIsoTimestamp, null);
+}
+
 function deriveThreadFeedRunFolds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
@@ -1565,13 +1587,10 @@ function deriveThreadFeedRunFolds(
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
-    const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
-      group.entries.some(
-        (entry) =>
-          entry.type === "activity-group" &&
-          entry.activities.some((activity) => matches(activity.projectedItem.item)),
-      );
-    const stopped = hasItem((item) => item.type === "run_interrupt_result");
+    const stopResult = group.entries
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .find((activity) => activity.projectedItem.item.type === "run_interrupt_result");
+    const stopped = stopResult !== undefined;
     if (
       runId === activeRunId ||
       (runlessWorkActive && runId === runlessKey) ||
@@ -1625,17 +1644,19 @@ function deriveThreadFeedRunFolds(
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
     const latestRunMatches = latestRun?.runId === runId;
-    const lastEntryEnd =
-      lastEntry.type === "message" ? lastEntry.message.updatedAt : lastEntry.createdAt;
+    const lastOutputEnd =
+      maxIsoTimestamp(
+        terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
+        latestFeedWorkEnd(group.entries),
+      ) ?? lastEntry.createdAt;
     const elapsedMs =
       latestRunMatches && latestRun.startedAt && latestRun.completedAt
         ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
-            maxIsoTimestamp(
-              terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
-              lastEntryEnd,
-            ) ?? lastEntryEnd,
+            // A command that Stop cut short may not record an end, so the Stop's own item
+            // ends the run.
+            maxIsoTimestamp(lastOutputEnd, stopResult?.createdAt ?? null) ?? lastOutputEnd,
           );
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
     const interrupted =
@@ -1661,9 +1682,10 @@ function deriveThreadFeedRunFolds(
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
         const segmentMs = computeElapsedMs(
           steer.createdAt,
-          entries
-            .map((entry) => (entry.type === "message" ? entry.message.updatedAt : entry.createdAt))
-            .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+          maxIsoTimestamp(
+            latestFeedWorkEnd(entries),
+            index === group.steerSegments.length - 1 ? (stopResult?.createdAt ?? null) : null,
+          ) ?? steer.createdAt,
         );
         return {
           runId: steerFoldRunId(runId, steer.id),

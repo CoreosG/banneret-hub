@@ -7,6 +7,7 @@ import {
   type MemoryProviderFilesRequest,
   type MemoryProviderFilesView,
   type MemoryReviewNote,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -14,11 +15,18 @@ import { FileTextIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
-import { importableFiles, noteFiles, noteLayer } from "./memoryFilesView";
+import { importableFiles, noteFiles, noteLayer, otherProjects } from "./memoryFilesView";
 import { MemoryPage } from "./memoryPage/MemoryPage";
 import {
   ImportMemoryFileDialog,
@@ -72,6 +80,12 @@ export function MemoryPageWithFiles({
 }) {
   const [revision, setRevision] = useState(0);
   const [importing, setImporting] = useState<Importing>();
+  // Another project the person chose to import from, with the files found there.
+  const [from, setFrom] = useState<{
+    readonly projectId: ProjectId;
+    readonly sources: MemoryProviderFilesView["sources"];
+  }>();
+  const project = from ? { projectId: from.projectId } : {};
   const [busy, setBusy] = useState(false);
 
   async function call(request: Request) {
@@ -105,7 +119,7 @@ export function MemoryPageWithFiles({
     const opened = { step: "preview", source, picked: new Set<number>() } as const;
     setBusy(true);
     try {
-      const { preview } = await call({ kind: "preview", source });
+      const { preview } = await call({ kind: "preview", source, ...project });
       setImporting({ ...opened, state: "ready", preview: preview ?? undefined });
     } catch (error) {
       if ((error as Error).message === MEMORY_SECRET_REFUSED)
@@ -121,6 +135,7 @@ export function MemoryPageWithFiles({
     try {
       const { imported } = await call({
         kind: "import",
+        ...project,
         source: current.source,
         digest: current.preview.digest,
         lines: [...current.picked],
@@ -144,10 +159,28 @@ export function MemoryPageWithFiles({
     setBusy(false);
   }
 
-  const sources = files?.sources ?? [];
+  async function chooseProject(projectId: ProjectId) {
+    setBusy(true);
+    try {
+      const { sources } = await call({ kind: "read", projectId });
+      setFrom({ projectId, sources });
+      setImporting({ step: "choose", selected: sources[0]?.id ?? "" });
+    } catch (error) {
+      toastManager.add({ type: "error", title: (error as Error).message });
+    }
+    setBusy(false);
+  }
+
+  const sources = from?.sources ?? files?.sources ?? [];
+  const projects = files ? otherProjects(files) : [];
+  const chosen = projects.find((entry) => (from ? entry.id === from.projectId : entry.current));
   const open = importing?.step === "preview" ? importing : undefined;
   const fileName = sources.find((source) => source.id === open?.source)?.file ?? "this file";
   const choose = () => setImporting({ step: "choose", selected: sources[0]?.id ?? "" });
+  const start = () => {
+    setFrom(undefined);
+    setImporting({ step: "choose", selected: files?.sources[0]?.id ?? "" });
+  };
 
   const underNote = (note: MemoryReviewNote) => {
     if (!files) return null;
@@ -211,8 +244,8 @@ export function MemoryPageWithFiles({
         back={back}
         noteExtra={underNote}
         actions={
-          view.writable && sources.length > 0 ? (
-            <Button size="xs" variant="outline" disabled={busy} onClick={choose}>
+          view.writable && (files?.sources.length || projects.length) ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={start}>
               <FileTextIcon aria-hidden className="size-3" />
               Import from a file…
             </Button>
@@ -221,6 +254,31 @@ export function MemoryPageWithFiles({
       />
       <ImportMemoryFileDialog
         open={importing?.step === "choose"}
+        picker={
+          projects.length ? (
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="font-medium">Project</span>
+              <Select
+                value={chosen?.id ?? ""}
+                disabled={busy}
+                onValueChange={(value) => {
+                  if (value) void chooseProject(value as ProjectId);
+                }}
+              >
+                <SelectTrigger size="sm" className="w-48" aria-label="Project">
+                  <SelectValue>{chosen?.title ?? "Choose a project"}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {projects.map((entry) => (
+                    <SelectItem key={entry.id} value={entry.id}>
+                      {entry.title}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null
+        }
         files={importableFiles(sources)}
         selected={importing?.step === "choose" ? importing.selected : ""}
         onSelect={(selected) => setImporting({ step: "choose", selected })}

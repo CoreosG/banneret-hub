@@ -105,17 +105,25 @@ export function handoffStatus(h: HandoffFacts, holder?: string) {
 }
 
 /** Why a hand-off the Hub would carry on by itself still waits; null for every other one. */
-export function handoffWaiting(h: Pick<Handoff, "state" | "step" | "waitsForOrchestrator">) {
-  if (!h.waitsForOrchestrator) return null;
-  const next =
-    h.state === "offered"
-      ? "waits for you to accept it."
-      : h.state === "accepted" && h.step === "waiting_take"
-        ? "waits. Your Hub takes the task once you set one up."
-        : null;
-  return next
-    ? { text: `No orchestrator is set up, so this hand-off ${next}`, code: "no_orchestrator" }
-    : null;
+export function handoffWaiting(
+  h: Pick<Handoff, "state" | "step" | "byRule" | "waitsForOrchestrator">,
+) {
+  const where = h.waitsForOrchestrator;
+  if (!where) return null;
+  const said = (text: string) => ({ text, code: "no_orchestrator" });
+  if (h.state === "offered")
+    return said("No orchestrator is set up, so this hand-off waits for you to accept it.");
+  if (h.state !== "accepted" || h.step !== "waiting_take") return null;
+  if (where === "here")
+    return said(
+      "No orchestrator is set up, so this hand-off waits. Your Hub takes the task once you set one up.",
+    );
+  // Only a rule's acceptance is sure to send: the choice made by a click stays on the machine taking it.
+  return said(
+    h.byRule
+      ? "No orchestrator is set up on the machine chosen to take this task, so this hand-off waits. Set one up there."
+      : "The machine chosen to take this task has no orchestrator. If you sent the task to your orchestrator, this hand-off waits until you set one up there.",
+  );
 }
 
 /** Shown while the relay lists a hand-off as `handoff_stalled`. The relay sets how long that takes. */

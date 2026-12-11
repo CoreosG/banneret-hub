@@ -476,7 +476,7 @@ during any pause. A work item already dispatched to the thread queue keeps its p
 | Solo running → Pause                              | Save the local switch                                                                                                                                    |
 | Enterprise running → Pause                        | Set `agentsPaused` on the selected relay                                                                                                                 |
 | Either → Stop / Stop all                          | Interrupt the selected local run or all local runs. Save personal pause when possible and fall back to local pause on a write failure. Show each outcome |
-| 30 s after Stop, run still active and paused      | Force stop that run and list it in `forceStopped` in the pause status until a resume                                                                     |
+| 30 s after Stop, turn not ended and paused        | Force stop that run and list it in `forceStopped` in the pause status until a resume                                                                     |
 | Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order                   |
 | Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                                               |
 | Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                                         |
@@ -499,13 +499,15 @@ local to the confirmation and does not change the active scope. The `banneret_pa
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.
 
-A run that ignores Stop gets a 30-second grace period. If it is still running then, the Hub force stops it
-with the same internal operation as the thread's **Force stop**, which can end the agent process. A process
-shared with other working threads is left running. Resume during the grace period cancels this, including a
-resume from another of the person's machines. A failed pause read does not cancel it. A second Stop keeps the
-first deadline. The pause status lists the runs force stopped since the last resume, and the server logs each
-one. The pending force stop is held in memory, so a server restart drops it. Threads have no tool for force
-stop: upstream's `t3_thread_force_stop` is offered to outside MCP clients only
+A run that ignores Stop gets a 30-second grace period. A run has ignored it while the provider has not ended
+the turn and its session is open, even if the provider accepted the Stop and the run already reads
+interrupted. If so when the grace period ends, the Hub force stops it with the same internal operation as the
+thread's **Force stop**, which can end the agent process. A process shared with other working threads is left
+running. Resume during the grace period cancels this, including a resume from another of the person's machines.
+A failed pause read does not cancel it. A second Stop keeps the first deadline. The pause status lists the runs
+force stopped since the last resume, and the server logs each one. The pending force stop is held in memory, so
+a server restart drops it. Threads have no tool for force stop: upstream's `t3_thread_force_stop` is offered to
+outside MCP clients only
 [[Pause.ts](../../../apps/server/src/banneret/Pause.ts)].
 
 ### Read guards

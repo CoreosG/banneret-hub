@@ -16,7 +16,6 @@ import {
   type PersonaHubResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -37,7 +36,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
-import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { type DutyTask, dutyLoopEnabled, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, revokePersona, type PersonaTurn } from "./turnGate.ts";
@@ -315,11 +314,6 @@ const runDutyLoops = Effect.gen(function* () {
   );
 });
 const DUTY_LOOP_INTERVAL = "1 minute";
-// Anything but a clear yes leaves it off.
-const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
-  Config.withDefault(false),
-  Effect.orElseSucceed(() => false),
-);
 type DutyRunnerOf = ReturnType<typeof threadRunner>;
 type DutyCall = ReturnType<DutyRunnerOf[keyof DutyRunnerOf]>;
 type DutyFailure = Effect.Error<DutyCall>;
@@ -445,6 +439,7 @@ function toolOfItem(item: { readonly type: string; readonly toolName?: string | 
     case "file_change":
     case "file_search":
     case "web_search":
+    case "subagent":
       return item.type;
     case "dynamic_tool":
       return item.toolName ?? item.type;
@@ -452,6 +447,50 @@ function toolOfItem(item: { readonly type: string; readonly toolName?: string | 
       return null;
   }
 }
+
+/**
+ * Records each finished tool call of a persona chat, and of the threads it delegates to, in the
+ * persona's audit log, by name only.
+ */
+export const makePersonaAudit = Effect.sync(() => {
+  const recorded = new Set<string>();
+  // The chat each delegated thread records under, or null. A thread's lineage never changes.
+  const delegated = new Map<string, string | null>();
+  const keep = (full: Set<string> | Map<string, unknown>) => {
+    if (full.size > 2000) full.delete(full.keys().next().value!);
+  };
+  const chatIdFor = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (isPersonaChatThread(threadId)) return threadId;
+    const known = delegated.get(threadId);
+    if (known !== undefined) return known;
+    const shell = yield* (yield* ThreadManagementService).getThreadShell(threadId);
+    if (!shell) return null;
+    // A delegated thread keeps the root of the thread that started it, however deep.
+    const { rootThreadId } = shell.lineage;
+    const chatId = isPersonaChatThread(rootThreadId) ? rootThreadId : null;
+    delegated.set(threadId, chatId);
+    keep(delegated);
+    return chatId;
+  });
+  return Effect.fn("PersonaChats.audit")(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type !== "turn-item.updated") return;
+    const item = event.payload;
+    const tool = toolOfItem(item);
+    if (!tool || (item.status !== "completed" && item.status !== "failed")) return;
+    // A provider's item ids repeat between threads, so a call is named by its thread and run too.
+    const use = [event.threadId, item.runId, item.id].join(" ");
+    if (recorded.has(use)) return;
+    const chatId = yield* chatIdFor(event.threadId);
+    if (!chatId) return;
+    recorded.add(use);
+    keep(recorded);
+    const chat = yield* chatOf(chatId);
+    if (!chat) return;
+    const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
+    // Under the chat's own relay session: a delegated thread has none.
+    if (desk) yield* desk.personal.toolUsed(chatId, tool, use);
+  });
+});
 
 export const setupPersonaChats = Effect.gen(function* () {
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof admitTurn>>>();
@@ -469,21 +508,7 @@ export const setupPersonaChats = Effect.gen(function* () {
   );
   yield* installDutyUsage(yield* ProviderRegistry);
   if (yield* dutyLoopEnabled) yield* Effect.forkScoped(runDutyLoops);
-  // Every finished tool call of a persona chat goes to the persona's audit log, by name only.
-  const recorded = new Set<string>();
-  const audit = Effect.fn("PersonaChats.audit")(function* (event: OrchestrationV2DomainEvent) {
-    if (event.type !== "turn-item.updated" || !isPersonaChatThread(event.threadId)) return;
-    const item = event.payload;
-    const tool = toolOfItem(item);
-    if (!tool || (item.status !== "completed" && item.status !== "failed")) return;
-    if (recorded.has(item.id)) return;
-    recorded.add(item.id);
-    if (recorded.size > 2000) recorded.delete(recorded.values().next().value!);
-    const chat = yield* chatOf(event.threadId);
-    if (!chat) return;
-    const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
-    if (desk) yield* desk.personal.toolUsed(event.threadId, tool);
-  });
+  const audit = yield* makePersonaAudit;
   const orchestrator = yield* OrchestratorV2;
   yield* orchestrator.streamDomainEvents.pipe(
     Stream.runForEach((event) =>

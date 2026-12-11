@@ -18,9 +18,13 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
+import { readCaptureSettings } from "./captureSettings.ts";
+import { defaultNoteFade, noteFadeFor } from "./noteFade.ts";
 import {
   budgetState,
   budgetView,
@@ -502,7 +506,91 @@ it.effect("a person's limits and roundup mode are kept, and a ceiling holds the 
     // Settings reads the mode with no chat: nothing is due, and nothing waits to be shown.
     expect(
       yield* handlersFor(asAgent)[MEMORY_ROUNDUP_WS_METHOD]({ kind: "read", opening: true }),
-    ).toEqual({ person: false, mode: "onOpen", due: false, count: 0, items: [] });
+    ).toMatchObject({ person: false, mode: "onOpen", due: false, count: 0, items: [] });
+  }).pipe(Effect.provide(layers)),
+);
+
+const readLearning = (person: Effect.Effect<boolean>) =>
+  Effect.map(
+    handlersFor(person)[MEMORY_ROUNDUP_WS_METHOD]({ kind: "read", opening: false }),
+    (view) => view.learning,
+  );
+
+const stateFile = Effect.fnUntraced(function* (...parts: Array<string>) {
+  return (yield* Path.Path).join((yield* ServerConfig).stateDir, "banneret", ...parts);
+});
+
+it.effect("idle learning ships off, and the fade times ship at their defaults", () =>
+  Effect.gen(function* () {
+    expect(yield* readLearning(asAgent)).toEqual({
+      idleLearning: false,
+      idleMinutes: 30,
+      captureOff: false,
+      fade: defaultNoteFade,
+    });
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("a person's learning settings are written to the files the server reads", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const roundup = handlersFor(asPerson)[MEMORY_ROUNDUP_WS_METHOD];
+    yield* fs.makeDirectory(yield* stateFile(), { recursive: true });
+    yield* fs.writeFileString(
+      yield* stateFile("memory-capture.json"),
+      '{"userMessages":4,"taskEnd":false}',
+    );
+    const idle = yield* roundup({ kind: "setIdleLearning", idleLearning: true, idleMinutes: 45 });
+    expect(idle.learning).toMatchObject({ idleLearning: true, idleMinutes: 45 });
+    // What the file already held is kept.
+    expect(yield* readCaptureSettings).toEqual({
+      enabled: true,
+      userMessages: 4,
+      taskEnd: false,
+      idleLearning: true,
+      idleMinutes: 45,
+    });
+    const fade = { staleDays: 10, archiveDays: 20, skillStaleDays: 30, skillArchiveDays: 40 };
+    expect((yield* roundup({ kind: "setNoteFade", fade })).learning?.fade).toEqual(fade);
+    expect(noteFadeFor(yield* stateFile("memory", "notes.sqlite"))).toEqual(fade);
+    // A pair that would archive a note before it is stale is refused, and nothing changes.
+    expect(
+      yield* Effect.flip(roundup({ kind: "setNoteFade", fade: { ...fade, skillStaleDays: 40 } })),
+    ).toMatchObject({ reason: "invalid" });
+    expect((yield* readLearning(asPerson))?.fade).toEqual(fade);
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("only the person changes the learning settings", () =>
+  Effect.gen(function* () {
+    const agent = handlersFor(asAgent)[MEMORY_ROUNDUP_WS_METHOD];
+    for (const change of [
+      { kind: "setIdleLearning", idleLearning: true, idleMinutes: 5 },
+      { kind: "setNoteFade", fade: { ...defaultNoteFade, staleDays: 1 } },
+    ] as const)
+      expect(yield* Effect.flip(agent(change))).toMatchObject({ reason: "unavailable" });
+    expect(yield* readLearning(asAgent)).toMatchObject({
+      idleLearning: false,
+      fade: defaultNoteFade,
+    });
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("a settings file that does not parse is left alone", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const roundup = handlersFor(asPerson)[MEMORY_ROUNDUP_WS_METHOD];
+    yield* fs.makeDirectory(yield* stateFile(), { recursive: true });
+    const target = yield* stateFile("memory-capture.json");
+    yield* fs.writeFileString(target, '{"userMessages":');
+    expect(
+      yield* Effect.flip(roundup({ kind: "setIdleLearning", idleLearning: true, idleMinutes: 30 })),
+    ).toMatchObject({ reason: "failed" });
+    expect(yield* fs.readFileString(target)).toBe('{"userMessages":');
+    // The roundup still reads; only the learning settings are left out.
+    const view = yield* roundup({ kind: "read", opening: false });
+    expect(view.mode).toBe("off");
+    expect(view.learning).toBeUndefined();
   }).pipe(Effect.provide(layers)),
 );
 

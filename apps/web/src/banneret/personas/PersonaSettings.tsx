@@ -18,16 +18,20 @@ import { QuietLine } from "../ui/QuietLine";
 import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
 import {
+  BundleContent,
   BundleDialog,
+  DelegationDialog,
   ModelsDialog,
   NameDialog,
   RulesDialog,
   ScopeDialog,
+  VersionDialog,
   type RoleChoice,
 } from "./PersonaDialogs";
 import {
   activityLabel,
   bundleStatus,
+  delegationText,
   handlingLabel,
   modelText,
   refusalMessage,
@@ -72,10 +76,14 @@ export function PersonaSettingsView(props: {
   const [settings, setSettings] = useState<PersonaHubSettings | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<"name" | "models" | "bundle" | "scope" | "rules" | null>(
+  const [dialog, setDialog] = useState<
+    "name" | "models" | "bundle" | "scope" | "rules" | "delegations" | null
+  >(null);
+  const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
+  // The earlier version being read.
+  const [viewing, setViewing] = useState<PersonaHubSettings["earlierVersions"][number] | null>(
     null,
   );
-  const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
   const [decided, setDecided] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this persona's settings from the relay while shown
   useEffect(() => {
@@ -121,6 +129,8 @@ export function PersonaSettingsView(props: {
     return result;
   };
   const { bundle, pending } = settings;
+  const restore = (bundleHash: string) => apply({ kind: "restoreBundle", personaId, bundleHash });
+  const roleName = (role: string) => roles.find(({ id }) => id === role)?.name ?? role;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {problem && <Problem text={problem} />}
@@ -131,27 +141,49 @@ export function PersonaSettingsView(props: {
               <summary className="cursor-pointer font-medium">
                 Instructions, skills and tools
               </summary>
-              <div className="flex flex-col gap-3 pt-2">
-                <p className="whitespace-pre-wrap break-words">{bundle.instructions}</p>
-                {bundle.skills.map((skill) => (
-                  <div key={skill.name} className="flex flex-col">
-                    <span className="font-medium">Skill: {skill.name}</span>
-                    <span className="whitespace-pre-wrap break-words text-muted-foreground">
-                      {skill.text}
-                    </span>
-                  </div>
-                ))}
-                <p className="text-muted-foreground">
-                  {bundle.tools.length === 0
-                    ? "No extra tools."
-                    : `Tools: ${bundle.tools.join(", ")}`}
-                </p>
-                {bundle.settings && (
-                  <pre className="overflow-x-auto text-muted-foreground text-xs">
-                    {bundle.settings}
-                  </pre>
-                )}
+              <div className="pt-2">
+                <BundleContent bundle={bundle} />
               </div>
+            </details>
+          )}
+          {settings.earlierVersions.length > 0 && (
+            <details className="min-w-0 text-sm">
+              <summary className="cursor-pointer font-medium">Earlier versions</summary>
+              <p className="pt-2 text-muted-foreground text-xs">
+                Restoring copies a version into a new one, which waits for approval.
+              </p>
+              <ul aria-label="Earlier versions" className="flex flex-col gap-1 pt-1">
+                {settings.earlierVersions.map((earlier) => (
+                  <li
+                    key={earlier.bundleHash}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-muted-foreground">
+                      Version {earlier.version} · <RelativeTime at={earlier.createdAt} />
+                      {earlier.version === settings.approvedVersion && " · approved"}
+                    </span>
+                    <div className="ml-auto flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`View version ${earlier.version}`}
+                        onClick={() => setViewing(earlier)}
+                      >
+                        View
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`Restore version ${earlier.version}`}
+                        onClick={() => void restore(earlier.bundleHash)}
+                      >
+                        Restore this version
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </details>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -164,7 +196,7 @@ export function PersonaSettingsView(props: {
                 disabled={busy}
                 onClick={() => setDialog("bundle")}
               >
-                Edit instructions and skills
+                Edit bundle
               </Button>
             )}
             {pending && (
@@ -236,17 +268,58 @@ export function PersonaSettingsView(props: {
           detail={
             <>
               Human approval applies unless a role rule changes it.
-              {settings.rules.map((rule) => (
-                <span key={`${rule.requestType}/${rule.role}`} className="block">
-                  {rule.requestType} · {roles.find(({ id }) => id === rule.role)?.name ?? rule.role}{" "}
-                  · {handlingLabel[rule.handling]}
-                </span>
-              ))}
+              {settings.rules.map((rule) => {
+                const role = roleName(rule.role);
+                return (
+                  <span
+                    key={`${rule.requestType}/${rule.role}`}
+                    className="flex flex-wrap items-center gap-x-2"
+                  >
+                    <span>
+                      {rule.requestType} · {role} · {handlingLabel[rule.handling]}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`Remove rule ${rule.requestType} for ${role}`}
+                      onClick={() =>
+                        void save({
+                          removeRule: { requestType: rule.requestType, role: rule.role },
+                        })
+                      }
+                    >
+                      Remove
+                    </Button>
+                  </span>
+                );
+              })}
             </>
           }
         >
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog("rules")}>
             Edit rules
+          </Button>
+        </Setting>
+        <Setting
+          name="Delegated permissions"
+          detail={
+            settings.delegations.length === 0
+              ? "The persona grants no permissions."
+              : settings.delegations.map((delegation) => (
+                  <span key={delegation.permission} className="block">
+                    {delegationText(delegation, roleName)}
+                  </span>
+                ))
+          }
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setDialog("delegations")}
+          >
+            Edit permissions
           </Button>
         </Setting>
         <Setting
@@ -337,6 +410,20 @@ export function PersonaSettingsView(props: {
           </ul>
         )}
       </Section>
+      {viewing && (
+        <VersionDialog
+          target={props.target}
+          personaId={personaId}
+          bundleHash={viewing.bundleHash}
+          version={viewing.version}
+          onClose={() => setViewing(null)}
+          onRestore={async () => {
+            const result = await restore(viewing.bundleHash);
+            if (result.kind === "settings") setViewing(null);
+            return result;
+          }}
+        />
+      )}
       {dialog === "name" && (
         <NameDialog
           name={settings.name}
@@ -364,6 +451,14 @@ export function PersonaSettingsView(props: {
           repositories={settings.repositories}
           onClose={() => setDialog(null)}
           onSave={(repositories) => closing(save({ repositories }))}
+        />
+      )}
+      {dialog === "delegations" && (
+        <DelegationDialog
+          delegations={settings.delegations}
+          roles={roles}
+          onClose={() => setDialog(null)}
+          onSave={(delegations) => closing(save({ delegations }))}
         />
       )}
       {dialog === "rules" && (

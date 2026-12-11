@@ -2837,6 +2837,22 @@ export function isLiveSubagentShell(
   );
 }
 
+/** How long a failed or interrupted subagent keeps counting on its parent's row. */
+export const STUCK_SUBAGENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A subagent whose latest run failed or was interrupted in the last day. Shells that omit idle
+ * children keep these too, so the parent's row can count them.
+ */
+export function isStuckSubagentShell(
+  thread: Pick<OrchestrationV2ThreadShell, "status" | "latestRunCompletedAt" | "updatedAt">,
+  nowMs: number,
+): boolean {
+  if (thread.status !== "failed" && thread.status !== "interrupted") return false;
+  const ended = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+  return nowMs - ended < STUCK_SUBAGENT_WINDOW_MS;
+}
+
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a

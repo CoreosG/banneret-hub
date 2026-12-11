@@ -6,11 +6,18 @@ import {
   backgroundWorkHoldsCompletion,
   type PendingBackgroundWorkTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { PersonaDesk } from "../relay/Personas.ts";
+
+/** The machine's owner turns the loop on. Anything but a clear yes leaves it off. */
+export const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
+  Config.withDefault(false),
+  Effect.orElseSucceed(() => false),
+);
 
 type DutyPhase = "judge" | "work";
 

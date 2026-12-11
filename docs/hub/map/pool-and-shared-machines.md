@@ -210,7 +210,7 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
 
 **Settings scope.** Environments uses the active workspace and selected machine. Company host controls wait for that company's Pool data. The local registration can only be removed in Default. The saved control mode is displayed as text for unverified sessions.
 
-**Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. On the rootless personal runner, unavailable sign-in mounts show a message before submission and the form offers **From this machine** when the host allows it. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
+**Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
 **Status:** Approved · 2026-12-01
 
 The host kit's `pool agent --personal HOST_FILE` and `pool cleanup --personal HOST_FILE` use a local,
@@ -221,13 +221,18 @@ The personal runner checks that Podman is rootless and its store is inside the o
 booking a separate user namespace and bridge, and verifies the bridge policy before it starts the container.
 New connections to the host, private or tailnet ranges, and non-default host routes are blocked. The owner can
 allow named routed ranges with `runner.network_allow`. If the host's routes or the policy change, the runner
-ends the booking. It opens
-configured sign-in directories without following symlinks, binds them in Podman's rootless namespace under
-the user's runtime directory, and mounts them read-only with `idmap` into the container. A runtime that
-refuses this mount fails the start. It checks the ID, image, mount
-destination, read-only flag and source device and inode before launch, on recovery and while running.
-A mismatch ends the booking and starts verified cleanup. Cleanup leaves the owner's existing account and
-approved image in place. The person controls the machine that enforces the limits.
+ends the booking.
+
+A personal sandbox gets a copy of each configured sign-in, because rootless Podman cannot mount the owner's
+folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, opened without
+following symlinks, the runner copies only the provider's sign-in file (`.credentials.json` for Claude,
+`auth.json` for Codex; Cursor's is not copied yet) into an owner-only folder under the user's runtime
+directory, and mounts that copy read-only. The sandbox never runs under the owner's user ID. A missing sign-in is reported on the
+booking card. The copy is taken at start, so a sign-in refreshed later reaches the next booking. The runner
+checks the ID, image, mount destination, read-only flag, and the identity of the source folder and the copy
+before launch, on recovery and while running. A mismatch ends the booking and starts verified cleanup.
+Cleanup deletes the copy and leaves the owner's existing account and approved image in place. The person
+controls the machine that enforces the limits. [sandbox.py](../../../scripts/banneret/pool/sandbox.py)
 
 ### Seats
 
@@ -474,9 +479,12 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
-  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves and
-  the text `projects.readFile` returns [apps/server/src/banneret/files/transferAccess.ts]
+  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves, the
+  text `projects.readFile` returns, content search and diffs [apps/server/src/banneret/files/transferAccess.ts]
   [apps/server/src/banneret/files/assetFileAccess.ts]. A person's own machine never applies it.
+
+  The lock covers what the Hub sends to a client. It does not stop a terminal or an agent on the machine from
+  reading a file and showing or sending its text; keeping them away from files is the sandbox's job.
 
   The host company is the one joined company whose relay lists this host in `GET /pool`; a host listed as
   `personal` does not count. If none or several do, every file is refused. The Hub keeps a relay's answer for
@@ -496,6 +504,17 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   locked file answers differently from a missing one: the asset route sends 403 with
   `{"reason": "company_locked"}`, `projects.readFile` fails with `company_locked`, and the upload and download
   routes send 403.
+
+  Search and diffs are refused whole, never filtered, when one file they could show is locked:
+
+  | Request                                               | Refused when a file is locked in                   |
+  | ----------------------------------------------------- | -------------------------------------------------- |
+  | `projects.searchContents`                             | the searched folder, or behind a link that matched |
+  | `review.getDiffPreview`, `review.getDiffFileContents` | the repository that holds the folder               |
+  | Turn and full-thread diffs                            | any repository the thread's checkpoints cover      |
+  | Pull request diff and file contents, from a client    | the checkout the pull request is read through      |
+
+  Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
@@ -553,7 +572,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- A sandbox on a personal host gets no sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
+- Sign-ins in a sandbox on a personal host have not run on a real host, and Cursor's is not copied →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
 - In a narrow window the outside chat's header cuts its second line short, which can cut the connection sentence →
   [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) O12.
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.

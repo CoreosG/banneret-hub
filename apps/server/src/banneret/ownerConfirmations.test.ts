@@ -173,6 +173,7 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
             pinOrderKey: null,
             snoozedUntil: null,
             mayBeLive: true,
+            mayBeStuck: false,
             hasRemoteTasks: false,
           },
         ]),

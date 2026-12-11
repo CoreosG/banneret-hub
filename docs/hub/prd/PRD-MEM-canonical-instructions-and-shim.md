@@ -2,13 +2,15 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Built on
-2026-12-11: the personal level (R1 to R4, R6, R7, R11) with its screen
+Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10. Built on 2026-12-11: the
+personal level (R1 to R4, R6, R7, R11) with its screen
 ([map](../map/skills-and-instructions.md#one-instructions-file)), **Keep in step automatically**, the drift check
-when a turn ends, a [merge of a project's own files](#project-files), in its root folder and the folders below, and
-two of R5's [ways of reaching a provider](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd):
+when a turn ends, a [merge of a project's own files](#project-files), in its root folder and the folders below,
+**What this chat follows** in the chat's Memory panel, and two of R5's
+[ways of reaching a provider](../map/skills-and-instructions.md#reaching-a-provider-that-does-not-read-agentsmd):
 its own setting for Hub sessions, and a Hub note. Not built: R5's tick that writes the setting into the provider's
-settings, and the text at session start through the hook adapter.
+settings, the text at session start through the hook adapter, and R9's list in the switch notice and in
+Settings → Memory.
 
 ## Current behaviour
 
@@ -21,7 +23,8 @@ settings, and the text at session start through the hook adapter.
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
-  [apps/server/src/banneret/memory/chatFollows.ts]. No screen shows it. See
+  [apps/server/src/banneret/memory/chatFollows.ts]. The chat's Memory panel shows it
+  [apps/web/src/banneret/ChatFollows.tsx]; the switch notice and Settings → Memory do not. See
   [the map](../map/skills-and-instructions.md#what-this-chat-follows).
 
 ## Requirements
@@ -315,6 +318,10 @@ MEM-04 says never.
   personal file; [MEM-04](../decisions/MEM-04-one-instructions-source.md) only names the import shim.
 - Agent decision, pending review: "What this chat follows" is a person-only read that returns paths, sizes and
   states, never file contents.
+- Agent decision, pending review: it is a closed group in the chat's Memory panel, so it shows only where that
+  panel does, and it reads the files when opened and again when a turn ends.
+- Agent decision, pending review: the switch notice and Settings → Memory do not show the list yet, because it
+  answers for one chat and Settings has no chat selected.
 - Agent decision, pending review: it does not search folders below the chat's folder, and shows each provider's
   default size limit without reading the provider's settings.
 - Agent decision, pending review: "provider-only text" in `AGENTS.md` means an `@` import line or a mention of a
