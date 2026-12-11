@@ -93,8 +93,7 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R5.** A section with nothing in it is hidden. A tab with nothing to show says so in one line.
 - **R6.** The panel remembers, for each person on this device, the open tabs, the active inner tab, which sections are
   collapsed and the width. Nothing is sent to the relay.
-- **R7.** On narrow windows the panel opens as a sheet over the thread. The same applies on mobile once
-  orchestrators exist there.
+- **R7.** On narrow windows, including a phone browser, the panel opens as a sheet over the thread.
 - **R8.** Company surfaces read company data from the relay. Personal surfaces read the person's own machines. A
   company control acts on company data only. It never changes a person's own devices or Personal settings. The
   panel records and shows nothing about when colleagues are around ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
@@ -325,8 +324,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   to reach a person.
 - **R54.** The agent lane is a side chat. On wide windows it is a second chat column beside the channel or DM, with its
   own header, its subscribed agents and its own composer. The split between the two columns can be resized, and the
-  agent column collapses and reopens. On narrow windows, on mobile and in the orchestrator panel's chat surface
-  (R10) there is one column, with a **People | Agents** switch. Each person chooses the view for a channel or DM:
+  agent column collapses and reopens. On narrow windows, including a phone browser, and in the orchestrator panel's
+  chat surface (R10) there is one column, with a **People | Agents** switch. Each person chooses the view for a channel or DM:
   **Separate** (default), the side chat or the switch, or **Combined**, one stream with agent posts marked and no side
   column. The view changes what the person sees and nothing else. Notifications stay as R53 says in every view. The
   view, the split width and the collapsed state are kept on this device.
@@ -582,9 +581,9 @@ provider accounts for the runs that auto-accepted asks start. A subscribed exist
 - **A31.** An agent's update posted without a lane appears in the agent lane and changes no person's unread count,
   mention count or Needs you. The same update posted to the people lane does.
 - **A32.** On a wide window, Separate view shows the agent lane as a second column with its own header, subscribed
-  agents and composer. The split resizes and the column collapses, and both are remembered. On a narrow window, on
-  mobile and in the panel's chat surface, a People | Agents switch shows one lane at a time. In Combined view agent
-  posts are in one stream and marked. Notifications are the same in every view.
+  agents and composer. The split resizes and the column collapses, and both are remembered. On a narrow window,
+  including a phone browser, and in the panel's chat surface, a People | Agents switch shows one lane at a time. In
+  Combined view agent posts are in one stream and marked. Notifications are the same in every view.
 - **A33.** A subscribed agent reads the agent lane and gets its mentions. An unsubscribed agent member does not read it.
   A mention by another owner's agent wakes nothing.
 - **A34.** After an owner subscribes an agent and confirms a description, `banneret_chat_handles` returns it. An

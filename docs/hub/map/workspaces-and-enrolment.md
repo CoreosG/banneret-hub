@@ -170,15 +170,23 @@ Rules:
   sends it the records it lacks or holds older [workspacesStore.ts:147-162, 164-176; workspaces.logic.ts:181-190].
 - A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
   [workspacesStore.ts:33-47].
-- Ticking a project in a workspace claims its repository and, as an agent decision pending approval, the
-  folder of each listed checkout, and removes them from every other workspace. Unticking releases the folders
-  of the checkouts that workspace holds, which go to Default, and the repository claim too once it holds no
-  other checkout of that repository. A row left as it was changes no claim, except as below. A row whose
-  checkouts are in different workspaces is ticked in each of them
+- The picker lists each project on each connected machine on its own row, by the project's title. Where two
+  rows have the same title or repository, both also name the machine and folder
   [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
-- **Agent decision, pending approval.** Saving a company workspace with a row ticked claims the folder of each
-  checkout the row already shows there by its repository claim alone, and moves nothing. Until then the row
-  reads "Not shared with the company until saved" [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+- **Agent decision, pending approval.** Ticking a row claims that checkout's folder and removes it from every
+  other workspace. It claims the repository too only when no other listed checkout of it stays outside; a
+  claim on the repository elsewhere is released, and a Solo workspace keeps the folders it showed by it.
+  Unticking releases the folder, which goes to Default, and the repository claim too once the workspace holds
+  no other checkout of that repository. A row left as it was changes no claim.
+- **Agent decision, pending approval.** Saving never shares a project as a side effect. A checkout a company
+  shows by its repository claim alone reads "Not shared with the company"; only its **Share** button, followed
+  by Save, claims its folder. A save or a delete that would give a company any other project the person did not
+  tick, by releasing the claim that kept its owner unclear, lists those projects and asks first.
+- **Move to workspace** in a project's sidebar menu (the folder header, and the project dropdown's right-click)
+  writes that folder's claim alone, as the command above does, and asks before a company gets it
+  [apps/web/src/banneret/moveToWorkspace.ts].
+- **Agent decision, pending approval.** A project whose owner is unclear also shows in Default, marked
+  "Ownership unclear", so it can be moved from there [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** At start, a machine adds that claim where both the project and the
   company's repository claim date from before v0.1.1409 was published, unless the folder was ever claimed or
   released or another workspace claims the repository too [apps/server/src/banneret/companyFolderBackfill.ts].
@@ -190,7 +198,7 @@ Rules:
   a company's, its folder is released in that company workspace, so the company does not get it
   [apps/web/src/banneret/claimNewProject.ts].
 - A checkout nobody has claimed or released by folder shows with its repository claim, however it arrived. A
-  company gets it only once its folder is claimed: ticked, added, taken or saved in the company workspace.
+  company gets it only once its folder is claimed: ticked, added, taken or shared in the company workspace.
 - Starting a task in an existing folder is refused when another workspace claims the folder or its repository,
   also when its claim names the folder through a link. A new checkout of the company's own repository is
   accepted, and its folder is claimed [apps/server/src/banneret/TakeDelivery.ts].

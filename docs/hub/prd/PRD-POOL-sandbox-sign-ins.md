@@ -6,9 +6,13 @@ Approved PRD · 2026-12-01. Partly built: the read-only mounts (R1 to R5) and th
 [Defaults and account ownership](#defaults-and-account-ownership).
 
 The two sections added below, [Sandboxes on personal machines](#sandboxes-on-personal-machines) and
-[Outside control mode](#outside-control-mode), are Approved PRD · 2026-12-06. Not built. Their direction is the
+[Outside control mode](#outside-control-mode), are Approved PRD · 2026-12-06. Their direction is the
 approver's; the wording is approved by merging the pull request that adds it. Every point marked "agent decision"
 is the writer's choice, listed so that it can be changed.
+
+Built (#474, #477, #478, #481, #488, #502, #506, #514), with two gaps: a sandbox on a personal host gets no
+sign-ins (P3, acceptance criterion 4), and the chat does not show O12's connection sentence. Live outside chat
+stays off until the pool host passes an attended proof.
 
 ## Current behaviour
 
@@ -50,11 +54,11 @@ The relay or Hub holding, copying or proxying credentials. Token refresh inside 
 
 ### Current behaviour
 
-- A sandbox runs only on a shared machine, under a seat account or an account in `runner.accounts`
-  [scripts/banneret/pool/sandbox.py:92-143]. [POOL-02](../decisions/POOL-02-seats-and-sandboxes.md) said it did not
-  cover personal machines.
-- The relay accepts a pool pairing only for a host ID its own configuration lists
-  (see "Offering a shared machine", step 4, in the pool map).
+- With `pool.personal` on, a person registers a Linux machine they own as a personal host. Its sandboxes run under
+  their own OS account, and only they see or book it
+  ([map](../map/pool-and-shared-machines.md#registering-a-personal-host)).
+- The personal runner uses rootless Podman, which refuses the sign-in mounts, so the booking form says they are
+  unavailable [scripts/banneret/pool/personal_pool.py:77-78].
 
 ### Requirements
 
@@ -132,11 +136,14 @@ owner-only sign-in mounts, lock and verify, gVisor, no capabilities.
 
 ### Current behaviour
 
-- A sandbox carries the booking owner's sign-ins when the host lists any, and the agent runs inside it.
-- Only a person with a seat, or an account the host admin mapped, can book on a shared machine
-  [scripts/banneret/pool/sandbox.py:92-143].
-- The host's idle timer checks only whether a sandbox turn is active
-  [scripts/banneret/pool/sandbox.py:226-234].
+- Each booking carries its control mode, `inside` or `outside`. An outside sandbox gets no sign-ins and starts no
+  agent turn, and a person with no seat gets a throwaway account where the host allows it
+  ([map](../map/pool-and-shared-machines.md#sandbox-control-mode)).
+- A person opens an outside chat from a running booking once the host's attended proof is configured
+  [apps/server/src/banneret/sandbox/OutsideProof.ts].
+- The booking card says "Your machine runs the agent. Keep it connected."
+  [apps/web/src/banneret/SandboxControls.tsx:132]. The chat header shows only whether the sandbox is connected
+  [apps/web/src/banneret/OutsideChat.tsx:161-162].
 
 ### What it is
 

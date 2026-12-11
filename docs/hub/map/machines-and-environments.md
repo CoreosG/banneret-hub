@@ -250,9 +250,7 @@ before the local credential is revoked.
 [apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/ownerConfirmationState.ts]
 
 When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access shows
-which host requested it and the selected device’s code. Mobile shows the waiting count, the code and the
-record of confirmations applied from another host. [apps/web/src/banneret/PairedDevices.tsx]
-[apps/mobile/src/banneret/CrossWorkspaceAccess.tsx]
+which host requested it and the selected device’s code. [apps/web/src/banneret/PairedDevices.tsx]
 
 ### Worktrees
 
@@ -402,8 +400,8 @@ Remove flow:
 
 ## Known gaps
 
-- A wake command is offered only in **Continue on another machine**: not on the offline orchestrator line, the
-  agent's move request card or the mobile app, and an agent's delegation never wakes a machine.
+- A wake command is offered only in **Continue on another machine**: not on the offline orchestrator line or the
+  agent's move request card, and an agent's delegation never wakes a machine.
 - In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
 - No test reads the disk or runs the worktree actions on macOS or Windows. The macOS process check runs against

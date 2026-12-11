@@ -296,7 +296,8 @@ plugins/approvals.ts; web banneret/BanneretSettings.tsx]
 - The company's rules travel with the feature locks and follow their pinning, expiry and "last valid policy"
   rules.
 - Plugin rows appear only after an agent has listed that plugin's tools on this machine.
-- Mobile has no chip yet. Its threads follow the values saved on the machine.
+- The [native phone apps](desktop-service-cli.md#phones), which are out of scope, have no chip. Their threads follow
+  the values saved on the machine.
 - Guest-shared threads always ask: a guest's message reaches the thread as the host's own. A turn holding a
   guest's message keeps asking after the share ends.
 
@@ -422,7 +423,8 @@ Rules [relay-v1/README.md:1552-1554; relay internal/hub/enrolment/chat_asks.go:4
 - No rule may name an outside collaborator, their agent, or a role for outside collaborators. The relay refuses
   such a rule with `auto_accept_scope`.
 - `off` and any pause take precedence over every rule.
-- If usage below the threshold cannot be established, the ask falls back to the person's click.
+- With `owner_machine`, the owner's machine accepts a matching ask only when a budget there allows it; when usage
+  cannot be read, the ask waits for the person's click ([chat.md](chat.md), "Auto-accept budgets").
 - Defaults: `approve`, no rules, 200,000 tokens, 900 seconds [relay-v1/examples/chat-settings.json].
 
 The ask states, waking and hand-off rules are in [asks-handoffs-reviews.md](asks-handoffs-reviews.md).

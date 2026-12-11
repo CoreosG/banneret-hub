@@ -359,8 +359,8 @@ feature row links there. The global switch links to the project picker when proj
 Selecting a project with one matching checkout opens its switch. For a project with several matching
 checkouts, choose a machine or checkout first. In the project sidebar, **Sync agent setup** opens the
 same controls for that checkout. Both scopes start off. Each choice belongs to the service on that machine. The server requires
-Settings write access for the setup sync endpoint and looks up the project path from the registered project ID. Agent setup sync is not supported on mobile
-in v1 because the native app has no setup diff and executable approval surface.
+Settings write access for the setup sync endpoint and looks up the project path from the registered project ID.
+The [native phone apps](desktop-service-cli.md#phones), which are out of scope, have no agent setup sync.
 
 | Provider    | Personal setup                                                                                              | Project setup                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |

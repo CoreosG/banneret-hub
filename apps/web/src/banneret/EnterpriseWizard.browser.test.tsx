@@ -539,7 +539,7 @@ describe("EnterpriseWizard", () => {
     await expect.element(alpha).toBeChecked();
   });
 
-  it("says a project held by its repository is not shared until saved, and saving shares it", async () => {
+  it("shares a project held only by its repository when Share is chosen, never by Save alone", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
     const server = setup();
@@ -566,10 +566,19 @@ describe("EnterpriseWizard", () => {
     });
     const manage = () =>
       act(() => openWorkspaceDialog({ kind: "manage", workspaceId: WORKSPACE_ID }));
-    const notice = page.getByText("Not shared with the company until saved");
+    const notice = page.getByText("Not shared with the company", { exact: true });
+    const save = () => userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
     await manage();
     await expect.element(notice).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await save();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([
+      "repo:github.com/example-org/alpha",
+    ]);
+    await manage();
+    await userEvent.click(page.getByRole("button", { name: /^Share / }));
+    await expect.element(page.getByText("Shared when you save")).toBeVisible();
+    await save();
     await vi.waitFor(() =>
       expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([
         "path:local:/projects/alpha",

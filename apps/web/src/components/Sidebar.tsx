@@ -1305,6 +1305,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void startFolderThread(group, scopeProjectRef(target.environmentId, target.id));
   });
+  const projectMoveMenu = Banneret.useProjectMoveMenu();
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1315,7 +1316,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (!api) return;
       void (async () => {
         const clicked = await settlePromise(() =>
-          Banneret.projectMenu(api, group, router.navigate)(
+          Banneret.projectMenu(projectMoveMenu(api, group), group, router.navigate)(
             [
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },

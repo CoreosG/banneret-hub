@@ -115,7 +115,7 @@ orchestrators: [PRD-ORCH-move-thread-to](PRD-ORCH-move-thread-to.md).
   the choice with the person, so `defer` and `decline` are not agent actions. After "I don't want one", `create` and
   `set` of the main are refused with a pointer to the Set up orchestrator row. `create` is refused when a main is
   already set, so a stale card cannot report a thread it did not make.
-- **Mobile has no setup card.** Basis: mobile has no orchestrator items.
+- **The native phone apps get no setup card.** Basis: they are [out of scope](../map/desktop-service-cli.md#phones).
 
 ## Folds into
 
