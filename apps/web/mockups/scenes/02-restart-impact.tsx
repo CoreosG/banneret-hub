@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { useEffect } from "react";
 
 import { UpdateEverythingDialog } from "~/components/sidebar/UpdateEverythingDialog";
 import type { UpdateEverythingRow } from "~/components/sidebar/updateEverything.logic";
@@ -10,8 +9,8 @@ import {
   RestartKeptJobs,
 } from "~/banneret/RestartImpact";
 import { Button } from "~/components/ui/button";
-import { toastManager } from "~/components/ui/toast";
 import { byText, Inject } from "../Inject";
+import { ShowToast } from "../ShowToast";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
 import { MACHINE, THREADS, threadPath } from "../world";
@@ -61,21 +60,15 @@ const rowElement = (label: string) =>
   );
 const footer = () => document.querySelector('[data-slot="alert-dialog-footer"]');
 
-function CancelledToast() {
-  useEffect(() => {
-    const id = toastManager.add({
-      type: "info",
-      title: "Nothing changed",
-      description: "No machine was updated or restarted.",
-      timeout: 0,
-    });
-    return () => toastManager.close(id);
-  }, []);
-  return null;
-}
+const CANCELLED = {
+  type: "info",
+  title: "Nothing changed",
+  description: "No machine was updated or restarted.",
+  timeout: 0,
+};
 
 function Layer({ state }: { readonly state: string }) {
-  if (state === "cancelled") return <CancelledToast />;
+  if (state === "cancelled") return <ShowToast toast={CANCELLED} />;
   const reinstall = state === "reinstall";
   const rows = reinstall ? REINSTALL_ROWS : UPDATE_ROWS;
   const machines = readings(state).map((reading, index) => ({
