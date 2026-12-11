@@ -70,7 +70,6 @@ export class OrchestrationGetTurnDiffError extends Schema.TaggedError<Orchestrat
   "OrchestrationGetTurnDiffError",
   {
     message: TrimmedNonEmptyString,
-    reason: Schema.optional(Schema.Literal("company_locked")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -79,7 +78,6 @@ export class OrchestrationGetFullThreadDiffError extends Schema.TaggedError<Orch
   "OrchestrationGetFullThreadDiffError",
   {
     message: TrimmedNonEmptyString,
-    reason: Schema.optional(Schema.Literal("company_locked")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

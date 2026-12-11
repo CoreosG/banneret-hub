@@ -269,7 +269,7 @@ import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as BanneretRpc from "./banneret/rpc.ts";
 import { withoutCachedRows } from "./banneret/deviceGate.ts";
-import { unlockedPullRequestText } from "./banneret/files/pullRequestTextAccess.ts";
+import { EXPORT_LOCKED_MESSAGE, exportAllowed } from "./banneret/files/transferAccess.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1089,11 +1089,8 @@ function projectEntriesFailureContext(error: WorkspaceEntries.WorkspaceEntriesEr
   readonly normalizedCwd?: string;
   readonly timeout?: string;
   readonly detail?: string;
-  readonly message?: string;
 } {
   switch (error._tag) {
-    case "WorkspaceContentLockedError":
-      return { failure: "company_locked", normalizedCwd: error.cwd, message: error.message };
     case "WorkspaceRootNotExistsError":
       return {
         failure: "workspace_root_not_found",
@@ -1144,12 +1141,6 @@ function projectEntriesFailureContext(error: WorkspaceEntries.WorkspaceEntriesEr
   }
 }
 
-function threadDiffFailure(error: { readonly _tag: string; message: string }, fallback: string) {
-  return error._tag === "CheckpointDiffLockedError"
-    ? { message: error.message, reason: "company_locked" as const }
-    : { message: fallback };
-}
-
 function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntriesBrowseError): {
   readonly failure: FilesystemBrowseFailure;
   readonly parentPath?: string;
@@ -1186,8 +1177,6 @@ function projectFileFailureContext(
   readonly message?: string;
 } {
   switch (error._tag) {
-    case "WorkspaceFileLockedError":
-      return { failure: "company_locked", message: error.message };
     case "WorkspacePathOutsideRootError":
     case "UnknownWorkspaceError":
       return { failure: "workspace_path_outside_root" };
@@ -2787,7 +2776,7 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new OrchestrationGetTurnDiffError({
-                  ...threadDiffFailure(cause, "Failed to load turn diff"),
+                  message: "Failed to load turn diff",
                   cause,
                 }),
             ),
@@ -2797,7 +2786,7 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new OrchestrationGetFullThreadDiffError({
-                  ...threadDiffFailure(cause, "Failed to load full thread diff"),
+                  message: "Failed to load full thread diff",
                   cause,
                 }),
             ),
@@ -3833,15 +3822,7 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsThreadComments]: (input) =>
           withPullRequestViewer(input, pullRequests.threadComments(input)),
         [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
-          withPullRequestViewer(
-            input,
-            unlockedPullRequestText(
-              pullRequests,
-              "diffFileContents",
-              input,
-              pullRequests.diffFileContents(input),
-            ),
-          ),
+          withPullRequestViewer(input, pullRequests.diffFileContents(input)),
         [WS_METHODS.pullRequestsFilesViewed]: (input) =>
           withPullRequestViewer(input, pullRequests.filesViewed(input)),
         [WS_METHODS.pullRequestsChangeBreakdown]: (input) =>
@@ -4020,8 +4001,16 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.projectsListIgnoredFiles]: (input) =>
-          workspaceEntries.listIgnoredFiles(input).pipe(
+        [WS_METHODS.projectsListIgnoredFiles]: Effect.fnUntraced(function* (input) {
+          // Banneret Hub: this list only picks files to copy to another machine, an export.
+          if (!(yield* exportAllowed)) {
+            return yield* new ProjectListEntriesError({
+              ...input,
+              failure: "company_locked",
+              message: EXPORT_LOCKED_MESSAGE,
+            });
+          }
+          return yield* workspaceEntries.listIgnoredFiles(input).pipe(
             Effect.mapError(
               (cause) =>
                 new ProjectListEntriesError({
@@ -4030,7 +4019,8 @@ export const layerWsRpc = (
                   cause,
                 }),
             ),
-          ),
+          );
+        }),
         [WS_METHODS.projectsReadFile]: (input) =>
           workspaceFileSystem.readFile(input).pipe(
             Effect.mapError(

@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
+import { EXPORT_LOCKED_MESSAGE, exportAllowed } from "../banneret/files/transferAccess.ts";
 import {
   attachmentFileExtension,
   createAttachmentId,
@@ -92,6 +93,7 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  company_locked: EXPORT_LOCKED_MESSAGE,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -111,6 +113,8 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      // Banneret Hub: the company that provides this machine keeps its code on it.
+      "company_locked",
     ]),
   },
 ) {
@@ -333,6 +337,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(claims)) {
       return yield* new GuestShareAccessError({ reason: "invalid" });
     }
+    // Banneret Hub: checked at every use, so a link made before the lock stops serving with it.
+    if (!(yield* exportAllowed)) {
+      return yield* new GuestShareAccessError({ reason: "company_locked" });
+    }
     const { thread } = yield* orchestrator
       .getThreadRecords(claims.value.threadId, [])
       .pipe(Effect.mapError(() => inactive));
@@ -354,6 +362,9 @@ const make = Effect.gen(function* () {
   });
 
   const create = Effect.fn("GuestShareService.create")(function* (input: GuestShareCreateInput) {
+    if (!(yield* exportAllowed)) {
+      return yield* new GuestShareCreateError({ reason: "company_locked" });
+    }
     if (!(yield* sharingEnabled)) {
       return yield* new GuestShareCreateError({ reason: "disabled" });
     }

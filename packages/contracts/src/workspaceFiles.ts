@@ -70,6 +70,8 @@ export type WorkspaceFilesSignedUrlResult = typeof WorkspaceFilesSignedUrlResult
 export const WorkspaceFilesFailure = Schema.Literals([
   "exists",
   "feature_unavailable",
+  // Banneret Hub: the company that provides this machine refuses files leaving it.
+  "company_locked",
   "not_found",
   "outside_workspace",
   "invalid",

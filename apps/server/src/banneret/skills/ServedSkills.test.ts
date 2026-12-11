@@ -22,6 +22,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import * as Enrolment from "../relay/Enrolment.ts";
 import * as Facts from "../relay/Facts.ts";
 import * as RelayFeed from "../relay/RelayFeed.ts";
+import * as BanneretRpc from "../rpc.ts";
 import { withFake } from "../relay/relayHarness.testkit.ts";
 import { readSetupFact } from "./served.ts";
 import * as ServedSkills from "./ServedSkills.ts";
@@ -202,4 +203,22 @@ it.live("installs on opt-in, then takes an admin's edit only once the running tu
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     { skills: [alpha("One.")] },
   ),
+);
+
+// A person's WebSocket session sees only the services `sessionServices` hands it; without this one
+// every call, a joined company's included, fell back to the default and answered "unavailable".
+it.effect("reaches a person's WebSocket session", () =>
+  Effect.gen(function* () {
+    const served = { run: () => Effect.die("served"), notice: () => Effect.void } as never;
+    const session = yield* BanneretRpc.sessionServices.pipe(
+      Effect.provideService(ServedSkills.ServedSkills, served),
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "hub-served-skills-rpc-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+      Effect.scoped,
+    );
+    expect(yield* ServedSkills.ServedSkills.pipe(Effect.provide(session))).toBe(served);
+  }),
 );

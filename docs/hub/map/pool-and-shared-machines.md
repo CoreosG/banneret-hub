@@ -479,64 +479,47 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
-  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves, the
-  text `projects.readFile` returns, content search, diffs and the MCP tools below
-  [apps/server/src/banneret/files/transferAccess.ts] [apps/server/src/banneret/files/assetFileAccess.ts]. A
-  person's own machine never applies it.
+  company's `workspaceFileTransfer` lock is a **no-export lock**: it stops files and code from leaving the
+  machine through the Hub. It never stops the seat's person, or their agents in their own threads, from seeing
+  them. A person's own machine never applies it. Owner decision 2026-12-11: no-export, not no-view.
 
-  The lock covers what the Hub itself sends: to a client, and from its MCP tools to an agent or an outside MCP
-  client. It does not stop a terminal or an agent on the machine from reading a file with its own tools and
-  showing or sending its text; keeping them away from files is the sandbox's job.
+  Always open on a locked machine: file previews, the viewer and editor (`projects.readFile`), diffs in the thread
+  timeline, review and pull request views and the pull request tools, command output, file search, KB and memory
+  reads, `html_preview` of local files, and uploading, moving, deleting and making folders on the machine. Those
+  in-machine changes follow only the person's own switch.
+
+  Refused while the lock is on, each with the code `company_locked`
+  [apps/server/src/banneret/files/transferAccess.ts]:
+
+  | Way out                                       | Where it is refused                                                     | How the refusal reads                                    |
+  | --------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
+  | File and folder downloads                     | `workspaceFiles.createDownloadUrl` and the download route               | `failure: "company_locked"`, route answers 403           |
+  | Asset downloads (download links, attachments) | the asset route, for a link signed as a download                        | 403 `{"reason": "company_locked"}`                       |
+  | Memory notes export                           | `memory.exportFiles`                                                    | `reason: "company_locked"`                               |
+  | Thread transcript export                      | `GET /api/orchestration/threads/:threadId/transcript`                   | 403, `reason: "company_locked"`                          |
+  | Guest links                                   | `guestShare.create`, and every guest read of an existing link           | `reason: "company_locked"`, guest routes answer 403      |
+  | Copying files to another machine              | `projects.listIgnoredFiles`, which picks the files for "Add to machine" | `failure: "company_locked"`; the project is still cloned |
+  | Handing a thread with its files to a machine  | `threadHandoff.start`                                                   | message starting `company_locked:`                       |
+
+  A guest link made before the lock stops serving within 30 seconds. A linked environment receives no file from
+  this machine except through a handoff, and a forwarded tool call carries no attachments, so those two rows cover
+  remote transfer and attachments. Linked environments may still read thread history, as the person can.
 
   The host company is the one joined company whose relay lists this host in `GET /pool`; a host listed as
-  `personal` does not count. If none or several do, every file is refused. The Hub keeps a relay's answer for
+  `personal` does not count. If none or several do, every export is refused. The Hub keeps a relay's answer for
   5 minutes and keeps the last one while the relay cannot be read, retrying after 30 seconds. After a restart it
-  refuses until it has read one [apps/server/src/banneret/Features.ts].
+  refuses exports until it has read one [apps/server/src/banneret/Features.ts].
 
-  A file also needs what its own workspace asks:
+  A download also needs what the file's own workspace asks: in a company project, that company's lock and the
+  person's switch for it; in a Default, Personal or Solo project, the person's switch; outside every project,
+  nothing. A file two workspaces claim is refused.
 
-  | The file belongs to                 | Uploads and downloads also need                    | Previews and text reads also need |
-  | ----------------------------------- | -------------------------------------------------- | --------------------------------- |
-  | A company project                   | that company's lock and the person's switch for it | the same                          |
-  | A Default, Personal or Solo project | the person's switch                                | nothing                           |
-  | No project                          | nothing                                            | nothing                           |
-  | Two workspaces, or an unclear owner | refused                                            | refused if a company may own it   |
-
-  A file has no project when it sits outside every project folder, tracked folder and attributed worktree. A
-  locked file answers differently from a missing one: the asset route sends 403 with
-  `{"reason": "company_locked"}`, `projects.readFile` fails with `company_locked`, and the upload and download
-  routes send 403.
-
-  Search and diffs are refused whole, never filtered, when one file they could show is locked:
-
-  | Request                                               | Refused when a file is locked in                   |
-  | ----------------------------------------------------- | -------------------------------------------------- |
-  | `projects.searchContents`                             | the searched folder, or behind a link that matched |
-  | `review.getDiffPreview`, `review.getDiffFileContents` | the repository that holds the folder               |
-  | Turn and full-thread diffs                            | any repository the thread's checkpoints cover      |
-  | Pull request diff and file contents, from a client    | the checkout the pull request is read through      |
-
-  Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
-
-  MCP tools refuse whole in the same way. The error's message starts with `company_locked:`, because not every
-  tool's failed reply carries the code [apps/server/src/banneret/files/mcpTextAccess.ts]:
-
-  | MCP tool                          | Refused when a file is locked in                   |
-  | --------------------------------- | -------------------------------------------------- |
-  | `pull_request_read` with the diff | the repository of the thread's checkout            |
-  | `read_pull_request_guide`         | the repository of the checkout it is read through  |
-  | `t3_thread_read`                  | the thread's repository, if the page has file text |
-  | `banneret_kb_search`              | any knowledge folder                               |
-  | `banneret_memory_read` of a file  | that file                                          |
-  | `html_preview`, `html_render`     | the page file or an image it names                 |
-
-  A page of thread history has file text when it holds a file change, a command, a file search or another tool's
-  call. Messages, replies, plans and errors stay readable, as does `t3_thread_search`, which matches only
-  messages. A linked environment that follows a task which failed on a locked machine gets the task's last reply
-  instead of its error.
-
-  An outside MCP client, signed in with a pairing code or linked from another environment, can call
-  `t3_thread_read` and `read_pull_request_guide`. The other tools in the table need a thread's own agent.
+  Known gaps: the lock is a Hub control, not an OS boundary. A terminal or an agent on the seat can still send any
+  file with its own tools; keeping them in is the sandbox's job. A modified client can still copy a file to another
+  machine by reading it and writing it there. Pushes and pull requests are not limited to company remotes: the Hub
+  has no list of allowed remotes. Linked environments can page through a thread's whole history, diffs and
+  command output included, so the transcript refusal stops the bulk export only. That refusal also stops "import
+  thread as context" from the same machine. A handoff accepted before the lock turned on still sends its files.
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].

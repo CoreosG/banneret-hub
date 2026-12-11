@@ -45,8 +45,6 @@ const decodeToken = Schema.decodeUnknownSync(Schema.Struct({ access_token: Schem
 const decodePairing = Schema.decodeUnknownSync(Schema.Struct({ credential: Schema.String }));
 const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ ticket: Schema.String }));
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
-const decodeRegistration = Schema.decodeUnknownSync(Schema.Struct({ client_id: Schema.String }));
-const decodeDecision = Schema.decodeUnknownSync(Schema.Struct({ redirectTo: Schema.String }));
 
 const exchange = (
   server: Awaited<ReturnType<typeof bootServer>>,
@@ -81,103 +79,6 @@ async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>, b
     },
   });
   return decodeTicket(await ticketResponse.json()).ticket;
-}
-
-/**
- * Signs in the way an outside MCP client does, with a pairing code, and returns a tool call that
- * answers with the whole reply as text.
- */
-async function outsideMcpClient(server: Awaited<ReturnType<typeof bootServer>>, bearer: string) {
-  const post = (path: string, body: string, headers: Record<string, string>) =>
-    fetch(server.origin + path, { method: "POST", headers, body });
-  const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-    post(path, JSON.stringify(body), { "content-type": "application/json", ...headers });
-  const pairing = decodePairing(
-    await (
-      await postJson(
-        "/api/auth/pairing-token",
-        { label: "Outside client" },
-        {
-          Authorization: `Bearer ${bearer}`,
-          [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-        },
-      )
-    ).json(),
-  );
-  const redirectUri = "http://localhost:51234/callback";
-  const { client_id: clientId } = decodeRegistration(
-    await (
-      await postJson("/oauth/mcp/register", {
-        client_name: "Outside client",
-        redirect_uris: [redirectUri],
-        token_endpoint_auth_method: "none",
-      })
-    ).json(),
-  );
-  const verifier = "v".repeat(43);
-  const { redirectTo } = decodeDecision(
-    await (
-      await postJson("/oauth/mcp/decision", {
-        authorization: {
-          response_type: "code",
-          client_id: clientId,
-          redirect_uri: redirectUri,
-          code_challenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
-          code_challenge_method: "S256",
-          resource: `${server.origin}/mcp`,
-        },
-        decision: { _tag: "pairing-code", access: "auto", code: pairing.credential },
-      })
-    ).json(),
-  );
-  const { access_token: token } = decodeToken(
-    await (
-      await post(
-        "/oauth/mcp/token",
-        new URLSearchParams({
-          grant_type: "authorization_code",
-          code: new URL(redirectTo).searchParams.get("code")!,
-          redirect_uri: redirectUri,
-          client_id: clientId,
-          code_verifier: verifier,
-          resource: `${server.origin}/mcp`,
-        }).toString(),
-        { "content-type": "application/x-www-form-urlencoded" },
-      )
-    ).json(),
-  );
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    accept: "application/json, text/event-stream",
-  };
-  const initialized = await postJson(
-    "/mcp",
-    {
-      jsonrpc: "2.0",
-      id: 0,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "wiring-check", version: "1" },
-      },
-    },
-    headers,
-  );
-  const session = {
-    ...headers,
-    "mcp-session-id": initialized.headers.get("mcp-session-id")!,
-    "mcp-protocol-version": "2025-06-18",
-  };
-  await postJson("/mcp", { jsonrpc: "2.0", method: "notifications/initialized" }, session);
-  return async (name: string, args: Record<string, unknown>) =>
-    (
-      await postJson(
-        "/mcp",
-        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
-        session,
-      )
-    ).text();
 }
 
 const webSocketProtocol = Effect.fnUntraced(function* (
@@ -525,133 +426,141 @@ it.live("does not start with a malformed pool host ID", () =>
   }).pipe(Effect.scoped),
 );
 
-// The transfer check reads references: on the asset route, in `projects.readFile`, in content search,
-// on every diff, including the pull request diff's own HTTP route, and in MCP tools. Without their
-// wiring a company machine cannot tell who owns a file or who provides it, and refuses everything.
-it.live("sends files from a company machine once the company's relay lists it", () =>
-  Effect.gen(function* () {
-    const fake = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        startFakeRelay({
-          port: 0,
-          retryAfterMs: 50,
-          pool: {
-            ...(poolFixture as PoolConfig),
-            enabled: true,
-            hosts: (poolFixture as PoolConfig).hosts.map((host) => ({
-              ...host,
-              id: "pool-host-1",
-            })),
-          },
-        }),
-      ),
-      (relay) => Effect.promise(() => relay.close()),
-    );
-    const server = yield* Effect.acquireRelease(
-      Effect.promise(() => bootPoolHost()),
-      (booted) => Effect.promise(() => stopServer(booted)),
-    );
-    const project = NodePath.join(server.home, "project");
-    const shot = NodePath.join(project, "shot.png");
-    const notes = NodePath.join(project, "notes.txt");
-    yield* Effect.promise(async () => {
-      await NodeFSP.mkdir(project);
-      await NodeFSP.writeFile(shot, "preview");
-      await NodeFSP.writeFile(notes, "notes\n");
-      const git = (...args: ReadonlyArray<string>) =>
-        NodeUtil.promisify(NodeChildProcess.execFile)("git", ["-C", project, ...args]);
-      await git("init", "--quiet");
-      await git("remote", "add", "origin", "https://github.com/example/example.git");
-      await git("add", ".");
-      await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one");
-      await NodeFSP.writeFile(notes, "notes\nchanged line\n");
-    });
-    const bearer = yield* Effect.promise(() => desktopBearer(server));
-    const protocol = yield* webSocketProtocol(server, bearer);
-    const pullRequest = {
-      projectId: ProjectId.make("preview"),
-      repository: "example/example",
-      number: 1,
-    };
-    yield* Effect.gen(function* () {
-      const client = yield* RpcClient.make(WsRpcGroup);
-      yield* client[WS_METHODS.projectsMutate]({
-        type: "project.create",
-        commandId: CommandId.make("preview"),
-        projectId: ProjectId.make("preview"),
-        title: "Preview",
-        workspaceRoot: project,
-      });
-      const preview = Effect.gen(function* () {
-        const signed = yield* client[WS_METHODS.assetsCreateUrl]({
-          resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path: shot },
-        });
-        return (yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl))).status;
-      });
-      const read = client[WS_METHODS.projectsReadFile]({ cwd: project, relativePath: "notes.txt" });
-      const search = client[WS_METHODS.projectsSearchContents]({
-        cwd: project,
-        query: "changed",
-        limit: 10,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: false,
-      });
-      const diff = client[WS_METHODS.reviewGetDiffPreview]({ cwd: project });
-      const diffContents = client[WS_METHODS.pullRequestsDiffFileContents]({
-        ...pullRequest,
-        changeType: "change",
-        oldPath: "notes.txt",
-        newPath: "notes.txt",
-      });
-      // Without a signed-in forge the diff itself fails, so only the reason is compared.
-      const httpDiffReason = Effect.promise(async () => {
-        const response = await fetch(`${server.origin}/api/pull-requests/diff`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${bearer}`,
-            "content-type": "application/json",
-            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-          },
-          body: JSON.stringify(pullRequest),
-        });
-        return ((await response.json()) as { reason?: string }).reason;
-      });
-
-      const mcp = yield* Effect.promise(() => outsideMcpClient(server, bearer));
-      // The guide is written from the diff. No guide exists yet, so an allowed read finds none.
-      const guide = Effect.promise(() =>
-        mcp("read_pull_request_guide", {
-          host: "github.com",
-          repository: pullRequest.repository,
-          number: pullRequest.number,
-        }),
+// The company's lock is a no-export lock. Its check reads references, so without their wiring a
+// company machine cannot tell who provides it and refuses every export, while viewing stays open.
+it.live(
+  "on a company machine, shows files and refuses exports until the company's relay lists it",
+  () =>
+    Effect.gen(function* () {
+      const fake = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          startFakeRelay({
+            port: 0,
+            retryAfterMs: 50,
+            pool: {
+              ...(poolFixture as PoolConfig),
+              enabled: true,
+              hosts: (poolFixture as PoolConfig).hosts.map((host) => ({
+                ...host,
+                id: "pool-host-1",
+              })),
+            },
+          }),
+        ),
+        (relay) => Effect.promise(() => relay.close()),
       );
-      // A new project's remote is read in the background, and until then the guide tool finds no
-      // checkout to refuse. Listing the projects reads it now.
-      expect(yield* Effect.promise(() => mcp("t3_project_list", {}))).toContain("example/example");
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(() => bootPoolHost()),
+        (booted) => Effect.promise(() => stopServer(booted)),
+      );
+      const project = NodePath.join(server.home, "project");
+      const shot = NodePath.join(project, "shot.png");
+      const notes = NodePath.join(project, "notes.txt");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(project);
+        await NodeFSP.writeFile(shot, "preview");
+        await NodeFSP.writeFile(notes, "notes\n");
+        await NodeFSP.writeFile(NodePath.join(project, ".gitignore"), ".env\n");
+        await NodeFSP.writeFile(NodePath.join(project, ".env"), "SECRET=1\n");
+        const git = (...args: ReadonlyArray<string>) =>
+          NodeUtil.promisify(NodeChildProcess.execFile)("git", ["-C", project, ...args]);
+        await git("init", "--quiet");
+        await git("add", ".");
+        await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one");
+        await NodeFSP.writeFile(notes, "notes\nchanged line\n");
+      });
+      const bearer = yield* Effect.promise(() => desktopBearer(server));
+      const protocol = yield* webSocketProtocol(server, bearer);
+      yield* Effect.gen(function* () {
+        const client = yield* RpcClient.make(WsRpcGroup);
+        yield* client[WS_METHODS.projectsMutate]({
+          type: "project.create",
+          commandId: CommandId.make("preview"),
+          projectId: ProjectId.make("preview"),
+          title: "Preview",
+          workspaceRoot: project,
+        });
+        const preview = Effect.gen(function* () {
+          const signed = yield* client[WS_METHODS.assetsCreateUrl]({
+            resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path: shot },
+          });
+          return (yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl))).status;
+        });
+        const read = client[WS_METHODS.projectsReadFile]({
+          cwd: project,
+          relativePath: "notes.txt",
+        });
+        const search = client[WS_METHODS.projectsSearchContents]({
+          cwd: project,
+          query: "changed",
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const diff = client[WS_METHODS.reviewGetDiffPreview]({ cwd: project });
+        const download = client[WORKSPACE_FILES_WS_METHODS.createDownloadUrl]({
+          cwd: project,
+          relativePath: "notes.txt",
+        });
+        const ignoredFiles = client[WS_METHODS.projectsListIgnoredFiles]({ cwd: project });
+        const memoryExport = client["memory.exportFiles"]({
+          threadId: ThreadId.make("missing-thread"),
+        });
+        const guestLink = client[WS_METHODS.guestShareCreate]({
+          threadId: ThreadId.make("missing-thread"),
+        });
+        const handoff = client[WS_METHODS.threadHandoffStart]({
+          threadId: ThreadId.make("missing-thread"),
+          environmentId: "other-machine" as never,
+          projectId: ProjectId.make("elsewhere"),
+        });
+        const transcript = Effect.promise(async () => {
+          const response = await fetch(
+            `${server.origin}/api/orchestration/threads/missing-thread/transcript`,
+            {
+              headers: {
+                Authorization: `Bearer ${bearer}`,
+                [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+              },
+            },
+          );
+          const body = (await response.json()) as { reason?: string };
+          return { status: response.status, reason: body.reason };
+        });
 
-      // No company has been joined, so nobody provides this machine yet.
-      expect(yield* guide).toContain("company_locked");
-      expect(yield* preview).toBe(403);
-      expect(yield* Effect.flip(read)).toMatchObject({ failure: "company_locked" });
-      expect(yield* Effect.flip(search)).toMatchObject({ failure: "company_locked" });
-      expect(yield* Effect.flip(diff)).toMatchObject({ reason: "company_locked" });
-      expect(yield* Effect.flip(diffContents)).toMatchObject({ reason: "company_locked" });
-      expect(yield* httpDiffReason).toBe("company_locked");
+        // No company has been joined, so nobody provides this machine yet and its lock is on.
+        // Viewing stays open.
+        expect(yield* preview).toBe(200);
+        expect(yield* read).toMatchObject({ contents: "notes\nchanged line\n" });
+        expect((yield* search).matches.map((match) => match.lineContent)).toEqual(["changed line"]);
+        expect(JSON.stringify((yield* diff).sources)).toContain("changed line");
+        // Every way out is refused.
+        expect(yield* Effect.flip(download)).toMatchObject({ failure: "company_locked" });
+        expect(yield* Effect.flip(ignoredFiles)).toMatchObject({ failure: "company_locked" });
+        expect(yield* Effect.flip(memoryExport)).toMatchObject({ reason: "company_locked" });
+        expect(yield* Effect.flip(guestLink)).toMatchObject({ reason: "company_locked" });
+        expect((yield* Effect.flip(handoff)).message).toMatch(/^company_locked: /);
+        expect(yield* transcript).toEqual({ status: 403, reason: "company_locked" });
 
-      yield* joinRelay(client, fake.url);
-      expect(yield* preview).toBe(200);
-      expect(yield* read).toMatchObject({ contents: "notes\nchanged line\n" });
-      expect((yield* search).matches.map((match) => match.lineContent)).toEqual(["changed line"]);
-      expect(JSON.stringify((yield* diff).sources)).toContain("changed line");
-      expect(yield* Effect.flip(diffContents)).not.toMatchObject({ reason: "company_locked" });
-      expect(yield* httpDiffReason).not.toBe("company_locked");
-      const unlockedGuide = yield* guide;
-      expect(unlockedGuide).toContain('"result"');
-      expect(unlockedGuide).not.toContain("company_locked");
-    }).pipe(Effect.provide(protocol));
-  }).pipe(Effect.scoped),
+        yield* joinRelay(client, fake.url);
+        expect(yield* preview).toBe(200);
+        const signed = yield* download;
+        const downloaded = yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl));
+        expect(yield* Effect.promise(() => downloaded.text())).toBe("notes\nchanged line\n");
+        expect((yield* ignoredFiles).files.map((file) => file.path)).toContain(".env");
+        const exported = memoryExport.pipe(
+          Effect.match({
+            onFailure: (error) => ("reason" in error ? error.reason : error._tag),
+            onSuccess: () => "exported",
+          }),
+        );
+        expect(yield* exported).not.toBe("company_locked");
+        expect(yield* Effect.flip(guestLink)).not.toMatchObject({ reason: "company_locked" });
+        expect((yield* Effect.flip(handoff)).message).not.toMatch(/^company_locked: /);
+        expect((yield* transcript).status).toBe(404);
+      }).pipe(Effect.provide(protocol));
+    }).pipe(Effect.scoped),
 );
 
 it.live("device revoke works with workspace device confirmation off", () =>

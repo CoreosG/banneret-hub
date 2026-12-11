@@ -221,6 +221,8 @@ export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLe
     "no_place",
     /** A plugin was made for a contract version this Hub does not accept. */
     "plugin_version",
+    /** Banneret Hub: the company that provides this machine keeps its files on it. */
+    "company_locked",
   ]),
   detail: Schema.String,
 }) {

@@ -2,7 +2,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   ChatAttachmentId,
   CommandId,
@@ -337,6 +337,23 @@ it.effect("refuses new links and every guest request while the beta is off", () 
     yield* settings.updateSettings({ guestSharingEnabled: true });
     assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.check(session))));
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stops a link made before the company machine's lock, and makes no new one", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    // No relay lists this machine in the test, so its company's lock is on.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubEnv("BANNERET_POOL_HOST_ID", "pool-host-1")),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+    assert.equal((yield* Effect.flip(guestShares.check(session))).reason, "company_locked");
+    assert.equal((yield* Effect.flip(guestShares.create({ threadId }))).reason, "company_locked");
+    // The person's own machine is as it was.
+    vi.unstubAllEnvs();
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.check(session))));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.effect("ends an open guest stream when the link expires", () =>

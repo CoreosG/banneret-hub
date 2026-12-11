@@ -363,8 +363,8 @@ two minutes with read access only.
   thread.", with the number of jobs that keep running, and ask. The answer defaults to no.
 - Without a terminal, `service restart` and `service stop` change nothing and exit non-zero unless `--yes` is
   passed. `update` already restarts nothing without a terminal or `--yes`.
-- A server that cannot be read, which includes one older than this read, shows "Count unavailable" and is asked
-  about the same way.
+- A server that cannot be read, which includes one older than this read, shows "Count unavailable" with the reason
+  on the same line, and is asked about the same way.
 - With every count at zero, or no server of the service running, nothing new is asked. A server run by hand is not
   counted, because the service's restart does not stop it.
 
@@ -387,6 +387,7 @@ two minutes with read access only.
 - This machine's reply also names up to ten of those threads. No reply carries a command line.
 - For a person's session it also asks each linked machine, all at once, over `GET /api/links/restart-impact`.
   A linked machine sends counts only, with no titles, and only while linked environments are on there.
+- The count's reads run at the same time and get 2 s, or 7 s when the command line asks, because it waits 10 s.
 - A count that fails, and a linked machine that does not answer within 3 s, is unknown, never zero.
 
 ### CLI

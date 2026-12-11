@@ -25,7 +25,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { assetFileAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -121,22 +120,7 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
-/** Banneret Hub: a company's transfer lock keeps this file's contents on its machine. */
-export class WorkspaceFileLockedError extends Schema.TaggedError<WorkspaceFileLockedError>()(
-  "WorkspaceFileLockedError",
-  {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-  },
-) {
-  override get message(): string {
-    return "Your company has locked file transfer for this file.";
-  }
-}
-
 export const WorkspaceFileSystemError = Schema.Union([
-  WorkspaceFileLockedError,
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
@@ -447,14 +431,6 @@ export const make = Effect.gen(function* () {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
-      });
-    }
-    // Banneret Hub: a text preview is a transfer too, so the same lock covers it.
-    if (!(yield* assetFileAllowed(realTargetPath))) {
-      return yield* new WorkspaceFileLockedError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
       });
     }
 

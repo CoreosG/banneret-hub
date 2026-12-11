@@ -31,10 +31,14 @@ import { linkedRestartImpactPath, restartImpactPath } from "./httpDispatchCatalo
 import { RestartImpact } from "./restartImpact.ts";
 
 const PEER_TIMEOUT = "3 seconds";
+// The command line waits 10 s, part of which it spends signing in.
+const LOCAL_COUNT_TIMEOUT = "7 seconds";
 const noStore = { "cache-control": "no-store" };
 const denied = HttpServerResponse.empty({ status: 403, headers: noStore });
 export const RestartImpactReply = Schema.Struct({
   impact: Schema.NullOr(BanneretRestartImpact),
+  /** Why there is no count. Only the local read sends it. */
+  reason: Schema.optional(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownEffect(RestartImpactReply);
 const decodeKind = Schema.decodeUnknownOption(BanneretRestartKind);
@@ -60,8 +64,16 @@ export const restartImpactRoute = Layer.unwrap(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const session = yield* (yield* EnvironmentAuth).authenticateHttpRequest(request);
         if (!session.scopes.includes(AuthOrchestrationReadScope)) return denied;
-        const impact = countsOnly(yield* counter.here("restart"));
-        return HttpServerResponse.jsonUnsafe({ impact }, { headers: noStore });
+        let reason: string | undefined;
+        const impact = countsOnly(
+          yield* counter.here("restart", {
+            within: LOCAL_COUNT_TIMEOUT,
+            onUnknown: (why) => {
+              reason = why;
+            },
+          }),
+        );
+        return HttpServerResponse.jsonUnsafe({ impact, reason }, { headers: noStore });
       }).pipe(Effect.orElseSucceed(() => denied)),
     );
   }),

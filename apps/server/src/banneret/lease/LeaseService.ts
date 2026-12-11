@@ -14,6 +14,7 @@ import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
 import { makePauseStore } from "../PauseStore.ts";
 import { featureEnabled } from "../Features.ts";
+import { EXPORT_LOCKED_MESSAGE, exportAllowed } from "../files/transferAccess.ts";
 import { workflowHandlers } from "../memory/workflowHandlers.ts";
 import { knowledgeConfigured } from "../memory/KbIndex.ts";
 import * as Path from "effect/Path";
@@ -1433,7 +1434,10 @@ export const withdrawTask = (input: TaskLeaseRef) => trackedRepair(input, "withd
 /** Handlers for the lease RPCs, spread into the WebSocket handler group. */
 const memoryRpcError = (error: { message: string; code?: string }) =>
   new TaskLeaseError({
-    reason: error.code === "feature_unavailable" ? "feature_unavailable" : "unavailable",
+    reason:
+      error.code === "feature_unavailable" || error.code === "company_locked"
+        ? error.code
+        : "unavailable",
     detail: error.message,
   });
 
@@ -1847,6 +1851,9 @@ export const rpcHandlers = {
   }: {
     threadId: ThreadId;
   }) {
+    // Banneret Hub: an export of every note, so a company machine's lock refuses it.
+    if (!(yield* exportAllowed))
+      return yield* Effect.fail({ code: "company_locked", message: EXPORT_LOCKED_MESSAGE });
     const access = yield* reviewAccess(threadId);
     return yield* access.open((s) => s.exportFiles());
   }, Effect.mapError(memoryRpcError)),

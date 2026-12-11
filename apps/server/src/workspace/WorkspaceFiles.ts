@@ -35,7 +35,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 
 import { retryLockedRename } from "../banneret/retryLockedRename.ts";
-import { checkTransfer, transferAccess } from "../banneret/files/transferAccess.ts";
+import { checkLocal, localAccess, transferAccess } from "../banneret/files/transferAccess.ts";
 
 const filesError = (failure: WorkspaceFilesFailure, message: string) =>
   new WorkspaceFilesError({ failure, message });
@@ -98,7 +98,7 @@ const refreshEntries = (cwd: string) =>
 const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMoveInput) {
   const source = yield* resolveEntry(input.cwd, input.fromPath);
   const destination = yield* resolveEntry(input.cwd, input.toPath);
-  const access = yield* transferAccess(source.absolutePath, destination.absolutePath);
+  const access = yield* localAccess(source.absolutePath, destination.absolutePath);
   yield* access.check(source.absolutePath);
   yield* access.check(destination.absolutePath);
   const sourceStat = yield* Effect.promise(() => lstatOrNull(source.absolutePath));
@@ -142,7 +142,7 @@ const move = Effect.fn("WorkspaceFiles.move")(function* (input: WorkspaceFilesMo
 
 const deleteEntry = Effect.fn("WorkspaceFiles.delete")(function* (input: WorkspaceFilesPathInput) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  const access = yield* transferAccess(entry.absolutePath);
+  const access = yield* localAccess(entry.absolutePath);
   yield* access.check(entry.absolutePath);
   const info = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
   if (!info) {
@@ -160,7 +160,7 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
   input: WorkspaceFilesPathInput,
 ) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  yield* checkTransfer(entry.absolutePath);
+  yield* checkLocal(entry.absolutePath);
   if (yield* Effect.promise(() => lstatOrNull(entry.absolutePath))) {
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
   }
@@ -243,7 +243,7 @@ const createUploadUrl = Effect.fn("WorkspaceFiles.createUploadUrl")(function* (
   input: WorkspaceFilesCreateUploadUrlInput,
 ) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
-  const workspaceId = yield* checkTransfer(entry.absolutePath);
+  const workspaceId = yield* checkLocal(entry.absolutePath);
   const existing = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
   if (existing && (existing.isDirectory() || !input.overwrite)) {
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
@@ -337,7 +337,7 @@ const storeUpload = Effect.fn("WorkspaceFiles.storeUpload")(function* (
   body: HttpServerRequest.HttpServerRequest["stream"],
 ) {
   const entry = yield* resolveEntry(claims.cwd, claims.relativePath);
-  yield* checkTransfer(entry.absolutePath, claims.workspaceId);
+  yield* checkLocal(entry.absolutePath, claims.workspaceId);
   const directory = NodePath.dirname(entry.absolutePath);
   const partPath = NodePath.join(
     directory,
@@ -388,7 +388,7 @@ const storeUpload = Effect.fn("WorkspaceFiles.storeUpload")(function* (
 });
 
 const statusOf = (error: WorkspaceFilesError) =>
-  error.failure === "feature_unavailable"
+  error.failure === "feature_unavailable" || error.failure === "company_locked"
     ? 403
     : error.failure === "exists"
       ? 409

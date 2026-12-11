@@ -605,7 +605,12 @@ export function PauseSetting({
       <SettingsRow
         title={label}
         description="Pause new work lets running turns finish. Stop all also interrupts them."
-        control={<EnabledPauseControls id={id} origin={origin} />}
+        control={
+          // Capped so a long line in the controls wraps there instead of squeezing the description.
+          <div className="max-w-xs">
+            <EnabledPauseControls id={id} origin={origin} />
+          </div>
+        }
       />
       <PauseRecovery id={id} origin={origin} showPersonalResume={false} />
     </>
