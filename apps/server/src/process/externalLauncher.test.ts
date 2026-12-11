@@ -130,6 +130,30 @@ const layerTest = (input: {
   );
 };
 
+it.effect("opens the Windows browser without PowerShell 7's module path", () =>
+  Effect.gen(function* () {
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+      launcher.launchBrowser("https://example.com"),
+    ).pipe(
+      Effect.provide(layerTest({ platform: "win32", onSpawn: (command) => spawned.push(command) })),
+      Effect.provideService(HostProcess.Environment, {
+        SystemRoot: "C:\\Windows",
+        PSModulePath: "C:\\Program Files\\PowerShell\\7\\Modules",
+      }),
+    );
+    assert.deepEqual(
+      spawned.map(({ command, options }) => ({ command, env: options.env })),
+      [
+        {
+          command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          env: { SystemRoot: "C:\\Windows" },
+        },
+      ],
+    );
+  }),
+);
+
 it.effect.each([
   { lookup: "SYSTEMROOT", env: { SYSTEMROOT: "D:\\Windows", windir: "E:\\Windows" }, drive: "D" },
 ])("opens the WSL browser via $lookup with the requested URL", ({ lookup, env, drive }) =>

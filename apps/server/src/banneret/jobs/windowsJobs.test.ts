@@ -42,6 +42,7 @@ const fakeScheduler = Effect.gen(function* () {
   const calls: Array<string> = [];
   const specs: Array<string> = [];
   const killed: Array<NodeJS.ProcessEnv> = [];
+  const shells: Array<Pick<ProcessRunner.ProcessRunInput, "env" | "extendEnv">> = [];
   const behaviour = { create: 0, run: "starts" as "starts" | "never" | "cannot-start" };
   // The last two quoted values of the task's arguments are the script and the spec.
   const specPath = (xml: string) =>
@@ -49,10 +50,11 @@ const fakeScheduler = Effect.gen(function* () {
       .map((match) => match[1]!)
       .findLast((value) => value.endsWith(".spec"))!;
   const runner = ProcessRunner.ProcessRunner.of({
-    run: ({ command, args, env }) =>
+    run: ({ command, args, env, extendEnv }) =>
       Effect.gen(function* () {
         const program = command.split("\\").at(-1)!;
         if (program === "powershell.exe") {
+          shells.push({ env, extendEnv });
           if (env?.BANNERET_JOB_PREFIX !== undefined) {
             return output(
               [...tasks]
@@ -104,6 +106,7 @@ const fakeScheduler = Effect.gen(function* () {
         PATH: root,
         PATHEXT: ".EXE;.CMD",
         SystemRoot: "C:\\Windows",
+        PSModulePath: "C:\\Program Files\\PowerShell\\7\\Modules",
         USERDOMAIN: "PC",
         USERNAME: "dev",
         SECRET: "s3cret value",
@@ -116,7 +119,7 @@ const fakeScheduler = Effect.gen(function* () {
   const jobsDir = (of: JobHome) => path.join(of.baseDir, "jobs", stateDirHash(of.stateDir));
   const taskName = (of: JobHome, name: string) =>
     `banneret-job-PC-dev-${stateDirHash(of.stateDir)}-${name}`;
-  return { root, tasks, calls, specs, killed, behaviour, home, jobsDir, taskName, provide };
+  return { root, tasks, calls, specs, killed, shells, behaviour, home, jobsDir, taskName, provide };
 });
 
 it.layer(NodeServices.layer)("jobs on Windows", (it) => {
@@ -151,6 +154,26 @@ it.layer(NodeServices.layer)("jobs on Windows", (it) => {
 
       const again = yield* scheduler.provide(runJob(home, "build", ["tool.exe"])).pipe(Effect.flip);
       assert.include(again.message, "already running");
+    }),
+  );
+
+  it.effect("runs its own PowerShell without PowerShell 7's module path", () =>
+    Effect.gen(function* () {
+      const scheduler = yield* fakeScheduler;
+      const home = scheduler.home("a");
+      yield* scheduler.provide(runJob(home, "build", ["tool.exe"]));
+      yield* scheduler.provide(stopJob(home, "build"));
+
+      // Listing the tasks, restricting the folder and killing the process tree.
+      assert.isTrue(scheduler.shells.some(({ env }) => env?.BANNERET_JOB_DIR !== undefined));
+      assert.isTrue(scheduler.shells.some(({ env }) => env?.BANNERET_JOB_PID !== undefined));
+      for (const { env, extendEnv } of scheduler.shells) {
+        assert.isFalse(extendEnv);
+        assert.notProperty(env, "PSModulePath");
+        assert.equal(env?.SECRET, "s3cret value");
+      }
+      // The job's own command keeps the caller's environment.
+      assert.include(scheduler.specs[0]!, '"name":"PSModulePath"');
     }),
   );
 

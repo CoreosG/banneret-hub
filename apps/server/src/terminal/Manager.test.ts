@@ -2223,6 +2223,27 @@ it.layer(
     }),
   );
 
+  // The project setup runner asks for this, so Windows PowerShell 5.1 can load its commands.
+  it.effect("leaves a variable the opener unsets out of a Windows shell, in any casing", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: {
+          psmodulepath: "C:\\Program Files\\PowerShell\\7\\Modules",
+          SystemRoot: "C:\\Windows",
+        },
+      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
+      const input: TerminalOpenInput & { readonly unsetEnv: ReadonlyArray<string> } = {
+        ...openInput(),
+        unsetEnv: ["PSModulePath"],
+      };
+
+      yield* manager.open(input);
+
+      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("psmodulepath");
+      expect(ptyAdapter.spawnInputs[0]?.env.SystemRoot).toBe("C:\\Windows");
+    }),
+  );
+
   it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

@@ -18,6 +18,7 @@ import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { windowsPowerShellEnvironment } from "@t3tools/shared/windowsSystem";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -990,7 +991,10 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
   const command = ChildProcess.make(launch.command, launch.args, {
     ...launch.options,
-    env: { ...stripAppImageRuntimeEnv(env), ...launch.options.env },
+    env: windowsPowerShellEnvironment(launch.command, {
+      ...stripAppImageRuntimeEnv(env),
+      ...launch.options.env,
+    }),
     extendEnv: false,
   });
 

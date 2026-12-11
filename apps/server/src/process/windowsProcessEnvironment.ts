@@ -1,4 +1,4 @@
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
@@ -95,8 +95,11 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
     pids: ReadonlyArray<number>,
     variable: string,
   ) {
+    const command = windowsPowerShellPath(environment);
     const result = yield* processRunner.run({
-      command: windowsPowerShellPath(environment),
+      command,
+      env: windowsPowerShellEnvironment(command, environment),
+      extendEnv: false,
       args: [
         "-NoProfile",
         "-NonInteractive",

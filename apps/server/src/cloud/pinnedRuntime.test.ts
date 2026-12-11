@@ -626,6 +626,34 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     }),
   );
 
+  it.effect("looks for running runtimes without PowerShell 7's module path", () =>
+    Effect.gen(function* () {
+      const { baseDir } = yield* setup(["1.0.0"]);
+      const runs: Array<ProcessRunner.ProcessRunInput> = [];
+      const listing = lsofRunner("C:\\Windows\\explorer.exe\n");
+      yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) => {
+              runs.push(input);
+              return listing.run(input);
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, {
+          SystemRoot: "C:\\Windows",
+          PSModulePath: "C:\\Program Files\\PowerShell\\7\\Modules",
+        }),
+      );
+      assert.deepEqual(
+        runs.map(({ env, extendEnv }) => ({ env, extendEnv })),
+        [{ env: { SystemRoot: "C:\\Windows" }, extendEnv: false }],
+      );
+    }),
+  );
+
   it.effect("matches a Windows shim whatever its casing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

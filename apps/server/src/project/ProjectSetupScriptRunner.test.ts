@@ -160,6 +160,19 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
+  it.effect.each([
+    { platform: "win32" as const, unsetEnv: ["PSModulePath"] },
+    { platform: "linux" as const, unsetEnv: undefined },
+  ])("opens the $platform setup terminal unsetting $unsetEnv", ({ platform, unsetEnv }) =>
+    Effect.gen(function* () {
+      const { opens } = yield* setup().pipe(Effect.provideService(HostProcess.Platform, platform));
+      expect(opens).toHaveLength(1);
+      expect((opens[0] as { readonly unsetEnv?: ReadonlyArray<string> }).unsetEnv).toEqual(
+        unsetEnv,
+      );
+    }),
+  );
+
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({

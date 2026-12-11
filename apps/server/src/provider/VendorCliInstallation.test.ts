@@ -342,16 +342,4 @@ describe("VendorCliInstallation script environment", () => {
       assert.deepStrictEqual(spawned[0]?.env, pwshChildEnv);
     }),
   );
-
-  it("drops every spelling of the key, only for powershell.exe", () => {
-    const env = { psmodulepath: "a", PSMODULEPATH: "b", HOME: "h" };
-    assert.deepStrictEqual(
-      VendorCliInstallation.vendorScriptEnvironment(
-        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe",
-        env,
-      ),
-      { HOME: "h" },
-    );
-    assert.strictEqual(VendorCliInstallation.vendorScriptEnvironment("pwsh.exe", env), env);
-  });
 });

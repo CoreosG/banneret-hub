@@ -6,7 +6,11 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 
-import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import {
+  windowsPowerShellEnvironment,
+  windowsPowerShellPath,
+  windowsSystem32Path,
+} from "@t3tools/shared/windowsSystem";
 
 /**
  * `[BanneretCwd]::Of(pid)`, or null for a process this user may not read. The offsets are those of
@@ -73,10 +77,12 @@ foreach ($process in Get-CimInstance Win32_Process) {
 
 export const listWindowsProcesses = async () => {
   const run = NodeUtil.promisify(NodeChildProcess.execFile);
+  const powershell = windowsPowerShellPath(process.env);
   const { stdout } = await run(
-    windowsPowerShellPath(process.env),
+    powershell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", LIST_PROCESSES],
     {
+      env: windowsPowerShellEnvironment(powershell, process.env),
       // Outside any worktree, so the check never finds itself.
       cwd: windowsSystem32Path(process.env, ""),
       timeout: 30_000,
