@@ -26,11 +26,11 @@ SIGN_IN_ENV = {
     "codex": "CODEX_HOME",
     "cursor": "CURSOR_DATA_DIR",
 }
-# The file that signs each provider in. A personal host copies this file and nothing else.
+# The file that signs each provider in. A personal host copies this file and nothing else, so a
+# provider with no known file gets no sign-in there.
 SIGN_IN_FILES = {
     "claudeAgent": ".credentials.json",
     "codex": "auth.json",
-    "cursor": "auth.json",
 }
 SIGN_IN_FILE_LIMIT = 1024 * 1024
 SIGN_IN_ROOT = "/run/banneret-sign-ins"
@@ -178,8 +178,8 @@ def copy_sign_ins(home, uid, directory, sign_ins):
     identities, missing = {}, []
     with ExitStack() as opened:
         for provider, relative in sign_ins.items():
-            name = SIGN_IN_FILES[provider]
-            folder = sign_in_source(home, uid, relative, opened)
+            name = SIGN_IN_FILES.get(provider)
+            folder = None if name is None else sign_in_source(home, uid, relative, opened)
             data = None if folder is None else read_sign_in(folder, uid, name)
             if data is None:
                 missing.append(provider)

@@ -573,17 +573,20 @@ class SandboxTest(unittest.TestCase):
     def test_personal_sign_ins_skip_unsafe_sources(self):
         base = self.jobs.path.parent
         home, outside, copies = base / "owner-home", base / "outside", base / "copies"
-        for folder in (home / ".claude", home / ".codex", outside, copies):
+        for folder in (home / ".claude", home / ".codex", home / ".cursor", outside, copies):
             folder.mkdir(parents=True)
         (home / ".claude" / ".credentials.json").write_text("x" * (SIGN_IN_FILE_LIMIT + 1))
         os.mkfifo(home / ".codex" / "auth.json")
+        (home / ".cursor" / "auth.json").write_text("fake")
         (outside / "auth.json").write_text("fake")
-        (home / ".cursor").symlink_to(outside, target_is_directory=True)
+        (home / ".linked").symlink_to(outside, target_is_directory=True)
+        # Cursor has no known sign-in file, so nothing of its folder is copied.
         sign_ins = {"claudeAgent": ".claude", "codex": ".codex", "cursor": ".cursor"}
         self.assertEqual(copy_sign_ins(str(home), os.getuid(), copies, sign_ins),
                          ({}, ["claudeAgent", "codex", "cursor"]))
-        self.assertEqual(copy_sign_ins(str(home), os.getuid(), copies, {"cursor": "../outside"}),
-                         ({}, ["cursor"]))
+        for relative in (".linked", "../outside"):
+            self.assertEqual(copy_sign_ins(str(home), os.getuid(), copies, {"codex": relative}),
+                             ({}, ["codex"]))
         (home / ".claude" / ".credentials.json").write_text("fake")
         self.assertEqual(copy_sign_ins(str(home), os.getuid() + 1, copies, {"claudeAgent": ".claude"}),
                          ({}, ["claudeAgent"]))

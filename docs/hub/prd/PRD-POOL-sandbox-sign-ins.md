@@ -94,10 +94,14 @@ The relay or Hub holding, copying or proxying credentials. Token refresh inside 
 - P10. Account, folder and image-store cleanup after a booking is the shared-machine cleanup, verified the same way.
 
 Agent decision, pending review (FABLE): stock rootless Podman refuses the idmapped bind that P3's folder mount
-needs, so a personal host copies each provider's sign-in file (Claude `.credentials.json`, Codex and Cursor
-`auth.json`) into an owner-only folder under `/run/user/UID` and mounts that copy read-only. Mapping the owner's
-user ID into the sandbox, so the folder itself could be mounted, was rejected: an escaped sandbox would then be
-the owner.
+needs, so a personal host copies each provider's sign-in file (Claude `.credentials.json`, Codex `auth.json`)
+into an owner-only folder under `/run/user/UID` and mounts that copy read-only. The owner's own host runner makes
+the copy on the owner's machine; the relay and Banneret Hub never hold or copy it, so the out of scope line above
+still holds. Mapping the owner's user ID into the sandbox, so the folder itself could be mounted, was rejected: an
+escaped sandbox would then be the owner.
+
+Agent decision, pending review: a personal sandbox gets no Cursor sign-in yet, because which file holds it is not
+established. The booking card lists it as missing.
 
 Agent decision, pending review (FABLE): the copy is taken when the sandbox starts and is not updated. A sign-in
 the host refreshes during a booking reaches the next one.

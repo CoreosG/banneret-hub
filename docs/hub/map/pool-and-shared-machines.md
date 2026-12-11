@@ -224,8 +224,8 @@ ends the booking.
 A personal sandbox gets a copy of each configured sign-in, because rootless Podman cannot mount the owner's
 folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, opened without
 following symlinks, the runner copies only the provider's sign-in file (`.credentials.json` for Claude,
-`auth.json` for Codex and Cursor) into an owner-only folder under the user's runtime directory, and mounts
-that copy read-only. The sandbox never runs under the owner's user ID. A missing sign-in is reported on the
+`auth.json` for Codex; Cursor's is not copied yet) into an owner-only folder under the user's runtime
+directory, and mounts that copy read-only. The sandbox never runs under the owner's user ID. A missing sign-in is reported on the
 booking card. The copy is taken at start, so a sign-in refreshed later reaches the next booking. The runner
 checks the ID, image, mount destination, read-only flag, and the identity of the source folder and the copy
 before launch, on recovery and while running. A mismatch ends the booking and starts verified cleanup.

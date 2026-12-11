@@ -266,6 +266,6 @@ Real host acceptance 2 and 8 need real host verification. Run a booking as the o
 
 ### Personal sign-ins
 
-A personal sandbox gets a copy of each sign-in, because rootless Podman cannot mount the owner's folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, the runner copies one file: `.credentials.json` for Claude, `auth.json` for Codex and Cursor. The copy sits in an owner-only folder under `/run/user/UID` and is mounted read-only. Nothing else in the folder reaches the sandbox, and the sandbox never runs under the owner's user ID.
+A personal sandbox gets a copy of each sign-in, because rootless Podman cannot mount the owner's folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, the runner copies one file: `.credentials.json` for Claude and `auth.json` for Codex. A personal sandbox gets no Cursor sign-in yet, and the booking card lists it as missing. The copy sits in an owner-only folder under `/run/user/UID` and is mounted read-only. Nothing else in the folder reaches the sandbox, and the sandbox never runs under the owner's user ID.
 
 The folder and the file must belong to the owner, and neither may be a symlink. A missing file, or one over 1 MiB, shows as a missing sign-in on the booking card. The copy is taken when the sandbox starts, so a sign-in refreshed on the host reaches the next booking. Replacing the sign-in folder ends the booking. Cleanup deletes the copy.
