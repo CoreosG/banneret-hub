@@ -9,6 +9,7 @@ provider plugin.
 - Agent decision, pending review: in a company workspace the person's confirmation is enough for a non-GitHub remote; the company's switch stays `memory.personalRepo`.
 - Agent decision, pending review: the confirmation uses the app's existing confirm dialog and is kept per exact address.
 - Agent decision, pending review: no separate feature flag; nothing changes until a person saves a non-GitHub address and confirms it.
+- Agent decision, pending review: a Git copy interrupted by a restart resumes when its project next opens memory, not at server start, because a sync needs that thread's workspace and login.
 
 ## Current behaviour
 

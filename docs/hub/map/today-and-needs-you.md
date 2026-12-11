@@ -275,8 +275,9 @@ and its relay row is withheld. Entering Needs you keeps the current workspace.
 | `handoff_stalled`  | Hand-off waiting on <login>               | same                                                                     |
 | `approval_request` | An approval request needs your attention  | [relay-v1 contract](../../banneret/relay-v1/README.md#approval-requests) |
 
-The Hub adds "No orchestrator is set up, so it waits for you to accept it." to the title of a `handoff_offer` that
-the person's own rule covers when this machine has no orchestrator to send it to
+When this machine has no orchestrator to send a hand-off to, the Hub adds the reason to its title: "No orchestrator is
+set up, so it waits for you to accept it." on a `handoff_offer` that the person's own rule covers, and "No orchestrator
+is set up, so it waits until you set one up." on the `handoff_stalled` of one they accepted
 ([Take and hand-off routing](orchestrators.md#take-and-hand-off-routing)).
 
 The question or hand-off goal is carried in its own field (`ask.question`, `goal`, at most 300 characters) and shown

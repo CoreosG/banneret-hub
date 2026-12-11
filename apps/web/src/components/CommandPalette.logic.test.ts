@@ -246,13 +246,21 @@ describe("buildThreadActionItems", () => {
             threadId: ThreadId.make("continued"),
           },
         }),
+        makeThread({
+          environmentId: EnvironmentId.make("env-remote"),
+          id: ThreadId.make("continued"),
+          title: "Deploy fix",
+        }),
       ],
       projectByKey: new Map(),
       icon: null,
       runThread: async () => undefined,
     });
 
-    expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
+    expect(items.map((item) => item.value).toSorted()).toEqual([
+      "thread:env-remote:continued",
+      "thread:environment-local:listed",
+    ]);
   });
 
   it("strips home-directory prefixes from project search terms while preserving description", () => {

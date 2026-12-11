@@ -93,6 +93,25 @@ export const deleteRelayDesignation = (relay: Signing, slot: string, revision: s
 export const isStale = (error: RelayCallError) =>
   error.status === 412 && error.code === "revision_mismatch";
 
+const isFull = (error: RelayCallError) => error.status === 409 && error.code === "capacity";
+
+/**
+ * Whether the relay said no to a record for good, so sending it again gets the same answer. A full list
+ * is that whatever the reply's `retryable` says. A moved revision is not, as the next read has the new
+ * one, nor is a refused sign-in, which is about the machine, nor a fault on the relay's side.
+ */
+export const isRefusal = (error: RelayCallError) =>
+  isFull(error) ||
+  (error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 401 &&
+    !error.retryable &&
+    !isStale(error));
+
+/** What the person reads when the relay refuses the role they set. */
+export const refusalNotice = (error: RelayCallError) =>
+  `The relay refused this: ${isFull(error) ? "you have too many orchestrator records." : error.message}`;
+
 const MACHINE_PAGES = 10;
 
 /** The company's machines by environment id: their label and whether the relay heard them lately. */

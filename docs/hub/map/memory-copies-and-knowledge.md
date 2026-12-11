@@ -74,6 +74,9 @@ What is copied [apps/server/src/banneret/memory/gitCopy.ts:376-493]:
 
 When it runs: 1,200 ms after a note change in that store, on **Sync now**, and on save
 [apps/server/src/banneret/memory/access.ts:224], [apps/server/src/banneret/memory/repoSync.ts:93-107].
+A change waiting out those 1,200 ms is also marked in the store, per project. If the Hub stops first, the copy is
+made 1,200 ms after that project next opens memory [apps/server/src/banneret/memory/repoSync.ts],
+[apps/server/src/banneret/memory/syncState.ts]. A copy that fails clears the mark, and its message stays.
 Syncs of one store are serialised. The last status message is stored and shown [apps/server/src/banneret/memory/repoSync.ts:80-92].
 A remote note with a bad name, key or scope stops the sync with an error [apps/server/src/banneret/memory/gitCopy.ts:292-293, 433-434].
 
@@ -241,8 +244,9 @@ then sync again." A note change starts no sync while it reads so; **Sync now** t
   [relay internal/hub/github/kb_archive.go:34], and its link parser and head read use a fixed organisation and
   repository [relay internal/hub/knowledge/index.go:252],
   [relay cmd/hub/knowledge_publish.go:19]. Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
-- The copy debounce lives in memory only; a restart inside the 1.2 s window drops a scheduled copy until the
-  next change or **Sync now** [apps/server/src/banneret/memory/repoSync.ts:4-43].
+- A Git copy interrupted by a restart waits for that project to open memory again; nothing resumes it at server
+  start. The relay copy's wait is still held in memory only, so a restart inside its 1.2 s drops it until the next
+  change or **Sync now** [apps/server/src/banneret/memory/relayCopyService.ts].
 
 ## Decisions
 

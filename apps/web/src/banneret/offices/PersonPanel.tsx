@@ -1,5 +1,6 @@
 // Banneret Hub: the body of the Team page's person tab (PRD R9). It shows what the person set (presence
-// and status line, when the company turns those on), their agents, the tasks they hold and their machines.
+// and status line, when the company turns those on), their agents, the tasks they hold, the share of their
+// provider usage (R13) and their machines.
 // Agent state, task and wait time are about agents only; nothing here is derived about the person.
 import type {
   BanneretBoardCard,
@@ -14,6 +15,7 @@ import type { RelayTarget } from "../enrolmentStore";
 import { Claims } from "./DeskDetails";
 import { OfficeAskLink, activityText, useAgentActivity } from "./AgentActivity";
 import { Message } from "./OfficeChat";
+import { UsageSection, WakeButton, useTeamPerson } from "./PersonControls";
 import { SharedMachine } from "./DeskDetails";
 import { useRoomSessions } from "./useRoomSessions";
 import { PersonAvatar, SpriteCanvas } from "./SpriteCanvas";
@@ -190,6 +192,7 @@ export function PersonPanel(props: {
   const rooms = row?.rooms ?? [];
   const hallway = office.files["team.hallway"];
   const showHallway = Object.values(office.summary.hallway.counts).some(Boolean);
+  const controls = useTeamPerson(target, person.id, flags);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="person-panel">
       <header className="flex items-start gap-3 px-4 pt-4 pb-3">
@@ -227,8 +230,11 @@ export function PersonPanel(props: {
           <XIcon aria-hidden />
         </Button>
       </header>
-      <div className="flex gap-2 px-4 pb-3 empty:hidden">
+      <div className="flex flex-wrap gap-2 px-4 pb-3 empty:hidden">
         <Message person={person} target={target} primary />
+        {controls?.canWake && (
+          <WakeButton key={person.id} target={target} personId={person.id} login={person.login} />
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto border-t px-4 pb-4">
         {agents === 0 ? (
@@ -281,6 +287,7 @@ export function PersonPanel(props: {
             </div>
           </section>
         )}
+        {controls?.usage && <UsageSection usage={controls.usage} />}
         {flags.includes("sharing") && person.machines.length > 0 && (
           <section className="pt-3.5">
             <h3 className="mb-1.5 text-sm font-semibold">Machines</h3>

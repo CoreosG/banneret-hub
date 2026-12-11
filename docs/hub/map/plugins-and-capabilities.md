@@ -543,7 +543,6 @@ Product code and documentation use no company-specific names. Providers and host
 ## Known gaps
 
 - The reference relay accepts external owners for tasks, skills, memory, chat, search, health and changes. Config requires the built-in owners for identity and repository access, though compatible relays can advertise both to Banneret Hub. [relay internal/hub/config/config.go:400-410; apps/server/src/banneret/sources/filters.ts] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
-- The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
 - The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
 - The relay checks no source's plugin contract version. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - A relay-issued token and the machine key are files the person's OS user can read, so an agent that deliberately reads them can use them. → [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).

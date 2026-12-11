@@ -133,7 +133,9 @@ after the probe. The relay carries the endpoint address and certificate pin. It 
 Live outside chat is off until Hub and the pool host are configured with a root-controlled
 attended proof signed by that host for the running Hub version and the attended run. A person
 opens an outside chat from a running booking. Claude starts in an empty local directory with its
-built-in tools off. Its sandbox file tools and command tool use one signed operation per TLS
+built-in tools off. The chat header says "Your machine runs the agent. Keep it connected."
+[apps/web/src/banneret/OutsideChat.tsx].
+Its sandbox file tools and command tool use one signed operation per TLS
 challenge. Commands and writes require approval each time. Plan mode permits reads only. Outside
 tools require a turn sent by a verified person. Booking notices do not start outside turns. The
 host tracks active tool calls for idle expiry. Disconnecting leaves the chat and booking in place
@@ -471,20 +473,29 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
 - **Machines.** A seat Hub with `BANNERET_POOL_HOST_ID` reports `poolHostId`, so the desktop matches the host's
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
-- **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides, so it applies
-  the company's `workspaceFileTransfer` lock to uploads, downloads and the files the asset route serves,
-  previews included [apps/server/src/banneret/files/transferAccess.ts]
+- **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
+  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves and
+  the text `projects.readFile` returns [apps/server/src/banneret/files/transferAccess.ts]
   [apps/server/src/banneret/files/assetFileAccess.ts]. A person's own machine never applies it.
 
-  | The file belongs to                            | Transfer follows                   | Asset route                     |
-  | ---------------------------------------------- | ---------------------------------- | ------------------------------- |
-  | A company project                              | that company                       | follows the transfer            |
-  | A Default, Personal or Solo project            | the person's switch                | always serves it                |
-  | Two workspaces, or an unclear owner            | refused                            | refused if a company may own it |
-  | No project                                     | the one company the machine joined | follows the transfer            |
-  | No project, with no company joined, or several | refused                            | refused                         |
+  The host company is the one joined company whose relay lists this host in `GET /pool`; a host listed as
+  `personal` does not count. If none or several do, every file is refused. The Hub keeps a relay's answer for
+  5 minutes and keeps the last one while the relay cannot be read, retrying after 30 seconds. After a restart it
+  refuses until it has read one [apps/server/src/banneret/Features.ts].
 
-  A file has no project when it sits outside every project folder, tracked folder and attributed worktree.
+  A file also needs what its own workspace asks:
+
+  | The file belongs to                 | Uploads and downloads also need                    | Previews and text reads also need |
+  | ----------------------------------- | -------------------------------------------------- | --------------------------------- |
+  | A company project                   | that company's lock and the person's switch for it | the same                          |
+  | A Default, Personal or Solo project | the person's switch                                | nothing                           |
+  | No project                          | nothing                                            | nothing                           |
+  | Two workspaces, or an unclear owner | refused                                            | refused if a company may own it   |
+
+  A file has no project when it sits outside every project folder, tracked folder and attributed worktree. A
+  locked file answers differently from a missing one: the asset route sends 403 with
+  `{"reason": "company_locked"}`, `projects.readFile` fails with `company_locked`, and the upload and download
+  routes send 403.
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
@@ -543,8 +554,9 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- A sandbox on a personal host gets no sign-ins, and an outside chat does not say "Keep it connected" (the booking
-  card does) → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3, O12.
+- A sandbox on a personal host gets no sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
+- In a narrow window the outside chat's header cuts its second line short, which can cut the connection sentence →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) O12.
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
 - Seat port range, UID range and host paths are fixed in the host kit → no PRD.
 

@@ -170,4 +170,30 @@ describe("relayFetch", () => {
       }
     }),
   );
+
+  it.effect("takes retryable from the error body, and from the status when it has none", () =>
+    Effect.gen(function* () {
+      const original = globalThis.fetch;
+      try {
+        for (const [status, error, retryable] of [
+          [409, { code: "capacity", retryable: true }, true],
+          [503, { code: "unavailable", retryable: false }, false],
+          [409, { code: "capacity" }, false],
+          [429, { code: "rate_limited" }, true],
+          [500, { code: "internal", retryable: "no" }, true],
+        ] as const) {
+          globalThis.fetch = async () => new Response(JSON.stringify({ error }), { status });
+          const failure = yield* relayFetch({
+            origin: ORIGIN,
+            method: "GET",
+            target: "/relay/v1/capabilities",
+            nowMs: 0,
+          }).pipe(Effect.flip);
+          expect(failure.retryable, `${status} ${JSON.stringify(error)}`).toBe(retryable);
+        }
+      } finally {
+        globalThis.fetch = original;
+      }
+    }),
+  );
 });

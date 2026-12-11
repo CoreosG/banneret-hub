@@ -425,7 +425,10 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   one the caller may not revoke gets 403 [enrolment/machines.go:148-179].
 - Revoking closes the machine's event streams, rebuilds snapshot heads and drops its activity facts
   [enrolment/events.go:357-371].
-- "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:371].
+- "Connected" means heard within 90 s [enrolment/machines.go:92; relay-v1/README.md:371]. While the relay is
+  unreachable a row reads **Unknown: relay unreachable** with when the machine was last seen, and the list is read
+  again when the relay answers. Opened during an outage, the list says it loads then
+  ([machine status](machines-and-environments.md#machine-status)).
 - With a [signed machine policy](safety.md), a row reads **Policy outdated** or **Policy refused**, with a line
   saying what that means there; nothing shows when all is well. This machine's row follows what its own Hub
   verified; other rows follow the fingerprint the relay reports. A machine that refused the policy shows a banner
