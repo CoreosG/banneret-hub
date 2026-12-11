@@ -307,6 +307,15 @@ export function encodeMarkdownLinkBoundaryWhitespace(url: string, strayPercent: 
     .join("%");
 }
 
+// Agent instructions show a file link as `/abs/path/http.ts`, and some models copy the `/abs` onto a
+// real Windows path. Only a drive letter after it makes that certain: `/abs/x` can be a real folder.
+const COPIED_EXAMPLE_PREFIX_PATTERN = /^\/abs(?=\/[A-Za-z]:[\\/])/;
+
+/** A linked path without the slash, or the copied `/abs`, written before a Windows drive. */
+function stripWindowsDriveLinkPrefix(path: string): string {
+  return stripSlashPrefixedWindowsDrive(path.replace(COPIED_EXAMPLE_PREFIX_PATTERN, ""));
+}
+
 export function normalizeMarkdownLinkDestination(value: string): string {
   const trimmed = trimAscii(value);
   return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
@@ -335,9 +344,9 @@ export function markdownDestinationHostPath(source: string): string | null {
     const target = parseFileUrlHref(source);
     return target === null
       ? null
-      : stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(target.path));
+      : stripWindowsDriveLinkPrefix(safeDecodeURIComponent(target.path));
   }
-  return stripSlashPrefixedWindowsDrive(
+  return stripWindowsDriveLinkPrefix(
     safeDecodeURIComponent(splitMarkdownLinkSearchAndHash(source).path),
   );
 }
@@ -491,7 +500,7 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
     return null;
   }
   const position = splitFilePathPosition(
-    stripSlashPrefixedWindowsDrive(path),
+    stripWindowsDriveLinkPrefix(path),
     safeDecodeURIComponent(source.hash),
   );
   return ELIDED_PATH_SEGMENT_PATTERN.test(position.path) ? null : position;
@@ -510,7 +519,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
     ? parseFileUrlHref(normalized)
     : null;
   const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
-  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(trimAscii(source.path)));
+  const path = stripWindowsDriveLinkPrefix(safeDecodeURIComponent(trimAscii(source.path)));
   const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 
