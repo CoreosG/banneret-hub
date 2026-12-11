@@ -254,7 +254,6 @@ export type AutoDecision = typeof AutoDecision.Type;
 
 export const AgentAskPolicy = Schema.Struct({
   answerMode: Schema.optionalKey(ChatAnswerMode),
-  effectiveAnswerMode: Schema.optionalKey(EffectiveChatAnswerMode),
   default: Schema.Literals(["off", "approve"]),
   auto: Schema.Array(AgentAskRule),
   maxTokens: PositiveInt,
@@ -1058,7 +1057,6 @@ export const ChatLimits = Schema.Struct({
     hopCap: Schema.Int,
     pairPerMinute: Schema.Int,
     agentAsks: Schema.Struct({
-      answerMode: Schema.optionalKey(ChatAnswerMode),
       declineCooloff: Schema.optionalKey(Schema.NonEmptyString),
       pairOpen: Schema.Int,
       pairPerDay: Schema.Int,

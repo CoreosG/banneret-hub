@@ -280,12 +280,9 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
   }
   if (!(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin)))
     return false;
-  const companyAllowsOwner = relay.answerPolicyAllowsOwner;
   if (
-    caps.effectiveAnswerMode?.mode === "owner_policy" &&
-    (delivery.manual ||
-      (delivery.answerMode?.mode === "owner_policy" && delivery.answerMode.source === "owner")) &&
-    companyAllowsOwner
+    caps.answerMode === "owner_policy" &&
+    (delivery.manual || delivery.answerMode?.mode === "owner_policy")
   ) {
     const session = yield* relay.status;
     const allowed = Effect.gen(function* () {
@@ -293,12 +290,10 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
       if (
         !session.machineId ||
         current.machineId !== session.machineId ||
-        current.me?.id !== session.me?.id ||
-        !(yield* companyAllowsOwner)
+        current.me?.id !== session.me?.id
       )
         return false;
-      const settings = yield* answers.policy(relay);
-      return settings.effectiveAnswerMode?.mode === "owner_policy";
+      return (yield* answers.policy(relay)).answerMode === "owner_policy";
     }).pipe(Effect.orElseSucceed(() => false));
     yield* registerAnswerGrant(threadId, key, ask.expiresAt, allowed);
   }

@@ -195,6 +195,7 @@ Decisions and PRDs carry an area code in their file names. Pages also use the co
 | [SAFE-01-no-hub-side-permission-gate](decisions/SAFE-01-no-hub-side-permission-gate.md)                             | The Hub shows the CLI's own permission choices; no extra gate                              |
 | [SAFE-02-safety-limits-vs-policy](decisions/SAFE-02-safety-limits-vs-policy.md)                                     | Safety limits ship on; policy lives in configuration                                       |
 | [SAFE-03-approval-request-controls](decisions/SAFE-03-approval-request-controls.md)                                 | Approval requests use human decisions and relay opt-in                                     |
+| [SAFE-05-companies-dont-control-permission-mode](decisions/SAFE-05-companies-dont-control-permission-mode.md)       | Companies don't control the permission mode                                                |
 | [TASK-01-tracker-is-the-work-record](decisions/TASK-01-tracker-is-the-work-record.md)                               | The work tracker is the work record                                                        |
 | [TASK-02-lease-protocol-comment-fold](decisions/TASK-02-lease-protocol-comment-fold.md)                             | Leases are folded from tracker comments                                                    |
 | [TASK-03-boards-from-configuration](decisions/TASK-03-boards-from-configuration.md)                                 | Boards come from relay configuration                                                       |

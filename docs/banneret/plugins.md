@@ -139,9 +139,7 @@ your server. See [what a person sees](agents.md#signing-in-to-a-company-server).
   Enforce this only after people have updated their Hubs.
 - **`none`** means your network already knows who is calling. An agent's shell is on that network too, so in
   Full access it can call your server without the Hub's tool levels and approvals. If those must hold, use
-  `oauth` or `bearer_per_person`: the Hub keeps the token and never gives it to an agent. Until then the
-  company can set [`auth.supervisedShell`](relay-v1/README.md#capability-owners-and-plugin-sources), which
-  keeps its threads out of Full access.
+  `oauth` or `bearer_per_person`: the Hub keeps the token and never gives it to an agent.
 
 Answer 401 when a token no longer works. The Hub then asks the person to sign in again. It does not retry,
 except with a relay-issued token: it gets one new token and sends the request once more. The Hub never asks for

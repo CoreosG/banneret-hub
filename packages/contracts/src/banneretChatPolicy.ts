@@ -2,13 +2,12 @@ import * as Schema from "effect/Schema";
 
 export const CHAT_LIMITS_FLAG = "configurable_limits";
 export const CHAT_POLICY_FLAG = "chat_policy";
-export const CHAT_ANSWER_MODE_FLAG = "agent_ask_answer_mode";
 
 export const ChatAnswerMode = Schema.Literals(["read_only", "owner_policy"]);
 export type ChatAnswerMode = typeof ChatAnswerMode.Type;
 export const EffectiveChatAnswerMode = Schema.Struct({
   mode: ChatAnswerMode,
-  source: Schema.Literals(["company", "owner"]),
+  source: Schema.Literal("owner"),
 });
 export type EffectiveChatAnswerMode = typeof EffectiveChatAnswerMode.Type;
 

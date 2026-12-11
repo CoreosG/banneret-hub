@@ -37,7 +37,7 @@ import { autoBudgetRpcHandlers } from "../chat/AutoBudgets.ts";
 import { recipeRpcHandlers } from "../chat/RecipeRpc.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
-import { answerPolicy } from "../chat/turnPolicy.ts";
+import { answerPolicy, answerPolicyForTurn } from "../chat/turnPolicy.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { approvalLifecycle, approvalMachine } from "../plugins/approvals.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
@@ -7217,6 +7217,43 @@ describe("agent lease tools against the fake relay", () => {
               "GET me/settings as owner",
               `POST asks/${ask}/answer as agent`,
             ]);
+          }),
+        ),
+      CHAT,
+    ),
+  );
+
+  it.live.each([
+    { name: "read only when nothing is saved", choice: undefined, answerTurn: true },
+    { name: "with its own permissions when chosen", choice: "owner_policy", answerTurn: false },
+  ])("runs an owner's answer turn $name", ({ choice, answerTurn }) =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            const { device } = yield* askIntoInbox(fake, relay);
+            if (choice)
+              yield* device.signedChat("PATCH", "me/settings", {
+                agentAskPolicyEdit: { kind: "limits", answerMode: choice },
+              });
+            const { threads, sent } = yield* answerThreads;
+            yield* call("banneret_chat_inbox", {}).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+            );
+            expect(
+              yield* answerPolicyForTurn(
+                sent[0]!.threadId,
+                { messageId: sent[0]!.messageId, createdBy: "agent", creationSource: "server" },
+                {
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  cwd: null,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "dangerFullAccess" },
+                },
+              ),
+            ).toMatchObject({ answerTurn });
           }),
         ),
       CHAT,
