@@ -23,6 +23,7 @@ import type { PersonaDesk } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { makePersonaAudit, personaRpcHandlers } from "./PersonaChats.ts";
+import { savedToolCalls } from "./savedToolCalls.ts";
 
 // The mocks answer nothing, so a call that got past its refusal would fail the test.
 const layer = Layer.mergeAll(
@@ -125,6 +126,27 @@ const toolCall = (threadId: string, id: string, type: string, status = "complete
   }) as unknown as OrchestrationV2DomainEvent;
 
 it.layer(auditLayer)("persona audit", (it) => {
+  it.effect("reads back the unsent calls it saved", () =>
+    Effect.gen(function* () {
+      const session = {
+        personaId: "release-guide",
+        proof: {
+          sessionId: "session-1",
+          bundleHash: "a".repeat(64),
+          model: { provider: "codex", id: "release-model" },
+        },
+      };
+      const calls = {
+        sessions: { "persona-chat-1": session },
+        unsent: [{ ...session, callId: "call-1", tool: "web_search" }],
+      };
+      const origin = "https://relay.example.com";
+      expect(yield* (yield* savedToolCalls(origin)).read).toBeNull();
+      yield* (yield* savedToolCalls(origin)).write(calls);
+      expect(yield* (yield* savedToolCalls(origin)).read).toEqual(calls);
+    }),
+  );
+
   it.effect("records the calls of a chat and of the threads it delegates to, under the chat", () =>
     Effect.gen(function* () {
       yield* saveChats({ "persona-chat-1": {} });

@@ -8335,6 +8335,7 @@ components:
       - type: object
         properties:
           tool: {type: string, minLength: 1}
+          callId: {$ref: '#/components/schemas/Id'}
           proof: {$ref: '#/components/schemas/PersonaProof'}
           op: {type: string, enum: [tool_used]}
         required: [tool, proof, op]

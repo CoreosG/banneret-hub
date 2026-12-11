@@ -64,6 +64,10 @@ interface Persona {
   resume: Set<string>;
   reports: Output<"report">["report"][];
   audit: Audit[];
+  /** Every session ever started, ended ones included: a late `tool_used` is checked against it. */
+  started: Map<string, { readonly view: Session; readonly machineId: string }>;
+  /** The audit entry each `tool_used` call id wrote, by session and call id. */
+  toolCalls: Map<string, Audit>;
   memory: Map<string, Output<"memory">["memory"]>;
   grants: Map<string, { view: Grant; proof: Proof }>;
 }
@@ -319,6 +323,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           resume: new Set(),
           reports: [],
           audit: [],
+          started: new Map(),
+          toolCalls: new Map(),
           memory: new Map(),
           grants: new Map(),
         };
@@ -438,6 +444,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           operator: actor,
         };
         p.sessions.set(session.sessionId, { view: session, machineId });
+        p.started.set(session.sessionId, { view: session, machineId });
         record();
         return sessionState(session);
       }
@@ -552,6 +559,21 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     }
 
     const proof = input.proof;
+    // A record of what the session's agent already did: it admits no tool list, and may arrive after
+    // the session ended.
+    if (input.op === "tool_used") {
+      const own = p.started.get(proof.sessionId);
+      if (!own || own.machineId !== machineId || own.view.operator.id !== actor.id)
+        return access.fail("forbidden", "This device started no such persona session.");
+      requirePermission(actor, modePermission(own.view.mode));
+      access.scan(input.tool);
+      const key = input.callId && proof.sessionId + " " + input.callId;
+      const recorded = key ? p.toolCalls.get(key) : undefined;
+      if (recorded) return { op: "recorded", audit: recorded };
+      const audit = record(actor, undefined, { kind: "tool", name: input.tool });
+      if (key) p.toolCalls.set(key, audit);
+      return { op: "recorded", audit };
+    }
     const stored = p.sessions.get(proof.sessionId);
     if (!stored || stored.machineId !== machineId || stored.view.operator.id !== actor.id)
       return access.fail(
@@ -688,14 +710,6 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
             requireDuty();
           }
           return { op: "recorded", audit: record(request?.requester, request?.id, target) };
-        }
-        // A record of what the session's agent already did, so it admits no tool list.
-        case "tool_used": {
-          access.scan(input.tool);
-          return {
-            op: "recorded",
-            audit: record(actor, undefined, { kind: "tool", name: input.tool }),
-          };
         }
         case "report": {
           const request = actionRequest(input.requestId);

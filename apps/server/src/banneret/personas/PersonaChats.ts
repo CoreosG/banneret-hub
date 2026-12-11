@@ -486,7 +486,7 @@ export const makePersonaAudit = Effect.sync(() => {
     if (!chat) return;
     const desk = yield* (yield* BanneretRelayFeed).personaDesk(chat.relayOrigin);
     // Under the chat's own relay session: a delegated thread has none.
-    if (desk) yield* desk.personal.toolUsed(chatId, tool);
+    if (desk) yield* desk.personal.toolUsed(chatId, tool, item.id);
   });
 });
 

@@ -6,7 +6,10 @@ import type { PersonaDesk, PersonaRelay } from "../../apps/server/src/banneret/r
 interface CompanyPerson {
   readonly login: string;
   readonly me: { readonly id: string; readonly login: string };
-  readonly desk: Pick<PersonaDesk, "heartbeat" | "feature" | "personal" | "duty" | "create">;
+  readonly desk: Pick<
+    PersonaDesk,
+    "heartbeat" | "feature" | "personal" | "duty" | "create" | "sendToolCalls"
+  >;
   /** A signed call to the relay, answering with the reply body. */
   readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;
   readonly run: (action: PersonaHubAction) => Promise<PersonaHubResult>;
@@ -24,6 +27,10 @@ export declare function startPersonaCompany(options?: {
   readonly dutyLoop?: boolean;
   /** Where ada's machine saves held reports. */
   readonly saved?: PersonaRelay["saved"];
+  /** Where ada's machine saves unsent tool calls. */
+  readonly toolCalls?: PersonaRelay["toolCalls"];
+  /** Cuts ada's desk off: `down` sends nothing, `losesReplies` sends and hears nothing back. */
+  readonly network?: { down: boolean; losesReplies: boolean };
   /** What ada's machine reports about its provider usage. */
   readonly usage?: () => Effect<{ readonly exhausted: boolean; readonly usagePercent?: number }>;
 }): Promise<{

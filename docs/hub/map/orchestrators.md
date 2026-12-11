@@ -1207,7 +1207,20 @@ starts with `persona-chat-`, a namespace only the server creates
   agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
   servers. The provider's own tools run under the chat's permission mode, as in any thread.
 - **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output. That
-  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too.
+  covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too. The
+  Hub saves each call before sending it, so an outage or a restart does not lose it
+  [apps/server/src/banneret/relay/PersonaToolCalls.ts]:
+
+  | The call is | Event                                                    | Then                                  |
+  | ----------- | -------------------------------------------------------- | ------------------------------------- |
+  | none        | a tool call finishes                                     | saved, under the chat's relay session |
+  | saved       | the relay records it                                     | gone                                  |
+  | saved       | the relay cannot be reached, or its answer is lost       | saved; sent again every minute        |
+  | saved       | the relay answers again, or the Hub starts               | sent                                  |
+  | saved       | sent a second time                                       | the relay keeps one entry for it      |
+  | saved       | the relay refuses it, such as after a permission is lost | dropped, with a line in the Hub's log |
+  | saved       | 1,000 newer calls are waiting                            | dropped, oldest first                 |
+
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
 
@@ -1365,8 +1378,9 @@ Besides "Moving a thread", what ships:
   R2, R26.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
-- A persona tool call is missing from the audit log when the relay cannot be reached at that moment, or when the
-  Hub has restarted and the chat has had no turn since → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
+- A persona tool call sent late is dated when the relay receives it. One is still missing from the audit log if
+  the Hub stops before saving it, if the relay refuses it, or if more than 1,000 are waiting
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions

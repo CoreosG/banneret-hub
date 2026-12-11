@@ -1232,10 +1232,15 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 - A persona has its own identity from the identity provider. The relay records operator and requester separately,
   resolves the requester from the accepted request, and records the operator as requester for self-directed work.
   Neither comes from client-supplied attribution. Audit is on by default and covers tool calls in both modes.
-- `tool_used {proof, tool}` records one tool call the session's own agent made on the operator's machine. It
-  carries the tool's name only, never its arguments or output. It is a record, not an admission: the name need
-  not be in the bundle, and the relay writes an audit entry with `target {kind: "tool", name}`. The operator is
-  recorded as the requester.
+- `tool_used {proof, tool, callId?}` records one tool call the session's own agent made on the operator's
+  machine. It carries the tool's name only, never its arguments or output. It is a record, not an admission: the
+  name need not be in the bundle, and the relay writes an audit entry with `target {kind: "tool", name}`. The
+  operator is recorded as the requester.
+- A `tool_used` may arrive late, after an outage or a restart, because it records what already happened. The
+  relay takes it from the device and operator that started the session, while they hold the session mode's
+  permission, even after the session ended, lost duty, or its bundle version or model stopped being allowed. It
+  changes nothing about the session. A `callId` already recorded for that session writes nothing and answers
+  with the first entry, so a client that got no reply sends the same one again.
 - Channel posts require channel access and duty. Persona DMs are refused with `403 chat_dm_restricted`. A
   channel mention uses `@persona/<personaId>`, contributes its message once to the queue and wakes nothing.
   The relay derives the mention from the stored message. Any requester text is data and does not change the bundle.

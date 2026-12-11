@@ -27,7 +27,7 @@ const config = {
 };
 const bundle = (instructions) => ({ instructions, skills: [], tools: [], settings: {} });
 
-async function enrol(relay, login, role, usage, saved, dutyLoop) {
+async function enrol(relay, login, role, { usage, saved, toolCalls, network, dutyLoop } = {}) {
   const client = new RelayClient(relay.url);
   const key = generateMachineKey();
   const start = await client.send(key, "POST", "/relay/v1/enroll/start", {
@@ -62,10 +62,19 @@ async function enrol(relay, login, role, usage, saved, dutyLoop) {
     return reply.body;
   };
   const relayError = (reply) => ({ status: reply.status, code: reply.body?.error?.code ?? "" });
+  // `network` cuts the desk off: `down` sends nothing, `losesReplies` sends and hears nothing back.
+  const unreachable = Effect.fail({ status: 0, code: "network" });
   const port = (method, path, body) =>
-    Effect.flatMap(
-      Effect.promise(() => send(method, path, body)),
-      (reply) => (reply.status >= 400 ? Effect.fail(relayError(reply)) : Effect.succeed(reply)),
+    Effect.suspend(() =>
+      network?.down
+        ? unreachable
+        : Effect.flatMap(
+            Effect.promise(() => send(method, path, body)),
+            (reply) => {
+              if (network?.losesReplies) return unreachable;
+              return reply.status >= 400 ? Effect.fail(relayError(reply)) : Effect.succeed(reply);
+            },
+          ),
     );
   const capabilities = await call("GET", "capabilities");
   /** The Hub as it starts: a desk with nothing in memory. */
@@ -76,6 +85,7 @@ async function enrol(relay, login, role, usage, saved, dutyLoop) {
       ...(usage && { usage }),
       ...(saved && { saved }),
       ...(dutyLoop && { dutyLoop }),
+      ...(toolCalls && { toolCalls }),
     });
     desk.capabilities(capabilities);
     return { desk, run: (action) => Effect.runPromise(desk.run(action)) };
@@ -100,7 +110,7 @@ export async function startPersonaCompany(options = {}) {
     const admin = await enrol(relay, "admin", "founder");
     await admin.call("PUT", "roles/persona_operator", OPERATOR);
     const role = options.viewOnly ? "staff" : "persona_operator";
-    const ada = await enrol(relay, "ada", role, options.usage, options.saved, options.dutyLoop);
+    const ada = await enrol(relay, "ada", role, options);
     const kim = await enrol(relay, "kim", "persona_operator");
     const ria = await enrol(relay, "ria", "staff");
     const command = (who, body) => who.call("POST", "personas/" + PERSONA_ID, body);
