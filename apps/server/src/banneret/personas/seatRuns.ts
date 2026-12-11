@@ -43,8 +43,7 @@ export type SeatRunState = typeof SeatRunState.Type;
 interface SeatMachine<E> {
   /** Starts a run, or fails when the company does not admit it. */
   readonly open: (input: SeatRunStart) => Effect.Effect<string, E>;
-  /** Null when the id is not a run that was sent here, so no other thread is read or stopped. */
-  readonly read: (runId: string) => Effect.Effect<SeatRunState | null, E>;
+  readonly read: (runId: string) => Effect.Effect<SeatRunState, E>;
   readonly stop: (runId: string) => Effect.Effect<void, E>;
   /** True while the company shows that person holding the persona's duty. */
   readonly held: (run: SeatRunStart) => Effect.Effect<boolean, E>;
@@ -54,30 +53,49 @@ interface SeatMachine<E> {
 const SILENT_HOLDER_MILLIS = 5 * 60_000;
 
 export function makeSeatRuns<E>(machine: SeatMachine<E>) {
-  // The runs started here that their holder is still following. A restart ends their agents.
-  const followed = new Map<string, { readonly input: SeatRunStart; readonly heardAt: number }>();
+  // The runs started here that are still followed, each by the one link that started it. No other
+  // link reads or stops a run, and no other thread is reached at all. A restart forgets them.
+  const followed = new Map<
+    string,
+    { readonly link: string; readonly input: SeatRunStart; readonly heardAt: number }
+  >();
   const starting = Semaphore.makeUnsafe(1);
-  const stop = Effect.fn("BanneretSeatRuns.stop")(function* (runId: string) {
-    if ((yield* machine.read(runId)) === null) return;
+  const end = Effect.fn("BanneretSeatRuns.end")(function* (runId: string) {
     yield* machine.stop(runId);
     followed.delete(runId);
   });
   return {
-    start: (input: SeatRunStart) =>
+    start: (link: string, input: SeatRunStart) =>
       starting.withPermits(1)(
         Effect.gen(function* () {
-          for (const [runId, run] of followed) if (run.input.key === input.key) return runId;
+          // A key repeats an answer only to the same link asking for the same thing.
+          for (const [runId, run] of followed)
+            if (
+              run.link === link &&
+              run.input.key === input.key &&
+              run.input.relayOrigin === input.relayOrigin &&
+              run.input.personaId === input.personaId &&
+              run.input.operatorId === input.operatorId
+            )
+              return runId;
           const runId = yield* machine.open(input);
-          followed.set(runId, { input, heardAt: yield* Clock.currentTimeMillis });
+          followed.set(runId, { link, input, heardAt: yield* Clock.currentTimeMillis });
           return runId;
         }),
       ),
-    state: Effect.fn("BanneretSeatRuns.state")(function* (runId: string) {
+    /** Null for a run this link did not start. */
+    state: Effect.fn("BanneretSeatRuns.state")(function* (link: string, runId: string) {
       const run = followed.get(runId);
-      if (run) followed.set(runId, { ...run, heardAt: yield* Clock.currentTimeMillis });
+      if (run?.link !== link) return null;
+      followed.set(runId, { ...run, heardAt: yield* Clock.currentTimeMillis });
       return yield* machine.read(runId);
     }),
-    stop,
+    /** False for a run this link did not start. */
+    stop: Effect.fn("BanneretSeatRuns.stop")(function* (link: string, runId: string) {
+      if (followed.get(runId)?.link !== link) return false;
+      yield* end(runId);
+      return true;
+    }),
     /** Stops every run whose holder went quiet or no longer holds the duty. */
     sweep: Effect.suspend(() =>
       Effect.forEach(
@@ -88,7 +106,7 @@ export function makeSeatRuns<E>(machine: SeatMachine<E>) {
             // A company that cannot be reached says nothing; silence from the holder still does.
             if (!silent && (yield* machine.held(input).pipe(Effect.orElseSucceed(() => true))))
               return;
-            yield* stop(runId);
+            yield* end(runId);
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not stop a duty run sent to this machine", cause),
@@ -101,9 +119,9 @@ export function makeSeatRuns<E>(machine: SeatMachine<E>) {
 }
 
 interface SeatRuns {
-  readonly start: (input: SeatRunStart) => Effect.Effect<string, unknown>;
-  readonly state: (runId: string) => Effect.Effect<SeatRunState | null, unknown>;
-  readonly stop: (runId: string) => Effect.Effect<void, unknown>;
+  readonly start: (link: string, input: SeatRunStart) => Effect.Effect<string, unknown>;
+  readonly state: (link: string, runId: string) => Effect.Effect<SeatRunState | null, unknown>;
+  readonly stop: (link: string, runId: string) => Effect.Effect<boolean, unknown>;
 }
 
 // Set only on a shared machine with the duty loop on; everywhere else the routes refuse.
@@ -142,7 +160,8 @@ const admitLink = Effect.gen(function* () {
   if (!linksEnabled) return refusal(403, "linked_environments_off");
   if (client.value.access === "read-only") return refusal(403, "read_only_link");
   if (!seatRuns) return refusal(403, "not_a_seat");
-  return { runs: seatRuns, linkExpiresAt: client.value.linkExpiresAt };
+  const { sessionId, linkExpiresAt } = client.value;
+  return { runs: seatRuns, link: sessionId, linkExpiresAt };
 });
 
 const answer = (body: unknown, linkExpiresAt: DateTime.Utc | undefined) => {
@@ -168,7 +187,7 @@ const startRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const input = yield* request.json.pipe(Effect.flatMap(decodeStart), Effect.option);
     if (Option.isNone(input)) return refusal(400, "invalid_request");
-    return yield* admitted.runs.start(input.value).pipe(
+    return yield* admitted.runs.start(admitted.link, input.value).pipe(
       Effect.map((run) => answer({ run }, admitted.linkExpiresAt)),
       Effect.catch((error) =>
         Effect.as(
@@ -189,7 +208,7 @@ const stateRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const run = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("run");
     if (!run) return refusal(400, "invalid_request");
-    const state = yield* admitted.runs.state(run).pipe(Effect.option);
+    const state = yield* admitted.runs.state(admitted.link, run).pipe(Effect.option);
     if (Option.isNone(state)) return refusal(500, "run_read_failed");
     return state.value === null
       ? refusal(404, "run_not_found")
@@ -206,10 +225,9 @@ const stopRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const input = yield* request.json.pipe(Effect.flatMap(decodeStop), Effect.option);
     if (Option.isNone(input)) return refusal(400, "invalid_request");
-    const stopped = yield* admitted.runs.stop(input.value.run).pipe(Effect.option);
-    return Option.isNone(stopped)
-      ? refusal(500, "run_stop_failed")
-      : answer({}, admitted.linkExpiresAt);
+    const stopped = yield* admitted.runs.stop(admitted.link, input.value.run).pipe(Effect.option);
+    if (Option.isNone(stopped)) return refusal(500, "run_stop_failed");
+    return stopped.value ? answer({}, admitted.linkExpiresAt) : refusal(404, "run_not_found");
   }),
 );
 

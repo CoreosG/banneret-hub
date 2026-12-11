@@ -1166,7 +1166,7 @@ A holder whose own machine may not do the work asks each [linked environment](ma
 [apps/server/src/banneret/personas/seatRunner.ts]. A shared machine takes the run only when all of these hold
 [apps/server/src/banneret/personas/seatRuns.ts]:
 
-- it is a seat whose own owner started the Hub with `BANNERET_PERSONA_DUTY_LOOP=1`;
+- it is a seat whose Hub runs with `BANNERET_PERSONA_DUTY_LOOP=1`;
 - **Linked environments** is on there, and the link may do more than read;
 - it is joined to the same company as the same person, and the company shows that person holding the duty;
 - the persona's approved settings say `dutyRunsOn: "shared"`, and the person may also use the persona
@@ -1182,7 +1182,7 @@ A holder whose own machine may not do the work asks each [linked environment](ma
 | running | a new turn the company or the shared machine no longer admits | the turn does not start                         |
 | running | the shared machine does not answer the holder for ten minutes | given up; the request is left for the holder    |
 
-The run is a duty run thread on the shared machine, on that machine's provider usage: supervised, with the read-only
+Only the link that started a run can read or stop it. The run is a duty run thread on the shared machine, on that machine's provider usage: supervised, with the read-only
 tools, private to the person, and with the shared memory but not their own notes. The company admits each turn there
 as a [personal session](#personal-persona-sessions) of the holder, and its tool calls are logged under it. The duty,
 the verdict, the hand-off note and the report stay on the holder's machine, which holds the report as usual.
@@ -1351,7 +1351,8 @@ Besides "Moving a thread", what ships:
 - The duty loop has no switch in the app, does not act as the persona's bot identity (comments and channel posts),
   and starts no sandbox → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
 - A duty run on a linked shared machine that needs an approval waits until someone answers it on that machine, the
-  holder's Hub shows no link to its thread, and a restart there leaves it unwatched
+  holder's Hub shows no link to its thread, and a restart there loses the run, so its request is left for the holder.
+  A seat's service sets no `BANNERET_PERSONA_DUTY_LOOP`, so its host administrator has to add it
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R25.
 - A duty run that ends its turn while a command or monitor it left in the background is still going makes what it
   had written the report, and a run still going when the Hub restarts is started again
