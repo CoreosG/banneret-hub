@@ -35,6 +35,7 @@ import type { TimelineCard } from "./timelineCards";
 import { MemoryNotes, MemoryReview, useMemoryProposalReview } from "./MemoryReview";
 import { DroppedByOrchestrator, SentToOrchestrator } from "./MemoryFunnel";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
+import { memoryChanged, useMemoryChanges } from "./memoryView";
 type MemoryTimeline = {
   footer: ReactNode;
   pending: { count: number; content: ReactNode; canUndo: boolean };
@@ -119,7 +120,13 @@ export function useMemoryStrip(
   const skillsOn = useFeature(environmentId, workspaceId, "skills");
   const allowed = enabled && permitted && memoryOn;
   const isDesignated = designation !== undefined;
-  const [revision, refresh] = useState(0);
+  const [reads, setReads] = useState(0);
+  const revision = reads + useMemoryChanges((state) => state.count);
+  // A change made here is read again by every other memory view, such as the orchestrator panel.
+  const refresh = (step: (n: number) => number) => {
+    setReads(step);
+    memoryChanged();
+  };
   const scope = memoryThreadKey({ environmentId, threadId });
   const state = useChatRead(async () => {
     if (!allowed) return null;
@@ -145,7 +152,7 @@ export function useMemoryStrip(
   useEffect(() => {
     if (!allowed || !resolved) return;
     const tick = () => {
-      if (document.visibilityState === "visible") refresh((n) => n + 1);
+      if (document.visibilityState === "visible") setReads((n) => n + 1);
     };
     const timer = window.setInterval(tick, 30000);
     document.addEventListener("visibilitychange", tick);

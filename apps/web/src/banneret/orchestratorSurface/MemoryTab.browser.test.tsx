@@ -5,6 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "../test/viewports";
+import { memoryChanged } from "../memoryView";
 import { MemoryTab } from "./MemoryTab";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -253,4 +254,31 @@ forEachViewport("Memory tab at a project orchestrator", async ({ screenshot }) =
     frame.clientWidth + 1,
   );
   expectUnclipped(screen.getByText(long).element(), "the held note", "x");
+});
+
+it("reads To review again when memory changes elsewhere or the window comes back", async () => {
+  let proposals: object[] = [];
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary"
+        ? { main: true, total: 0, proposed: 0, disputed: 0, place: "p", person: true }
+        : tag === "memory.list"
+          ? proposals
+          : tag === "memory.dropped" || tag === "memory.held"
+            ? []
+            : null,
+  }));
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Nothing is waiting for you.")).toBeVisible();
+
+  // The chat's memory card confirmed or received something: the open panel follows.
+  proposals = [queued];
+  memoryChanged();
+  await expect.element(screen.getByText("Keep pull requests small.")).toBeVisible();
+
+  // A proposal from another chat shows when the person comes back to the window.
+  proposals = [{ ...queued, key: "tabs", text: "Use tabs for indentation." }];
+  document.dispatchEvent(new Event("visibilitychange"));
+  await expect.element(screen.getByText("Use tabs for indentation.")).toBeVisible();
 });
