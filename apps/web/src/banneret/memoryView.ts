@@ -12,7 +12,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -56,6 +57,13 @@ const undoDelete = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "memory.undoDelete",
 });
 
+/**
+ * Counts memory changes made on this screen. The chat's memory card and the orchestrator panel each read
+ * the server on their own, so a change in one has every other one read again.
+ */
+export const useMemoryChanges = create<{ count: number }>(() => ({ count: 0 }));
+export const memoryChanged = () => useMemoryChanges.setState(({ count }) => ({ count: count + 1 }));
+
 const isTaskLeaseError = Schema.is(TaskLeaseError);
 const loadFailed = "Could not load memory.";
 
@@ -76,8 +84,22 @@ export type NewNote = {
 
 export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
   const granted = useAtomValue(review.permissionAtom(environmentId));
-  const [revision, setRevision] = useState(0);
-  const refresh = () => setRevision((n) => n + 1);
+  const [reads, setReads] = useState(0);
+  const changes = useMemoryChanges((state) => state.count);
+  const revision = reads + changes;
+  const refresh = memoryChanged;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- proposals arrive from other chats while this view stays open
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") setReads((n) => n + 1);
+    };
+    const timer = window.setInterval(tick, 30000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
   const key = [environmentId, threadId, revision].join(":");
   const counts = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, summary, {
