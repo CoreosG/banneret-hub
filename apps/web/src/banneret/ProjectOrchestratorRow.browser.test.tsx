@@ -19,15 +19,18 @@ import { page } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { SidebarGroup, SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import * as localApi from "../localApi";
 import { readThreadShell, useQuietThreadShell } from "../state/entities";
 import { groupSidebarThreadsByProject } from "../components/Sidebar.logic";
 import { relayKey } from "./enrolmentStore";
+import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { keepEmptyFolder } from "./projectOrchestrators";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { SidebarProjectFolderHeader } from "./setupSync/SidebarProjectSetupSync";
 
 vi.mock("../state/entities", { spy: true });
+vi.mock("../localApi", { spy: true });
 vi.mock(import("./setupSync/Settings"), async (original) => ({
   ...(await original()),
   useSetupSync: (() => ({ view: null })) as never,
@@ -166,6 +169,49 @@ it("lists a project's orchestrator once, in its row under the project header", a
   await expect.element(list.getByText("Notes planning")).not.toBeInTheDocument();
   await row.hover();
   await expect.element(page.getByText("Notes planning", { exact: true })).toBeVisible();
+});
+
+it.each([
+  ["a project's", { projects: { [projectId]: orchestrator } }],
+  ["the main", { main: orchestrator }],
+])("opens the thread menu on a right-click of %s orchestrator row", async (_, designations) => {
+  using _clean = cleanUp();
+  designate(
+    designations,
+    shell(orchestrator, "Notes planning", {
+      projectId,
+      lineage: {} as never,
+      latestRun: null,
+      runtime: null,
+    }),
+  );
+  const show = vi.fn().mockResolvedValue(null);
+  using _api = vi.spyOn(localApi, "readLocalApi").mockReturnValue({
+    contextMenu: { show, close: vi.fn() },
+  } as never);
+  await using _screen = await mount(
+    "main" in designations ? (
+      <SidebarProvider>
+        <SidebarMenu>
+          <MainOrchestratorRow target={target} />
+        </SidebarMenu>
+      </SidebarProvider>
+    ) : (
+      <Folder collapsed={false} threads={threads()} />
+    ),
+  );
+  const row = page.getByRole("button", { name: /^Orchestrator/ });
+  await expect.element(row).toBeVisible();
+
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  row.element().dispatchEvent(event);
+
+  // Prevented, so the system's Cut, Copy and Paste menu never opens.
+  expect(event.defaultPrevented).toBe(true);
+  await expect.poll(() => show.mock.calls.length).toBe(1);
+  expect(show.mock.calls[0]![0].map((item: { id: string }) => item.id)).toEqual(
+    expect.arrayContaining(["copy", "archive", "delete"]),
+  );
 });
 
 it("keeps the orchestrator out of the list while the folder is closed, with no row", async () => {

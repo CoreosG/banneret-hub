@@ -49,7 +49,9 @@ not shown; before the relay's capabilities are first read, every section shows w
 - The content sits in a centred column of at most 1200 px and scrolls inside the page, never the window
   [apps/web/src/banneret/ui/tokens.css:131-133] [apps/web/src/banneret/TodayRows.tsx:87-91].
 - Without a joined Enterprise workspace the page shows one quiet line: "No company here yet."
-  [apps/web/src/banneret/TodayPage.tsx:264-274].
+  [apps/web/src/banneret/TodayPage.tsx:264-274]. Needs you shows that line only in an Enterprise
+  workspace; in Default and Solo ones it shows its empty state, "Nobody needs you right now."
+  [apps/web/src/banneret/NeedsPage.tsx].
 - When the relay does not advertise the section, the page says "<company> does not offer Today."
   [apps/web/src/banneret/TodayPage.tsx:277-284].
 - When the relay cannot be reached, the page keeps the last good copy and shows its age

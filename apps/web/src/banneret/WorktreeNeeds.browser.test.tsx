@@ -165,6 +165,32 @@ forEachViewport("Needs you shows a kept worktree with its three actions", async 
   await at.screenshot();
 });
 
+it.each([
+  ["the Default workspace", null, false],
+  ["a Solo workspace", "solo", false],
+  ["a company workspace this machine has not joined", "enterprise", true],
+] as const)("Needs you words its empty state for %s", async (_, kind, company) => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  stack.use(vi.spyOn(worktreeRpc, "needs")).mockResolvedValue([]);
+  if (kind !== null) {
+    useWorkspacesStore.setState({
+      local: [{ id: kind, name: "Workshop", kind, projectKeys: [] }] as never,
+      activeId: kind,
+    });
+  }
+  await using screen = await render(
+    <SidebarProvider>
+      <NeedsPage />
+    </SidebarProvider>,
+  );
+  const [shown, hidden] = company
+    ? ["No company here yet.", "Nobody needs you right now."]
+    : ["Nobody needs you right now.", "No company here yet."];
+  await expect.element(screen.getByText(shown!)).toBeVisible();
+  await expect.element(screen.getByText(hidden!)).not.toBeInTheDocument();
+});
+
 forEachViewport("the Machines dialog shows each machine's worktree disk", async (at) => {
   using stack = new DisposableStack();
   prepare(stack);

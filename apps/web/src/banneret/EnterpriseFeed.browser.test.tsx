@@ -1331,6 +1331,7 @@ it("shows the threads the sidebar shows as working when the relay has no activit
     [LOCAL, "linked"].map((environmentId) => ({
       environmentId,
       id: "scratch",
+      workspaceRoot: "/scratch",
       isScratch: true,
     })) as never,
   );
