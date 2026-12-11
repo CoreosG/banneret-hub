@@ -436,6 +436,12 @@ during any pause. A work item already dispatched to the thread queue keeps its p
   The relay shows the pause on the affected agent handles and leaves wakes in the inbox.
 - Signed capabilities advertise the optional pause resource as `pauseResource: true`. The Hub writes personal
   and company pause through separate atomic PUTs. A company workspace whose relay lacks this capability shows an unsupported message.
+- **In the app:** someone with `relay.admin`, on a client with maintenance access, gets a **Company** group above
+  Workspace features in Settings → Banneret. **Pause agents…** confirms first; **Resume company work** does not.
+  Against a relay without the pause resource the button is disabled and the group says why. A change that fails
+  is checked against the relay before the group says nothing changed. Everyone in a paused company, admins
+  included, sees a notice above their chats that they can dismiss until the next pause; members get no control
+  [apps/web/src/banneret/CompanyPauseControls.tsx].
 - Project-scoped automatic starts wait when a repository claim could affect ownership and the Hub is still
   resolving the project’s repository identity, or when the workspace file cannot be read or decoded. The Hub
   uses the existing wait for relay pause state and checks ownership again on the next admission attempt.

@@ -50,6 +50,8 @@ export const PauseStatus = Schema.Struct({
       name: Schema.String,
       paused: Schema.Boolean,
       canChange: Schema.Boolean,
+      /** The relay is too old to pause a company; only someone who could change it is told. */
+      supported: Schema.optionalKey(Schema.Literal(false)),
     }),
   ),
   running: Schema.Array(PauseRun),
