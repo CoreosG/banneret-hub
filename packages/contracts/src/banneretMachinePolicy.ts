@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { ProviderDriverKind } from "./providerInstance.ts";
+
 /** The company's signed machine policy, as docs/banneret/relay-v1/README.md specifies it. */
 export const MACHINE_POLICY_PATH = "/relay/v1/machine-policy";
 
@@ -12,6 +14,24 @@ export const MachinePolicyKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-
 
 export const SandboxImageDigest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/));
 
+/** What the admin's current key signs to hand over to the next one. */
+export const machinePolicyKeyRotationMessage = (origin: string, key: string, nextKey: string) =>
+  `relay/v1/machine-policy/key-rotation\n${origin}\n${key}\n${nextKey}\n`;
+
+/**
+ * The managed-policy keys a company may set for its own workspace, named as in T3 Code's managed
+ * policy. Only keys the Hub can enforce per workspace. None limits the permission mode.
+ */
+export const MachinePolicyLimits = Schema.Struct({
+  /** `false`: no `worktreeLayout` command of a project in this workspace runs. */
+  worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  providers: Schema.optionalKey(
+    /** The only drivers that run turns in this workspace. */
+    Schema.Struct({ allowedDrivers: Schema.NonEmptyArray(ProviderDriverKind) }),
+  ),
+});
+export type MachinePolicyLimits = typeof MachinePolicyLimits.Type;
+
 /** The signed content. A key this build does not know refuses the whole document. */
 export const MachinePolicyDocument = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -19,6 +39,7 @@ export const MachinePolicyDocument = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The only images a sandbox on a shared machine may start from. Absent: no pins. */
   sandboxImages: Schema.optionalKey(Schema.NonEmptyArray(SandboxImageDigest)),
+  limits: Schema.optionalKey(MachinePolicyLimits),
 });
 export type MachinePolicyDocument = typeof MachinePolicyDocument.Type;
 
@@ -26,6 +47,8 @@ export const SignedMachinePolicy = Schema.Struct({
   /** Standard base64 of the document's UTF-8 JSON bytes. */
   document: Schema.String,
   signature: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/]{86}==$/)),
+  /** The next admin key, a space, and the previous key's signature. Read only after a rotation. */
+  keyRotation: Schema.optionalKey(Schema.String),
 });
 export type SignedMachinePolicy = typeof SignedMachinePolicy.Type;
 

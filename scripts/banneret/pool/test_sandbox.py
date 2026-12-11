@@ -73,6 +73,36 @@ class SandboxTest(unittest.TestCase):
         self.jobs.machine_policy = serve(forged, 3, self.digest)
         self.accept()
 
+    def test_machine_policy_follows_an_admin_key_rotation(self):
+        b64 = lambda data: base64.b64encode(data).decode()
+        raw = lambda key: b64(key.public_key().public_bytes(serialization.Encoding.Raw,
+                                                           serialization.PublicFormat.Raw))
+        admin, following = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        origin = "https://relay.example"
+        state = dict(origin=origin, machinePolicyPublicKey=raw(admin))
+        rotation = f"{raw(following)} " + b64(admin.sign(
+            f"relay/v1/machine-policy/key-rotation\n{origin}\n{raw(admin)}\n{raw(following)}\n".encode()))
+
+        def serve(held, revision, key, record=None, **fields):
+            data = json.dumps(dict(schemaVersion=1, revision=revision, **fields)).encode()
+            reply = dict(document=b64(data), signature=b64(key.sign(
+                f"relay/v1/machine-policy\n{origin}\n".encode() + data)))
+            return receive_machine_policy(held, state, reply | ({"keyRotation": record} if record else {}))
+
+        first = serve({}, 1, admin, rotation)
+        self.assertNotIn("publicKey", first)
+        self.assertEqual(serve(first, 2, following), {**first, "refused": True})
+        rotated = serve(first, 2, following, rotation)
+        self.assertEqual(rotated["publicKey"], raw(following))
+        self.assertEqual(serve(rotated, 3, following)["revision"], 3)
+        # The overlap is over for this host.
+        self.assertEqual(serve(rotated, 3, admin), {**rotated, "refused": True})
+
+        limits = {"providers": {"allowedDrivers": ["codex"]}, "worktreeLayoutCommands": False}
+        self.assertNotIn("refused", serve(rotated, 3, following, limits=limits))
+        for unknown in ({"maxRuntimeMode": "auto"}, {"providers": {}}):
+            self.assertTrue(serve(rotated, 3, following, limits=unknown)["refused"])
+
     def test_verify_before_start(self):
         self.offer["counter"]="2"
         with self.assertRaises(InvalidSignature):

@@ -523,6 +523,10 @@ const isPinned = (from: Persisted) =>
 const failedPolicy = (record: MachinePolicy.MachinePolicyRecord | undefined) =>
   record?.refused ? { featurePolicy: null } : undefined;
 
+/** What the applied machine policy limits, which a refused later one does not lift. */
+const policyLimits = (record: MachinePolicy.MachinePolicyRecord | undefined) =>
+  record?.applied?.limits && { machinePolicyLimits: record.applied.limits };
+
 /**
  * The last verified locks and pool rule a join in repair keeps; undefined when there are none.
  * `withhold` (fail closed) keeps the hold with company features off instead of the old locks.
@@ -1714,6 +1718,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             current.machinePolicy,
             current.relayOrigin,
             reply.value.body,
+            current.pin?.trust.capabilitiesPublicKey,
           );
           return Equal.equals(machinePolicy, current.machinePolicy)
             ? Effect.void
@@ -2144,6 +2149,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           }),
           ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...failedPolicy(state.held?.machinePolicy),
+          ...policyLimits(state.held?.machinePolicy),
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
           ...(state.message === undefined ? {} : { message: state.message }),
@@ -2166,6 +2172,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           }),
           ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...failedPolicy(state.held?.machinePolicy),
+          ...policyLimits(state.held?.machinePolicy),
         };
       case "approved":
         return {
@@ -2182,6 +2189,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...(failedClosed(state) && { featurePolicy: null }),
           ...failedPolicy(state.held?.machinePolicy),
+          ...policyLimits(state.held?.machinePolicy),
           ...(health === undefined ? {} : { health }),
           ...(unreachableSince === undefined ? {} : { unreachableSince }),
         };
@@ -2202,6 +2210,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.safeguards !== undefined && { safeguards: state.safeguards }),
           ...(failedClosed(state) && { featurePolicy: null }),
           ...failedPolicy(state.machinePolicy),
+          ...policyLimits(state.machinePolicy),
           ...(machinePolicy && { machinePolicy }),
           ...(state.replacedLabel === undefined ? {} : { replacedLabel: state.replacedLabel }),
           ...(health === undefined ? {} : { health }),

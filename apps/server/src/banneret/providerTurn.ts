@@ -1,4 +1,5 @@
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { machinePolicyTurnRefusal } from "./machinePolicyGate.ts";
 import { personaTurnRefusal } from "./personas/turnGate.ts";
 import { guardSandboxTurnStart } from "./sandbox/control.ts";
 import {
@@ -67,13 +68,21 @@ export const personProviderAuth = Effect.fn("Banneret.personProviderAuth")(funct
   } satisfies Auth;
 });
 
-/** What may stop a turn before its provider starts: a sandbox's rule, or a persona's admission. */
+/**
+ * What may stop a turn before its provider starts: a sandbox's rule, the company's machine policy,
+ * or a persona's admission.
+ */
 export const guardTurnStart = <E>(
   run: Pick<OrchestrationV2Run, "id" | "threadId" | "modelSelection">,
   StartError: new (input: { readonly runId: RunId; readonly cause: string }) => E,
 ): Effect.Effect<void, E> =>
   guardSandboxTurnStart(run.id, StartError).pipe(
-    Effect.andThen(personaTurnRefusal(run)),
+    Effect.andThen(machinePolicyTurnRefusal(run)),
+    // The policy goes first, so a refused turn admits no persona.
+    Effect.filterOrElse(
+      (cause) => cause !== null,
+      () => personaTurnRefusal(run),
+    ),
     Effect.flatMap((cause) =>
       cause === null ? Effect.void : Effect.fail(new StartError({ runId: run.id, cause })),
     ),

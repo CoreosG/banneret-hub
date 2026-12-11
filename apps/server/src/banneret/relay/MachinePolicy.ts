@@ -8,6 +8,8 @@ import {
   type BanneretMachinePolicyStatus,
   MachinePolicyDocument,
   MachinePolicyKey,
+  machinePolicyKeyRotationMessage,
+  MachinePolicyLimits,
   MachinePolicyRefusal,
   machinePolicySignaturePrefix,
   SandboxImageDigest,
@@ -24,6 +26,7 @@ export const MachinePolicyRecord = Schema.Struct({
       revision: Schema.Int,
       fingerprint: Schema.String,
       sandboxImages: Schema.optionalKey(Schema.Array(SandboxImageDigest)),
+      limits: Schema.optionalKey(MachinePolicyLimits),
     }),
   ),
   refused: Schema.optionalKey(MachinePolicyRefusal),
@@ -40,6 +43,35 @@ const decodeAdvertisement = Schema.decodeUnknownOption(
 );
 
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+const verifies = (publicKey: string, message: Buffer, signature: string) =>
+  NodeCrypto.verify(
+    null,
+    message,
+    NodeCrypto.createPublicKey({
+      key: Buffer.concat([SPKI_PREFIX, Buffer.from(publicKey, "base64")]),
+      format: "der",
+      type: "spki",
+    }),
+    Buffer.from(signature, "base64"),
+  );
+
+/**
+ * The next admin key a rotation record names, when the stored key signed it for this relay.
+ * Never the relay's own key: that one would let the relay sign policy.
+ */
+function rotatedKey(
+  storedKey: string,
+  origin: string,
+  record: string | undefined,
+  relayKey: string | undefined,
+) {
+  const [next, signature] = record?.split(" ") ?? [];
+  if (next === undefined || signature === undefined || !isKey(next) || next === relayKey)
+    return undefined;
+  const message = Buffer.from(machinePolicyKeyRotationMessage(origin, storedKey, next), "utf8");
+  return verifies(storedKey, message, signature) ? next : undefined;
+}
 
 /** False for a malformed key, and for the relay's own: that one would let the relay sign policy. */
 export const isUsableOfferedKey = (offer: {
@@ -61,27 +93,31 @@ export const joinedPolicy = (
 export const advertisedPolicy = (capabilities: unknown): string | undefined =>
   Option.getOrUndefined(decodeAdvertisement(capabilities))?.machinePolicy.fingerprint;
 
-/** The record after the relay served `body`. A refusal keeps the last applied policy. */
+/**
+ * The record after the relay served `body`. A refusal keeps the last applied policy. A policy signed
+ * with the next key of a valid rotation record applies, and that key replaces the stored one.
+ */
 export function receivePolicy(
   record: MachinePolicyRecord,
   origin: string,
   body: unknown,
+  relayKey?: string,
 ): MachinePolicyRecord {
   const refuse = (refused: MachinePolicyRefusal) => ({ ...record, refused });
   const signed = Option.getOrUndefined(decodeSigned(body));
   if (signed === undefined) return refuse("bad_signature");
   const bytes = Buffer.from(signed.document, "base64");
-  const key = NodeCrypto.createPublicKey({
-    key: Buffer.concat([SPKI_PREFIX, Buffer.from(record.publicKey, "base64")]),
-    format: "der",
-    type: "spki",
-  });
   const message = Buffer.concat([Buffer.from(machinePolicySignaturePrefix(origin), "utf8"), bytes]);
-  if (!NodeCrypto.verify(null, message, key, Buffer.from(signed.signature, "base64")))
-    return refuse("bad_signature");
+  let { publicKey } = record;
+  if (!verifies(publicKey, message, signed.signature)) {
+    const next = rotatedKey(publicKey, origin, signed.keyRotation, relayKey);
+    if (next === undefined || !verifies(next, message, signed.signature))
+      return refuse("bad_signature");
+    publicKey = next;
+  }
   const document = Option.getOrUndefined(decodeDocument(bytes.toString("utf8")));
   if (document === undefined) return refuse("unsupported");
-  const { revision, sandboxImages } = document;
+  const { revision, sandboxImages, limits } = document;
   const fingerprint = `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
   const { applied } = record;
   if (
@@ -91,8 +127,13 @@ export function receivePolicy(
   )
     return refuse("older_revision");
   return {
-    publicKey: record.publicKey,
-    applied: { revision, fingerprint, ...(sandboxImages && { sandboxImages }) },
+    publicKey,
+    applied: {
+      revision,
+      fingerprint,
+      ...(sandboxImages && { sandboxImages }),
+      ...(limits && { limits }),
+    },
   };
 }
 

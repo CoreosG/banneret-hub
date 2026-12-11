@@ -24,6 +24,7 @@ import {
   type BanneretEnrolmentView,
   EnvironmentId,
   MACHINE_POLICY_PATH,
+  machinePolicyKeyRotationMessage,
   machinePolicySignaturePrefix,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -236,13 +237,18 @@ describe("BanneretEnrolment", () => {
     withFake((fake, relay) =>
       Effect.gen(function* () {
         const admin = keyFromSeed(new Uint8Array(32).fill(7));
-        let published: { document: string; signature: string; fingerprint: string } | undefined;
-        const publish = (revision: number, key = admin) => {
+        const nextAdmin = keyFromSeed(new Uint8Array(32).fill(9));
+        const limits = { providers: { allowedDrivers: ["codex"] } };
+        let published:
+          | { document: string; signature: string; fingerprint: string; keyRotation?: string }
+          | undefined;
+        const publish = (revision: number, key = admin, keyRotation?: string) => {
           const bytes = Buffer.from(
             JSON.stringify({
               schemaVersion: 1,
               revision,
               sandboxImages: [`sha256:${"a".repeat(64)}`],
+              limits,
             }),
           );
           const message = Buffer.concat([
@@ -253,6 +259,7 @@ describe("BanneretEnrolment", () => {
             document: bytes.toString("base64"),
             signature: NodeCrypto.sign(null, message, key.privateKey).toString("base64"),
             fingerprint: `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`,
+            ...(keyRotation && { keyRotation }),
           };
           fake.bumpCapabilities();
         };
@@ -276,7 +283,8 @@ describe("BanneretEnrolment", () => {
         expect((yield* join(fake, relay)).machinePolicy).toBeUndefined();
 
         publish(1);
-        yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
+        const first = yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
+        expect(first.machinePolicyLimits).toEqual(limits);
         // The heartbeat reports the applied fingerprint, so the machine stops showing as outdated.
         yield* waitFor(enrolment.machines(relay.origin, undefined), (page) =>
           page.items.every((machine) => !machine.policyOutdated),
@@ -301,11 +309,30 @@ describe("BanneretEnrolment", () => {
         expect(forged).toMatchObject({
           featurePolicy: null,
           machinePolicy: { refusal: "bad_signature" },
+          machinePolicyLimits: limits,
         });
 
         publish(3);
         const restored = yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
         expect(restored.featurePolicy).not.toBeNull();
+
+        const record = NodeCrypto.sign(
+          null,
+          Buffer.from(
+            machinePolicyKeyRotationMessage(relay.origin, admin.publicKey, nextAdmin.publicKey),
+          ),
+          admin.privateKey,
+        ).toString("base64");
+        publish(4, nextAdmin, `${nextAdmin.publicKey} ${record}`);
+        const rotatedFingerprint = published!.fingerprint;
+        yield* waitFor(status, (view) => view.machinePolicy?.fingerprint === rotatedFingerprint);
+        // The overlap is over for this machine: the previous key no longer signs anything.
+        publish(5);
+        const retired = yield* waitFor(status, (view) => view.machinePolicy?.state === "refused");
+        expect(retired.machinePolicy).toMatchObject({
+          refusal: "bad_signature",
+          fingerprint: rotatedFingerprint,
+        });
       }).pipe(onFreshHub()),
     ),
   );
