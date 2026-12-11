@@ -20,7 +20,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import { resolveWorkspacePolicy, toolAsksFirst } from "../workspacePolicy.ts";
 import { wasConfirmedPeer } from "../personSession.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
@@ -217,11 +217,10 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const card = yield* SensitiveCallApproval;
   const refused =
     card?.name !== "banneret_orchestrator" &&
-    (yield* resolveWorkspacePolicy("approvals", {
-      workspaceId: scope.key,
-      threadId: target,
-      ...slot,
-    }))
+    (yield* toolAsksFirst(
+      { tool: "banneret_orchestrator" },
+      { workspaceId: scope.key, threadId: target, ...slot },
+    ))
       ? agentDesignationRefusal(input)
       : undefined;
   if (refused !== undefined) return yield* invalid(refused);

@@ -127,16 +127,15 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
     name: string,
     group: string,
     kind: "relay" | "tool" | "plugin",
-    sensitive = false,
     relay?: ToolSettingValue,
   ): SettingRow => {
-    const all = { ...layers(id), kind, sensitive, relay };
+    const all = { ...layers(id), kind, relay };
     const resolved = resolveSetting(all);
     return {
       id,
       name,
       group,
-      choices: settingChoices(kind, sensitive),
+      choices: settingChoices(kind),
       ...resolved,
       ...(resolved.source === "thread" && {
         resetTo: resolveSetting({ ...all, thread: undefined }).value,
@@ -149,10 +148,10 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
     rows: [
       relay,
       ...TOOLS.filter(([id]) => sent(id)).map(([id, name]) =>
-        row(id, name, "banneret", "tool", false, relay.value),
+        row(id, name, "banneret", "tool", relay.value),
       ),
       ...(sent("banneret_skill_delete")
-        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", true, relay.value)]
+        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", relay.value)]
         : []),
       row("tracker_issue_create", "Issue create", "plugin:tracker", "plugin"),
     ],
@@ -230,8 +229,8 @@ const companyWorld = (): World => ({
   company: {
     name: "Example Company",
     rules: {
-      banneret_task: { value: "ask", locked: true },
-      banneret_chat_post: { value: "auto", locked: false },
+      banneret_task: { value: "off", locked: true },
+      banneret_chat_post: { value: "off", locked: false },
     },
   },
   thread: {},
@@ -255,28 +254,28 @@ it("sits after the model picker and names only what this thread changed", async 
   await expect.element(page.getByRole("button", { name: /^Permissions:/ })).not.toBeInTheDocument();
 
   await userEvent.click(chip());
-  const allow = page.getByRole("radio", { name: /^Allow/ });
+  const askFirst = page.getByRole("radio", { name: /^Ask first/ });
   await expect
-    .element(page.getByRole("radio", { name: /^Ask first/ }))
+    .element(page.getByRole("radio", { name: /^Allow/ }))
     .toHaveAttribute("aria-checked", "true");
   await expect
     .element(page.getByText("Ask before an agent writes to the company relay."))
     .toBeVisible();
   await expect.element(page.getByText("Agents write to the relay without asking.")).toBeVisible();
   await expect.element(page.getByText("Built-in default")).toBeVisible();
-  await userEvent.click(allow);
-  expect(saved).toEqual([{ thread: true, id: "relay", value: "auto" }]);
-  await expect.element(chip()).toHaveAccessibleName("Banneret settings, Allow");
-  await expect.element(page.getByRole("button", { name: "Reset to Ask first" })).toBeVisible();
+  await userEvent.click(askFirst);
+  expect(saved).toEqual([{ thread: true, id: "relay", value: "ask" }]);
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
+  await expect.element(page.getByRole("button", { name: "Reset to Allow" })).toBeVisible();
 
-  // A second change turns the suffix into a count; the lock and the company default do not count.
+  // A second change adds to the count; the lock and the company default do not count.
   await userEvent.click(page.getByRole("button", { name: "Tools" }));
   const reply = page.getByRole("radiogroup", { name: "Reply in a channel thread" });
   await userEvent.click(reply.getByRole("radio", { name: "Off" }));
   await expect.element(chip()).toHaveAccessibleName("Banneret settings, 2 changes");
-  expect(row("banneret_chat_reply")?.textContent).toContain("Reset to Auto");
-  await userEvent.click(page.getByRole("button", { name: "Reset to Auto" }));
-  await expect.element(chip()).toHaveAccessibleName("Banneret settings, Allow");
+  expect(row("banneret_chat_reply")?.textContent).toContain("Reset to Ask");
+  await userEvent.click(page.getByRole("button", { name: "Reset to Ask" }));
+  await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
 });
 
 it("switches sections from the rail, with a dot on a section this thread changed", async () => {
@@ -300,11 +299,9 @@ it("switches sections from the rail, with a dot on a section this thread changed
   expect(row("banneret_chat_reply")?.textContent).toContain("Reply in a channel thread");
   expect(row("banneret_chat_reply")?.textContent).toContain("banneret_chat_reply");
   expect(row("banneret_chat_reply")?.textContent).toContain("Follows Relay");
-  // A sensitive tool always asks, with no choice; a plugin tool offers Ask and Off only.
-  expect(row("banneret_skill_delete")?.textContent).toContain("Always ask");
-  expect(row("banneret_skill_delete")?.querySelector('[role="radio"]')).toBeNull();
+  // Every tool row, a plugin's included, offers the same choices.
   const plugin = page.getByRole("radiogroup", { name: "Issue create" });
-  await expect.element(plugin.getByRole("radio", { name: "Auto" })).not.toBeInTheDocument();
+  await expect.element(plugin.getByRole("radio", { name: "Auto" })).toBeVisible();
   await expect.element(plugin.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Tracker in this thread" })).toBeChecked();
 });
@@ -467,6 +464,8 @@ forEachViewport("Banneret chip after the code chip", async (at) => {
   useComposerDraftStore.getState().setRuntimeMode(ref, "auto-accept-edits");
   resources.defer(() => useComposerDraftStore.getState().setRuntimeMode(ref, null));
   const world = companyWorld();
+  // Allow shows on the chip where it changes the person's own Ask first.
+  world.personal.relay = "ask";
   world.thread.relay = "auto";
   const { app } = await start(resources, world);
   await using _app = app;

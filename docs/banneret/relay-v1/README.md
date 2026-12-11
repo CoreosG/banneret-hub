@@ -1531,11 +1531,9 @@ it, or `relay` for the Relay row, to `{ "value": "auto" | "ask" | "off", "locked
 [enrolled example](examples/capabilities-feature-locks.json). The relay reads the map from company
 configuration and ships no rules of its own.
 
-- `locked` true fixes the row: the person cannot change it, and the Hub shows who set it.
-- `locked` false is a company default: the person's own thread or personal value wins over it.
-- On the `relay` row, `auto` means Allow; `off` is read as Ask first.
-- Plugin tools never run on Auto: `auto` on a plugin tool is read as Ask. Sensitive tools always ask unless
-  locked `off`.
+- The Hub reads only `off` from this map. What asks first comes from [Safeguards](#safeguards).
+- `off` with `locked` true refuses the tool, and the Hub shows who set it.
+- `off` with `locked` false is a company default: the person's own thread or personal value wins over it.
 
 `featureLocks.workspaceRelayAllow` is deprecated: send `toolPolicy.relay` instead. While a relay still sends
 `workspaceRelayAllow` with `enabled` false, the Hub locks the Relay row to Ask first, whatever `toolPolicy`
@@ -1544,6 +1542,31 @@ says.
 The map travels with `featureLocks` and follows the same rules for support, freshness, pinning and the last
 valid policy. A malformed map makes the whole policy unreadable, and the Hub then asks for every call in that
 workspace. Changing the map changes `capabilitiesVersion` and the `ETag`, and sends `capabilities.changed`.
+
+### Safeguards
+
+A relay that supports safeguards sends `workflow.safeguards` to every member: their own role's, fully filled in.
+
+```json
+{
+  "approvals": {
+    "expiryMinutes": 5,
+    "tools": { "pull_request_merge": "ask", "mcp:tracker": "ask", "mcp:tracker/search_issues": "auto" }
+  },
+  "deviceConfirmation": true,
+  "crossWorkspaceGrants": false
+}
+```
+
+A member whose role sets nothing gets
+`{"approvals": {"expiryMinutes": 10, "tools": {}}, "deviceConfirmation": false, "crossWorkspaceGrants": false}`.
+
+- `expiryMinutes` is 2, 5, 10 or 30. `tools` values are `ask` or `auto`. At most 256 entries.
+- A key is a built-in tool name (`^[a-z][a-z0-9_]{0,79}$`), `mcp:<server>`
+  (`^mcp:[a-z0-9][a-z0-9_-]{0,63}$`) or `mcp:<server>/<tool>` (the tool part `[A-Za-z0-9_.-]{1,128}`). The most
+  specific key wins. A tool no key matches runs on its own.
+- A Hub that never received the field turns nothing on. A malformed value after a valid one keeps the valid one.
+- Changing a role or a person's role changes `capabilitiesVersion` and the `ETag`.
 
 ### Memory policy
 
@@ -1685,7 +1708,7 @@ When the relay does not list it, the Hub uses `relay.admin`.
 
 Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. Without it, Banneret Hub's role editor shows no permission controls, asks for a relay update and saves stored permissions unchanged.
 
-Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside and permissions. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
+Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside, permissions and optionally `safeguards`: each key of [Safeguards](#safeguards) is optional there. Leaving `safeguards` out keeps the stored value, `{}` clears it and `null` or an invalid value answers `400 invalid_safeguards`. GET /roles returns it when set. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
 
 ## Asks to a person's agent
 

@@ -64,10 +64,11 @@ import * as LeaseService from "./lease/LeaseService.ts";
 import * as UsageGuardService from "./usageGuard/Service.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { everyToolAsks } from "./safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   deviceConfirmation: true,
-  approvals: true,
+  approvals: everyToolAsks,
 }));
 
 const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-person-test-" }).pipe(

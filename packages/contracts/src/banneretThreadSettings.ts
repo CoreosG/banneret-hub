@@ -4,25 +4,26 @@ import { EnvironmentAuthorizationError } from "./auth.ts";
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
 
 /**
- * A Banneret setting's value. On a tool row, `auto` runs a call without a card in the person's own
- * turns, `ask` holds it for an exact-call approval and `off` refuses it. On the Relay row, `auto` is
- * Allow and `ask` is Ask first.
+ * A Banneret setting's value. On a tool row, `auto` runs a call without a card, `ask` holds it for an
+ * exact-call approval and `off` refuses it. On the Relay row, `auto` is Allow and `ask` is Ask first.
  */
 export const ToolSettingValue = Schema.Literals(["auto", "ask", "off"]);
 export type ToolSettingValue = typeof ToolSettingValue.Type;
 
-/** The key of the Relay row, in thread settings, personal defaults and a company's tool policy. */
+/** The key of the Relay row, in thread settings and personal defaults. */
 export const relaySettingId = "relay";
 
-/** One company rule from relay settings: a default the person may change, or a lock. */
+/**
+ * One company rule from relay settings: `off` refuses the tool, as a default the person may change or
+ * as a lock. What asks first is set per role in safeguards.
+ */
 export const CompanyToolRule = Schema.Struct({ value: ToolSettingValue, locked: Schema.Boolean });
 export type CompanyToolRule = typeof CompanyToolRule.Type;
-/** `workflow.toolPolicy`: rules keyed by tool id, or `relay` for the Relay row. */
+/** `workflow.toolPolicy`: rules keyed by tool id. */
 export const CompanyToolPolicy = Schema.Record(Schema.String, CompanyToolRule);
 export type CompanyToolPolicy = typeof CompanyToolPolicy.Type;
 
 export const SettingSource = Schema.Literals([
-  "sensitive",
   "unavailable",
   "lock",
   "thread",
@@ -37,9 +38,10 @@ export type SettingKind = "relay" | "tool" | "plugin";
 
 export interface SettingLayers {
   readonly kind: SettingKind;
-  readonly sensitive?: boolean;
   /** Undefined: no company rule. Null: the company's policy is unreadable or the workspace unknown. */
   readonly company: CompanyToolRule | null | undefined;
+  /** The person's role lists this tool as Asks first. */
+  readonly asksFirst?: boolean | undefined;
   readonly thread?: ToolSettingValue | undefined;
   readonly personal?: ToolSettingValue | undefined;
   /** False for delegated, linked and agent-made threads: they skip both defaults. */
@@ -48,27 +50,18 @@ export interface SettingLayers {
   readonly relay?: ToolSettingValue | undefined;
 }
 
-/** The values a person can pick on a row. Empty for a fixed row. */
-export function settingChoices(kind: SettingKind, sensitive = false): readonly ToolSettingValue[] {
-  if (sensitive) return [];
-  if (kind === "relay") return ["ask", "auto"];
-  if (kind === "plugin") return ["ask", "off"];
-  return ["auto", "ask", "off"];
+/** The values a person can pick on a row. */
+export function settingChoices(kind: SettingKind): readonly ToolSettingValue[] {
+  return kind === "relay" ? ["ask", "auto"] : ["auto", "ask", "off"];
 }
 
 const clamp = (kind: SettingKind, value: ToolSettingValue): ToolSettingValue =>
-  kind === "relay"
-    ? value === "auto"
-      ? "auto"
-      : "ask"
-    : kind === "plugin" && value === "auto"
-      ? "ask"
-      : value;
+  kind === "relay" && value === "off" ? "ask" : value;
 
 /**
- * The one resolution order, used by the approval hold and by every screen: company lock, then this
- * thread, then the personal default, then the company default, then the built-in (Ask first, which
- * a tool row follows through the Relay row). Sensitive tools always ask unless a company locks them off.
+ * The one resolution order, used by the approval hold and by every screen: a company Off lock, then
+ * the role's Asks first list, then this thread, then the personal default, then the company's Off
+ * default, then the built-in (runs on its own, which a tool row follows through the Relay row).
  */
 export function resolveSetting(layers: SettingLayers): {
   value: ToolSettingValue;
@@ -76,18 +69,15 @@ export function resolveSetting(layers: SettingLayers): {
 } {
   const { kind, company } = layers;
   if (company === null) return { value: "ask", source: "unavailable" };
-  if (layers.sensitive)
-    return company?.locked && company.value === "off"
-      ? { value: "off", source: "lock" }
-      : { value: "ask", source: "sensitive" };
-  if (company?.locked) return { value: clamp(kind, company.value), source: "lock" };
+  const off = kind !== "relay" && company?.value === "off";
+  if (off && company.locked) return { value: "off", source: "lock" };
+  if (layers.asksFirst) return { value: "ask", source: "lock" };
   if (layers.thread !== undefined) return { value: clamp(kind, layers.thread), source: "thread" };
   if (layers.takesDefaults && layers.personal !== undefined)
     return { value: clamp(kind, layers.personal), source: "personal" };
-  if (layers.takesDefaults && company)
-    return { value: clamp(kind, company.value), source: "company" };
-  if (kind === "tool") return { value: layers.relay === "auto" ? "auto" : "ask", source: "relay" };
-  return { value: "ask", source: "builtin" };
+  if (layers.takesDefaults && off) return { value: "off", source: "company" };
+  if (kind === "tool") return { value: layers.relay === "ask" ? "ask" : "auto", source: "relay" };
+  return { value: "auto", source: "builtin" };
 }
 
 /**

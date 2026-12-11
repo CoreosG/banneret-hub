@@ -24,11 +24,8 @@ import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 import { BANNERET_LANE_WS_METHODS } from "./banneretLane.ts";
 import { BANNERET_RECIPE_WS_METHODS } from "./banneretRecipes.ts";
 import { BANNERET_AUTO_BUDGET_WS_METHODS } from "./banneretAutoBudgets.ts";
-import { mcpAutoMethod, mcpAutoStatusMethod } from "./banneretMcpApprovals.ts";
 
 export const banneretRpcScopes = {
-  [mcpAutoMethod]: AuthSettingsWriteScope,
-  [mcpAutoStatusMethod]: AuthOrchestrationReadScope,
   [setupSyncMethod]: AuthSettingsWriteScope,
   // The handler also refuses any change from a session that is not a person's.
   [servedSkillsMethod]: AuthSettingsWriteScope,

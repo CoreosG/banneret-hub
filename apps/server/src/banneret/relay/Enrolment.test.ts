@@ -129,6 +129,13 @@ const noneOf = (
   ...extra,
 });
 
+/** What a relay with safeguards says for a role that turns none on. */
+const nothingOn = {
+  approvals: { expiryMinutes: 10, tools: {} },
+  crossWorkspaceGrants: false,
+  deviceConfirmation: false,
+};
+
 /** Resolves once `effect` yields a value `predicate` accepts, re-reading at each enrolment change. */
 const waitFor = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -2092,7 +2099,7 @@ describe("BanneretEnrolment", () => {
 
           const checkHold = Effect.gen(function* () {
             const pause = yield* makePauseStore;
-            expect(yield* status).toEqual(noneOf({ reason }));
+            expect(yield* status).toEqual({ ...noneOf({ reason }), safeguards: nothingOn });
             expect(yield* pause.whenRunning(Effect.succeed(true), Effect.succeed(false))).toBe(
               false,
             );
@@ -3400,6 +3407,7 @@ describe("signed capabilities rollout", () => {
         const saved = JSON.parse(yield* stateFileText);
         expect(saved.held).toEqual({
           featurePolicy: locks,
+          safeguards: nothingOn,
           sandboxesRequired: true,
           signingRequired: true,
         });
@@ -3432,7 +3440,11 @@ describe("signed capabilities rollout", () => {
         relay.intercept = undefined;
         const saved = JSON.parse(yield* stateFileText);
         expect(saved).not.toHaveProperty("capabilitiesTrust");
-        expect(saved.held).toEqual({ sandboxesRequired: true, signingRequired: true });
+        expect(saved.held).toEqual({
+          safeguards: nothingOn,
+          sandboxesRequired: true,
+          signingRequired: true,
+        });
         yield* requestsDuring(relay);
         expect(yield* status).toMatchObject({ state: "approved", health: "invalid_capabilities" });
       }).pipe(onFreshHub()),
@@ -3459,6 +3471,7 @@ describe("signed capabilities rollout", () => {
         expect(secrets.token).toBeDefined();
         expect(JSON.parse(yield* stateFileText).held).toEqual({
           featurePolicy: locks,
+          safeguards: nothingOn,
           sandboxesRequired: true,
           signingRequired: true,
         });

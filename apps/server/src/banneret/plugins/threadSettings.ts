@@ -1,4 +1,11 @@
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import {
+  anyWorkspacePolicy,
+  resolveWorkspacePolicy,
+  type WorkspacePolicy,
+  workspacePolicyChanges,
+  workspacePolicyFor,
+} from "../workspacePolicy.ts";
+import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
 // Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
 // row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
@@ -27,6 +34,7 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   type RunId,
+  type SafeguardedTool,
   type SettingGroup,
   type SettingKind,
   type SettingRow,
@@ -78,7 +86,6 @@ const Stored = Schema.Struct({
     }),
   ),
   memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryBoxes)),
-  upstreamMcpAuto: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 type Stored = typeof Stored.Type;
 const File = Schema.fromJsonString(Stored);
@@ -107,23 +114,28 @@ export const memorySettingChanges = Stream.unwrap(
   }),
 );
 
-/** Built-in tools the approval hold covers, as `holdWrite` registers them: name → sensitive. */
-const builtinTools = new Map<string, boolean>();
-export const registerBuiltinTool = (name: string, sensitive: boolean) => {
-  builtinTools.set(name, sensitive);
+/** Built-in tools the approval hold covers, as `holdWrite` registers them. */
+const builtinTools = new Set<string>();
+export const registerBuiltinTool = (name: string) => {
+  builtinTools.add(name);
 };
-/** Plugin write tools seen in a tools/list, per source key: name → sensitive. */
-const pluginTools = new Map<string, Map<string, boolean>>();
+/** Plugin write tools seen in a tools/list, per source key. */
+const pluginTools = new Map<string, ReadonlySet<string>>();
 export const rememberPluginTools = (
   source: string,
-  tools: ReadonlyArray<{ readonly name: string; readonly sensitive: boolean }>,
+  tools: ReadonlyArray<{ readonly name: string }>,
 ) => {
-  const next = new Map(tools.map((tool) => [tool.name, tool.sensitive] as const));
+  const next = new Set(tools.map((tool) => tool.name));
   const known = pluginTools.get(source);
   if (known && JSON.stringify([...known]) === JSON.stringify([...next])) return;
   pluginTools.set(source, next);
   notify();
 };
+/** The role-list entry a held call or settings row stands for. */
+export const safeguardedTool = (source: string, name: string): SafeguardedTool =>
+  source === toolkitSource
+    ? { tool: name }
+    : { server: source.slice(pluginSource("").length), tool: name };
 
 const plainNames: Record<string, string> = {
   banneret_board: "Change a board",
@@ -186,17 +198,6 @@ const readState = Effect.gen(function* () {
   ),
 );
 const read = Effect.map(readState, (state) => state.stored);
-
-export const upstreamMcpAuto = (name: string, fingerprint: string) =>
-  Effect.map(read, (stored) => stored.upstreamMcpAuto?.[name] === fingerprint);
-
-export const setUpstreamMcpAuto = (name: string, fingerprint: string | null) =>
-  save((stored) => {
-    const policy = { ...stored.upstreamMcpAuto };
-    if (fingerprint === null) delete policy[name];
-    else policy[name] = fingerprint;
-    return { ...stored, upstreamMcpAuto: policy };
-  });
 
 /** Refuses to write over an unreadable file, which would silently drop every value it held. */
 const save = (edit: (stored: Stored) => Stored) =>
@@ -286,6 +287,8 @@ interface Context {
   readonly thread: Readonly<Record<string, ToolSettingValue>> | undefined;
   readonly policy: CompanyToolPolicy | null | undefined;
   readonly company?: string | undefined;
+  /** The role's approval list for this thread's workspace. */
+  readonly approvals?: WorkspacePolicy["approvals"];
   readonly takesDefaults: boolean;
   /** Undefined for personal defaults, which have no thread. */
   readonly memory?: {
@@ -318,9 +321,16 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
     shell?.projectId ?? target.projectId,
     knownEnvironment,
   );
+  const env = knownEnvironment ?? (yield* environment);
+  const safeguards = yield* workspacePolicyFor({
+    ...(env !== null && { environmentId: env }),
+    threadId: target.threadId,
+    ...(target.projectId && { projectId: target.projectId }),
+  });
   return {
     stored,
     unreadable,
+    approvals: safeguards?.approvals,
     thread: stored.threads[target.threadId] ?? {},
     policy: company.policy,
     company: company.name,
@@ -488,12 +498,14 @@ const rowFor = (
   context: Context,
   id: string,
   kind: SettingKind,
-  sensitive: boolean,
+  /** The group the row belongs to; the Relay row has none. */
+  source?: string,
   relay?: ToolSettingValue,
 ) => {
   const layers = {
     kind,
-    sensitive,
+    asksFirst:
+      source !== undefined && context.approvals?.asksFirst(safeguardedTool(source, id)) === true,
     company: context.policy === null ? null : context.policy?.[id],
     thread: context.thread?.[id],
     personal: context.stored.personal[id],
@@ -508,7 +520,7 @@ const rowFor = (
       personal: undefined,
       takesDefaults: false,
     });
-    return locked.source === "lock" || locked.source === "sensitive"
+    return locked.source === "lock"
       ? locked
       : { value: "ask" as ToolSettingValue, source: "unavailable" as SettingSource };
   }
@@ -527,7 +539,7 @@ const rowsFor = (
   /** The built-in tools this thread is offered; undefined (Personal defaults) lists every one. */
   offered?: ReadonlySet<string>,
 ): SettingRow[] => {
-  const relay = rowFor(context, relaySettingId, "relay", false);
+  const relay = rowFor(context, relaySettingId, "relay");
   const rows: SettingRow[] = [
     {
       id: relaySettingId,
@@ -537,25 +549,25 @@ const rowsFor = (
       ...relay,
     },
   ];
-  for (const [name, sensitive] of [...builtinTools].toSorted(([a], [b]) => a.localeCompare(b))) {
+  for (const name of [...builtinTools].toSorted((a, b) => a.localeCompare(b))) {
     const row: SettingRow = {
       id: name,
       name: plainToolName(name),
       group: toolkitSource,
-      choices: settingChoices("tool", sensitive),
-      ...rowFor(context, name, "tool", sensitive, relay.value),
+      choices: settingChoices("tool"),
+      ...rowFor(context, name, "tool", toolkitSource, relay.value),
     };
     // A company lock stays listed so the person sees it, even for a tool this thread is not offered.
     if (!offered || offered.has(name) || row.source === "lock") rows.push(row);
   }
   for (const source of pluginGroups)
-    for (const [name, sensitive] of pluginTools.get(source) ?? [])
+    for (const name of pluginTools.get(source) ?? [])
       rows.push({
         id: name,
         name: plainToolName(name, ""),
         group: source,
-        choices: settingChoices("plugin", sensitive),
-        ...rowFor(context, name, "plugin", sensitive),
+        choices: settingChoices("plugin"),
+        ...rowFor(context, name, "plugin", source),
       });
   return rows;
 };
@@ -587,7 +599,7 @@ const offeredBuiltins = Effect.fn("ThreadSettings.offered")(function* (threadId:
       (yield* toolFeatureAvailable(threadId, name))
     );
   });
-  const names = [...builtinTools.keys()];
+  const names = [...builtinTools];
   const flags = yield* Effect.forEach(names, (name) =>
     available(name).pipe(Effect.catchCause(() => Effect.succeed(false))),
   );
@@ -622,7 +634,10 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     target === null
       ? []
       : yield* groupsFor(target.threadId).pipe(Effect.orElseSucceed((): SettingGroup[] => []));
-  const gated = yield* resolveWorkspacePolicy("approvals", target ?? {});
+  // Personal defaults have no thread: they show once any workspace asks first for something.
+  const gated = yield* target === null
+    ? anyWorkspacePolicy("approvals")
+    : resolveWorkspacePolicy("approvals", target);
   const pluginGroups =
     target === null
       ? [...pluginTools.keys()]
@@ -638,41 +653,40 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
   } satisfies BanneretSettingsState;
 });
 
-const unknownTool: { readonly value: ToolSettingValue; readonly source: SettingSource } = {
+const unreadableRow: { readonly value: ToolSettingValue; readonly source: SettingSource } = {
   value: "ask",
   source: "unavailable",
 };
 
 /**
- * One call's resolved row, for the approval hold. A tool the settings do not list has no row a person
- * could see, so it asks (or stays off under a company lock) rather than follow the Relay row.
+ * One call's resolved row, for the approval hold. A tool no list or setting names runs on its own;
+ * a row that cannot be read asks.
  */
 export const callSetting = Effect.fn("ThreadSettings.callSetting")(
-  function* (
-    threads: Threads,
-    threadId: ThreadId,
-    source: string,
-    name: string,
-    sensitive: boolean,
-  ) {
+  function* (threads: Threads, threadId: ThreadId, source: string, name: string) {
     const context = yield* contextFor(threads, { threadId });
-    const builtin = source === toolkitSource;
-    const known = builtin ? builtinTools.has(name) : pluginTools.get(source)?.has(name) === true;
-    const row = builtin
-      ? rowFor(
-          context,
-          name,
-          "tool",
-          sensitive,
-          rowFor(context, relaySettingId, "relay", false).value,
-        )
-      : rowFor(context, name, "plugin", sensitive);
-    return known || row.value === "off"
-      ? { value: row.value, source: row.source as SettingSource }
-      : unknownTool;
+    const row =
+      source === toolkitSource
+        ? rowFor(context, name, "tool", source, rowFor(context, relaySettingId, "relay").value)
+        : rowFor(context, name, "plugin", source);
+    return { value: row.value, source: row.source as SettingSource };
   },
-  Effect.orElseSucceed(() => unknownTool),
+  Effect.orElseSucceed(() => unreadableRow),
 );
+
+/** Whether the company turns this tool off here. That holds with or without an approval list. */
+export const companyRefuses = Effect.fn("ThreadSettings.companyRefuses")(function* (
+  threads: Threads,
+  threadId: ThreadId,
+  source: string,
+  name: string,
+) {
+  const views = yield* (yield* BanneretEnrolment).list;
+  // No company turns any tool off: nothing about the thread needs reading.
+  if (!views.some((view) => view.featurePolicy?.tools?.[name] !== undefined)) return false;
+  const row = yield* callSetting(threads, threadId, source, name);
+  return row.value === "off" && (row.source === "lock" || row.source === "company");
+});
 
 export const personTurnRevision = Effect.fn("ThreadSettings.personTurnRevision")(function* (
   threads: Threads,
@@ -726,9 +740,9 @@ const changes = Stream.unwrap(
     );
     const features = yield* Features;
     // A thread made or unmade an orchestrator gets that role's Memory default.
-    return Stream.merge(
-      Stream.merge(Stream.fromQueue(queue), features.changes),
-      anyDesignationChange,
+    return Stream.mergeAll(
+      [Stream.fromQueue(queue), features.changes, anyDesignationChange, workspacePolicyChanges],
+      { concurrency: "unbounded" },
     );
   }),
 );

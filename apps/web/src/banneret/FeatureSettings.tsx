@@ -33,6 +33,7 @@ import {
 } from "./featuresStore";
 import { PauseRecovery, PauseSetting } from "./Pause";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
+import { memberSafeguardsLine } from "./safeguards.logic";
 import { hasRelayPermission } from "./useEnterpriseFeed";
 import { useWorkspaces } from "./workspacesStore";
 
@@ -72,6 +73,10 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
   const enrolment = useEnrolmentView(environmentId, origin ?? null);
   const feed = useEnvironmentFeed(origin ? { environmentId, relayOrigin: origin } : null);
   const joined = enrolment?.state === "configured";
+  const safeguardsLine =
+    workspace?.kind === "enterprise" && joined && enrolment.safeguards
+      ? memberSafeguardsLine(enrolment.safeguards)
+      : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read capabilities for the workspace being edited
   useEffect(() => {
     if (origin && joined) return watchFeed({ environmentId, relayOrigin: origin });
@@ -243,6 +248,14 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         <p role="alert" className="text-sm text-destructive">
           Could not save this feature setting.
         </p>
+      )}
+      {safeguardsLine && (
+        <div className="rounded-lg border px-3 py-3 text-sm">
+          <p>{safeguardsLine}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Set by a workspace admin for your role. Your Personal workspace is not affected.
+          </p>
+        </div>
       )}
       <SettingsSection title="Workspace features">
         <SettingsRow

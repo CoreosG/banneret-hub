@@ -594,7 +594,7 @@ have to fit the caller's runtime mode, and Enterprise actions that require relay
 No project threads stay hidden from agents while their ownership is unreadable. A person can list and remove
 saved grants in Settings while grant enforcement is off.
 
-The following grant and confirmed-link paths are dormant until workspace policy enables them. With those
+The following grant and confirmed-link paths are dormant until a company role's [safeguards](safety.md#safeguards) turn them on. With those
 mechanisms enabled, a Full-access link can reach a named thread beyond its own link's threads only with the
 applicable owner confirmation and a signed agent-thread request from its host, or an authenticated
 calling-thread grant.

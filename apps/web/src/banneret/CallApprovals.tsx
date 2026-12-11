@@ -28,6 +28,8 @@ import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShell } from "../state/entities";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
+import { useClientSettings } from "../hooks/useSettings";
+import { formatShortTimestamp } from "../timestampFormat";
 import { useConnectedEnvironmentIds, useEnvironment } from "../state/environments";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { useEnvironmentsWithScope } from "../state/session";
@@ -82,6 +84,7 @@ export function CallApprovalCard({
   const expired = shown.state === "expired";
   const display = approvalDisplay(call);
   const workspaceId = useActiveWorkspaceId();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const binding = useWorkspaceBinding();
   const targetEnvironmentId = display.environmentId ?? environmentId ?? null;
   const remote = display.environmentId !== undefined && display.environmentId !== environmentId;
@@ -204,13 +207,13 @@ export function CallApprovalCard({
         </div>
       ) : pending ? (
         <>
-          {!call.allowAlways && (
-            <p className="text-xs">
-              {call.sensitive
-                ? "This destructive tool needs approval every time."
-                : "Only a turn started by its owner can save an always-allow rule."}
+          {call.expires !== undefined && (
+            <p className="text-xs text-muted-foreground">
+              Expires at{" "}
+              {formatShortTimestamp(new Date(call.expires).toISOString(), timestampFormat)}
             </p>
           )}
+          {!call.allowAlways && <p className="text-xs">This call needs approval each time.</p>}
           <label className="text-xs text-muted-foreground">
             Reason for the agent (optional)
             <input

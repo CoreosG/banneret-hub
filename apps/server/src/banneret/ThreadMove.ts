@@ -1,5 +1,5 @@
 import { createMoveWorktree, isMoveWorktreeFor, isUntouchedMoveWorktree } from "./moveWorktree.ts";
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { toolAsksFirst } from "./workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
@@ -616,7 +616,7 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   if (
     !linked &&
     result.endedRoles.length > 0 &&
-    (yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })) &&
+    (yield* toolAsksFirst({ tool: "banneret_thread_move" }, { threadId: input.threadId })) &&
     (yield* VerifiedInputAuthor) !== "user"
   ) {
     const approval = yield* SensitiveCallApproval;

@@ -191,7 +191,7 @@ from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 ### Confirmed devices
 
 Pairing grants the device its assigned access immediately by default. Confirmation codes and prompts apply
-only when company workspace policy enables device confirmation.
+only when a company role's [safeguards](safety.md#safeguards) turn on device confirmation.
 
 Open **Settings → Sharing & access** and select a connected machine. The machine’s desktop app can
 confirm or revoke pairings, including when it attaches to the local background service. The list groups

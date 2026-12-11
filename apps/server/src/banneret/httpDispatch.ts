@@ -150,7 +150,7 @@ const dispatchRouter = Layer.effect(
             return yield* authenticationFailure(result.failure, request);
           const session = result.success;
           if (
-            (yield* resolveWorkspacePolicy("personAuthority", {
+            (yield* resolveWorkspacePolicy("deviceConfirmation", {
               environmentId: here,
               sessionId: session.sessionId,
             })) &&

@@ -2405,8 +2405,8 @@ it.effect(
       // A policy on for one thread alone lists that thread's grant, as Settings would.
       const single = (yield* TestConsole.logLines).length;
       yield* run("list").pipe(
-        Effect.provideService(WorkspacePolicySource, ({ threadId }) => ({
-          crossWorkspaceGrants: threadId === "b2",
+        Effect.provideService(WorkspacePolicySource, ({ threadId, anyWorkspace }) => ({
+          crossWorkspaceGrants: anyWorkspace === true || threadId === "b2",
         })),
       );
       expect((yield* TestConsole.logLines).slice(single)).toEqual(["b2"]);

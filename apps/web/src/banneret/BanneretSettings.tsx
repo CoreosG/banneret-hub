@@ -33,7 +33,6 @@ import {
   LockIcon,
   RadioTowerIcon,
   SearchIcon,
-  ShieldIcon,
   WrenchIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -400,8 +399,6 @@ function SourceLine(props: PaneProps & { row: SettingRow }) {
       return <span>Company default</span>;
     case "relay":
       return <span>Follows Relay</span>;
-    case "sensitive":
-      return <span>Sensitive · always asks</span>;
     case "builtin":
       return <span>Built-in default</span>;
   }
@@ -464,14 +461,7 @@ function ToolRow(props: PaneProps & { row: SettingRow; query: string; groupOff: 
       <span className="truncate text-sm">
         <Highlight text={row.name} query={props.query} />
       </span>
-      {row.source === "sensitive" ? (
-        <span className="inline-flex h-6.5 items-center gap-1 px-1.5 font-medium text-muted-foreground text-xs">
-          <ShieldIcon aria-hidden="true" className="size-3" />
-          Always ask
-        </span>
-      ) : (
-        <Segmented {...props} disabled={!props.writable || props.groupOff} />
-      )}
+      <Segmented {...props} disabled={!props.writable || props.groupOff} />
       <span className="col-span-2 flex min-w-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground text-xs">
         <span className="truncate font-mono text-2xs">
           <Highlight text={row.id} query={props.query} />

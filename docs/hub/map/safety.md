@@ -14,16 +14,12 @@ approval cards, waiting tool calls, device codes, or confirmation notices. Pairi
 sessions and their scopes, MCP bearer and link-session checks, permission modes, and managed policy
 limits still apply. The dispatch registry classifies known routes and tools and rejects unregistered entries.
 
-Banneret uses the same default in Personal and company workspaces. The policy resolver in
-`apps/server/src/banneret/workspacePolicy.ts` is the integration point for company policy. There is
-currently no company policy provider or per-group configuration. Existing approvals, confirmed devices
-and grants are retained for the mechanisms that use them. A prior pending device confirmation stops
-blocking use of its paired session. A pending call can resume if its original turn, access and saved exact
-request are still available. A call whose original request is gone ends without requiring a decision.
+A company turns more on per role with **[Safeguards](#safeguards)**: tools and MCP servers that ask first,
+device confirmation, and confirmation for reach across workspaces. Personal and Solo use never has them.
 
 - **Tool levels** limit what a thread may call through the Hub: none, read, or read and write.
-- **Exact-call approvals** can hold one stored action for a person's decision when workspace policy
-  enables them. Banneret currently ships with this mechanism dormant.
+- **Exact-call approvals** hold one stored action for a person's decision when the role's safeguards list
+  its tool.
 - **Answer turns** run read-only by default when an agent answers another person's agent.
 - **Pause** stops new automatic work on a machine; **Stop all** also interrupts running turns.
 - **Read guards** keep chat text away from agents that may not read it, including through Needs you.
@@ -58,6 +54,35 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Permission modes and managed policy | T3 Code (upstream); docs `docs/user/permission-modes.md`, `docs/user/managed-policy.md`                            | The CLI's approval mode per thread; machine-wide caps                                                          |
 
 ## Behaviour
+
+### Safeguards
+
+A company sets them per role in Settings → Accounts → Safeguards
+([roles](roles-and-permissions.md#safeguards)). A member's Hub reads its own role's from
+`workflow.safeguards` in the relay's enrolled capabilities. One provider answers every gate
+(`apps/server/src/banneret/safeguards.ts`, asked through `workspacePolicy.ts`).
+
+| Safeguard               | What it turns on                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| Approvals               | Listed tools wait for their person's card, for 2, 5, 10 (the default) or 30 minutes  |
+| Device confirmation     | Person-only actions and card decisions need a [confirmed device](#banneret-settings) |
+| Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                |
+
+- **Off until a company turns it on.** With no company, or none whose role turns anything on, no card, code or
+  confirmation appears, and the check reads no thread, project or repository.
+- **The list.** A key is a tool name (`pull_request_merge`), `mcp:<server>` or `mcp:<server>/<tool>`. The most
+  specific key wins. Anything not listed runs on its own, including tools added later. A company server is
+  listed as `mcp:<id>`; the name threads run it by, `co-<id>`, matches too.
+- **Same server, another name.** A listed server also matches by address. The Hub keeps each name's addresses
+  in `banneret/safeguard-servers.json`; entries are only added, so they can only add cards.
+- **Which workspace.** A thread or project takes its own workspace's safeguards. A check that names no
+  workspace, or whose workspace cannot be told, applies everything any joined company turns on. With several,
+  the shortest wait wins.
+- **A relay that stops answering** or sends a value the Hub cannot read leaves the last valid safeguards in
+  place, across restarts. The CLI reads the same saved value.
+- **Turning one off** lets a waiting call that no longer needs a card run while its turn is open.
+- **MCP servers that skip the Hub** (the member's own, unless the MCP gateway routes them) cannot be held. The
+  Safeguards screen marks them **Can't be enforced**, judged by the admin's own machine.
 
 ### Tool levels
 
@@ -103,34 +128,27 @@ runs without approval only tools with an explicit `readOnlyHint: true` and no `d
 
 ### Exact-call approvals
 
-With the workspace approval policy enabled, an **exact-call approval** holds one tool call, shows it to the person, and runs the stored call only after a
-yes. The agent never re-sends it, so the call that runs is the call that was shown.
+An **exact-call approval** holds one tool call, shows it to the person, and runs the stored call only after a
+yes. The agent never re-sends it, so the call that runs is the call that was shown. Cards exist only where the
+role's [safeguards](#safeguards) list something as Asks first.
 
-**Which calls are held:**
+**Which calls are held** there:
 
-- Every built-in `banneret_*` write. Open items and ordinary local thread moves keep their own rules.
-- Other built-in tools that are not read-only while the thread is answering another agent’s ask.
-- Plugin writes and sensitive calls, plus calls that lack a read-only annotation during an answer turn.
+- A call to a listed tool, MCP server or MCP server tool.
+- A call whose row the person set to **Ask** in [Banneret settings](#banneret-settings).
+- A call whose arguments held a masked secret.
 
-A fresh person approval binds an action to its exact target when the call changes an orchestrator
-role, grants or revokes access for another person or workspace, changes credentials or person-only
-security settings, posts to a company channel, or deletes files or moves or deletes threads or
-projects on a linked machine. Auto, existing Always decisions and run provenance cannot approve
-these actions. Relay replacement records leave the local role in place and raise a confirmation
-card. Recipe results wait for approval before leaving the owner’s view.
-
-A pending call expires after 10 minutes and the agent receives `Waiting for approval timed out after
-10 minutes.` An expired approval cannot run the stored call.
-An approval leaves **Needs you** when the decision is saved. The thread card records the execution
-result. A refusal after approval names the machine and gives its reason.
+Everything else runs. A pending call expires after the role's wait and the agent receives
+`Waiting for approval timed out after <n> minutes.` An expired approval cannot run the stored call. The card
+shows when it expires. An approval leaves **Needs you** when the decision is saved. The thread card records the
+execution result. A refusal after approval names the machine and gives its reason.
 
 Before holding, the Hub checks that the turn is still active and that the source is still `read_write`
-[plugins/approvals.ts:299-305]. It then reads the call's row in [Banneret settings](#banneret-settings): **Off**
-refuses the call with `<tool> is off for this thread. Ask the person to change it in Banneret settings.`, and
-**Auto** runs it without a card when the turn qualifies.
+. It then reads the call's row in [Banneret settings](#banneret-settings): **Off** refuses
+the call with `<tool> is off for this thread. Ask the person to change it in Banneret settings.`
 
 An ordinary local thread move runs directly. A move over a link or one that changes an orchestrator role
-needs fresh approval. A local move requires a local caller and a target belonging to the person here.
+is held when the list says so. A local move requires a local caller and a target belonging to the person here.
 A confirmed incoming link establishes ownership of the threads it started. The destination must be in the
 agent’s own workspace, and the lease and scratch ownership rules must pass. A self-move waits for the turn’s
 end and stops if the thread moved meanwhile (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
@@ -140,7 +158,7 @@ while answering another agent's question.`, because that turn is not the person'
 
 **What the card shows** [plugins/approvalHandlers.ts:11-37; apps/web/src/banneret/CallApprovals.tsx:49-64]:
 thread and title (suffixed `(answering an agent question)` in an answer turn), source, tool name, the exact
-arguments, whether the tool is sensitive and whether **Always allow** is offered. The stored transport and
+arguments, when it expires, whether the tool is sensitive and whether **Always allow** is offered. The stored transport and
 caller context stay on the server.
 
 **Matching.** A call is identified by thread, source, tool name, destination and a SHA-256 hash of its
@@ -155,17 +173,14 @@ project, the owning workspace, its relay origin and the plugin endpoint [plugins
   person started, and only where Auto could apply: never over a company lock, an unreadable company policy or a
   tool the settings do not list. Otherwise the call waits for a click [plugins/approvals.ts].
 
-**When Always allow is offered.** Only when the tool is not sensitive and the turn was started by the person's
-own message: created by the user, not sent by another thread, not a linked or delegated thread
-[plugins/approvals.ts:317-322, 339]. The card explains a refusal to offer it:
-`This destructive tool needs approval every time.` or
-`Only a turn started by its owner can save an always-allow rule.` [CallApprovals.tsx:83-84]. So an answer turn
-never offers it.
+**When Always allow is offered.** Only for a call the role does not list, with no masked secret, in a turn the
+person started: created by the user, not sent by another thread, not a linked or delegated thread. So an answer
+turn never offers it. Otherwise the card says `This call needs approval each time.`
 
 ### Banneret settings
 
-With workspace approval policy enabled, the mechanism supports one value per tool within what the company allows
-([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
+Where a role lists something as Asks first, each tool also has a value the person may set within what the
+company allows ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
 
 - **Where.** A composer chip, **Banneret**, after the model picker. It opens a popover built like the model
   picker: a rail with **Relay**, **Tools** and **Memory**, a pane, search over every row, and a footer link to
@@ -173,48 +188,32 @@ With workspace approval policy enabled, the mechanism supports one value per too
   thread level. The Memory row is described on [memory](memory.md#memory-boxes).
 - **The chip** shows only what this thread changed, the Memory row included: `Banneret · Allow` when the only
   change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes.
-- **Relay row.** **Ask first** (the built-in) or **Allow**. A tool row that is not set on its own follows it:
-  Ask first means Ask, Allow means Auto.
+- **Relay row.** **Allow** (the built-in) or **Ask first**. A tool row that is not set on its own follows it.
 - **Tool rows.** One per built-in write tool and per plugin write tool an agent has listed, with **Auto**,
-  **Ask** or **Off**. The row shows the plain name, the tool id and where its value came from. Plugin tools offer
-  Ask and Off only. Sensitive tools show **Always ask** and offer no choice. Read-only tools are not listed and
-  never ask.
-- **Auto** runs the call without a card. The call is stored as running with no actor, like a call an Always
-  allow rule runs, and the Hub still re-checks the turn, the tool level, the row and the destination before it
-  runs. A held call whose row is Off by then is refused, even after a person approved it.
-- **Unknown tools.** A call to a tool the settings do not list asks (or stays Off under a company lock); it
-  never follows the Relay row.
-- **Always asks, whatever the value:** sensitive tools; calls whose arguments held a masked secret; review
-  threads; delegated and subagent threads; and turns started by another person or by an agent acting for
-  another person (answers to another person's agent, relay messages from other people, messages from linked
-  machines).
-- **Applies to** every other turn of that thread, including turns started by a message from another of the
-  person's own threads on this machine, when the turn that sent it was started by the person (up to three
-  threads back). The Hub records the sending turn when an agent's MCP call sends the message, in memory; when
-  it does not know the sending turn (after a restart, or a message no agent call sent), the call asks.
+  **Ask** or **Off**. The row shows the plain name, the tool id and where its value came from. Read-only tools
+  are not listed. A tool on the role's list shows Ask, locked.
+- A held call whose row is Off by the time it runs is refused, even after a person approved it.
 
 **How a value is decided** (`resolveSetting`, used by the approval hold and by every screen). The first rule
 that applies wins:
 
-| Order | Layer            | Source shown                                                            |
-| ----- | ---------------- | ----------------------------------------------------------------------- |
-| 1     | Company lock     | `Set by <company workspace>`                                            |
-| 2     | This thread      | `This thread · Reset to <value>`                                        |
-| 3     | Personal default | `Your default`                                                          |
-| 4     | Company default  | `Company default`                                                       |
-| 5     | Built-in         | `Follows Relay`, or `Built-in default` on the Relay row and plugin rows |
+| Order | Layer                   | Value |
+| ----- | ----------------------- | ----- |
+| 1     | Company locks it Off    | Off   |
+| 2     | The role's list         | Ask   |
+| 3     | This thread             | Any   |
+| 4     | Personal default        | Any   |
+| 5     | Company defaults it Off | Off   |
+| 6     | Built-in                | Auto  |
 
-- Delegated, linked, agent-made and workflow-step threads skip layers 3 and 4, so they start on Ask first.
-  The person can still set a value in the thread.
-- A sensitive tool is Ask at every layer, unless the company locks it Off.
+- Delegated, linked, agent-made and workflow-step threads skip layers 4 and 5.
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
   directly as a workspace transfer reads it. In Default there is no company layer.
 - An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
   the company locks them, the screens show a warning, and no change is saved over the file.
-- **Company rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities: a map from tool id,
-  or `relay`, to `{value, locked}`. The relay ships no rules; a company sets them. A locked row shows a lock,
-  a disabled control and the tooltip `Ask a workspace admin to change it.`
+- **Company Off rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities. Only `off` is
+  read; what asks first comes from the role's list.
 - **Tool sources.** Each source of the thread is a group in the Tools section with an on/off switch; off is the
   tool level `none`.
 - **Who sets it.** People, through the popover or Settings (RPC `server.banneretSettingsSet`, which needs the
@@ -596,10 +595,10 @@ company features off on that machine until one verifies. Without an admin key at
 | -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
 | Tool level per thread and source                         | default          | `read_write`                                                                            | Banneret settings source switch; `tool-levels.json`                                  | [plugins/levels.ts:25-26]                                              |
 | Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                 | [plugins/levels.ts:48-73]                                              |
-| Hub writes wait for an exact-call approval               | safety           | off without workspace policy                                                            | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
-| Banneret settings (Relay row and tool rows)              | safety (person)  | approval controls dormant without workspace policy                                      | composer chip; Settings → Banneret defaults; `workflow.toolPolicy`                   | [plugins/threadSettings.ts]                                            |
-| Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |
-| Unanswered approval expiry                               | mechanism        | ten minutes or when the turn ends                                                       | code                                                                                 | [plugins/approvals.ts]                                                 |
+| Tools that ask first                                     | safety (company) | none                                                                                    | the role's `safeguards`                                                              | [safeguards.ts]                                                        |
+| Banneret settings (Relay row and tool rows)              | safety (person)  | shown only where the role lists something                                               | composer chip; Settings → Banneret defaults                                          | [plugins/threadSettings.ts]                                            |
+| Always allow, unlisted calls in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts]                                                 |
+| Unanswered approval expiry                               | safety (company) | 10 minutes, or when the turn ends                                                       | the role's `safeguards`: 2, 5, 10 or 30 minutes                                      | [plugins/approvals.ts]                                                 |
 | Denial reason                                            | mechanism        | optional                                                                                | code                                                                                 | [plugins/approvalStore.ts]                                             |
 | Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
 | Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
@@ -623,27 +622,18 @@ Gateway tools come from the configured upstream and require a credential bound t
 and server. Linked sessions retain their access ceilings and narrower modes. Below Full access, links
 can reach only the threads their link started.
 
-When a workspace policy enables person authority, sensitive HTTP and WebSocket actions require a
-verified session. The action's inputs determine whether it needs the check. When the policy enables
-exact approvals, sensitive agent and background writes need a person's card bound to the action,
-destination and payload. The revision on a run fences any standing authority, and linked writes can
-require one-use proofs. Auto and Always apply only to calls the registry permits to reuse approval.
+With device confirmation on, sensitive HTTP and WebSocket actions require a verified session. The action's
+inputs determine whether it needs the check. With approvals on, a call the role lists needs a person's card
+bound to the action, destination and payload.
 
-With linked-write approval policy enabled, the receiving Hub holds the resolved write and issues a signed,
-single-use proof after its person approves the same call. The proof expires after
-60 seconds and binds the authenticated link, action, payload, sender claim and mode limits. The
-linked organization tool verifies its own signed proof from a confirmed peer and requires its
-source person's approval for writes. A peer calling without the required proof is refused. Issuing
-a pairing credential over a link requires the receiving Hub's approval proof for the exact pairing
-request. A background operation without a local thread places its card in the verified person's
-Default workspace’s Needs you list. A recovered handoff cannot import through a link until the destination
-and import payload are approved. A changed project repository
-cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
-snapshot. Editing the draft requires another approval.
+A linked machine's write to a listed tool is held by the receiving Hub, which issues a signed, single-use proof
+after its person approves the same call. The proof expires after 60 seconds and binds the authenticated link,
+action, payload, sender claim and mode limits. A peer calling without the required proof is refused. A
+background operation without a local thread places its card in the verified person's Default workspace's Needs
+you list.
 
-The upstream MCP gateway forwards authorized tool calls directly in the shipped default. When workspace
-approval policy is enabled, gateway tools require exact-call approval by default, and **Allow Auto for
-this server** can exempt eligible tools on the selected HTTP server. The setting is hidden with approvals off.
+The upstream MCP gateway forwards authorized tool calls directly. A server or tool the role lists waits for a
+card first.
 
 ## Approval requests
 
@@ -693,6 +683,8 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Known gaps
 
+- Device confirmation does not yet ask when an unconfirmed device opens or reads a company thread
+  ([PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md), H5).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The signed machine policy has no relay side yet, sets no managed-policy limit and has no `policy outdated`
@@ -704,6 +696,7 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Decisions
 
+- [PRD: safeguards per role](../prd/PRD-SAFE-workspace-policy-per-role.md)
 - [SAFE-01: no Hub-side permission gate](../decisions/SAFE-01-no-hub-side-permission-gate.md)
 - [SAFE-02: safety limits ship on; policy lives in configuration](../decisions/SAFE-02-safety-limits-vs-policy.md)
 - [SAFE-04: a person may set exact-call approvals per thread and per tool; a company can set or lock them](../decisions/SAFE-04-workspace-relay-allow.md)

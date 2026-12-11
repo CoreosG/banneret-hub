@@ -91,11 +91,11 @@ import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts"
 import * as Workspaces from "./Workspaces.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { everyToolAsks } from "./safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
-  personAuthority: true,
 }));
 
 const observeUnderlyingRouter = (registrations: Map<HttpRouter.HttpRouter, string[]>) => {

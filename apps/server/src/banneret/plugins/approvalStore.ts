@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashing and SQLite writes are synchronous within one decision.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
+import { defaultSafeguardExpiryMinutes } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { sensitiveAction } from "../sensitiveActions.ts";
-import { approvalWaitLimitMs, approvalWaitTimeoutMessage } from "../sensitiveCards.ts";
+import { approvalTimeoutMessage } from "../sensitiveCards.ts";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -23,15 +23,13 @@ export interface HeldCall {
   args: string;
   context: string;
   allowAlways: boolean;
-  freshApproval?: boolean;
+  /** How long the call waits for a person: the workspace's expiry when it was held. */
+  waitMs?: number;
 }
 /** `dismiss` removes an expired call from its thread; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
-/**
- * What let a call run: a person's decision on its card, an always rule, or its row set to Auto.
- * Empty while nobody has let it run.
- */
-export type Authorized = "" | "person" | "rule" | "auto";
+/** What let a held call run: a person's decision on its card or an always rule. Else empty. */
+export type Authorized = "" | "person" | "rule";
 /** What the agent reads when the person denies a call without giving a reason. */
 export const deniedWithoutReason = "The person denied this call.";
 /** Calls one thread may have waiting for a person at once; a newer one is refused until a decision frees a place. */
@@ -48,6 +46,8 @@ export const isHeldCallCapReached = Schema.is(HeldCallCapReached);
 export interface Approval extends HeldCall {
   id: string;
   created: number;
+  /** When a still-waiting call ends, in epoch milliseconds. */
+  expires: number;
   state: "pending" | "running" | "ran" | "failed" | "unknown" | "refused" | "expired";
   actor: string;
   reason: string;
@@ -109,27 +109,22 @@ export function approvalStore(
     return safe as T;
   }
 
+  // A table without a deadline per call is from an earlier build; its calls cannot be resumed.
+  const columns = db.prepare("PRAGMA table_info(calls)").all();
+  if (columns.length > 0 && !columns.some((column) => column.name === "expires"))
+    db.exec("DROP TABLE calls");
   db.exec(`CREATE TABLE IF NOT EXISTS calls (
     id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turn TEXT NOT NULL, source TEXT NOT NULL,
     threadTitle TEXT NOT NULL,destination TEXT NOT NULL,sensitive INTEGER NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, context TEXT NOT NULL, hash TEXT NOT NULL,
-    allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
-    actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
+    allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
+    authorized TEXT NOT NULL DEFAULT '', decided INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
-    CREATE INDEX IF NOT EXISTS pending_deadline ON calls(created) WHERE state='pending';
+    CREATE INDEX IF NOT EXISTS pending_expiry ON calls(expires) WHERE state='pending';
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
     UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source IN ('banneret-local', 'banneret-background'));`);
-  const columns = new Set(
-    db
-      .prepare("PRAGMA table_info(calls)")
-      .all()
-      .map((column) => column.name),
-  );
-  if (!columns.has("authorized"))
-    db.exec("ALTER TABLE calls ADD COLUMN authorized TEXT NOT NULL DEFAULT ''");
-  if (!columns.has("decided"))
-    db.exec("ALTER TABLE calls ADD COLUMN decided INTEGER NOT NULL DEFAULT 0");
   const nextDecision = "(SELECT COALESCE(MAX(decided),0)+1 FROM calls)";
   const maskedCallKey = NodeCrypto.randomBytes(32);
   function unpack(row: Record<string, unknown>) {
@@ -154,19 +149,19 @@ export function approvalStore(
     expire,
     release: (id: string) =>
       db
-        .prepare("UPDATE calls SET state='running' WHERE id=? AND state='pending' AND created>?")
-        .run(id, now() - approvalWaitLimitMs).changes > 0,
-    oldestPendingCreated() {
-      const created = db
-        .prepare("SELECT created FROM calls WHERE state='pending' ORDER BY created LIMIT 1")
-        .get()?.created;
-      return typeof created === "number" ? created : undefined;
+        .prepare("UPDATE calls SET state='running' WHERE id=? AND state='pending' AND expires>?")
+        .run(id, now()).changes > 0,
+    nextExpiry() {
+      const expires = db
+        .prepare("SELECT expires FROM calls WHERE state='pending' ORDER BY expires LIMIT 1")
+        .get()?.expires;
+      return typeof expires === "number" ? expires : undefined;
     },
-    pendingThrough(cutoff: number) {
+    due() {
       return db
-        .prepare("SELECT id FROM calls WHERE state='pending' AND created<=?")
-        .all(cutoff)
-        .map((row) => String(row.id));
+        .prepare("SELECT id FROM calls WHERE state='pending' AND expires<=?")
+        .all(now())
+        .map((row) => get(String(row.id)));
     },
     sensitiveCardShown(key: string) {
       return !!db
@@ -187,15 +182,13 @@ export function approvalStore(
       ).map(unpack);
     },
     /**
-     * `allowed`: the call's row is on Auto, so it runs like one an always rule matches.
      * `ruleEligible`: an always rule may run it; false in a turn someone else started, or when the
      * company locks the row or its policy is unreadable.
      */
-    hold(input: HeldCall, exactArgs = input.args, allowed = false, ruleEligible = false) {
+    hold(input: HeldCall, exactArgs = input.args, ruleEligible = false) {
       const parsed = JSON.parse(exactArgs) as unknown;
-      const fresh =
-        input.freshApproval === true || sensitiveAction({ name: input.name, args: parsed });
-      const call = maskRow({ ...input, allowAlways: !fresh && input.allowAlways });
+      const { waitMs = defaultSafeguardExpiryMinutes * 60_000, ...held } = input;
+      const call = maskRow(held);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
         context === "null"
@@ -216,8 +209,8 @@ export function approvalStore(
         db
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
-      const authorized: Authorized = rule ? "rule" : allowed && !fresh ? "auto" : "";
-      // A call that waits for a person is bounded per thread; one a rule or Auto row runs is not held at all.
+      const authorized: Authorized = rule ? "rule" : "";
+      // A call that waits for a person is bounded per thread; one a rule runs is not held at all.
       if (
         !authorized &&
         Number(
@@ -228,8 +221,9 @@ export function approvalStore(
       )
         throw new HeldCallCapReached();
       const id = NodeCrypto.randomUUID();
+      const created = now();
       db.prepare(
-        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${authorized ? nextDecision : "0"})`,
+        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,expires,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${authorized ? nextDecision : "0"})`,
       ).run(
         id,
         threadId,
@@ -243,7 +237,8 @@ export function approvalStore(
         context,
         hash,
         Number(allowAlways),
-        now(),
+        created,
+        created + waitMs,
         authorized ? "running" : "pending",
         authorized,
       );
@@ -275,16 +270,16 @@ export function approvalStore(
             db
               .prepare(
                 `UPDATE calls SET state=?, actor=?, reason=?, authorized='person', decided=${nextDecision}
-                 WHERE id=? AND created>?`,
+                 WHERE id=? AND expires>?`,
               )
               .run(
                 choice === "refuse" ? "refused" : "running",
                 decision.actor,
                 decision.reason,
                 id,
-                now() - approvalWaitLimitMs,
+                now(),
               ).changes > 0;
-          if (!won) timedOut = expire(id, approvalWaitTimeoutMessage);
+          if (!won) timedOut = expire(id, approvalTimeoutMessage(call.expires - call.created));
           if (won && choice === "always")
             db.prepare("INSERT OR REPLACE INTO rules VALUES(?,?,?,?,?)").run(
               call.threadId,

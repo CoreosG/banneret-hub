@@ -3,6 +3,7 @@ import {
   type BanneretFeature,
   type BanneretFeaturePolicy,
   EnvironmentId,
+  type BanneretSafeguards,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -119,7 +120,11 @@ it("shows a recoverable settings error while leaving the switches editable", asy
 const workspaceId = "workspace-a";
 const origin = "https://relay.example.test";
 
-function companyFixture(resources: DisposableStack, featurePolicy?: BanneretFeaturePolicy) {
+function companyFixture(
+  resources: DisposableStack,
+  featurePolicy?: BanneretFeaturePolicy,
+  safeguards?: BanneretSafeguards,
+) {
   const workspaces = useWorkspacesStore.getState();
   const enrolment = useEnrolmentStore.getState();
   const feed = useRelayFeedStore.getState();
@@ -146,6 +151,7 @@ function companyFixture(resources: DisposableStack, featurePolicy?: BanneretFeat
     relayOrigin: origin,
     workspaceId,
     ...(featurePolicy !== undefined && { featurePolicy }),
+    ...(safeguards !== undefined && { safeguards }),
     me: {
       id: "member",
       login: "member",
@@ -185,6 +191,47 @@ function companyFixture(resources: DisposableStack, featurePolicy?: BanneretFeat
   });
   resources.defer(() => subscribe.mockRestore());
 }
+
+const off: BanneretSafeguards = {
+  approvals: { expiryMinutes: 10, tools: {} },
+  deviceConfirmation: false,
+  crossWorkspaceGrants: false,
+};
+
+it("tells a member in one line what their company turned on, in that workspace only", async () => {
+  using resources = fixture();
+  companyFixture(resources, undefined, {
+    approvals: {
+      expiryMinutes: 5,
+      tools: {
+        banneret_thread_move: "ask",
+        banneret_chat_post: "ask",
+        "mcp:tracker": "ask",
+        "mcp:tracker/search_issues": "auto",
+      },
+    },
+    deviceConfirmation: true,
+    crossWorkspaceGrants: false,
+  });
+  await using screen = await render(<FeatureSettings />);
+  const line = screen.getByText(/^Your company turned on:/);
+  await expect
+    .element(line)
+    .toHaveTextContent("Your company turned on: 3 tools ask first (5 min), Device confirmation.");
+  const picker = screen.getByRole("combobox", { name: "Workspace" });
+  await picker.selectOptions("");
+  await expect.element(line).not.toBeInTheDocument();
+  await picker.selectOptions(workspaceId);
+  await expect.element(line).toBeVisible();
+});
+
+it("says nothing to a member whose role turns nothing on", async () => {
+  using resources = fixture();
+  companyFixture(resources, undefined, off);
+  await using screen = await render(<FeatureSettings />);
+  await expect.element(screen.getByRole("switch", { name: "Orchestrators" })).toBeVisible();
+  await expect.element(screen.getByText(/^Your company turned on:/)).not.toBeInTheDocument();
+});
 
 it.each([
   ["Boards", "Tasks and leases", "Board"],

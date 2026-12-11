@@ -6,10 +6,10 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { holdWrite } from "./approvals.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
 }));
 
