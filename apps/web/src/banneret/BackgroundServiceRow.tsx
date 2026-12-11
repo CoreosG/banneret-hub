@@ -7,7 +7,7 @@ import { attachedServerOf } from "./attachedServer";
 import { CrossWorkspaceAccess } from "./CrossWorkspaceAccess";
 import { PersonalPoolSettingsEntry } from "./PersonalPoolSettings";
 
-export { ownsBackend } from "./attachedServer";
+export { localBackendRows } from "./attachedServer";
 
 export function BackgroundServiceRow() {
   const primary = usePrimaryEnvironment();

@@ -84,9 +84,9 @@ The lock is an exclusive transaction on `server-owner.sqlite`, held for the serv
 
 Before it starts its bundled server, the desktop app looks for another server on its home
 [apps/desktop/src/app/DesktopApp.ts:241-262]. A development app, and an app whose only backend is WSL, do not
-attach and start as upstream does [apps/desktop/src/banneret/serviceAttach.ts:410-415]. **Attaching** means the app
+attach and start as upstream does [apps/desktop/src/banneret/serviceAttach.ts, `decide`]. **Attaching** means the app
 uses the other server as its local environment and starts none of its own. It is automatic for the background
-service and has no setting [serviceAttach.ts:416-452].
+service and has no setting [serviceAttach.ts, `decide`, `attach`].
 
 | Home                                                                                                                                                      | Result                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -96,29 +96,35 @@ service and has no setting [serviceAttach.ts:416-452].
 | held by another server, and freed within the release grace (quit timeout + 3 s, polled every 250 ms) [apps/desktop/src/backend/DesktopHomeOwner.ts:63-79] | the app starts its bundled server                                                                      |
 | held by another server that answers                                                                                                                       | **Connect to it** or **Quit**                                                                          |
 | held by another server that does not answer                                                                                                               | upstream's error box "This T3 home is unavailable" (shown as Banneret Hub), then the app quits         |
-| held, with no owner record after the grace                                                                                                                | the app waits up to 60 s more for the record. With none, upstream's check above decides                |
+| held, with no owner record after the grace                                                                                                             | up to 3 more minutes for the record, written once the database is open; then upstream's check          |
+| free, then taken while the app's own server was starting                                                                                               | the app relaunches and attaches. With the home free again, upstream's "unavailable" box                |
 
-[serviceAttach.ts:49-61, 349-452]
+[serviceAttach.ts, `OWNER_RECORD_WAIT`, `probeUntilAnswering`, `awaitOwnerRecord`, `decide`]
+[apps/desktop/src/banneret/homeTaken.ts] [apps/desktop/src/backend/DesktopBackendPool.ts, `onStateDirOwned`]
 
 - **Address.** The app connects to `127.0.0.1` only. It attaches only when the attached server's own record names
   `http://127.0.0.1:<port>`, because another account on the machine can listen on an address the attached server does not
-  [serviceAttach.ts:57-61, 188-246]. A server that listens only on `::1` or on one other address is not attached to.
+  [serviceAttach.ts, `LOOPBACK_HOST`, `probe`]. A server that listens only on `::1` or on one other address is not attached to.
 - **Sign-in.** The attached desktop app reuses its saved session after checking that the loopback server belongs
   to the same environment and still accepts it. The main process saves the bearer in `desktop-attach-session`
   in the state directory, with owner-only permissions on macOS and Linux and OS-backed encryption on Windows.
   A missing, expired or revoked session goes through local bootstrap. A server that supplies no desktop bootstrap
   credential uses a five-minute local pairing created by its installed runtime or the bundled command. An already
-  spent or expired bootstrap credential is replaced once. [apps/desktop/src/banneret/serviceAttach.ts]
+  spent or expired bootstrap credential is replaced once. A replaced pairing may have been spent by a sign-in
+  whose reply was lost, so after the next sign-in succeeds the app revokes the sessions made from the replaced
+  pairing that never connected. [apps/desktop/src/banneret/serviceAttach.ts, `signIn`, `revokeLostSessions`]
   [apps/desktop/src/banneret/desktopAttachSessionFile.ts]
 - **Never stops it.** For an attached server, the app's start and stop do nothing to it, and the app holds
-  no process id for it. Quitting, updating and restarting the app leave it running [serviceAttach.ts:706-742].
+  no process id for it. Quitting, updating and restarting the app leave it running [serviceAttach.ts, `primary`].
 - **Settings.** **Settings → Environments** shows **Using the background service** with its version, or
   **Using a server already running on this computer** for another server
   [apps/web/src/banneret/BackgroundServiceRow.tsx:8-32]
-  [apps/web/src/components/settings/ConnectionsSettings.tsx:1835]. The network access, endpoint, Tailscale and WSL
-  rows give way to the disabled network row [ConnectionsSettings.tsx:1392-1401]
-  [apps/web/src/banneret/attachedServer.ts:22-24]. An attached server updates like any other machine
-  [attachedServer.ts:31-48] [apps/web/src/components/sidebar/useUpdateEverything.ts:48].
+  [apps/web/src/components/settings/ConnectionsSettings.tsx:1857]. The network access, endpoint and Tailscale
+  rows give way to the disabled network row. The WSL row stays on Windows, because the app runs the WSL backend
+  itself, beside whichever server is local [ConnectionsSettings.tsx:1428-1437]
+  [apps/web/src/banneret/attachedServer.ts, `localBackendRows`]. An attached server updates like any other machine
+  [attachedServer.ts, `isAttachedPrimary`, `localSwitchInventory`]
+  [apps/web/src/components/sidebar/useUpdateEverything.ts:48].
 
 ### Saved connections and the macOS keychain
 
@@ -461,7 +467,7 @@ command on first launch and offers **Add to PATH** under **Settings → About** 
 
 - Updating the desktop app does not restart a server it is attached to: while attached, the app's stop, for quitting,
   updating and restarting alike, does nothing to that server.
-  [apps/desktop/src/banneret/serviceAttach.ts:713-714; apps/desktop/src/updates/DesktopUpdates.ts:944-963]
+  [apps/desktop/src/banneret/serviceAttach.ts, `primary`; apps/desktop/src/updates/DesktopUpdates.ts:944-963]
 - Desktop updates come from GitHub releases (see [updates-and-releases.md](updates-and-releases.md)).
 - **Save As:** a download opens the system Save As dialog in the desktop app [docs/banneret/enterprise.md:307-308;
   apps/desktop/src/banneret/downloadSaveDialog.ts].
@@ -491,8 +497,9 @@ pairs, opens a company project thread, sends a message and answers a provider re
 ## Interactions
 
 - The desktop app and the CLI find the running owner through `server-runtime.json` and the lock.
-- The attached desktop app reads `/.well-known/t3/environment` on `127.0.0.1` and runs its own `auth pairing create`
-  and `service start` commands [apps/desktop/src/banneret/serviceAttach.ts:188-346, 552-569].
+- The attached desktop app reads `/.well-known/t3/environment` on `127.0.0.1` and runs its own `auth pairing create`,
+  `auth session list`, `auth session revoke` and `service start` commands
+  [apps/desktop/src/banneret/serviceAttach.ts, `probe`, `mintCredential`, `revokeLostSessions`, `carryOut`].
 - `banneret update` and the service launcher: see [updates-and-releases.md](updates-and-releases.md).
 - Joining a relay is RELAY's [workspaces-and-enrolment.md](workspaces-and-enrolment.md).
 
@@ -506,21 +513,23 @@ pairs, opens a company project thread, sends a message and answers a provider re
 | Bind address                                          | safety     | localhost                                                                      | `banneret up --lan`, `BANNERET_LAN` | [background-service.md:25]                            |
 | Local environment in desktop                          | default    | on                                                                             | Settings → Environments             | [DesktopAppSettings.ts:72]                            |
 | Desktop offers the choices after the home was free    | mechanism  | 9 checks in a row, one a second                                                | code                                | [serviceWatch.ts]                                     |
-| Desktop home release grace                            | mechanism  | quit timeout + 3 s, polled every 250 ms; not waited for the background service | code                                | [DesktopHomeOwner.ts:63-65; serviceAttach.ts:416-427] |
-| Desktop attach to the background service              | default    | on, automatic; no setting                                                      | code                                | [serviceAttach.ts:410-452]                            |
-| Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                         | code                                | [serviceAttach.ts:57-61]                              |
-| The desktop app never stops a server it did not start | safety     | always                                                                         | code                                | [serviceAttach.ts:713-714]                            |
+| Desktop home release grace                            | mechanism  | quit timeout + 3 s, polled every 250 ms; not waited for the background service | code                                | [DesktopHomeOwner.ts:63-65; serviceAttach.ts:538-555] |
+| Desktop waits for a starting server's owner record    | mechanism  | 3 minutes after the release grace                                              | code                                | [serviceAttach.ts, `OWNER_RECORD_WAIT`]               |
+| Desktop attach to the background service              | default    | on, automatic; no setting                                                      | code                                | [serviceAttach.ts, `decide`]                          |
+| Desktop connects to `127.0.0.1` only                  | fixed rule | always                                                                      | code                                | [serviceAttach.ts, `LOOPBACK_HOST`]                   |
+| The desktop app never stops a server it did not start | safety     | always                                                                      | code                                | [serviceAttach.ts, `primary`]                         |
 | PATH change                                           | safety     | only after a yes; folder last; no answer in 30 s is no; asked once per home    | installer, first run                | [pathOffer.ts:1-4, 18-19]                             |
 | T3 Connect                                            | fixed rule | off in releases                                                                | build env                           | [banneret-release.yml:104-107]                        |
 
 ## Known gaps
 
-- The desktop app can show upstream's "unavailable" box and quit although a service owns the home: when the service
-  has not written its owner record by the end of the waits above, or when it takes the home just after the app
-  found it free. Opening the app again attaches. [serviceAttach.ts:362-374, 416-429]
-- If a fallback pairing is spent but the first exchange reply is lost, the retry can leave an unused session
-  for stale-pairing cleanup. [apps/desktop/src/banneret/serviceAttach.ts]
-- While the app is attached, the WSL settings row is hidden. [ConnectionsSettings.tsx:1392-1401]
+- A server that holds the home and writes no owner record within the release grace and 3 minutes more still gets
+  upstream's "unavailable" box, and the app quits. The app shows no window while it waits. Opening it again
+  attaches. [apps/desktop/src/banneret/serviceAttach.ts, `awaitOwnerRecord`]
+- The session left by a lost sign-in reply stays for stale-pairing cleanup when the app quits before it signs in
+  again, or when the server refuses the revoke. [apps/desktop/src/banneret/serviceAttach.ts, `revokeLostSessions`]
+- While the app is attached, the WSL dialogs keep upstream's wording. **Use only WSL** restarts the app on WSL and
+  leaves the server it was attached to running. [apps/web/src/components/settings/ConnectionsSettings.tsx]
 - The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, no
   test shows macOS's Login Items list, and no test runs the packaged desktop app.
   → [PRD-MACH-service-stop-start-and-path](../prd/PRD-MACH-service-stop-start-and-path.md),

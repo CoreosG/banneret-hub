@@ -23,6 +23,19 @@ export const attachedServerOf = (config: ServerEnvironment | null): AttachedServ
 export const ownsBackend = (config: ServerEnvironment | null): boolean =>
   !isLocalEnvironmentDisabled() && attachedServerOf(config) === null;
 
+/**
+ * Settings' rows for this computer's backends. WSL is a second backend the app runs itself, so
+ * its row stays when the local server is one the app did not start.
+ */
+export const localBackendRows = (
+  canManage: boolean,
+  config: ServerEnvironment | null,
+): { readonly network: "controls" | "disabled" | null; readonly wsl: boolean } => {
+  if (!canManage) return { network: null, wsl: false };
+  const desktop = window.desktopBridge !== undefined;
+  return { network: desktop && ownsBackend(config) ? "controls" : "disabled", wsl: desktop };
+};
+
 interface EnvironmentEntry {
   readonly entry: { readonly target: { readonly _tag: string } };
   readonly serverConfig: ServerEnvironment | null;
