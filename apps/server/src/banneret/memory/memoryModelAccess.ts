@@ -80,7 +80,8 @@ export const setupMemoryModels = Effect.gen(function* () {
   );
   const own: MemoryModelAccess["own"] = Effect.fn("BanneretMemory.models.own")(
     function* (thread: ThreadId, source?: ProviderInstanceId) {
-      const instanceId = source ?? (yield* threads.getThreadShell(thread))?.providerInstanceId;
+      const shell = yield* threads.getThreadShell(thread);
+      const instanceId = source ?? shell?.providerInstanceId;
       const instance = instanceId ? yield* registry.getInstance(instanceId) : undefined;
       if (!instanceId || !instance) return undefined;
       const { driver } = yield* instance.snapshot.getSnapshot;
@@ -88,6 +89,7 @@ export const setupMemoryModels = Effect.gen(function* () {
         instanceId: String(instanceId),
         driver: String(driver),
         model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver],
+        projectId: shell?.projectId,
       };
     },
     Effect.orElseSucceed(() => undefined),

@@ -49,11 +49,22 @@ export const confirmationArrives = Effect.gen(function* () {
   );
 });
 
-/** Completes when what this caller may list changes: it is confirmed, or a role starts asking. */
+/**
+ * When an open stream judges its caller again: safeguards changed, or a moment passed, since a
+ * confirmation can be withdrawn at any time and from another process.
+ */
+export const deviceRechecks = Stream.merge(
+  Stream.drop(workspacePolicyChanges, 1),
+  Stream.drop(Stream.tick("2 seconds"), 1),
+);
+
+/**
+ * Completes when what this caller may list changes: it is confirmed, it loses its confirmation, or
+ * a role starts asking.
+ */
 export const deviceAccessChanges = Effect.gen(function* () {
   if (yield* deviceGateClosed) return yield* confirmationArrives;
-  yield* workspacePolicyChanges.pipe(
-    Stream.drop(1),
+  yield* deviceRechecks.pipe(
     Stream.mapEffect(() => deviceGateClosed),
     Stream.filter((closed) => closed),
     Stream.runHead,

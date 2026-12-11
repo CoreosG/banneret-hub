@@ -7,6 +7,7 @@ import {
   type MemoryModelEntry,
   type MemoryModelInput,
   type MemoryModelsView,
+  type ProjectId,
   TaskLeaseError,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
+import { machinePolicyTextRefusal } from "../machinePolicyGate.ts";
 import { retryLockedRename } from "../retryLockedRename.ts";
 
 const StoredEntry = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
@@ -60,6 +62,8 @@ export interface EntryInfo {
   readonly local: boolean;
   /** Null when the entry can answer; otherwise the plain reason it cannot. */
   readonly unavailable: string | null;
+  /** Why the company's machine policy keeps this chat's text from it. */
+  readonly refused?: string | null;
 }
 
 /** The provider whose chat is read: its instance, driver and small text model when it has one. */
@@ -68,6 +72,8 @@ export interface ChatProvider {
   readonly driver: string;
   /** The model the shipped entry names, when the provider has a small text model. */
   readonly model?: string | undefined;
+  /** The chat's project, which says which company's limits apply. */
+  readonly projectId?: ProjectId | undefined;
 }
 
 /** The provider side, installed once the memory watcher runs. */
@@ -129,6 +135,8 @@ export function placeEntries(input: {
     const local = info.local;
     if (info.unavailable !== null)
       return { id, local, status: "unavailable" as const, reason: info.unavailable };
+    // Skipped, not unavailable: another chat may still use it, so moving past it is no fallback.
+    if (info.refused) return { id, local, status: "skipped" as const, reason: info.refused };
     const foreign =
       input.ownDriver === undefined ? input.mode === "work" : info.driver !== input.ownDriver;
     if (input.sameProviderOnly && !local && foreign)
@@ -198,15 +206,22 @@ const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
   DateTime.formatIso(DateTime.makeUnsafe(ms)),
 );
 
-/** Looks every entry up and places them for the chat's own driver. */
+/**
+ * Looks every entry up and places them for the chat's own driver. With a `chat`, a company's signed
+ * policy also keeps its text from a provider it does not allow; with no project, every company's does.
+ */
 const place = Effect.fn("BanneretMemory.models.place")(function* (
   list: List,
   entries: ReadonlyArray<MemoryModelInput>,
   ownDriver: string | undefined,
   mode: "work" | "view",
+  chat?: { readonly projectId: ProjectId | undefined },
 ) {
+  const refusal = chat ? yield* machinePolicyTextRefusal(chat.projectId) : undefined;
   const infoOf = yield* Effect.forEach(entries, (entry) =>
-    access ? access.info(entry) : Effect.succeed(notRunning),
+    Effect.map(access ? access.info(entry) : Effect.succeed(notRunning), (info) =>
+      refusal ? { ...info, refused: refusal(entry.instanceId) } : info,
+    ),
   );
   return {
     entries,
@@ -227,7 +242,13 @@ export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function
   const status = yield* readStatus;
   const own = thread && access ? yield* access.own(thread) : undefined;
   const entries = list.entries as ReadonlyArray<MemoryModelInput>;
-  const { placed } = yield* place(list, entries, own?.driver, thread ? "work" : "view");
+  const { placed } = yield* place(
+    list,
+    entries,
+    own?.driver,
+    thread ? "work" : "view",
+    thread ? { projectId: own?.projectId } : undefined,
+  );
   return {
     entries: entries.map((entry, i) => ({ ...entry, ...placed[i]! })),
     sameProviderOnly: list.sameProviderOnly,
@@ -277,7 +298,9 @@ const forWork = Effect.fn("BanneretMemory.models.forWork")(function* (
   const own = thread && access ? yield* access.own(thread, source) : undefined;
   const shipped = list.entries.length === 0;
   const entries = shipped ? shippedEntry(own) : (list.entries as ReadonlyArray<MemoryModelInput>);
-  const { placed } = yield* place(list, entries, own?.driver, "work");
+  const { placed } = yield* place(list, entries, own?.driver, "work", {
+    projectId: own?.projectId,
+  });
   return { list, shipped, entries, placed, driver: own?.driver };
 });
 

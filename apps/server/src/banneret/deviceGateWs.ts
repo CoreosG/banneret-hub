@@ -13,6 +13,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import {
   confirmationArrives,
   deviceGateClosed,
+  deviceRechecks,
   deviceRefusal,
   folderWithheld,
   namedPlaces,
@@ -21,7 +22,6 @@ import {
   withheldFromDevice,
   type FolderOwner,
 } from "./deviceGate.ts";
-import { workspacePolicyChanges } from "./workspacePolicy.ts";
 
 /** Served whatever they name: what the app needs to connect and to ask for the confirmation. */
 export const deviceAlwaysOpen: ReadonlySet<string> = new Set([
@@ -167,14 +167,14 @@ export function installDeviceGate(
           UnconfirmedCaller,
           unconfirmed,
         );
-        // A stream that names something ends if a role starts asking while it is open.
+        // A stream that names something ends once its caller may no longer have it: a role starts
+        // asking, or the device's confirmation is withdrawn.
         const watched =
           namedPlaces(input).length === 0
             ? served
             : Stream.merge(
                 served,
-                workspacePolicyChanges.pipe(
-                  Stream.drop(1),
+                deviceRechecks.pipe(
                   Stream.mapEffect(() =>
                     Effect.flatMap(verdict, (found) =>
                       found === "served" ? Effect.void : refusal,

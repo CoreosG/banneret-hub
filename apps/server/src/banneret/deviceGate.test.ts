@@ -262,6 +262,51 @@ describe("every thread list, for a device nobody has confirmed", () => {
     }),
   );
 
+  it.effect("an open list reloads when the device's confirmation is withdrawn", () =>
+    Effect.gen(function* () {
+      let withdrawn = false;
+      const reloaded = yield* onlySetupOwnerShell(Stream.never, Effect.succeed(false)).pipe(
+        Stream.runHead,
+        Effect.provideService(
+          UnconfirmedCaller,
+          Effect.sync(() => withdrawn),
+        ),
+        withCompany,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("4 seconds");
+      expect(reloaded.pollUnsafe()).toBeUndefined();
+      withdrawn = true;
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(reloaded)).toEqual(Option.some({ kind: "snapshot-required" }));
+    }),
+  );
+
+  it.effect("an open thread stream ends when the device's confirmation is withdrawn", () =>
+    Effect.gen(function* () {
+      let withdrawn = false;
+      const method = "orchestration.subscribeThread";
+      const handlers: Record<string, (input: unknown, options: unknown) => unknown> = {
+        [method]: () => Stream.never,
+      };
+      installDeviceGate(
+        handlers,
+        Effect.sync(() => withdrawn),
+        Effect.succeed(folders),
+      );
+      const open = handlers[method]!({ threadId: work.id }, {}) as Stream.Stream<
+        never,
+        { readonly code?: string }
+      >;
+      const ended = yield* Stream.runDrain(open).pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("4 seconds");
+      expect(ended.pollUnsafe()).toBeUndefined();
+      withdrawn = true;
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* Fiber.join(ended)).code).toBe("device_unconfirmed");
+    }).pipe(withCompany),
+  );
+
   it.live("terminal and preview feeds keep only the person's own threads", () =>
     Effect.gen(function* () {
       const feed = (method: string, items: ReadonlyArray<object>) => {

@@ -5,6 +5,7 @@ import {
   MEMORY_BUDGET_WS_METHOD,
   MEMORY_MODELS_WS_METHOD,
   MEMORY_ROUNDUP_WS_METHOD,
+  ProjectId,
   ProviderInstanceId,
   type MemoryBudgetRequest,
   type MemoryBudgetResult,
@@ -23,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
+import { installMachinePolicyGate } from "../machinePolicyGate.ts";
 import { readCaptureSettings } from "./captureSettings.ts";
 import { defaultNoteFade, noteFadeFor } from "./noteFade.ts";
 import {
@@ -68,6 +70,8 @@ interface FakeState {
   down: Set<string>;
   /** The driver the chat runs on; undefined when the server cannot resolve it. */
   own: string | undefined;
+  /** The chat's project. */
+  project?: ProjectId;
   calls: string[];
   answer: ReadonlyArray<number>;
   /** The small text model of the chat's provider, when it has one. */
@@ -79,6 +83,16 @@ interface FakeState {
   /** Released when an answer is asked for. */
   started?: Deferred.Deferred<void>;
 }
+/** A company whose signed policy keeps its project's text from instance `a`. */
+const companyRefusesA = installMachinePolicyGate({
+  turn: () => Effect.succeed(null),
+  text: (projectId) =>
+    Effect.succeed((instanceId) =>
+      projectId === "company" && instanceId === "a" ? "Acme does not allow this provider." : null,
+    ),
+  layoutCommands: () => Effect.succeed(null),
+});
+
 const fakeAccess = (state: FakeState, drivers: Record<string, string>): MemoryModelAccess => ({
   info: (e) =>
     Effect.succeed({
@@ -90,7 +104,12 @@ const fakeAccess = (state: FakeState, drivers: Record<string, string>): MemoryMo
     Effect.succeed(
       state.own === undefined
         ? undefined
-        : { instanceId: "own", driver: state.own, model: state.ownModel },
+        : {
+            instanceId: "own",
+            driver: state.own,
+            model: state.ownModel,
+            projectId: state.project,
+          },
     ),
   ask: (e) =>
     Effect.gen(function* () {
@@ -172,6 +191,29 @@ it("Same provider only fails closed: an unknown chat provider leaves only local 
   });
   expect(none.map((p) => p.status)).toEqual(["skipped"]);
 });
+
+it.effect("a company's chat is never sent to a provider its machine policy refuses", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: "claude", calls: [], answer: [0] };
+    yield* companyRefusesA;
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "codex", b: "claude" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "m1"), entry("b", "m2")],
+      sameProviderOnly: false,
+    });
+    state.project = ProjectId.make("company");
+    expect((yield* memoryModelsView(thread)).entries.map((e) => [e.status, e.reason])).toEqual([
+      ["skipped", "Acme does not allow this provider."],
+      ["active", null],
+    ]);
+    yield* judgeSameRules(thread, "Always run the tests", ["Run the tests every time"]);
+    expect(state.calls).toEqual(["b"]);
+
+    state.project = ProjectId.make("personal");
+    yield* judgeSameRules(thread, "Always run the tests", ["Run the tests every time"]);
+    expect(state.calls).toEqual(["b", "a"]);
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
 
 it.effect("a client's local flag is never taken: the server decides what runs here", () =>
   Effect.gen(function* () {
