@@ -27,7 +27,7 @@ const config = {
 };
 const bundle = (instructions) => ({ instructions, skills: [], tools: [], settings: {} });
 
-async function enrol(relay, login, role, usage) {
+async function enrol(relay, login, role, usage, saved) {
   const client = new RelayClient(relay.url);
   const key = generateMachineKey();
   const start = await client.send(key, "POST", "/relay/v1/enroll/start", {
@@ -67,15 +67,19 @@ async function enrol(relay, login, role, usage) {
       Effect.promise(() => send(method, path, body)),
       (reply) => (reply.status >= 400 ? Effect.fail(relayError(reply)) : Effect.succeed(reply)),
     );
-  const desk = makePersonaDesk({
-    get: (path) => port("GET", path),
-    post: (personaId, command) => port("POST", "/relay/v1/personas/" + personaId, command),
-    ...(usage && { usage }),
-  });
   const capabilities = await call("GET", "capabilities");
-  desk.capabilities(capabilities);
-  const run = (action) => Effect.runPromise(desk.run(action));
-  return { login, me: capabilities.me, call, desk, run };
+  /** The Hub as it starts: a desk with nothing in memory. */
+  const restart = () => {
+    const desk = makePersonaDesk({
+      get: (path) => port("GET", path),
+      post: (personaId, command) => port("POST", "/relay/v1/personas/" + personaId, command),
+      ...(usage && { usage }),
+      ...(saved && { saved }),
+    });
+    desk.capabilities(capabilities);
+    return { desk, run: (action) => Effect.runPromise(desk.run(action)) };
+  };
+  return { login, me: capabilities.me, call, ...restart(), restart };
 }
 
 /**
@@ -95,7 +99,7 @@ export async function startPersonaCompany(options = {}) {
     const admin = await enrol(relay, "admin", "founder");
     await admin.call("PUT", "roles/persona_operator", OPERATOR);
     const role = options.viewOnly ? "staff" : "persona_operator";
-    const ada = await enrol(relay, "ada", role, options.usage);
+    const ada = await enrol(relay, "ada", role, options.usage, options.saved);
     const kim = await enrol(relay, "kim", "persona_operator");
     const ria = await enrol(relay, "ria", "staff");
     const command = (who, body) => who.call("POST", "personas/" + PERSONA_ID, body);
