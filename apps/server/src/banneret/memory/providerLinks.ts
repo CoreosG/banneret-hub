@@ -6,14 +6,19 @@ import * as NodeCrypto from "node:crypto";
 import {
   MEMORY_FILE_CHANGED,
   TaskLeaseError,
+  type EnvironmentId,
   type MemoryProviderFilesRequest,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { threadWorkspace } from "../plugins/workspace.ts";
+import { threadOwner, threadWorkspace } from "../plugins/workspace.ts";
 import { memoryAccess } from "./access.ts";
 import { safeMemoryPayload, type MemoryScan } from "./files.ts";
 import type { NoteLink } from "./fileLinkState.ts";
@@ -60,6 +65,18 @@ const linkedKey = (file: ProviderFile, text: string) => {
     .slice(0, 48);
   return `linked-${stem || "file"}-${digestOf(file.path + "\n" + text).slice(0, 16)}`;
 };
+
+/** The project, when it belongs to the workspace `owner`. No project belongs to none. */
+const workspaceProject = Effect.fn("BanneretMemory.files.project")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId,
+  environment: EnvironmentId,
+  owner: string | undefined,
+) {
+  const { readRepositoryIdentity } = yield* ProjectEnrichmentService;
+  const found = yield* threadOwner(threadId, projectId, environment, readRepositoryIdentity);
+  return found && !found.scratch && found.owner?.id === owner ? found.project : null;
+});
 
 /** A file's text, refused whole when the secret list matches anything in it. */
 const readSafely = Effect.fn("BanneretMemory.files.read")(function* (
@@ -115,9 +132,22 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   const own = thread.providerInstanceId;
   const ownDriver = own ? (settings.providerInstances[own]?.driver ?? own) : undefined;
   const scan = yield* access.secretScan;
+  const workspace = yield* threadWorkspace(input.threadId, thread.projectId, environment);
+  const owner = workspace?.owner?.id;
+  const named = "projectId" in input ? input.projectId : undefined;
+  // Set when the main orchestrator reads a project it is not in.
+  const other = named === thread.projectId ? undefined : named;
+  let root = access.root ?? undefined;
+  if (other) {
+    if (!access.main)
+      return yield* refused("Only the main orchestrator imports another project's files.");
+    const project = yield* workspaceProject(input.threadId, other, environment, owner);
+    if (!project) return yield* refused("That project is not in this workspace.");
+    root = project.workspaceRoot;
+  }
   // The chat's own account for its provider, the default one for the other.
   const found = yield* Effect.forEach(fileDrivers, (driver) =>
-    filesFor(driver, own && ownDriver === driver ? own : driver, access.root ?? undefined),
+    filesFor(driver, own && ownDriver === driver ? own : driver, root),
   );
   const files = found.flat().filter((file) => safeMemoryPayload(file.path, scan));
   const sourceFile = (id: string) => {
@@ -185,6 +215,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
                 scope: layer === "personal" ? "personal" : "project",
                 source: `${names[file.driver]} · ${file.label}:${entry.line}`.slice(0, 512),
                 why: `Imported from ${file.label}`,
+                ...(other && layer === "workspace" ? { projectId: other } : {}),
               },
               {
                 driver: file.driver,
@@ -224,8 +255,26 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   }
 
   const matching = yield* fileMatchingEnabled;
-  const workspace = yield* threadWorkspace(input.threadId, thread.projectId, environment);
-  const { mode } = yield* readMemoryMode(workspace?.owner?.id ?? null);
+  const { mode } = yield* readMemoryMode(owner ?? null);
+  const shells = access.main ? yield* (yield* ProjectService).listShells() : [];
+  const projects = yield* Effect.forEach(
+    shells,
+    (shell) =>
+      workspaceProject(input.threadId, shell.id, environment, owner).pipe(
+        Effect.map((project) =>
+          project
+            ? [
+                {
+                  id: shell.id,
+                  title: shell.title,
+                  current: shell.id === (other ?? thread.projectId),
+                },
+              ]
+            : [],
+        ),
+      ),
+    { concurrency: 8 },
+  );
   const loaded = yield* Effect.promise(async () => {
     const byDriver = new Map<string, LoadedFile[]>();
     for (const driver of fileDrivers)
@@ -297,6 +346,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   );
   return {
     matching,
+    ...(access.main ? { projects: projects.flat() } : {}),
     sources: files.map((file) => ({
       id: sourceId(file),
       provider: names[file.driver],

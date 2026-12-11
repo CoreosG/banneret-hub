@@ -43,6 +43,9 @@ The one card that moves notes about the person from a company workspace to Perso
 - Agent decision, pending review: the line left by an answer stays only while that chat is open; after that the
   Memory page is the way to move a note.
 
+The main orchestrator imports the files of any project of its workspace, so it can do so while it sits under No
+project ([import by link](../map/memory.md#provider-files)).
+
 ## Current behaviour
 
 - The turn hook offers the private index to eligible Hub chats, including builders. It includes recently confirmed
@@ -272,6 +275,10 @@ Cross-provider without double loading
 - Agent decision, pending review: a file with anything the secret list matches is refused whole.
 - Agent decision, pending review: the existing file-picker import still copies, because a picked file has no path
   to link to.
+- Agent decision, pending review: the main orchestrator chooses the project in the import dialog, among the
+  projects of its own workspace, and the rules are proposed to that project and reviewed by the main orchestrator.
+- Agent decision, pending review: project orchestrators get no Memory page of their own, because S45 puts the page
+  at the main orchestrator and in Settings.
 
 Screens
 

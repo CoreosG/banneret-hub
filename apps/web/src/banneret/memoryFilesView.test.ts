@@ -1,7 +1,7 @@
-import type { MemoryProviderFilesView } from "@t3tools/contracts";
+import { ProjectId, type MemoryProviderFilesView } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { importableFiles, noteFiles } from "./memoryFilesView";
+import { importableFiles, noteFiles, otherProjects } from "./memoryFilesView";
 
 const view: MemoryProviderFilesView = {
   matching: true,
@@ -29,6 +29,17 @@ const view: MemoryProviderFilesView = {
   preview: null,
   imported: null,
 };
+
+describe("otherProjects", () => {
+  const own = { id: ProjectId.make("own"), title: "Own", current: true };
+  const alpha = { id: ProjectId.make("alpha"), title: "Alpha", current: false };
+
+  it("offers a choice only when there is a project other than the one shown", () => {
+    expect(otherProjects({ ...view, projects: [own, alpha] })).toEqual([own, alpha]);
+    expect(otherProjects({ ...view, projects: [own] })).toEqual([]);
+    expect(otherProjects(view)).toEqual([]);
+  });
+});
 
 describe("noteFiles", () => {
   it("says which agent already has a note and who still gets it", () => {
