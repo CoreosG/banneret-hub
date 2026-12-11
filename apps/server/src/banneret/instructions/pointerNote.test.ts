@@ -76,6 +76,8 @@ it.effect(
         expect(yield* send(driver, root)).toBe("Fix it.");
       expect(yield* send("pi", root, { text: "/compact" })).toBe("/compact");
       expect(yield* send("pi", root, { thread: "outside-sandbox-1" })).toBe("Fix it.");
+      const persona = "persona-chat-00000000-0000-4000-8000-000000000000";
+      expect(yield* send("pi", root, { thread: persona })).toBe("Fix it.");
       expect(yield* send("pi", NodeOS.devNull)).toBe("Fix it.");
     }).pipe(Effect.scoped),
 );

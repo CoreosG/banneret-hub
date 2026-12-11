@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 
 import claude from "../../../../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json" with { type: "json" };
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 
 type Settings = Readonly<Record<string, unknown>>;
 
@@ -33,8 +34,10 @@ export const claudeLayer = Layer.effect(
       open: Effect.fn("ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.open")(
         (input: Parameters<typeof runner.open>[0]) => {
           const { settings } = input.options;
-          // A settings file named in the launch arguments cannot take more keys.
-          if (typeof settings === "string") return runner.open(input);
+          // A settings file named in the launch arguments cannot take more keys. A persona reads
+          // its own folder's CLAUDE.md only, and this would have it read AGENTS.md files above.
+          if (typeof settings === "string" || isPersonaSession(input.threadId))
+            return runner.open(input);
           return runner.open({
             ...input,
             options: {
