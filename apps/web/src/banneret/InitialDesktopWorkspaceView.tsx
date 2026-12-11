@@ -11,7 +11,11 @@ import {
 import { allReachableShellsLiveAtom, expectsPrimaryEnvironment } from "../state/shell";
 import { workspaceRouteForRestart } from "./tabs/workspaceTabsActions";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import {
+  currentWorkspaces,
+  useConnectedWorkspacesLoaded,
+  useWorkspacesStore,
+} from "./workspacesStore";
 
 const STARTUP_SHELL_WAIT_MS = 5_000;
 
@@ -22,9 +26,7 @@ function RestoreWorkspace({ onSettled }: { readonly onSettled: () => void }) {
   const primary = usePrimaryEnvironmentId();
   const { environments, isReady } = useEnvironments();
   const shellsReady = useAtomValue(allReachableShellsLiveAtom);
-  const workspacesReady = useWorkspacesStore((state) =>
-    connected.every((id) => Object.hasOwn(state.byEnvironment, id)),
-  );
+  const workspacesReady = useConnectedWorkspacesLoaded();
   const expectsPrimary = expectsPrimaryEnvironment();
   const hasNoEnvironments = isReady && environments.length === 0 && !expectsPrimary;
   const [shellWaitExpired, setShellWaitExpired] = useState(false);
