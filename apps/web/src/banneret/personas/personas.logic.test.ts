@@ -2,6 +2,9 @@ import type { PersonaHubGrant, PersonaHubItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  bundleTools,
+  isBundleSettings,
+  toolText,
   dutyLine,
   expiryText,
   grantConditions,
@@ -196,5 +199,40 @@ describe("settings", () => {
     );
     expect(activityLabel({ ...entry, action: "assume" })).toBe("Assumed duty");
     expect(activityLabel({ ...entry, action: "something_new" })).toBe("something new");
+  });
+});
+
+describe("a persona's bundle as it is edited", () => {
+  const row = { name: " release.merge ", repositoryAccess: true, permission: "  " };
+
+  it("keeps a tool's permission only when one is typed", () => {
+    expect(bundleTools([row])).toEqual([{ name: "release.merge", repositoryAccess: true }]);
+    expect(bundleTools([{ ...row, permission: "merge.approve" }])).toEqual([
+      { name: "release.merge", repositoryAccess: true, permission: "merge.approve" },
+    ]);
+  });
+
+  it("saves no list with an unnamed or repeated tool", () => {
+    expect(bundleTools([row, { ...row, name: "" }])).toBeNull();
+    expect(bundleTools([row, { ...row, name: "release.merge" }])).toBeNull();
+  });
+
+  it("shows a reviewer what each tool needs", () => {
+    expect(
+      toolText({ name: "release.merge", repositoryAccess: true, permission: "merge.approve" }),
+    ).toBe("release.merge · works on a repository · needs merge.approve");
+    expect(toolText({ name: "banneret_needs_you", repositoryAccess: false })).toBe(
+      "banneret_needs_you",
+    );
+  });
+
+  it("takes settings only as one JSON object, or none", () => {
+    expect(["", "  ", '{"maxReviewRounds": 2}'].map(isBundleSettings)).toEqual([true, true, true]);
+    expect(["[2]", "2", "null", "{rounds: 2}"].map(isBundleSettings)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });

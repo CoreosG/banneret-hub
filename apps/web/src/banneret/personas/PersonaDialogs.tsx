@@ -12,6 +12,7 @@ import type {
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -28,8 +29,10 @@ import { Textarea } from "../../components/ui/textarea";
 import { useEnvironmentProviders } from "../../state/environments";
 import type { RelayTarget } from "../enrolmentStore";
 import {
+  bundleTools,
   EMPTY_NOTE,
   handlingLabel,
+  isBundleSettings,
   machineModels,
   modelKey,
   modelLines,
@@ -39,6 +42,7 @@ import {
   repositoryLines,
   requestTypeId,
   type ModelChoice,
+  type ToolDraft,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
 
@@ -437,12 +441,16 @@ export function ModelsDialog(props: {
 
 type BundleEdit = Extract<PersonaHubAction, { kind: "saveBundle" }>;
 
-/** Instructions and skills. Saving makes a new version, which waits for approval. */
+/** A key for a new row of an editable list, unused by the rows there. */
+const nextKey = (rows: ReadonlyArray<{ readonly key: number }>) =>
+  1 + Math.max(-1, ...rows.map((row) => row.key));
+
+/** The whole bundle. Saving makes a new version, which waits for approval. */
 export function BundleDialog(props: {
   readonly bundle: NonNullable<PersonaHubSettings["bundle"]>;
   readonly onClose: () => void;
   readonly onSave: (
-    edit: Pick<BundleEdit, "baseHash" | "instructions" | "skills">,
+    edit: Pick<BundleEdit, "baseHash" | "instructions" | "skills" | "tools" | "settings">,
   ) => Promise<PersonaHubResult>;
 }) {
   // The version this edit started from, even if the screen behind reads a newer one.
@@ -451,23 +459,45 @@ export function BundleDialog(props: {
   const [skills, setSkills] = useState(() =>
     props.bundle.skills.map((skill, key) => ({ ...skill, key })),
   );
+  const [drafts, setDrafts] = useState<ReadonlyArray<ToolDraft & { readonly key: number }>>(() =>
+    props.bundle.tools.map(({ name, repositoryAccess, permission = "" }, key) => ({
+      key,
+      name,
+      repositoryAccess,
+      permission,
+    })),
+  );
+  const [settings, setSettings] = useState(props.bundle.settings);
   const id = useId();
+  const tools = bundleTools(drafts);
+  const names = drafts.map((t) => t.name.trim()).filter(Boolean);
+  const repeated = new Set(names).size < names.length;
+  const settingsValid = isBundleSettings(settings);
   const complete =
-    instructions.trim() !== "" && skills.every((s) => s.name.trim() && s.text.trim());
+    instructions.trim() !== "" &&
+    skills.every((s) => s.name.trim() && s.text.trim()) &&
+    tools !== null &&
+    settingsValid;
   const change = (key: number, field: "name" | "text", value: string) =>
     setSkills(skills.map((s) => (s.key === key ? { ...s, [field]: value } : s)));
+  const changeTool = (key: number, edit: Partial<ToolDraft>) =>
+    setDrafts(drafts.map((t) => (t.key === key ? { ...t, ...edit } : t)));
   const { pending, problem, submit } = useSubmit(() =>
-    props.onSave({
-      baseHash,
-      instructions,
-      skills: skills.map(({ name, text }) => ({ name: name.trim(), text })),
-    }),
+    tools === null
+      ? Promise.resolve({ kind: "invalid" })
+      : props.onSave({
+          baseHash,
+          instructions,
+          skills: skills.map(({ name, text }) => ({ name: name.trim(), text })),
+          tools,
+          settings,
+        }),
   );
   return (
     <Frame onClose={props.onClose}>
       <form className="contents" onSubmit={submit}>
         <DialogHeader>
-          <DialogTitle>Instructions and skills</DialogTitle>
+          <DialogTitle>Edit bundle</DialogTitle>
           <DialogDescription>
             Saving makes a new version. The persona uses it once a manager approves it.
           </DialogDescription>
@@ -514,15 +544,75 @@ export function BundleDialog(props: {
               size="sm"
               variant="outline"
               disabled={skills.length >= 50}
-              onClick={() =>
-                setSkills([
-                  ...skills,
-                  { key: 1 + Math.max(-1, ...skills.map((s) => s.key)), name: "", text: "" },
-                ])
-              }
+              onClick={() => setSkills([...skills, { key: nextKey(skills), name: "", text: "" }])}
             >
               Add skill
             </Button>
+            {drafts.map((tool, index) => (
+              <div key={tool.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-tool-${tool.key}`}>Tool {index + 1}</Label>
+                <Input
+                  id={`${id}-tool-${tool.key}`}
+                  value={tool.name}
+                  maxLength={200}
+                  placeholder="banneret_needs_you"
+                  onChange={(event) => changeTool(tool.key, { name: event.target.value })}
+                />
+                <Input
+                  aria-label={`Tool ${index + 1} permission`}
+                  value={tool.permission}
+                  maxLength={100}
+                  placeholder="Permission the person needs (optional)"
+                  onChange={(event) => changeTool(tool.key, { permission: event.target.value })}
+                />
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    aria-label={`Tool ${index + 1} works on a repository`}
+                    checked={tool.repositoryAccess}
+                    onCheckedChange={(checked) =>
+                      changeTool(tool.key, { repositoryAccess: checked === true })
+                    }
+                  />
+                  Works on a repository
+                </label>
+                <Button
+                  className="self-start"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDrafts(drafts.filter((t) => t.key !== tool.key))}
+                >
+                  Remove tool {index + 1}
+                </Button>
+              </div>
+            ))}
+            {repeated && <Problem text="Two tools have the same name." />}
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              disabled={drafts.length >= 200}
+              onClick={() =>
+                setDrafts([
+                  ...drafts,
+                  { key: nextKey(drafts), name: "", repositoryAccess: false, permission: "" },
+                ])
+              }
+            >
+              Add tool
+            </Button>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-settings`}>Settings (JSON)</Label>
+              <Textarea
+                id={`${id}-settings`}
+                value={settings}
+                maxLength={100_000}
+                placeholder={'{ "maxReviewRounds": 2 }'}
+                onChange={(event) => setSettings(event.target.value)}
+              />
+              {!settingsValid && (
+                <Problem text='Write the settings as one JSON object, such as { "maxReviewRounds": 2 }.' />
+              )}
+            </div>
             <Problem text={problem} />
           </div>
         </DialogPanel>

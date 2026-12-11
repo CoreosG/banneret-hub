@@ -16,9 +16,9 @@ Approved PRD · 2026-12-01. Partly built.
   its duty ends. R25 is partly built: a run may use its provider's subagents on the holder's machine.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
-  scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
-  They also edit a persona's name, model list (R4), instructions and skills; an edited bundle is a new version that
-  waits for approval.
+  scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
+  personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
+  skills, tools and settings. An edited bundle is a new version that waits for approval.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R13 is built on the Hub side: tool calls of persona chats, duty runs and their subagent threads reach the audit
   log. Delivery is best effort.
@@ -53,7 +53,9 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: a request type is typed as free text, because the relay lists none.
 - Agent decision, pending review: allowed models are typed one `provider/model` per line, because a manager may
   list models their own machine does not have.
-- Agent decision, pending review: an edit to instructions or skills is saved unapproved, even by a manager who
+- Agent decision, pending review: a tool is typed by name and bundle settings are typed as one JSON object,
+  because the relay lists no tools and fixes no setting names.
+- Agent decision, pending review: an edit to the bundle is saved unapproved, even by a manager who
   could approve it, so approving stays a separate step.
 - Agent decision, pending review: a proposed memory note is decided by someone with `persona.manage`, as R23 and
   the relay require; the duty holder decides one only if they have that permission too.
@@ -68,7 +70,7 @@ Approved PRD · 2026-12-01. Partly built.
   duty at a time and is off at the next.
 - Agent decision, pending review: a verdict is sent without waiting, with a fixed reason unless auto-post is on.
 - Agent decision, pending review: no requirement or mockup places the auto-post switch, so it sits in the Duty card
-  of the persona's page, on the machine that holds the duty.
+  of the persona's page, on the machine that holds the duty and runs the duty loop.
 - Agent decision, pending review: held reports are saved on the holder's machine and come back when the same
   person takes the duty again after a restart; they are posted only when that person chooses **Post report**, and
   releasing or losing the duty deletes them.
