@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Instruction comparisons use only fixed native paths.
+// @effect-diagnostics nodeBuiltinImport:off -- Instruction comparisons use only the paths the provider profiles name.
 import * as NodePath from "node:path";
-import type { SetupSyncView } from "@t3tools/contracts";
+import { setupSyncProviders, type SetupSyncView } from "@t3tools/contracts";
 
 import { safeText } from "./adapters.ts";
 import { nativeFiles } from "./files.ts";
 import { cursorRuleInstructions } from "./markdownFrontmatter.ts";
+import { instructionSources, rulesFolder } from "./profilePaths.ts";
 import { requireUniformLineEndings } from "./textStyle.ts";
 import type { SecretScanner } from "../safety/secretScan.ts";
-import type { Provider } from "./model.ts";
 
 export async function instructionNotices(
   home: string,
@@ -21,16 +21,19 @@ export async function instructionNotices(
   const reader = nativeFiles(null, platform);
   const skips: SetupSyncView["skips"][number][] = [];
   const notices: SetupSyncView["instructions"][number][] = [];
+  type Source = SetupSyncView["instructions"][number]["provider"];
   const skip = (
-    provider: Provider,
+    from: Source,
     id: string,
     reason: SetupSyncView["skips"][number]["reason"],
     detail?: string,
   ) => {
-    if (!skips.some((item) => item.provider === provider && item.id === id))
+    // Only a provider sync copies between has skips. Another one's unreadable file is just left out.
+    const provider = setupSyncProviders.find((each) => each === from);
+    if (provider && !skips.some((item) => item.provider === provider && item.id === id))
       skips.push({ provider, id, reason, ...(detail ? { detail } : {}) });
   };
-  const read = async (path: string, provider: Provider, id = "instructions") => {
+  const read = async (path: string, provider: Source, id = "instructions") => {
     if (!safeText(path) || secrets.has(path)) return undefined;
     try {
       const file = await reader.read(path);
@@ -48,17 +51,7 @@ export async function instructionNotices(
     }
   };
   const canonical = await read(canonicalPath, "codex");
-  const sources: ReadonlyArray<readonly [Provider, string]> = project
-    ? [
-        ["claudeCode", NodePath.join(project, "CLAUDE.md")],
-        ["claudeCode", NodePath.join(project, ".claude", "CLAUDE.md")],
-        ["cursor", NodePath.join(project, ".cursorrules")],
-      ]
-    : [
-        ["claudeCode", NodePath.join(home, ".claude", "CLAUDE.md")],
-        ["codex", NodePath.join(home, ".codex", "AGENTS.md")],
-      ];
-  for (const [provider, path] of sources) {
+  for (const [provider, path] of instructionSources(home, project)) {
     const source = await read(path, provider);
     if (canonical === undefined) continue;
     if (!source?.trim() || source.trim() === canonical?.trim()) continue;
@@ -72,7 +65,7 @@ export async function instructionNotices(
     });
   }
   // Cursor project rules preserve their native scope. Only always-applied text is comparable with AGENTS.md.
-  const rules = NodePath.join(root, ".cursor", "rules");
+  const rules = rulesFolder("cursor", root);
   let remaining = 128;
   async function readRules(folder: string, depth: number) {
     if (depth > 4) throw new Error("unsupported");
@@ -83,7 +76,7 @@ export async function instructionNotices(
       const path = NodePath.join(folder, name);
       if (!safeText(path) || secrets.has(path)) continue;
       if (/\.mdc?$/.test(name)) {
-        const id = `rule:${NodePath.relative(rules, path)}`;
+        const id = `rule:${NodePath.relative(rules!, path)}`;
         const text = await read(path, "cursor", id);
         if (!text?.trim()) continue;
         let rule: string | null;
@@ -122,6 +115,7 @@ export async function instructionNotices(
     }
   }
   try {
+    if (!rules) throw new Error("unsupported");
     await readRules(rules, 0);
   } catch (error) {
     skip("cursor", "rules", (error as Error).message === "protected" ? "protected" : "unsupported");

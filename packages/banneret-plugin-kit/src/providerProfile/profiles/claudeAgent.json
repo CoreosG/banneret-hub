@@ -2,6 +2,10 @@
   "id": "claudeAgent",
   "name": "Claude Code",
   "sources": {
+    "directory-page": {
+      "url": "https://code.claude.com/docs/en/claude-directory",
+      "checked": "2026-12-11"
+    },
     "memory-page": {
       "url": "https://code.claude.com/docs/en/memory",
       "checked": "2026-11-28"
@@ -642,6 +646,16 @@
     "sharedAgentsFolder": {
       "unknown": "The skills page does not mention .agents/skills.",
       "from": ["skills-page"]
+    }
+  },
+  "commands": {
+    "locations": {
+      "value": [
+        { "level": "user", "path": "~/.claude/commands" },
+        { "level": "project", "path": ".claude/commands" }
+      ],
+      "from": ["directory-page", "skills-page"],
+      "note": "Commands were merged into skills. The files keep working."
     }
   },
   "agents": {

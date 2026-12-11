@@ -231,16 +231,19 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
       { skill: string; provider: SetupSyncProvider; served: string | null }
     >();
     for (const provider of saved.providers) {
+      const folder = skillsDir(provider);
+      if (!folder) continue;
       for (const skill of saved.bundle.skills)
-        wanted.set(NodePath.join(skillsDir(provider), skill.name, "SKILL.md"), {
+        wanted.set(NodePath.join(folder, skill.name, "SKILL.md"), {
           skill: skill.name,
           provider,
           served: skill.text,
         });
     }
-    // Files the Hub wrote whose skill has left the set.
+    // Files the Hub wrote whose skill has left the set. With no known folder for a provider there is
+    // no telling what has left it, so its files stay.
     for (const [path, entry] of Object.entries(saved.files))
-      if (!wanted.has(path))
+      if (!wanted.has(path) && skillsDir(entry.provider))
         wanted.set(path, { skill: entry.skill, provider: entry.provider, served: null });
     const plan: Planned[] = [];
     for (const [path, { skill, provider, served }] of wanted) {

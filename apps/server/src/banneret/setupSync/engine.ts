@@ -188,13 +188,12 @@ function storedFile(
             : kind === "prompt" && paths.prompts
               ? NodePath.join(paths.prompts, name + ".md")
               : null;
+    const skill = kind === "skill" && paths.skills ? NodePath.join(paths.skills, name) : null;
     if (kind === "skill") {
-      const prefix = NodePath.join(paths.skills, name) + NodePath.sep;
-      if (!path.startsWith(prefix)) return false;
+      if (!skill || !path.startsWith(skill + NodePath.sep)) return false;
     } else if (path !== expectedPath) return false;
     const executable =
-      kind === "prompt" ||
-      (kind === "skill" && path !== NodePath.join(paths.skills, name, "SKILL.md"));
+      kind === "prompt" || (skill !== null && path !== NodePath.join(skill, "SKILL.md"));
     try {
       return (
         classifyWrite(path, before, after, secrets, item.approval, publishing && executable) ===

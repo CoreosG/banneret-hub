@@ -2,6 +2,10 @@
   "id": "codex",
   "name": "Codex",
   "sources": {
+    "prompts-page": {
+      "url": "https://learn.chatgpt.com/docs/custom-prompts",
+      "checked": "2026-12-11"
+    },
     "agents-md-page": {
       "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
       "checked": "2026-11-28"
@@ -498,6 +502,13 @@
     "sharedAgentsFolder": {
       "value": true,
       "from": ["skills-page"]
+    }
+  },
+  "commands": {
+    "locations": {
+      "value": [{ "level": "user", "path": "~/.codex/prompts" }],
+      "from": ["prompts-page"],
+      "note": "Personal only: the page says they are not shared through a repository."
     }
   },
   "agents": {

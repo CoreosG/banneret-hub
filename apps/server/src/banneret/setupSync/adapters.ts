@@ -1,10 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
-import * as NodePath from "node:path";
 import { editServerTable, parseToml } from "./tomlEdit.ts";
 import { preserveTextStyle, stripBom } from "./textStyle.ts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
+import { permissionFiles, setupPaths } from "./profilePaths.ts";
 
 type Fields = Record<string, unknown>;
 export type FileStamp = { hash: string; mtime: string; mode: number; uid: number; gid: number };
@@ -44,11 +44,12 @@ export interface SetupAdapter {
     home: string,
     project: string | null,
   ): {
-    skills: string;
+    skills: string | null;
     prompts: string | null;
-    servers: string;
-    hooks: string;
-    permissions?: readonly string[];
+    servers: string | null;
+    hooks: string | null;
+    /** Files that only limit the agent. Null: the provider has them, but its profile does not say where. */
+    permissions?: readonly string[] | null;
   };
   readMcp(text: string): { servers: Map<string, Item>; permissions: Map<string, Item> };
   readHooks(text: string): Map<string, Item>;
@@ -525,17 +526,7 @@ function renderHook(text: string | null, value: Portable) {
 export const adapters: readonly SetupAdapter[] = [
   {
     provider: "claudeCode",
-    paths(home, project) {
-      const root = NodePath.join(project ?? home, ".claude");
-      return {
-        skills: NodePath.join(root, "skills"),
-        prompts: NodePath.join(root, "commands"),
-        servers: project
-          ? NodePath.join(project, ".mcp.json")
-          : NodePath.join(home, ".claude.json"),
-        hooks: NodePath.join(root, project ? "settings.local.json" : "settings.json"),
-      };
-    },
+    paths: (home, project) => setupPaths("claudeCode", home, project),
     readMcp: (text) => readMcp(text, "claudeCode"),
     readHooks: hooks,
     renderPermission: (text, value) => renderPermission(text, value, true),
@@ -544,15 +535,7 @@ export const adapters: readonly SetupAdapter[] = [
   },
   {
     provider: "codex",
-    paths(home, project) {
-      const root = NodePath.join(project ?? home, ".codex");
-      return {
-        skills: NodePath.join(project ?? home, ".agents", "skills"),
-        prompts: project ? null : NodePath.join(root, "prompts"),
-        servers: NodePath.join(root, "config.toml"),
-        hooks: NodePath.join(root, "hooks.json"),
-      };
-    },
+    paths: (home, project) => setupPaths("codex", home, project),
     readMcp: (text) => readMcp(text, "codex"),
     readHooks: hooks,
     renderPermission: (text, value) => renderPermission(text, value, false),
@@ -561,21 +544,10 @@ export const adapters: readonly SetupAdapter[] = [
   },
   {
     provider: "cursor",
-    paths(home, project) {
-      const root = NodePath.join(project ?? home, ".cursor");
-      const personal = NodePath.join(home, ".cursor");
-      return {
-        skills: NodePath.join(root, "skills"),
-        prompts: NodePath.join(root, "commands"),
-        servers: NodePath.join(root, "mcp.json"),
-        hooks: NodePath.join(root, "hooks.json"),
-        permissions: [
-          NodePath.join(personal, "cli-config.json"),
-          NodePath.join(personal, "permissions.json"),
-          ...(project ? [NodePath.join(root, "cli.json")] : []),
-        ],
-      };
-    },
+    paths: (home, project) => ({
+      ...setupPaths("cursor", home, project),
+      permissions: permissionFiles("cursor", home, project),
+    }),
     readMcp: (text) => readMcp(text, "cursor"),
     readHooks: cursorHooks,
     renderPermission() {
