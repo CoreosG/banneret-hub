@@ -172,6 +172,60 @@ export function uncontestedWorkspaceOwnerOfKeys(
   return keys.some((key) => key.startsWith("path:") && owners.has(key)) ? owner : null;
 }
 
+export type ProjectFolderMove =
+  /** The records to save; empty when the project is already there. */
+  | { readonly changes: ReadonlyArray<BanneretWorkspace> }
+  /** Workspaces whose repository claim keeps the folder from belonging to the target alone. */
+  | { readonly blockedBy: ReadonlyArray<BanneretWorkspace> };
+
+/**
+ * Moves one project to a workspace (`targetId` null is Default) by writing claims on its folder key
+ * only, so no other project changes workspace and nothing else starts being shared with a company.
+ * A repository claim held elsewhere is left alone, and blocks the move.
+ */
+export function moveProjectFolderClaim(input: {
+  readonly workspaces: ReadonlyArray<BanneretWorkspace>;
+  readonly folder: string;
+  readonly repo?: string | undefined;
+  readonly targetId: string | null;
+  readonly now: string;
+}): ProjectFolderMove {
+  const keys = input.repo === undefined ? [input.folder] : [input.folder, input.repo];
+  const isThere = (workspaces: ReadonlyArray<ClaimSource>) => {
+    const owner = uncontestedWorkspaceOwnerOfKeys(workspaceOwnersByKey(workspaces), keys);
+    return owner !== null && (owner?.id ?? null) === input.targetId;
+  };
+  if (isThere(input.workspaces)) return { changes: [] };
+  const live = input.workspaces.filter((workspace) => !workspace.deleted);
+  const claims = (workspace: BanneretWorkspace, key: string) =>
+    claimsOf(workspace)[key]?.removed === false;
+  // Default has no record: the folder's release is kept on whoever claims the repository.
+  const holdsFolder = live.some((workspace) => claims(workspace, input.folder));
+  const changes = live.flatMap((workspace) => {
+    const target = workspace.id === input.targetId;
+    const releases =
+      !target &&
+      (claims(workspace, input.folder) ||
+        (input.targetId === null &&
+          !holdsFolder &&
+          input.repo !== undefined &&
+          claims(workspace, input.repo)));
+    return target || releases
+      ? [withWorkspaceClaims(workspace, new Map([[input.folder, !target]]), input.now)]
+      : [];
+  });
+  const next = mergeBanneretWorkspaces(input.workspaces, changes);
+  if (isThere(next)) return { changes };
+  return {
+    blockedBy: live.filter(
+      (workspace) =>
+        workspace.id !== input.targetId &&
+        input.repo !== undefined &&
+        claims(workspace, input.repo),
+    ),
+  };
+}
+
 /**
  * Merges copies of workspaces by id: the newest `updatedAt` wins, ties broken deterministically so
  * every client converges. Tombstones are kept.

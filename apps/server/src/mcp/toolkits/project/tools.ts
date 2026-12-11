@@ -104,7 +104,31 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    workspace: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Move the project to this workspace (name, id or `Default`).",
+      }),
+    ),
+    shareWithCompany: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Needed to move it into a company workspace, which shares it. Only if the user asked.",
+      }),
+    ),
   }),
+  success: Schema.Struct({
+    ...Project.fields,
+    workspaceMove: Schema.optional(
+      Schema.Struct({ from: Schema.String, to: Schema.String, changed: Schema.Boolean }),
+    ),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ManagedProjectFolders.ManagedProjectFolders,
+    ServerConfig.ServerConfig,
+    FileSystem.FileSystem,
+    ChildProcessSpawner.ChildProcessSpawner,
+  ],
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ...shared,

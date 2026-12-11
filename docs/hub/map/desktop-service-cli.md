@@ -380,6 +380,9 @@ device, next to the host's name. Running the command again for the same device r
 and reports the time left. On a headless machine with no confirmed device, `banneret device confirm-first`
 offers a device picker and uses the same code check. [Confirmation rules](safety.md#banneret-settings)
 
+`banneret project workspace <project> <workspace>` sets a project's workspace through the running Hub; a company
+workspace needs `--share-with-company`. [Rules](workspaces-and-enrolment.md#setting-one-projects-workspace-from-a-terminal-or-an-agent)
+
 `banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a linked
 environment with sufficient access. Omitting `--project` moves it to No project.
 `banneret orchestrator set <thread> --environment <id> --project <id> [--replace keep]` designates a project
