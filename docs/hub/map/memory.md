@@ -113,8 +113,8 @@ session. Returning to Layered passes the provider's own settings to future sessi
 outside the Hub keep their provider settings.
 
 The server accepts Banneret-only when the machine switch and the workspace's built-in memory are on,
-the workspace keeps the built-in capability, and automatic capture has an available generator. A provider
-reporting an error does not qualify as a capture generator.
+the workspace keeps the built-in capability, automatic capture is on and a [memory model](#memory-models) can
+read a supported provider's chats. A provider reporting an error does not qualify as a memory model.
 Launch also checks the actual thread and provider instance, and requires the applicable secret scanner.
 A launch that cannot use this mode keeps the provider settings. A saved choice is kept if availability
 changes. Confirmed notes and proposals stay in the same store and still pass the existing model-output
@@ -543,9 +543,10 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
 
 With the machine switch on, the shipped defaults check at task end and after every ten authored user messages
 (each full count once, however often that message is reported).
-The turn provider supplies its default text-generation model when it has one. A machine can override triggers
-and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
-source message IDs are retained as capture output. Preferences, and corrections from any chat but a project
+A [memory model](#memory-models) reads the turns of the provider that ran the one that set capture off, and no
+other provider's. With no memory model able to answer, nothing is captured. A machine can override the triggers
+with `banneret/memory-capture.json` in its state directory. Only proposed sentences and source message IDs are
+retained as capture output. Preferences, and corrections from any chat but a project
 orchestrator, are proposed as workspace notes; project facts and references, and a project orchestrator's own
 corrections, as project notes. Captured proposals wait in the main orchestrator's review
 (the Memory panel's pending list there), not in the chat they came from. The review shows file pointers and their path and provider
@@ -725,15 +726,16 @@ same check authorizes changes to limits, models and the roundup.
 ### Memory models
 
 The list does this memory work: [chat summaries](#chat-memory), [rule reminders](#reminder-watcher-and-contradictions),
-finding repeats when candidates are raised, and [idle learning](#idle-learning) (S15, S18). The chat's own model is
-never used as a fallback (S19) [apps/server/src/banneret/memory/memoryModels.ts].
+finding repeats when candidates are raised, [model capture](#model-capture) and [idle learning](#idle-learning)
+(S15, S18). The chat's own model is never used as a fallback (S19)
+[apps/server/src/banneret/memory/memoryModels.ts].
 
 - With no entry listed, the shipped entry runs: the small text model of the provider whose chat is read. It
   sends no chat text to a provider that has not seen it.
 - Same provider only is judged against the provider whose turns are read.
 - An entry is a provider instance or a model API from Settings → Providers
   [apps/server/src/banneret/memory/memoryModelAccess.ts]. A model API counts as remote.
-- [Model capture](#model-capture) and the [workflow review](#workflow-review) do not use the list.
+- The [workflow review](#workflow-review) does not use the list.
 
 ### The memory chip's screens
 
@@ -932,8 +934,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   links: the provider-file call needs an orchestrator chat.
 - Planned, not built. The approved direction removes the "New notes go to" picker. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
-- Task-end and ten-message capture still use the chat's provider, or the override in `memory-capture.json`,
-  not the memory models list.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

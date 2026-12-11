@@ -17,7 +17,13 @@ import { UsageGuard } from "../usageGuard/Guard.ts";
 import { accountKeysOf } from "../usageGuard/rules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
-import { agentAuthored, captureRequest, captureSchema, raiseCaptured } from "./capture.ts";
+import {
+  agentAuthored,
+  captureRequest,
+  captureSchema,
+  providerTurns,
+  raiseCaptured,
+} from "./capture.ts";
 import { readCaptureSettings } from "./captureSettings.ts";
 import { chatMemory } from "./chatMemory.ts";
 import { chatMemoryDir } from "./chatSummary.ts";
@@ -117,16 +123,9 @@ export const setupIdleLearning = Effect.gen(function* () {
     const learned = chats.learned(thread);
     if (!last?.runId || last.id === learned) return "nothing" as const;
     if (yield* agentAuthored(thread, last.runId)) return "nothing" as const;
-    const source = runs.find(({ id }) => id === last.runId)?.providerInstanceId;
-    if (!source) return "nothing" as const;
-    // Only the turns that provider ran, so "Same provider only" holds across a switch.
-    const seen = new Set(
-      runs.filter((run) => run.providerInstanceId === source).map((run) => run.id),
-    );
-    const request = yield* captureRequest(
-      messages.filter((message) => !!message.runId && seen.has(message.runId)),
-      yield* access.secretScan,
-    );
+    const turns = providerTurns(messages, runs, last.runId);
+    if (!turns) return "nothing" as const;
+    const request = yield* captureRequest(turns.messages, yield* access.secretScan);
     if (!request) return "nothing" as const;
     const read = new Set<string>(
       messages.slice(0, messages.findIndex(({ id }) => id === learned) + 1).map(({ id }) => id),
@@ -138,7 +137,7 @@ export const setupIdleLearning = Effect.gen(function* () {
       thread,
       (ask, entry) => ask(entry, { schema: captureSchema, prompt: request.prompt }),
       {
-        source,
+        source: turns.source,
         hold: (entry) =>
           low(entry).pipe(
             Effect.tap((isLow) =>

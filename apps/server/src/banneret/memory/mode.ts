@@ -2,7 +2,6 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   PROVIDER_DISPLAY_NAMES,
   TaskLeaseError,
-  textGeneratorForSelection,
   type BanneretWorkspace,
   type MemoryMode,
   type MemoryProviderImport,
@@ -17,14 +16,14 @@ import * as Option from "effect/Option";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { ServerSettingsService } from "../../serverSettings.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { threadWorkspace } from "../plugins/workspace.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { memoryAccess, workspaceServesMemory } from "./access.ts";
-import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
+import { readCaptureSettings } from "./captureSettings.ts";
 import { safeMemoryPayload, parseImport, isMemoryFileError } from "./files.ts";
+import { hasMemoryModelFor } from "./memoryModels.ts";
 import { installMemoryMode, memoryLaunchSwitch, observedMemoryMode } from "./modeLaunch.ts";
 import { readMemoryMode, writeMemoryMode } from "./modeStore.ts";
 
@@ -77,29 +76,14 @@ const unavailableReason = Effect.fn("MemoryMode.unavailableReason")(function* (
       (instanceId === undefined || provider.instanceId === instanceId),
   );
   if (!supported.length) return "No supported provider is available for this session.";
-  const selection = capture.modelSelection;
-  if (selection) {
-    const serverSettings = yield* (yield* ServerSettingsService).getSettings;
-    const generator = textGeneratorForSelection(serverSettings, selection.instanceId);
-    if (
-      generator
-        ? generator.enabled
-        : providers.some(
-            (provider) =>
-              provider.instanceId === selection.instanceId && mayCaptureWithProvider(provider),
-          )
-    )
-      return null;
-  } else if (
-    supported.some(
-      (provider) =>
-        mayCaptureWithProvider(provider) &&
-        DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver],
-    )
-  ) {
-    return null;
-  }
-  return "Automatic memory capture has no available model.";
+  const modelAvailable = yield* hasMemoryModelFor(
+    supported.map(({ instanceId, driver }) => ({
+      instanceId,
+      driver,
+      model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver],
+    })),
+  );
+  return modelAvailable ? null : "Automatic memory capture has no available model.";
 });
 
 const view = Effect.fn("MemoryMode.view")(function* (

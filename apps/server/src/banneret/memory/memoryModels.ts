@@ -281,6 +281,19 @@ const forWork = Effect.fn("BanneretMemory.models.forWork")(function* (
   return { list, shipped, entries, placed, driver: own?.driver };
 });
 
+/** Whether a memory model could read a chat on any of these providers. */
+export const hasMemoryModelFor = Effect.fn("BanneretMemory.models.has")(function* (
+  chats: ReadonlyArray<ChatProvider>,
+) {
+  const list = yield* readList;
+  for (const chat of chats) {
+    const entries = list.entries.length === 0 ? shippedEntry(chat) : list.entries;
+    const { placed } = yield* place(list, entries, chat.driver, "work");
+    if (placed.some(({ status }) => status === "active")) return true;
+  }
+  return false;
+});
+
 /** The entry that would be asked first for this chat, without asking it. */
 export const nextMemoryModel = Effect.fn("BanneretMemory.models.next")(function* (
   thread: ThreadId,

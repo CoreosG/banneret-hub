@@ -638,8 +638,8 @@ the chat. Orchestrators acknowledge a rule with `banneret_memory_use` or contest
 
 ## Memory models
 
-Chat summaries, rule reminders, repeat finding and idle learning run on the ordered list in
-**Settings → Memory**. With no entry listed they use the small text model of the provider
+Chat summaries, rule reminders, repeat finding, note capture and idle learning run on the ordered
+list in **Settings → Memory**. With no entry listed they use the small text model of the provider
 whose chat is read. **Same provider only** (on by default) keeps chat text with that provider;
 entries from other providers and model APIs are used only when you turn it off. When no entry
 can answer, the work is skipped and the card says so.

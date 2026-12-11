@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RunId,
   type OrchestrationV2ProviderThread,
   ProviderDriverKind,
   type ServerProvider,
@@ -80,7 +81,7 @@ import { modelOutput } from "./modelOutput.ts";
 import { setupMemoryMode } from "./mode.ts";
 import { agentAccess } from "./agentAccess.ts";
 import { layeredIndex } from "./layers.ts";
-import { installMemoryModelAccess, setMemoryModels } from "./memoryModels.ts";
+import { installMemoryModelAccess, memoryModelsView, setMemoryModels } from "./memoryModels.ts";
 import { digestOf } from "./providerFiles.ts";
 import { filesFor, judgeFileMatches, loadedFiles, setupProviderMatching } from "./providerMatch.ts";
 import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
@@ -118,6 +119,43 @@ const reads = {
   getThreadShell: (id: ThreadId) => Effect.succeed(id === threadId ? shell : null),
   getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
 };
+
+/** The run that `message` belongs to, on the provider the chat runs on. */
+const messageRun = {
+  id: shell.activeRunId!,
+  ordinal: 1,
+  status: "completed",
+  providerInstanceId: shell.providerInstanceId,
+} as OrchestrationV2ThreadProjection["runs"][number];
+
+const localModel = { instanceId: ProviderInstanceId.make("local"), model: "small" };
+
+/**
+ * Memory models where only the model API in the settings can answer. `chatDriver` names the provider
+ * the chat runs on; without it no provider is installed.
+ */
+const withModelApi = <A, E, R>(work: Layer.Layer<A, E, R>, chatDriver?: string) =>
+  TextGenerators.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        work,
+        Layer.mock(ProviderInstanceRegistry)({
+          getInstance: (id) =>
+            Effect.succeed(
+              chatDriver && id === shell.providerInstanceId
+                ? ({ snapshot: { getSnapshot: Effect.succeed({ driver: chatDriver }) } } as never)
+                : undefined,
+            ),
+        }),
+        providerGateLayer,
+      ),
+    ),
+  );
+
+const useModelApi = Effect.andThen(
+  setupMemoryModels,
+  setMemoryModels({ entries: [localModel], sameProviderOnly: false }),
+);
 
 const openProfile = (
   baseDir: string,
@@ -492,7 +530,6 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
 it.effect("captures a builder's task in the background and waits for confirmation", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "capture-memory-" });
     const base = yield* resolveBaseDir(undefined).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
@@ -527,15 +564,12 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       },
       [message],
       onThreadRead,
+      [],
+      [],
+      { runs: [messageRun] },
     );
     yield* Effect.gen(function* () {
-      const { stateDir } = yield* ServerConfig;
-      const folder = path.join(stateDir, "banneret");
-      yield* fs.makeDirectory(folder, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(folder, "memory-capture.json"),
-        '{"modelSelection":{"instanceId":"local","model":"small"}}',
-      );
+      yield* useModelApi;
       const capture = yield* setupCapture;
       const event = {
         type: "thread.settled",
@@ -639,13 +673,7 @@ it.effect("captures a builder's task in the background and waits for confirmatio
         ),
       ).toBeDefined();
     }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          work,
-          Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
-          providerGateLayer,
-        ),
-      ),
+      Effect.provide(withModelApi(work)),
       Effect.provideService(FetchHttpClient.Fetch, model),
     );
   }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
@@ -653,7 +681,7 @@ it.effect("captures a builder's task in the background and waits for confirmatio
 
 /** A model API that answers a capture with one rule citing `source`. */
 const captureModel = (source: string) =>
-  vi.fn(async () =>
+  vi.fn(async (_url: unknown, _init?: RequestInit) =>
     Response.json({
       choices: [
         {
@@ -689,13 +717,16 @@ it.effect("captures after every tenth message the person typed, once", () =>
         throw new Error("Private capture requested a relay.");
       },
       messages,
+      undefined,
+      [],
+      [],
+      { runs: [messageRun] },
     );
     yield* Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig;
       const config = path.join(stateDir, "banneret", "memory-capture.json");
       yield* fs.makeDirectory(path.dirname(config), { recursive: true });
-      const select = '"modelSelection":{"instanceId":"local","model":"small"}';
-      yield* fs.writeFileString(config, `{${select}}`);
+      yield* useModelApi;
       yield* rpcHandlers["memory.setSetting"]({ enabled: true });
       yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
       const capture = yield* setupCapture;
@@ -723,8 +754,11 @@ it.effect("captures after every tenth message the person typed, once", () =>
       // The same message reported again, as when it is steered in, is not read twice.
       yield* arrived(typed(10));
       expect(model).toHaveBeenCalledTimes(1);
-      // The count is a setting.
-      yield* fs.writeFileString(config, `{${select},"userMessages":4}`);
+      // The count is a setting. A model named in an older file is ignored.
+      yield* fs.writeFileString(
+        config,
+        '{"userMessages":4,"modelSelection":{"instanceId":"gone","model":"old"}}',
+      );
       messages.push(typed(11));
       yield* arrived(typed(11));
       expect(model).toHaveBeenCalledTimes(1);
@@ -732,13 +766,79 @@ it.effect("captures after every tenth message the person typed, once", () =>
       yield* arrived(typed(12));
       expect(model).toHaveBeenCalledTimes(2);
     }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          work,
-          Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
-          providerGateLayer,
-        ),
-      ),
+      Effect.provide(withModelApi(work)),
+      Effect.provideService(FetchHttpClient.Fetch, model),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
+
+it.effect("captures on the memory models, from the turns of one provider only", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "listed-memory-" });
+    const base = yield* resolveBaseDir(undefined).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+    const earlier: OrchestrationV2ConversationMessage = {
+      ...message,
+      id: MessageId.make("before-the-switch"),
+      runId: RunId.make("run:other-provider"),
+      text: "Said while another provider ran the chat.",
+    };
+    const model = captureModel(message.id);
+    const work = openProfile(
+      base,
+      () => {
+        throw new Error("Private capture requested a relay.");
+      },
+      [earlier, message],
+      undefined,
+      [],
+      [],
+      {
+        runs: [
+          { ...messageRun, id: earlier.runId!, providerInstanceId: ProviderInstanceId.make("old") },
+          messageRun,
+        ],
+      },
+    );
+    yield* Effect.gen(function* () {
+      yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      yield* saveThreadMemory(threadId, ["chat", "workspace"]);
+      yield* setupMemoryModels;
+      const capture = yield* setupCapture;
+      const settled = capture({
+        type: "thread.settled",
+        id: EventId.make("settled"),
+        threadId,
+        occurredAt: shell.updatedAt,
+        payload: idleThreadProjection(shell).thread,
+      });
+      const gone = { instanceId: ProviderInstanceId.make("gone"), model: "small" };
+      // No entry can answer: nothing is sent, and the person is told.
+      yield* setMemoryModels({ entries: [gone], sameProviderOnly: false });
+      yield* settled;
+      expect(model).not.toHaveBeenCalled();
+      expect((yield* memoryModelsView(undefined)).warning).not.toBeNull();
+      // Same provider only: another provider's model is not given the chat.
+      yield* setMemoryModels({ entries: [localModel], sameProviderOnly: true });
+      yield* settled;
+      expect(model).not.toHaveBeenCalled();
+      expect((yield* memoryModelsView(threadId)).entries[0]).toMatchObject({
+        status: "skipped",
+        reason: expect.stringContaining("Another provider than this chat's"),
+      });
+      // The first entry cannot answer, so the next one does.
+      yield* setMemoryModels({ entries: [gone, localModel], sameProviderOnly: false });
+      yield* settled;
+      expect(model).toHaveBeenCalledOnce();
+      const body = model.mock.calls[0]![1]!.body;
+      const sent = yield* Effect.promise(() => new Response(body).text());
+      expect(sent).toContain(message.text);
+      expect(sent).not.toContain(earlier.text);
+    }).pipe(
+      Effect.provide(withModelApi(work, "claudeAgent")),
       Effect.provideService(FetchHttpClient.Fetch, model),
     );
   }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
@@ -848,7 +948,7 @@ const memoryModeProfile = Effect.gen(function* () {
     installed: true,
   } as ServerProvider;
   const providers = [healthy];
-  const profile = openProfile(
+  const work = openProfile(
     home,
     () => {
       throw new Error("Personal and Solo need no relay.");
@@ -865,6 +965,21 @@ const memoryModeProfile = Effect.gen(function* () {
         status: "active",
       } as OrchestrationV2ProviderThread,
     ],
+  );
+  // Banneret-only needs a memory model that can capture: here the shipped one, on this provider.
+  const profile = Layer.effectDiscard(setupMemoryModels).pipe(
+    Layer.provide(TextGenerators.layer),
+    Layer.provide(
+      Layer.mock(ProviderInstanceRegistry)({
+        getInstance: () =>
+          Effect.succeed({
+            snapshot: { getSnapshot: Effect.sync(() => providers[0]!) },
+            textGeneration: { runStructured: () => Effect.fail("No answer.") },
+          } as never),
+      }),
+    ),
+    Layer.provide(providerGateLayer),
+    Layer.provideMerge(work),
   );
   const launch = () =>
     claudeMemoryLaunch(threadId, { instanceId }, { providerSessionId: sessionId });
