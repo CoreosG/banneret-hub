@@ -134,9 +134,14 @@ jobs:
         working-directory: packages/ssh
         run: vp test run --config ../../vite.config.ts --dir .
 
+      # Also upstream-owned tests that fork changes have broken unseen: a new project tool lookup the
+      # two project mocks lacked, and new CLI commands the feedback list left out.
       - name: Server relay and workspace tests
         working-directory: apps/server
-        run: vp test run src/banneret/ src/provider/AgentContextBudget.test.ts
+        run: >-
+          vp test run src/banneret/ src/provider/AgentContextBudget.test.ts
+          src/mcp/linkOrigin.test.ts src/peer/PeerForwarding.test.ts
+          src/feedback/FeedbackReport.test.ts
 
       - name: Handoff refusal releases the source thread
         working-directory: apps/server
