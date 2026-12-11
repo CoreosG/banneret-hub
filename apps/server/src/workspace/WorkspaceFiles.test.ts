@@ -41,6 +41,7 @@ import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { Features } from "../banneret/Features.ts";
+import { repositoryTextAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -192,6 +193,45 @@ const layerReadRoute = HttpRouter.add(
   }),
 );
 
+// Searches file contents as `projects.searchContents` does.
+const layerSearchRoute = HttpRouter.add(
+  "POST",
+  "/test-search",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as { cwd: string };
+    const entries = yield* WorkspaceEntries.WorkspaceEntries;
+    return yield* entries
+      .searchContents({
+        cwd: input.cwd,
+        query: "work",
+        limit: 50,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      })
+      .pipe(
+        Effect.map(({ matches }) =>
+          HttpServerResponse.jsonUnsafe({ lines: matches.map((match) => match.lineContent) }),
+        ),
+        Effect.catch((error) =>
+          Effect.succeed(HttpServerResponse.jsonUnsafe({ error: error._tag })),
+        ),
+      );
+  }),
+);
+
+// What review diffs, thread diffs and pull request diffs ask before they send a patch.
+const layerDiffRoute = HttpRouter.add(
+  "POST",
+  "/test-diff-allowed",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as { cwd: string };
+    return HttpServerResponse.jsonUnsafe({ allowed: yield* repositoryTextAllowed(input.cwd) });
+  }),
+);
+
 // Signs one of upstream's asset links, as `assets.createUrl` does once it knows the workspace.
 const layerAssetUrlRoute = HttpRouter.add(
   "POST",
@@ -220,6 +260,8 @@ const app = HttpRouter.toWebHandler(
     layerFileRpcRoute,
     layerAssetUrlRoute,
     layerReadRoute,
+    layerSearchRoute,
+    layerDiffRoute,
     layerAssetRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
@@ -345,9 +387,9 @@ it("rejects signing and redeeming uploads to a disabled workspace while Personal
 });
 
 describe("a company's file transfer lock", () => {
-  const signIn = async () => {
+  const signIn = async (parent = cwd) => {
     companyKind = "enterprise";
-    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "enterprise-")));
+    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(parent, "enterprise-")));
     NodeFS.writeFileSync(NodePath.join(companyRoot, "report.txt"), "company work");
     const registered = await app.handler(
       new Request(base + "/test-workspaces", { method: "POST" }),
@@ -374,6 +416,70 @@ describe("a company's file transfer lock", () => {
     return (await response.json()) as { contents?: string; error?: string };
   };
   const folder = () => NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "folder-")));
+  const post = async <T>(route: string, root: string) => {
+    const response = await app.handler(
+      new Request(base + route, { method: "POST", body: JSON.stringify({ cwd: root }) }),
+    );
+    return (await response.json()) as T;
+  };
+  const search = (root: string) =>
+    post<{ lines?: ReadonlyArray<string>; error?: string }>("/test-search", root);
+  const diffAllowed = async (root: string) =>
+    (await post<{ allowed: boolean }>("/test-diff-allowed", root)).allowed;
+  const locked = { error: "WorkspaceContentLockedError" };
+
+  it("keeps a locked file's text out of search results", async () => {
+    try {
+      const outer = folder();
+      const { cwd: company } = await signIn(outer);
+      const unrelated = folder();
+      NodeFS.writeFileSync(NodePath.join(unrelated, "mine.txt"), "my own work");
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await search(company)).toEqual({ lines: ["company work"] });
+      expect(await search(outer)).toEqual({ lines: ["company work"] });
+
+      companyTransfersOn = false;
+      expect(await search(company)).toEqual(locked);
+      // One locked project inside the searched folder refuses the whole search.
+      expect(await search(outer)).toEqual(locked);
+      expect(await search(unrelated)).toEqual({ lines: ["my own work"] });
+
+      // The lock of the company that provides the machine covers every folder.
+      hostUnlocked = false;
+      expect(await search(unrelated)).toEqual(locked);
+
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await search(company)).toEqual({ lines: ["company work"] });
+    } finally {
+      reset();
+    }
+  });
+
+  it("refuses a diff taken anywhere in a repository that holds a locked file", async () => {
+    try {
+      const repository = folder();
+      NodeFS.mkdirSync(NodePath.join(repository, ".git"));
+      const beside = NodePath.join(repository, "beside");
+      NodeFS.mkdirSync(beside);
+      const { cwd: company } = await signIn(repository);
+      const unrelated = folder();
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await diffAllowed(beside)).toBe(true);
+
+      companyTransfersOn = false;
+      expect(await diffAllowed(company)).toBe(false);
+      // The diff of a folder shows the whole repository, so a locked sibling refuses it too.
+      expect(await diffAllowed(beside)).toBe(false);
+      expect(await diffAllowed(unrelated)).toBe(true);
+      hostUnlocked = false;
+      expect(await diffAllowed(unrelated)).toBe(false);
+
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await diffAllowed(company)).toBe(true);
+    } finally {
+      reset();
+    }
+  });
 
   it("does not reach the person's own machine, even in a company project", async () => {
     try {

@@ -426,8 +426,9 @@ it.live("does not start with a malformed pool host ID", () =>
   }).pipe(Effect.scoped),
 );
 
-// The transfer check reads references, on the asset route and in `projects.readFile`. Without their
-// wiring a company machine cannot tell who owns a file or who provides it, and refuses everything.
+// The transfer check reads references: on the asset route, in `projects.readFile`, in content search
+// and on every diff, including the pull request diff's own HTTP route. Without their wiring a company
+// machine cannot tell who owns a file or who provides it, and refuses everything.
 it.live("sends files from a company machine once the company's relay lists it", () =>
   Effect.gen(function* () {
     const fake = yield* Effect.acquireRelease(
@@ -451,14 +452,28 @@ it.live("sends files from a company machine once the company's relay lists it", 
       Effect.promise(() => bootPoolHost()),
       (booted) => Effect.promise(() => stopServer(booted)),
     );
-    const protocol = yield* webSocketProtocol(server);
     const project = NodePath.join(server.home, "project");
     const shot = NodePath.join(project, "shot.png");
+    const notes = NodePath.join(project, "notes.txt");
     yield* Effect.promise(async () => {
       await NodeFSP.mkdir(project);
       await NodeFSP.writeFile(shot, "preview");
-      await NodeFSP.writeFile(NodePath.join(project, "notes.txt"), "notes");
+      await NodeFSP.writeFile(notes, "notes\n");
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeUtil.promisify(NodeChildProcess.execFile)("git", ["-C", project, ...args]);
+      await git("init", "--quiet");
+      await git("remote", "add", "origin", "https://github.com/example/example.git");
+      await git("add", ".");
+      await git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one");
+      await NodeFSP.writeFile(notes, "notes\nchanged line\n");
     });
+    const bearer = yield* Effect.promise(() => desktopBearer(server));
+    const protocol = yield* webSocketProtocol(server, bearer);
+    const pullRequest = {
+      projectId: ProjectId.make("preview"),
+      repository: "example/example",
+      number: 1,
+    };
     yield* Effect.gen(function* () {
       const client = yield* RpcClient.make(WsRpcGroup);
       yield* client[WS_METHODS.projectsMutate]({
@@ -475,14 +490,50 @@ it.live("sends files from a company machine once the company's relay lists it", 
         return (yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl))).status;
       });
       const read = client[WS_METHODS.projectsReadFile]({ cwd: project, relativePath: "notes.txt" });
+      const search = client[WS_METHODS.projectsSearchContents]({
+        cwd: project,
+        query: "changed",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      const diff = client[WS_METHODS.reviewGetDiffPreview]({ cwd: project });
+      const diffContents = client[WS_METHODS.pullRequestsDiffFileContents]({
+        ...pullRequest,
+        changeType: "change",
+        oldPath: "notes.txt",
+        newPath: "notes.txt",
+      });
+      // Without a signed-in forge the diff itself fails, so only the reason is compared.
+      const httpDiffReason = Effect.promise(async () => {
+        const response = await fetch(`${server.origin}/api/pull-requests/diff`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            "content-type": "application/json",
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
+          body: JSON.stringify(pullRequest),
+        });
+        return ((await response.json()) as { reason?: string }).reason;
+      });
 
       // No company has been joined, so nobody provides this machine yet.
       expect(yield* preview).toBe(403);
       expect(yield* Effect.flip(read)).toMatchObject({ failure: "company_locked" });
+      expect(yield* Effect.flip(search)).toMatchObject({ failure: "company_locked" });
+      expect(yield* Effect.flip(diff)).toMatchObject({ reason: "company_locked" });
+      expect(yield* Effect.flip(diffContents)).toMatchObject({ reason: "company_locked" });
+      expect(yield* httpDiffReason).toBe("company_locked");
 
       yield* joinRelay(client, fake.url);
       expect(yield* preview).toBe(200);
-      expect(yield* read).toMatchObject({ contents: "notes" });
+      expect(yield* read).toMatchObject({ contents: "notes\nchanged line\n" });
+      expect((yield* search).matches.map((match) => match.lineContent)).toEqual(["changed line"]);
+      expect(JSON.stringify((yield* diff).sources)).toContain("changed line");
+      expect(yield* Effect.flip(diffContents)).not.toMatchObject({ reason: "company_locked" });
+      expect(yield* httpDiffReason).not.toBe("company_locked");
     }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),
 );

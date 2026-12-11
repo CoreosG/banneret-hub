@@ -126,5 +126,19 @@ export const ReviewDiffPreviewResult = Schema.Struct({
 });
 export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
 
-export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);
+/** The company that provides this machine has locked file transfer, so no diff text is sent. */
+export class ReviewDiffLockedError extends Schema.TaggedError<ReviewDiffLockedError>()(
+  "ReviewDiffLockedError",
+  { reason: Schema.Literal("company_locked"), cwd: Schema.String },
+) {
+  override get message(): string {
+    return "Your company has locked file transfer, so this diff cannot be shown.";
+  }
+}
+
+export const ReviewDiffPreviewError = Schema.Union([
+  VcsError,
+  GitCommandError,
+  ReviewDiffLockedError,
+]);
 export type ReviewDiffPreviewError = typeof ReviewDiffPreviewError.Type;
