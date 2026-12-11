@@ -295,6 +295,7 @@ export const layerExecutor: Layer.Layer<
                 providerSessionId: request.providerSessionId,
                 providerThreadId: request.providerThreadId,
                 providerTurnId: request.providerTurnId,
+                requestedAt: DateTime.makeUnsafe(effect.createdAt),
                 ...(request.subagent === undefined
                   ? {}
                   : {

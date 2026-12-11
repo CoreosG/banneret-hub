@@ -159,12 +159,22 @@ const stopEarlierBackgroundWork = ({
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const sink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:background-work-stop");
-      // This provider never confirms Stop, so Stop gives up waiting at its bound.
+      // This provider accepts Stop and never ends the turn, so Stop stays pending for the grace
+      // period. Force stop then settles the run.
       const drainUnconfirmedStop = Effect.gen(function* () {
         const drained = yield* Effect.forkChild(worker.drain());
         yield* Queue.take(interruptCalls);
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("30 seconds");
         yield* Fiber.join(drained);
+        const [turn] = (yield* orchestrator.getThreadProjection(threadId)).providerTurns;
+        yield* orchestrator.dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("force-stop-settle"),
+          threadId,
+          providerThreadId: turn!.providerThreadId,
+          providerTurnId: turn!.id,
+        });
+        yield* worker.drain();
       });
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(

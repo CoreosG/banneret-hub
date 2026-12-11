@@ -12,11 +12,13 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -25,6 +27,9 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
+/** How long a Stop may stay pending before Force stop is offered, and before Pause forces it. */
+export const STOP_GRACE_MS = 30 * 1000;
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -45,7 +50,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
-    /** The provider never confirmed the stop; Force stop is the way out. */
+    /** The turn has not ended in the grace period after Stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -64,6 +69,8 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
+    /** When the user asked; the grace period counts from here. */
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<
     void | ProviderAdapter.ProviderAdapterV2SubagentOutcome,
     ProviderTurnControlError
@@ -220,11 +227,11 @@ export const layer: Layer.Layer<
       return { context, providerThread: interruptProviderThread, providerTurn, session };
     });
 
-    const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
+    const isSettled = (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
-    ) {
-      const isSettled = projections
+    ) =>
+      projections
         .getProviderControlContext(threadId, target)
         .pipe(
           Effect.map(
@@ -232,14 +239,19 @@ export const layer: Layer.Layer<
               providerTurn?.status !== "running" && attempt?.status !== "running",
           ),
         );
+
+    const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
+      threadId: ThreadId,
+      target: ProjectionStore.ProjectionProviderControlTarget,
+    ) {
       const afterSequence = yield* eventSink.latestSequence({ threadId });
-      if (yield* isSettled) return;
+      if (yield* isSettled(threadId, target)) return;
       yield* eventSink.stream({ threadId, afterSequence }).pipe(
         Stream.filter(
           ({ event }) =>
             event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
         ),
-        Stream.mapEffect(() => isSettled),
+        Stream.mapEffect(() => isSettled(threadId, target)),
         Stream.takeUntil((settled) => settled),
         Stream.runDrain,
       );
@@ -312,36 +324,69 @@ export const layer: Layer.Layer<
                 : { requestedAt: input.subagent.requestedAt }),
             });
           }
+          const askedAt =
+            input.requestedAt === undefined
+              ? yield* Clock.currentTimeMillis
+              : DateTime.toEpochMillis(input.requestedAt);
           // Settled turns still reach adapters, which alone know whether background work remains.
-          yield* session.value
+          const unanswered = yield* session.value
             .interruptTurn({
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
               requestRuntimeRestart: true,
             })
             .pipe(
+              Effect.as(undefined),
               Effect.catchTags({
-                ProviderAdapterInterruptTimeoutError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "interrupt",
-                      providerTurnId: input.providerTurnId,
-                      unresponsive: true,
-                      cause,
-                    }),
-                  ),
+                ProviderAdapterInterruptTimeoutError: (cause) => Effect.succeed(cause),
               }),
             );
-          if (loaded.providerTurn.status === "running") {
+          const running = loaded.providerTurn.status === "running";
+          const { runAttemptId } = loaded.providerTurn;
+          const target = {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
+          };
+          if (running && unanswered === undefined) {
             // Let native terminal ingestion finalize the attempt before the Stop follow-up repairs it.
-            const { runAttemptId } = loaded.providerTurn;
-            yield* awaitSettled(input.threadId, {
-              providerThreadId: input.providerThreadId,
-              providerTurnId: input.providerTurnId,
-              ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
-            }).pipe(Effect.timeoutOption("2 seconds"));
+            yield* awaitSettled(input.threadId, target).pipe(Effect.timeoutOption("2 seconds"));
           }
+          // Accepting Stop does not end the turn. It is over once the provider ends it or its
+          // session closes. A settled turn has nothing to watch, so only silence keeps it pending.
+          // The session knows a turn by its run's ordinal.
+          const runOrdinal = running
+            ? (yield* projections.getThreadRecords(input.threadId, ["runs"])).runs.find(
+                (run) => run.activeAttemptId === runAttemptId,
+              )?.ordinal
+            : undefined;
+          const pending = !running
+            ? Effect.succeed(unanswered !== undefined)
+            : runOrdinal === undefined
+              ? Effect.succeed(false)
+              : Effect.zipWith(
+                  isSettled(input.threadId, target),
+                  sessions.isTurnOpen({
+                    providerSessionId: input.providerSessionId,
+                    providerThreadId: input.providerThreadId,
+                    runOrdinal,
+                  }),
+                  (settled, open) => !settled && open,
+                );
+          if (!(yield* pending)) return;
+          const remaining = askedAt + STOP_GRACE_MS - (yield* Clock.currentTimeMillis);
+          const ended = yield* pending.pipe(
+            Effect.repeat({ while: (still) => still, schedule: Schedule.spaced("500 millis") }),
+            Effect.timeoutOption(Math.max(0, remaining)),
+          );
+          if (Option.isSome(ended) || !(yield* pending)) return;
+          return yield* new ProviderTurnControlError({
+            threadId: input.threadId,
+            operation: "interrupt",
+            providerTurnId: input.providerTurnId,
+            unresponsive: true,
+            cause: unanswered ?? "The provider accepted Stop but has not ended the turn.",
+          });
         },
         (effect, input) =>
           effect.pipe(
