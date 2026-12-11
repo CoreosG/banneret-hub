@@ -33,6 +33,7 @@ import {
   refusalMessage,
   tierChoices,
   tierLabel,
+  toolText,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
 
@@ -141,11 +142,17 @@ export function PersonaSettingsView(props: {
                     </span>
                   </div>
                 ))}
-                <p className="text-muted-foreground">
-                  {bundle.tools.length === 0
-                    ? "No extra tools."
-                    : `Tools: ${bundle.tools.join(", ")}`}
-                </p>
+                {bundle.tools.length === 0 ? (
+                  <p className="text-muted-foreground">No extra tools.</p>
+                ) : (
+                  <ul aria-label="Tools" className="text-muted-foreground">
+                    {bundle.tools.map((tool) => (
+                      <li key={tool.name} className="break-words">
+                        {toolText(tool)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {bundle.settings && (
                   <pre className="overflow-x-auto text-muted-foreground text-xs">
                     {bundle.settings}
@@ -164,7 +171,7 @@ export function PersonaSettingsView(props: {
                 disabled={busy}
                 onClick={() => setDialog("bundle")}
               >
-                Edit instructions and skills
+                Edit bundle
               </Button>
             )}
             {pending && (
@@ -236,12 +243,32 @@ export function PersonaSettingsView(props: {
           detail={
             <>
               Human approval applies unless a role rule changes it.
-              {settings.rules.map((rule) => (
-                <span key={`${rule.requestType}/${rule.role}`} className="block">
-                  {rule.requestType} · {roles.find(({ id }) => id === rule.role)?.name ?? rule.role}{" "}
-                  · {handlingLabel[rule.handling]}
-                </span>
-              ))}
+              {settings.rules.map((rule) => {
+                const role = roles.find(({ id }) => id === rule.role)?.name ?? rule.role;
+                return (
+                  <span
+                    key={`${rule.requestType}/${rule.role}`}
+                    className="flex flex-wrap items-center gap-x-2"
+                  >
+                    <span>
+                      {rule.requestType} · {role} · {handlingLabel[rule.handling]}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`Remove rule ${rule.requestType} for ${role}`}
+                      onClick={() =>
+                        void save({
+                          removeRule: { requestType: rule.requestType, role: rule.role },
+                        })
+                      }
+                    >
+                      Remove
+                    </Button>
+                  </span>
+                );
+              })}
             </>
           }
         >

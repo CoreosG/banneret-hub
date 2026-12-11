@@ -7,6 +7,7 @@ import {
   type PersonaBundle,
   PersonaCatalog,
   PersonaResult,
+  PersonaHubBundleSettings,
   type PersonaCommand,
   type PersonaFeature,
   type PersonaHubAction,
@@ -127,6 +128,7 @@ const sha256 = (text: string) =>
 /** A bundle's settings as the manager reads them; empty when it has none. */
 const settingsText = (settings: object) =>
   Object.keys(settings).length > 0 ? JSON.stringify(settings, null, 2) : "";
+const decodeBundleSettings = Schema.decodeUnknownOption(PersonaHubBundleSettings);
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
 const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
@@ -587,7 +589,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           hash: content.bundleHash,
           instructions: content.bundle.instructions,
           skills: content.bundle.skills,
-          tools: content.bundle.tools.map(({ name }) => name),
+          tools: content.bundle.tools,
           settings: settingsText(content.bundle.settings),
         },
         proposals: memory.items.map(({ id, text, operator }) => ({
@@ -623,7 +625,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
     // A tier is a place in the model list, so the list cannot be shorter than it.
     if (typeof tier === "number" && tier > models.length)
       return yield* refused({ kind: "invalid" });
-    const { rule } = change;
+    const { rule, removeRule } = change;
+    // A new rule replaces the one for its request type and role.
+    const kept = config.requestPolicies.filter((policy) =>
+      [rule, removeRule].every(
+        (gone) => policy.requestType !== gone?.requestType || policy.role !== gone.role,
+      ),
+    );
     yield* send(
       personaId,
       {
@@ -634,14 +642,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           models,
           ...(tier !== undefined && tier !== null && { minimumTier: tier }),
           repositories: change.repositories ?? config.repositories,
-          requestPolicies: rule
-            ? [
-                ...config.requestPolicies.filter(
-                  (other) => other.requestType !== rule.requestType || other.role !== rule.role,
-                ),
-                rule,
-              ]
-            : config.requestPolicies,
+          requestPolicies: rule ? [...kept, rule] : kept,
           bufferWhileHeld: change.bufferWhileHeld ?? config.bufferWhileHeld,
           showUsage: change.showUsage ?? config.showUsage,
         },
@@ -652,10 +653,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     return yield* settings(personaId);
   });
 
-  /**
-   * A new version of the bundle with edited instructions and skills; its tools and settings stay.
-   * Nobody runs it until a manager approves it.
-   */
+  /** A new version of the bundle as edited. Nobody runs it until a manager approves it. */
   const saveBundle = Effect.fn("BanneretPersonas.saveBundle")(function* (
     personaId: string,
     edit: Extract<PersonaHubAction, { kind: "saveBundle" }>,
@@ -663,17 +661,14 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const versions = yield* send(personaId, { op: "bundles" }, "bundles");
     const newest = versions.items.at(-1);
     if (newest?.bundleHash !== edit.baseHash) return yield* refused({ kind: "changed" });
-    const { bundle } = yield* send(
-      personaId,
-      { op: "read_bundle", bundleHash: edit.baseHash },
-      "bundle_content",
-    );
+    const settingsEdit = edit.settings.trim()
+      ? decodeBundleSettings(edit.settings)
+      : Option.some({});
+    if (Option.isNone(settingsEdit)) return yield* refused({ kind: "invalid" });
+    const { instructions, skills, tools } = edit;
     const stored = yield* send(
       personaId,
-      {
-        op: "put_bundle",
-        bundle: { ...bundle, instructions: edit.instructions, skills: edit.skills },
-      },
+      { op: "put_bundle", bundle: { instructions, skills, tools, settings: settingsEdit.value } },
       "bundle",
       typed,
     );

@@ -589,6 +589,11 @@ describe("persona settings", () => {
         rules: [rule],
         repositories: ["github.com/example-org/docs"],
       });
+      // Removing a rule takes only the one for that request type and role.
+      const other = { ...rule, role: "persona_operator" };
+      yield* save({ rule: other });
+      const { requestType, role } = rule;
+      expect(settingsOf(yield* save({ removeRule: { requestType, role } })).rules).toEqual([other]);
       expect(settingsOf(yield* save({ minimumTier: null })).minimumTier).toBeNull();
       expect(yield* save({ repositories: ["not a repository"] })).toEqual({ kind: "invalid" });
     }),
@@ -617,7 +622,7 @@ describe("persona settings", () => {
     }),
   );
 
-  it.effect("saves edited instructions and skills as a new version that waits for approval", () =>
+  it.effect("saves an edited bundle as a new version that waits for approval", () =>
     Effect.gen(function* () {
       const { people } = yield* company();
       const { ada, ria } = people;
@@ -626,7 +631,16 @@ describe("persona settings", () => {
         settingsOf,
       );
       const before = yield* read;
-      const save = (instructions: string, baseHash: string, as = ada) =>
+      const tools = [
+        { name: "banneret_needs_you", repositoryAccess: false },
+        { name: "release.merge", repositoryAccess: true, permission: "merge.approve" },
+      ];
+      const save = (
+        instructions: string,
+        baseHash: string,
+        as = ada,
+        settings = '{"maxReviewRounds":3}',
+      ) =>
         Effect.promise(() =>
           as.run({
             kind: "saveBundle",
@@ -634,6 +648,8 @@ describe("persona settings", () => {
             baseHash,
             instructions,
             skills: [{ name: "Release notes", text: "Compare them with the tag." }],
+            tools,
+            settings,
           }),
         );
       const first = before.bundle!;
@@ -646,10 +662,15 @@ describe("persona settings", () => {
         bundle: {
           instructions: "Check the dates.",
           skills: [{ name: "Release notes" }],
-          tools: first.tools,
-          settings: first.settings,
+          tools,
+          settings: '{\n  "maxReviewRounds": 3\n}',
         },
       });
+      // Settings that are not one JSON object store nothing.
+      for (const settings of ["[3]", "rounds: 3"])
+        expect(yield* save("Check the tags.", saved.bundle!.hash, ada, settings)).toEqual({
+          kind: "invalid",
+        });
       // An edit that started from the version before is not allowed to replace this one.
       expect(yield* save("Check the links.", first.hash)).toEqual({ kind: "changed" });
       expect((yield* read).bundle?.instructions).toBe("Check the dates.");
@@ -667,6 +688,8 @@ describe("persona settings", () => {
             baseHash,
             instructions,
             skills: [],
+            tools: [],
+            settings: "",
           }),
         );
       const hash = settingsOf(
