@@ -4,9 +4,8 @@
 
 Approved PRD · 2026-12-01. Partly built. The manifest field, the Hub's and the checker's ranges, the checker's
 warning and the policy page ([plugin contract versions](../../banneret/plugin-contract-versions.md)) are built and
-folded into [map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md); criteria 1 to 5 pass. Not built:
-the relay's range and source-check warning (R3, R4), and the warning on screen in the Hub's Solo plugin list (R4;
-the server already returns it).
+folded into [map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md); criteria 1 to 5 pass. The Hub's
+Solo plugin list shows the warning (R4). Not built: the relay's range and source-check warning (R3, R4).
 
 - Agent decision, pending review: a Solo plugin saved before `contractVersion` existed keeps working; the field is required only when a plugin is added.
 - Agent decision, pending review: a saved Solo plugin whose version leaves the range stays listed and removable, but threads do not get it.

@@ -10,6 +10,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import {
+  PluginVersionBadge,
+  PluginVersionNote,
+  PluginVersionRefusedError,
+  pluginDate,
+} from "./PluginVersionNotice";
 
 const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "List Solo plugins",
@@ -38,10 +44,14 @@ function Plugins({
       description: string;
       auth: string;
       capabilities: readonly string[];
+      warning?: string;
+      versionStatus?: "retiring" | "refused";
+      worksUntil?: string;
     }>
   >([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const [versionRefused, setVersionRefused] = useState(false);
   const endpoint = useRef<HTMLInputElement>(null);
   const manifest = useRef<HTMLInputElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -63,6 +73,7 @@ function Plugins({
   async function save(source?: string) {
     setBusy(true);
     setError("");
+    setVersionRefused(false);
     try {
       const result = source
         ? await runAtomCommand(appAtomRegistry, remove, {
@@ -81,14 +92,22 @@ function Plugins({
       if (result._tag === "Success") setPlugins(result.value);
       else {
         const error = Cause.squash(result.cause);
-        setError(
+        if (
           typeof error === "object" &&
-            error !== null &&
-            "detail" in error &&
-            typeof error.detail === "string"
-            ? error.detail
-            : "Could not update plugins.",
-        );
+          error !== null &&
+          "reason" in error &&
+          error.reason === "plugin_version"
+        )
+          setVersionRefused(true);
+        else
+          setError(
+            typeof error === "object" &&
+              error !== null &&
+              "detail" in error &&
+              typeof error.detail === "string"
+              ? error.detail
+              : "Could not update plugins.",
+          );
       }
     } catch {
       setError("Could not reach this machine.");
@@ -114,10 +133,18 @@ function Plugins({
       <legend>Solo plugins</legend>
       {plugins.map((p) => (
         <div key={p.source}>
-          <strong>{p.source}</strong> {p.description}
+          <strong>{p.source}</strong>
+          {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null} {p.description}
           <p>
             {p.capabilities.join(", ")} · {p.auth}
           </p>
+          {p.versionStatus ? (
+            <PluginVersionNote
+              status={p.versionStatus}
+              {...(p.worksUntil && { until: pluginDate(p.worksUntil) })}
+              serverSentence={p.warning ?? ""}
+            />
+          ) : null}
           <Button type="button" variant="outline" onClick={() => void save(p.source)}>
             Remove {p.source}
           </Button>
@@ -136,6 +163,7 @@ function Plugins({
         <Input ref={token} type="password" autoComplete="new-password" />
       </label>
       {error && <p role="alert">{error}</p>}
+      {versionRefused ? <PluginVersionRefusedError /> : null}
       <Button type="button" onClick={() => void save()}>
         Add a plugin by URL
       </Button>

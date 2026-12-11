@@ -34,7 +34,7 @@ Company sources named by a relay are not checked for a version yet.
 A version is announced as deprecated on this page with a removal date at least **6 months** ahead. Until then:
 
 - the conformance checker passes the plugin and prints a warning with the date (`warnings` in `--json`);
-- the Hub accepts the plugin and returns the same warning with its Solo plugin list.
+- the Hub accepts the plugin, and its Solo plugin list marks it **Update needed** with the date.
 
 After the removal date the version leaves the accepted range.
 

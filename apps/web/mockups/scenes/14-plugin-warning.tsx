@@ -3,8 +3,6 @@ import * as Effect from "effect/Effect";
 import { useEffect } from "react";
 
 import {
-  PluginVersionBadge,
-  PluginVersionNote,
   PluginVersionRefusedError,
   type PluginVersionStatus,
 } from "~/banneret/PluginVersionNotice";
@@ -46,35 +44,31 @@ const SENTENCE: Record<PluginVersionStatus, string> = {
   refused: "This plugin uses contract version 1. This Hub accepts versions 2 to 2.",
 };
 
-/** The dialog's own list entry for a plugin. */
-const entry = (name: string) => byText("fieldset strong", name)?.parentElement;
+/** What the server's list says, with the first plugin on an old version where the state has one. */
+function listed(state: string) {
+  if (state === "empty") return [];
+  const status = state === "warning" ? "retiring" : state === "refused" ? "refused" : null;
+  if (!status) return PLUGINS;
+  const [old, ...rest] = PLUGINS;
+  return [
+    {
+      ...old,
+      versionStatus: status,
+      warning: SENTENCE[status],
+      ...(status === "retiring" && { worksUntil: "2027-06-30" }),
+    },
+    ...rest,
+  ];
+}
 
 function Layer({ state }: { readonly state: string }) {
   useEffect(() => openWorkspaceDialog({ kind: "manage", workspaceId: sideProjects.id }), []);
-  const status = state === "warning" ? "retiring" : state === "refused" ? "refused" : null;
-  return (
-    <>
-      {status ? (
-        <>
-          <Inject anchor={() => entry("team-tracker")?.querySelector("strong")} place="after">
-            <PluginVersionBadge status={status} />
-          </Inject>
-          <Inject anchor={() => entry("team-tracker")?.querySelector("p")} place="after">
-            <PluginVersionNote
-              status={status}
-              until="30 June 2027"
-              serverSentence={SENTENCE[status]}
-            />
-          </Inject>
-        </>
-      ) : null}
-      {state === "addError" ? (
-        <Inject anchor={() => byText("button", "Add a plugin by URL")} place="before">
-          <PluginVersionRefusedError />
-        </Inject>
-      ) : null}
-    </>
-  );
+  // The refusal shows only after a failed add, so the fixture places it itself.
+  return state === "addError" ? (
+    <Inject anchor={() => byText("button", "Add a plugin by URL")} place="before">
+      <PluginVersionRefusedError />
+    </Inject>
+  ) : null;
 }
 
 const scene: Scene = {
@@ -83,7 +77,7 @@ const scene: Scene = {
     const workspaces = { workspaces: [sideProjects] };
     answerRpc("banneretWorkspaces.list", () => Effect.succeed(workspaces));
     answerRpc("banneretWorkspaces.put", () => Effect.succeed(workspaces));
-    answerRpc("plugins.list", () => Effect.succeed(state === "empty" ? [] : PLUGINS));
+    answerRpc("plugins.list", () => Effect.succeed(listed(state)));
     setActiveWorkspace(sideProjects.id);
   },
   Layer,
