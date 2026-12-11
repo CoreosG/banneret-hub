@@ -10,8 +10,10 @@ import { isCompanyMachine } from "../relay/Enrolment.ts";
 import { DirectoryProjects } from "./DirectoryProjects.ts";
 
 /** Whether the company that provides this machine leaves file transfer unlocked. */
-export const hostAllowsTransfer = Effect.flatMap(Features, (service) =>
-  service.hostAllows("workspaceFileTransfer"),
+// Reads `Features` when run: this module and Features.ts can import each other through the file
+// readers, and an eager read can then see it undefined.
+export const hostAllowsTransfer = Effect.suspend(() =>
+  Effect.flatMap(Features, (service) => service.hostAllows("workspaceFileTransfer")),
 );
 
 export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(function* (
