@@ -1,4 +1,5 @@
 import * as Hub from "../banneret/sandbox/OutsideThread.ts";
+import { personaRuntimePolicy } from "../banneret/personas/narrowing.ts";
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
@@ -198,6 +199,7 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...Hub.setupProposalPolicy(input.thread.id, instance?.driverKind),
+          ...personaRuntimePolicy(input.thread.id),
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });

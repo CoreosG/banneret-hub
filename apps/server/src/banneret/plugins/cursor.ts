@@ -1,3 +1,4 @@
+import { isPersonaChatThread } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
@@ -128,9 +129,13 @@ export const layer = Layer.effect(
         if (!startFolder || session?.soloPlugins?.companyWorkspace !== true) return undefined;
         // A file that cannot be read must not stop the turn.
         return yield* Effect.promise(() =>
-          sentInstructions({ driver: "cursor", startFolder, home, platform }).catch(
-            () => undefined,
-          ),
+          sentInstructions({
+            driver: "cursor",
+            startFolder,
+            home,
+            platform,
+            startFolderOnly: isPersonaChatThread(input.threadId),
+          }).catch(() => undefined),
         );
       });
       const wrapped: CursorAgentSdk.CursorAgentSdkSession = { ...agent, instructions, send };
