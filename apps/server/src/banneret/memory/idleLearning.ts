@@ -1,6 +1,6 @@
 // Banneret Hub: learning from idle chats (docs/hub/prd/PRD-MEM-memory-parity.md, S36). Once a chat has been
 // quiet for the set time, a memory model reads it and what it finds goes through the funnel. Off unless the
-// person turns it on in `<state>/banneret/memory-capture.json`.
+// person turns it on, in Settings → Memory or in `<state>/banneret/memory-capture.json`.
 import type {
   OrchestrationV2ThreadShell,
   ThreadId,

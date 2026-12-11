@@ -2,6 +2,12 @@ import type { PersonaHubGrant, PersonaHubItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  bundleTools,
+  delegationDraft,
+  delegationsFrom,
+  delegationText,
+  isBundleSettings,
+  toolText,
   dutyLine,
   expiryText,
   grantConditions,
@@ -147,11 +153,13 @@ describe("settings", () => {
     minimumTier: null,
     repositories: [],
     rules: [],
+    delegations: [],
     bufferWhileHeld: false,
     showUsage: false,
     approvedVersion: 7,
     pending: { bundleHash: "b8", version: 8 },
     bundle: null,
+    earlierVersions: [],
     proposals: [],
     activity: [],
   };
@@ -196,5 +204,69 @@ describe("settings", () => {
     );
     expect(activityLabel({ ...entry, action: "assume" })).toBe("Assumed duty");
     expect(activityLabel({ ...entry, action: "something_new" })).toBe("something new");
+  });
+});
+
+describe("a persona's bundle as it is edited", () => {
+  const row = { name: " release.merge ", repositoryAccess: true, permission: "  " };
+
+  it("keeps a tool's permission only when one is typed", () => {
+    expect(bundleTools([row])).toEqual([{ name: "release.merge", repositoryAccess: true }]);
+    expect(bundleTools([{ ...row, permission: "merge.approve" }])).toEqual([
+      { name: "release.merge", repositoryAccess: true, permission: "merge.approve" },
+    ]);
+  });
+
+  it("saves no list with an unnamed or repeated tool", () => {
+    expect(bundleTools([row, { ...row, name: "" }])).toBeNull();
+    expect(bundleTools([row, { ...row, name: "release.merge" }])).toBeNull();
+  });
+
+  it("shows a reviewer what each tool needs", () => {
+    expect(
+      toolText({ name: "release.merge", repositoryAccess: true, permission: "merge.approve" }),
+    ).toBe("release.merge · works on a repository · needs merge.approve");
+    expect(toolText({ name: "banneret_needs_you", repositoryAccess: false })).toBe(
+      "banneret_needs_you",
+    );
+  });
+
+  it("takes settings only as one JSON object, or none", () => {
+    expect(["", "  ", '{"maxReviewRounds": 2}'].map(isBundleSettings)).toEqual([true, true, true]);
+    expect(["[2]", "2", "null", "{rounds: 2}"].map(isBundleSettings)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe("what a persona may delegate", () => {
+  const delegation = {
+    permission: "merge.approve",
+    conditions: [
+      { kind: "checks_passed" as const },
+      { kind: "requester_role" as const, role: "staff" },
+    ],
+  };
+
+  it("keeps every condition through the editor", () => {
+    expect(delegationsFrom([delegationDraft(delegation)])).toEqual([delegation]);
+  });
+
+  it("saves no list with an unnamed or repeated permission", () => {
+    const draft = delegationDraft(delegation);
+    expect(delegationsFrom([{ ...draft, permission: " " }])).toBeNull();
+    expect(delegationsFrom([draft, { ...draft, permission: " merge.approve " }])).toBeNull();
+  });
+
+  it("reads as a sentence", () => {
+    expect(delegationText(delegation, () => "Staff")).toBe(
+      "merge.approve · only while checks pass and the requester has the Staff role",
+    );
+    expect(delegationText({ permission: "deploy.run", conditions: [] }, String)).toBe(
+      "deploy.run · no conditions",
+    );
   });
 });

@@ -13,6 +13,13 @@ built is described in [orchestrators](../map/orchestrators.md), including R2's a
 A hand-off a rule covers, with no orchestrator to send it to (R50): built (2026-12-11). The offer stays open, and
 its card and Needs you item say why. Agent decision, pending review: the reason goes on the Needs you item the relay
 already lists for the offer, not on a second item or an open item, which only an orchestrator thread shows.
+An accepted hand-off whose orchestrator is gone before the take: built (2026-12-11). Nothing is claimed, the card says
+why, and **Take now** says nothing was taken. Agent decision, pending review: its line ends "waits. Your Hub takes the
+task once you set one up.", because an accepted hand-off cannot be accepted again.
+Such a hand-off is in Needs you at once, and every machine of the receiver says why: built (2026-12-11). Agent decision,
+pending review: another machine goes by the relay's orchestrator designations, and words the reason as an "if you sent
+the task to your orchestrator" after a click, because the choice stays on the machine taking it.
+Agent decision, pending review: the Hub's own Needs you item replaces the relay's stalled one, so there is only one.
 
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
 suggestion is built as a card in the main orchestrator's chat, with no approved mockup yet.
@@ -94,6 +101,10 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   - **Access:** the access this orchestrator has been given and the access it has given, each with a **Remove** action.
   - **Rules and skills:** the rules and skills in force, each with its source (the layer it comes from).
 - **R5.** A section with nothing in it is hidden. A tab with nothing to show says so in one line.
+  Agent decision, pending review: while something stops the company's relay giving its machines (it is
+  unreachable, refuses, does not allow or no longer knows the machine, the machine's clock is off, or its answers
+  or settings can't be read), Setup shows **Machines** with one notice line that says why instead of hiding it,
+  because a hidden section reads as having no machines.
 - **R6.** The panel remembers, for each person on this device, the open tabs, the active inner tab, which sections are
   collapsed and the width. Nothing is sent to the relay.
 - **R7.** On narrow windows, including a phone browser, the panel opens as a sheet over the thread.
@@ -243,9 +254,11 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   20 seconds.
 - Agent decision, pending review: R39's suggestion is a card of the same kind in the same place, one for each quiet
   project orchestrator. **Demote** acts at once, because the thread can be marked again.
-- Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
-  orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
-  time the menu is opened.
+- Agent decision, pending review: **Offer a project orchestrator again** is in the menu of each of that project's
+  threads, because the default sidebar has no menu on a project itself. The grouped sidebar also has it on the
+  project's menu.
+- Agent decision, pending review: no menu waits for the machine. The app reads the offer list from start-up and
+  every 20 seconds, only for a workspace that has a main orchestrator, so the item is there on the first click.
 - **Reconciles.** R34 to R36 add an offer on top of the designation rules and change none of them: a project may
   have one orchestrator, designation is the person's explicit choice, and no agent creates one. R36 and R35 take over
   from the sentence in the `banneret_route_task` prompt that tells the main orchestrator to agree with the person

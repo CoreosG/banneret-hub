@@ -9,8 +9,9 @@ The section "Memory scopes and memory models" is an approved direction, 2026-12-
 [Memory page](../map/memory.md#change-memory-page-edits-and-undo-state-tables), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
+The memory models settings name the shipped model while the list is empty and offer model APIs in **Add model**.
 Chat summaries, rule reminders and note capture (R4) run on the memory models list (S15, S18). Idle learning (S36) and settable
-fade times (S37) are built on the server, with no screen yet. The remaining memory behavior is specified below
+fade times (S37) are built, with their rows in Settings → Memory. The remaining memory behavior is specified below
 and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
 S39–S41 are built ([provider files](../map/memory.md#provider-files)), with matching off by default. Their screens
@@ -42,6 +43,9 @@ The one card that moves notes about the person from a company workspace to Perso
   to the company.
 - Agent decision, pending review: the line left by an answer stays only while that chat is open; after that the
   Memory page is the way to move a note.
+
+The main orchestrator imports the files of any project of its workspace, so it can do so while it sits under No
+project ([import by link](../map/memory.md#provider-files)).
 
 ## Current behaviour
 
@@ -272,6 +276,10 @@ Cross-provider without double loading
 - Agent decision, pending review: a file with anything the secret list matches is refused whole.
 - Agent decision, pending review: the existing file-picker import still copies, because a picked file has no path
   to link to.
+- Agent decision, pending review: the main orchestrator chooses the project in the import dialog, among the
+  projects of its own workspace, and the rules are proposed to that project and reviewed by the main orchestrator.
+- Agent decision, pending review: project orchestrators get no Memory page of their own, because S45 puts the page
+  at the main orchestrator and in Settings.
 
 Screens
 
@@ -404,15 +412,20 @@ Each recommendation is an agent decision.
 - Agent decision, pending review: "Same provider only" is judged against the provider whose turns are read, so a summary refreshed at a switch stays with the provider before it.
 - Agent decision, pending review: with "Same provider only" on, reminders leave another provider's home-folder rule files out; files in the project count as shared.
 - Agent decision, pending review: a model API entry counts as remote even when its address is on this machine, so it needs "Same provider only" off.
+- Agent decision, pending review: **Add model** offers the enabled model APIs set up in Settings → Providers, and says a picked one is used only while "Same provider only" is off.
+- Agent decision, pending review: while the list is empty, settings name the shipped model of every provider that is on, because which one runs depends on the chat.
 - Agent decision, pending review: a reminder check on running work gets 20 seconds, one at a time per chat; the check before a turn keeps 1.5 seconds.
-- Agent decision, pending review: idle learning ships off and is turned on in `memory-capture.json`, with 30 minutes as the idle time.
+- Agent decision, pending review: idle learning ships off, with 30 minutes as the idle time. The person turns it
+  on in Settings → Memory, which writes `memory-capture.json`.
+- Agent decision, pending review: the Settings rows belong to the machine and show where Hub memory is on. The idle
+  time is asked for only while idle learning is on. Capture itself stays a file setting.
 - Agent decision, pending review: idle learning leaves chats idle for more than a day past that time, and reads at most two chats a minute.
 - Agent decision, pending review: the allowance is low when the usage guard shows the memory model's account warned, stopped or switched in any workspace.
 - Agent decision, pending review: idle learning skips what the task-end or ten-message capture already read.
 - Agent decision, pending review: task-end and ten-message capture read only the turns of the provider that ran the one that set them off, as idle learning does.
 - Agent decision, pending review: the model choice in `memory-capture.json` is gone and a saved one is ignored; the file keeps the switches and counts.
 - Agent decision, pending review: capture does not wait for the usage guard; only idle learning does.
-- Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days.
+- Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days when it is typed into the file, and Settings → Memory refuses it.
 - Agent decision, pending review: staleness is worked out from the note's last use, so no memory model is asked to find stale notes.
 
 ## Folds into

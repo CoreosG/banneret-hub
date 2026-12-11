@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
+import { Switch } from "../../components/ui/switch";
 import { cn } from "../../lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { RelayTarget } from "../enrolmentStore";
@@ -431,6 +432,7 @@ function Overview(props: {
         <DutyStatus item={item} className="text-sm" />
         <p className="text-muted-foreground text-xs">{dutyHint(item)}</p>
       </div>
+      {props.working && <AutoPost target={props.target} personaId={item.id} />}
     </Section>
   );
   const note = holdsDuty(item) && (
@@ -480,6 +482,64 @@ function Overview(props: {
     </div>
   ) : (
     side
+  );
+}
+
+/**
+ * The holder's choice for this duty: post its reports without waiting. Each duty starts with it off.
+ * Shows only where the duty loop runs, because nothing else writes those reports.
+ */
+function AutoPost(props: { readonly target: RelayTarget; readonly personaId: string }) {
+  const { environmentId, relayOrigin } = props.target;
+  const { personaId } = props;
+  // Null, and nothing shown, until the server says this machine runs the loop and which way it is.
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this duty's auto-post choice from the server while shown
+  useEffect(() => {
+    let current = true;
+    void runPersonaAction({ environmentId, relayOrigin }, { kind: "heldReports" }).then(
+      (result) => {
+        if (current && result.kind === "heldReports" && result.dutyLoop)
+          setOn(result.autoPost.includes(personaId));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [environmentId, relayOrigin, personaId]);
+  const change = async (autoPost: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    const result = await runPersonaAction(props.target, {
+      kind: "setAutoPost",
+      personaId,
+      autoPost,
+    });
+    setBusy(false);
+    if (result.kind === "decided") setOn(autoPost);
+    else setProblem(refusalMessage(result));
+  };
+  if (on === null) return null;
+  return (
+    <div className="flex flex-col gap-1 px-2.5 py-2">
+      <label className="flex items-start justify-between gap-3">
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-sm">Auto-post reports</span>
+          <span className="text-muted-foreground text-xs">
+            Posts the agent's reports and reasons without waiting for you, until this duty ends.
+          </span>
+        </span>
+        <Switch
+          aria-label="Auto-post reports"
+          checked={on}
+          disabled={busy}
+          onCheckedChange={(checked) => void change(checked)}
+        />
+      </label>
+      {problem && <Problem text={problem} />}
+    </div>
   );
 }
 

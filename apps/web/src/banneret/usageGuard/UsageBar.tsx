@@ -2,10 +2,49 @@
 // (Warn, Switch, Stop). A stricter cap a company set shows dashed. Usage that cannot be read is said in
 // words, never drawn as a bar or a guessed percent.
 import type { UsageGuardAccountView } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { shortLabel } from "./logic";
 
 const TICK_LABELS = { warn: "Warn", switch: "Switch", stop: "Stop" } as const;
+
+/** A used percent as a labelled meter. `children` are marks drawn over it. */
+export function PercentBar({
+  label,
+  percent,
+  fill = "bg-primary",
+  children,
+}: {
+  label: string;
+  percent: number;
+  fill?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span className="font-medium text-foreground tabular-nums">
+          {`${Math.round(percent)}%`}
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label={`${label} usage`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(percent)}
+        className="relative h-2.5 rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full", fill)}
+          style={{ width: `${Math.min(100, percent)}%` }}
+        />
+        {children}
+      </div>
+    </>
+  );
+}
 
 export function UsageBar({
   account,
@@ -26,31 +65,17 @@ export function UsageBar({
     );
   return (
     <div className="space-y-1">
-      <div className="flex items-baseline justify-between text-xs text-muted-foreground">
-        <span>{shortLabel(account)}</span>
-        <span className="font-medium text-foreground tabular-nums">
-          {`${Math.round(percent)}%`}
-        </span>
-      </div>
-      <div
-        role="meter"
-        aria-label={`${shortLabel(account)} usage`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-        className="relative h-2.5 rounded-full bg-muted"
+      <PercentBar
+        label={shortLabel(account)}
+        percent={percent}
+        fill={
+          view?.state === "stopped"
+            ? "bg-destructive"
+            : view?.state === "warned" || view?.state === "switched"
+              ? "bg-warning"
+              : "bg-primary"
+        }
       >
-        <div
-          className={cn(
-            "h-full rounded-full",
-            view?.state === "stopped"
-              ? "bg-destructive"
-              : view?.state === "warned" || view?.state === "switched"
-                ? "bg-warning"
-                : "bg-primary",
-          )}
-          style={{ width: `${Math.min(100, percent)}%` }}
-        />
         {(["warn", "switch", "stop"] as const).map((kind) => {
           const at = effective[kind];
           if (at === undefined) return null;
@@ -68,7 +93,7 @@ export function UsageBar({
             />
           );
         })}
-      </div>
+      </PercentBar>
       <p className="text-2xs text-muted-foreground">
         {(["warn", "switch", "stop"] as const)
           .flatMap((kind) =>

@@ -2,8 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-10, approved by the approver in PR #568. The Hub part is built, except H5's code when an
-unconfirmed device opens or reads a company thread. Build order: the relay part first, then the Hub. Design: [mockup](../mockups/workspace-policy-groups/index.html).
+Approved PRD · 2026-12-10, approved by the approver in PR #568. The Hub part is built
+([safety map](../map/safety.md#safeguards)). Build order: the relay part first, then the Hub. Design: [mockup](../mockups/workspace-policy-groups/index.html).
 
 ## Current behaviour
 
@@ -239,6 +239,14 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
 - Agent decision, pending review: a call holding a masked secret asks only where the role lists something.
 - Agent decision, pending review: a role-forced 'ask' safeguard still shows its approval card in Full access (the
   mode covers the agent's own permission prompts; safeguards are company approval cards for named tools).
+- Agent decision, pending review: while a role asks for device confirmation, an unconfirmed device is closed by
+  default. A call that names nothing is answered only for a listed set that carries no company data, so
+  machine-wide views (scheduled tasks, workflows, diagnostics) wait for confirmation too.
+- Agent decision, pending review: a linked machine needs confirmation even for a company thread it started
+  itself or was granted.
+- Agent decision, pending review: Sharing & access has no field to type a code, so the member's prompt says to
+  confirm this device there from a device already in use, and shows the code only while a terminal is asking
+  for it.
 
 ## Open points
 

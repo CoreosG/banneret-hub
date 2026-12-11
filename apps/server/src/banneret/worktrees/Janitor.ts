@@ -86,7 +86,12 @@ import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "../../worktreesDirectory.ts";
 import { savePatch, stillHolds, unarchivableReason } from "./archive.ts";
 import { createDiskReader } from "./disk.ts";
-import { installHousekeepingScope, runningProcessReason, unsavedWorkReason } from "./guard.ts";
+import {
+  installHousekeepingScope,
+  putBackDeletedFiles,
+  runningProcessReason,
+  unsavedWorkReason,
+} from "./guard.ts";
 import { occupied, putBack, recoverSetAside, SET_ASIDE_SUFFIX } from "./setAside.ts";
 import { makeJanitorState } from "./state.ts";
 
@@ -191,6 +196,11 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const home = yield* HostProcess.HomeDirectory;
+  // Windows refuses to move a folder with an open file or a running program in it, and Git's
+  // own message does not say so.
+  const moveHint = (yield* HostProcess.isWindows)
+    ? " A program may have a file open in it, or be running there. Close it and try again."
+    : "";
   const state = yield* makeJanitorState(config.stateDir);
   const actions = yield* Semaphore.make(1);
   const clock = yield* Clock.Clock;
@@ -587,7 +597,10 @@ export const make = Effect.gen(function* () {
             force: false,
             execute: git.execute,
             run: (args) => run(repository, args),
-          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          }).pipe(
+            Effect.tapError((error) => putBackDeletedFiles(git, aside, error)),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
         );
       }).pipe(
         Effect.catch((cause) =>
@@ -614,7 +627,9 @@ export const make = Effect.gen(function* () {
       run(repository, ["worktree", "move", "--", original, aside]).pipe(
         Effect.tapError(() => moveBack),
         Effect.mapError((cause) =>
-          refuse(`Nothing was removed. The worktree could not be set aside: ${cause.message}`),
+          refuse(
+            `Nothing was removed. The worktree could not be set aside: ${cause.message}${moveHint}`,
+          ),
         ),
       ),
       () => removeSetAside,

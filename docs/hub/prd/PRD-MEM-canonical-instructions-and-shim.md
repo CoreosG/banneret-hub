@@ -2,11 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Built on
-2026-12-11: the personal level (R1 to R4, R6, R7, R11) with its screen
+Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10. Built on 2026-12-11: the
+personal level (R1 to R4, R6, R7, R11) with its screen
 ([map](../map/skills-and-instructions.md#one-instructions-file)), **Keep in step automatically**, the drift check
-when a turn ends, and a [merge of a project's own files](#project-files). Not built: the folder level, and R5's
-ways of reaching a provider without writing a file.
+when a turn ends, a [merge of a project's own files](#project-files), in its root folder and the folders below,
+and **What this chat follows** in the chat's Memory panel. Not built: R5's ways of reaching a provider without
+writing a file, and R9's list in the switch notice and in Settings → Memory.
 
 ## Current behaviour
 
@@ -16,7 +17,8 @@ ways of reaching a provider without writing a file.
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
-  [apps/server/src/banneret/memory/chatFollows.ts]. No screen shows it. See
+  [apps/server/src/banneret/memory/chatFollows.ts]. The chat's Memory panel shows it
+  [apps/web/src/banneret/ChatFollows.tsx]; the switch notice and Settings → Memory do not. See
   [the map](../map/skills-and-instructions.md#what-this-chat-follows).
 
 ## Requirements
@@ -240,10 +242,11 @@ like it holds a secret. Pointers need no update. **Undo** turns it off.
 
 ## Project files
 
-**Settings → Memory → Project instructions**: the person picks a project and previews the same merge for the files
-in its root folder.
+**Settings → Memory → Project instructions**: the person picks a project and previews the same merge for its root
+folder and for each folder below it that holds a provider's own file. Each folder is merged by itself, with its own
+`AGENTS.md`, pointers and rules file.
 
-| In the project                           | What the merge does                                                    |
+| In a folder of the project               | What the merge does                                                    |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
 | `AGENTS.md`                              | The source. Created when only the other files hold instructions        |
 | `CLAUDE.md`, `.claude/CLAUDE.md`         | Text moves to the source; the file becomes a pointer with `@AGENTS.md` |
@@ -265,6 +268,13 @@ Who writes depends on whether git tracks a file the merge would change
 - A file committed after an apply is no longer written: **Undo** is not offered, and an edit to it is reported
   without a choice that would write it.
 - A provider file that does not exist is not created.
+- A folder with nothing to share, such as a file holding only that provider's own lines and no `AGENTS.md`, is
+  left as it is.
+- Which names count in a folder below the root comes from the provider's profile. Claude Code 2.1.337 reads such a
+  folder's `CLAUDE.md`, and its `.claude/rules`, when it works on a file there (measured on 2026-12-11).
+- Not looked into: folders git ignores, hidden and linked folders, `node_modules`, and another repository inside
+  the project. The search stops 8 folders deep, after 20,000 entries, or at 50 folders to merge.
+- Folders above the project's folder are left alone.
 - A project whose folder is the home folder offers nothing: those files are the personal ones.
 - Each project folder has its own state and backups, under `<stateDir>/banneret/instructions-projects/`.
 - Line endings alone (a Git checkout) do not count as an edit.
@@ -280,8 +290,11 @@ MEM-04 says never.
   only its untracked files could leave a pointer to text that is not there.
 - Agent decision, pending review: **Ask an agent to apply** fills in a new thread and leaves sending it to the
   person, who picks the model and permission mode first.
-- Agent decision, pending review: the project merge covers the root folder only, creates no provider file, and
-  never moves a `.local.` file.
+- Agent decision, pending review: the project merge creates no provider file and never moves a `.local.` file.
+- Agent decision, pending review: a folder below the root is merged into its own `AGENTS.md`, and the whole project
+  is one preview, one apply and one undo. One tracked file in any folder hands all of it over.
+- Agent decision, pending review: the search for folders to merge skips what git ignores, hidden folders,
+  `node_modules` and other repositories, and is bounded.
 - Agent decision, pending review: no card choice writes anything while the source is missing or empty.
 - Agent decision, pending review: a line moves to a provider's own rules when it, or a heading above it, names the
   provider, its home folder or a term in its profile's `ownTerms` (Claude: "plan mode"). An `@` import stays with
@@ -299,6 +312,10 @@ MEM-04 says never.
   personal file; [MEM-04](../decisions/MEM-04-one-instructions-source.md) only names the import shim.
 - Agent decision, pending review: "What this chat follows" is a person-only read that returns paths, sizes and
   states, never file contents.
+- Agent decision, pending review: it is a closed group in the chat's Memory panel, so it shows only where that
+  panel does, and it reads the files when opened and again when a turn ends.
+- Agent decision, pending review: the switch notice and Settings → Memory do not show the list yet, because it
+  answers for one chat and Settings has no chat selected.
 - Agent decision, pending review: it does not search folders below the chat's folder, and shows each provider's
   default size limit without reading the provider's settings.
 - Agent decision, pending review: "provider-only text" in `AGENTS.md` means an `@` import line or a mention of a

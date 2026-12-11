@@ -268,6 +268,8 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as BanneretRpc from "./banneret/rpc.ts";
+import { withoutCachedRows } from "./banneret/deviceGate.ts";
+import { unlockedPullRequestText } from "./banneret/files/pullRequestTextAccess.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1087,8 +1089,11 @@ function projectEntriesFailureContext(error: WorkspaceEntries.WorkspaceEntriesEr
   readonly normalizedCwd?: string;
   readonly timeout?: string;
   readonly detail?: string;
+  readonly message?: string;
 } {
   switch (error._tag) {
+    case "WorkspaceContentLockedError":
+      return { failure: "company_locked", normalizedCwd: error.cwd, message: error.message };
     case "WorkspaceRootNotExistsError":
       return {
         failure: "workspace_root_not_found",
@@ -1137,6 +1142,12 @@ function projectEntriesFailureContext(error: WorkspaceEntries.WorkspaceEntriesEr
     default:
       return unexpectedCompatibilityError(error);
   }
+}
+
+function threadDiffFailure(error: { readonly _tag: string; message: string }, fallback: string) {
+  return error._tag === "CheckpointDiffLockedError"
+    ? { message: error.message, reason: "company_locked" as const }
+    : { message: fallback };
 }
 
 function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntriesBrowseError): {
@@ -1664,7 +1675,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 const SHELL_EVENT_BATCH_SIZE = 512;
 
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
-  function* (input: {
+  function* (requested: {
     readonly afterSequence?: number;
     readonly httpSnapshotFallback?: true;
     readonly knownProjectIdentities?: string;
@@ -1675,6 +1686,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly compactIds?: boolean;
     readonly acceptShellDeltas?: boolean;
   }) {
+    const input = yield* withoutCachedRows(requested);
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -2775,7 +2787,7 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new OrchestrationGetTurnDiffError({
-                  message: "Failed to load turn diff",
+                  ...threadDiffFailure(cause, "Failed to load turn diff"),
                   cause,
                 }),
             ),
@@ -2785,7 +2797,7 @@ export const layerWsRpc = (
             Effect.mapError(
               (cause) =>
                 new OrchestrationGetFullThreadDiffError({
-                  message: "Failed to load full thread diff",
+                  ...threadDiffFailure(cause, "Failed to load full thread diff"),
                   cause,
                 }),
             ),
@@ -3821,7 +3833,15 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsThreadComments]: (input) =>
           withPullRequestViewer(input, pullRequests.threadComments(input)),
         [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
-          withPullRequestViewer(input, pullRequests.diffFileContents(input)),
+          withPullRequestViewer(
+            input,
+            unlockedPullRequestText(
+              pullRequests,
+              "diffFileContents",
+              input,
+              pullRequests.diffFileContents(input),
+            ),
+          ),
         [WS_METHODS.pullRequestsFilesViewed]: (input) =>
           withPullRequestViewer(input, pullRequests.filesViewed(input)),
         [WS_METHODS.pullRequestsChangeBreakdown]: (input) =>

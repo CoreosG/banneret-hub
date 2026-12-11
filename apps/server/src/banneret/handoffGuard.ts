@@ -13,6 +13,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
+  type ThreadHandoffOption,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -25,6 +26,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import {
+  newProjectKeeps,
+  noProjectKeeps,
+  offeredDestinations,
+  projectKeeps,
+} from "./handoffChoices.ts";
 import {
   importedThreadId,
   newProjectIdOf,
@@ -179,9 +186,9 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   // No project keeps the thread's workspace (the receiver checks it again), except a Solo one's,
   // which only a project there can keep.
   if (input.projectId === SCRATCH_DESTINATION) {
-    if (!source.scratch && source.owner?.kind === "solo")
+    if (!source.scratch && !noProjectKeeps(source.owner))
       return yield* refused(
-        `Choose a project there: a ${source.owner.name} thread stays in its workspace.`,
+        `Choose a project there: a ${source.owner?.name} thread stays in its workspace.`,
       );
     return;
   }
@@ -192,9 +199,9 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   }
   // A project made there belongs to no workspace, so only a Default thread can go into one.
   if (input.projectId !== undefined && handoffNewProjectName(input.projectId) !== null) {
-    if (source.owner)
+    if (!newProjectKeeps(source.owner))
       return yield* refused(
-        `Choose a project there: a ${source.owner.name} thread stays in its workspace.`,
+        `Choose a project there: a ${source.owner?.name} thread stays in its workspace.`,
       );
     return;
   }
@@ -212,13 +219,12 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
       `Choose a project of this repository there: a ${source.owner.name} thread stays in its workspace.`,
     );
   if (projectId === undefined || !sameRepository) return;
-  const destination = ownerOf(
-    ownersByKey(yield* readForMemory),
-    { id: projectId, workspaceRoot: choice?.workspaceRoot ?? "", repositoryIdentity: identity },
-    input.environmentId,
-  );
-  if ((destination?.id ?? null) !== (source.owner?.id ?? null))
-    return yield* refused("That project belongs to another workspace.");
+  const kept = projectKeeps(ownersByKey(yield* readForMemory), source.owner, input.environmentId, {
+    id: projectId,
+    workspaceRoot: choice?.workspaceRoot ?? "",
+    repositoryIdentity: identity,
+  });
+  if (!kept) return yield* refused("That project belongs to another workspace.");
 });
 
 /**
@@ -300,6 +306,21 @@ export const threadHandoffLayer = upstreamLayer.pipe(
   Layer.provide(forwardingLayer),
 );
 
+/** The destination lists of a thread in a project, less what `guardHandoffStart` would refuse. */
+const keptDestinations = Effect.fn("Banneret.keptDestinations")(function* (
+  threadId: ThreadId,
+  offered: ReadonlyArray<ThreadHandoffOption>,
+) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(threadId);
+  const source = yield* sourceOfThread(threadId);
+  if (!thread || !source) return offered;
+  const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(
+    thread.worktreePath ?? source.root,
+  );
+  const owners = ownersByKey(yield* readForMemory);
+  return offered.map((option) => offeredDestinations(option, owners, source.owner, identity));
+});
+
 /** Where a thread works here and whose it is; undefined when there is no such thread. */
 const sourceOfThread = Effect.fn("Banneret.sourceOfThread")(function* (threadId: ThreadId) {
   const thread = yield* (yield* ThreadManagementService).getThreadShell(threadId);
@@ -360,7 +381,9 @@ export const layer = Layer.effect(
     const context =
       yield* Effect.context<
         Effect.Services<
-          ReturnType<typeof guardHandoffStart> | ReturnType<typeof resolveHandoffTarget>
+          | ReturnType<typeof guardHandoffStart>
+          | ReturnType<typeof resolveHandoffTarget>
+          | ReturnType<typeof keptDestinations>
         >
       >();
     return ThreadHandoff.of({
@@ -372,30 +395,22 @@ export const layer = Layer.effect(
           Effect.provideContext(context),
           Effect.orElseSucceed(() => undefined),
         );
-        // A workspace's thread cannot go into a project that would belong to none.
-        if (source?.scratch !== true && source?.owner)
-          return offered.map((option) =>
-            option.projectChoices === undefined
-              ? option
-              : {
-                  ...option,
-                  projectChoices: option.projectChoices.filter(
-                    (choice) => handoffNewProjectName(choice.id) === null,
-                  ),
-                },
+        // What cannot be read here stays listed: the start check reads it again and says why.
+        if (source?.scratch !== true)
+          return yield* keptDestinations(threadId, offered).pipe(
+            Effect.provideContext(context),
+            Effect.orElseSucceed(() => offered),
           );
-        return source?.scratch === true
-          ? offered.map(({ projectChoices, ...option }) =>
-              option.projectId === null && option.projectSelectionRequired === true
-                ? {
-                    ...option,
-                    projectId: SCRATCH_DESTINATION,
-                    reason: null,
-                    projectSelectionRequired: false,
-                  }
-                : { ...option, ...(projectChoices === undefined ? {} : { projectChoices }) },
-            )
-          : offered;
+        return offered.map(({ projectChoices, ...option }) =>
+          option.projectId === null && option.projectSelectionRequired === true
+            ? {
+                ...option,
+                projectId: SCRATCH_DESTINATION,
+                reason: null,
+                projectSelectionRequired: false,
+              }
+            : { ...option, ...(projectChoices === undefined ? {} : { projectChoices }) },
+        );
       }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
         const resolved = yield* resolveHandoffTarget(handoff, input).pipe(

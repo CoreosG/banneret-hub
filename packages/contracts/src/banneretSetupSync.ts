@@ -8,6 +8,8 @@ export const setupSyncMethod = "server.banneretSetupSync";
 export const setupSyncProviders = ["claudeCode", "codex", "cursor"] as const;
 const Provider = Schema.Literals(setupSyncProviders);
 export type SetupSyncProvider = typeof Provider.Type;
+/** A synced provider, or one a local setup adapter adds, which only receives translations. */
+const Target = Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/));
 const Refusal = Schema.Literals([
   "unsafe",
   "unsupported",
@@ -26,7 +28,7 @@ const Version = Schema.Struct({
 });
 const Change = Schema.Struct({
   id: Schema.String,
-  provider: Provider,
+  provider: Target,
   before: Version,
   after: Version,
   approval: Schema.Literals(["automatic", "confirm", "hook"]),
@@ -41,7 +43,7 @@ const Conflict = Schema.Struct({
 });
 const Skip = Schema.Struct({
   id: Schema.String,
-  provider: Provider,
+  provider: Target,
   reason: Refusal,
   source: Schema.optional(Schema.String),
   detail: Schema.optional(Schema.String),
@@ -97,19 +99,19 @@ const Action = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("proposal"),
     id: Schema.String,
-    provider: Provider,
+    provider: Target,
     proposal: Schema.String.check(Schema.isMaxLength(64 * 1024)),
   }),
   Schema.Struct({
     kind: Schema.Literal("localAdapter"),
     id: Schema.String,
-    provider: Provider,
+    provider: Target,
   }),
   Schema.Struct({
     kind: Schema.Literal("approveHook"),
     token: Schema.String,
     id: Schema.String,
-    provider: Schema.optional(Provider),
+    provider: Schema.optional(Target),
   }),
 ]);
 

@@ -54,9 +54,11 @@ it("shows the wait in Working now as waiting since it was marked", () => {
 });
 
 it("counts the wait as a question for Needs you, behind any open request", () => {
+  // `backgroundWait` keeps it from being shown as a question with a card to answer.
   expect(pendingNeedsRequest(waiting)).toMatchObject({
     id: `background:sign-in@${MARKED_AT}`,
     kind: "user_input",
+    backgroundWait: true,
   });
   expect(pendingNeedsRequest(plain)).toBeNull();
   expect(pendingNeedsRequest({ ...waiting, pendingRuntimeRequest: approval })).toBe(approval);

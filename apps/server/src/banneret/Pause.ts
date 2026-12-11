@@ -26,7 +26,8 @@ import type { RelayCallError } from "./relay/RelayClient.ts";
 const relayError = (error: RelayCallError) =>
   new PauseError({ message: error.message, code: error.code, status: error.status });
 
-// Stop -> armed per run | resume -> dropped | 30 s, still paused and running -> force stopped.
+// Stop -> armed per run | resume -> dropped | 30 s, still paused and the turn not ended -> force
+// stopped. The run can read interrupted by then: only the provider or a closed session ends a turn.
 // Held in memory: a server restart drops a pending force stop.
 const FORCE_STOP_GRACE = "30 seconds";
 type PausedRun = { threadId: ThreadId; runId: RunId; title: string };
@@ -125,7 +126,9 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
     );
     if (forceStops.armed.get(runId) !== token) return;
     forceStops.armed.delete(runId);
-    if (!stillPaused || !(yield* running).some((run) => run.runId === runId)) return;
+    if (!stillPaused) return;
+    const active = (yield* running).some((run) => run.runId === runId);
+    if (!active && !(yield* threads.isRunTurnOpen({ threadId, runId }))) return;
     const { outcome } = yield* threads.forceStopThread({ threadId, runId });
     forceStops.stopped.set(runId, { threadId, runId, title });
     yield* Effect.logWarning("banneret.pause.force-stopped", { threadId, runId, outcome });

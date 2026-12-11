@@ -1,14 +1,16 @@
 // Banneret Hub: provider files and memory (`memory.providerFiles`). One call with a union request, for
 // the server's RPC type-depth limit. See docs/hub/map/memory.md#provider-files.
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, ThreadId } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const bounded = (max: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
 const provider = Schema.Literals(["Claude", "Codex"]);
 const layer = Schema.Literals(["workspace", "personal"]);
 const note = { threadId: ThreadId, layer, key: bounded(256) };
-const source = { threadId: ThreadId, source: bounded(8192) };
+/** Another project of the workspace whose files are meant. Only the main orchestrator names one. */
+const project = { projectId: Schema.optionalKey(ProjectId) };
+const source = { threadId: ThreadId, source: bounded(8192), ...project };
 
 /** The error detail when the secret list matches a file: nothing of it is shown or stored. */
 export const MEMORY_SECRET_REFUSED =
@@ -17,7 +19,7 @@ export const MEMORY_SECRET_REFUSED =
 export const MEMORY_FILE_CHANGED = "The file changed since you saw it. Preview it again.";
 
 export const memoryProviderFilesRequest = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("read"), threadId: ThreadId }),
+  Schema.Struct({ kind: Schema.Literal("read"), threadId: ThreadId, ...project }),
   /** Turns matching on or off for this machine. Off by default. */
   Schema.Struct({
     kind: Schema.Literal("setMatching"),
@@ -55,7 +57,14 @@ export type MemoryProviderFilesRequest = typeof memoryProviderFilesRequest.Type;
 
 export const memoryProviderFilesView = Schema.Struct({
   matching: Schema.Boolean,
-  /** The provider files found on this machine for the thread's project. */
+  /**
+   * For the main orchestrator: the projects of its workspace it can import from. `current` marks
+   * the one `sources` belongs to; none is marked for No project.
+   */
+  projects: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: ProjectId, title: Schema.String, current: Schema.Boolean })),
+  ),
+  /** The provider files found on this machine for that project, and the person's own. */
   sources: Schema.Array(
     Schema.Struct({
       id: Schema.String,

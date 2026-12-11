@@ -62,11 +62,11 @@ A company sets them per role in Settings → Accounts → Safeguards
 `workflow.safeguards` in the relay's enrolled capabilities. One provider answers every gate
 (`apps/server/src/banneret/safeguards.ts`, asked through `workspacePolicy.ts`).
 
-| Safeguard               | What it turns on                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------ |
-| Approvals               | Listed tools wait for their person's card, for 2, 5, 10 (the default) or 30 minutes  |
-| Device confirmation     | Person-only actions and card decisions need a [confirmed device](#banneret-settings) |
-| Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                |
+| Safeguard               | What it turns on                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| Approvals               | Listed tools wait for their person's card, for 2, 5, 10 (the default) or 30 minutes   |
+| Device confirmation     | Company threads and person-only actions need a [confirmed device](#banneret-settings) |
+| Reach across workspaces | An agent needs a person's grant to reach threads of another workspace                 |
 
 - **Off until a company turns it on.** With no company, or none whose role turns anything on, no card, code or
   confirmation appears, and the check reads no thread, project or repository. One card asks regardless: which main
@@ -97,6 +97,30 @@ A company sets them per role in Settings → Accounts → Safeguards
 - **Turning one off** lets a waiting call that no longer needs a card run while its turn is open.
 - **MCP servers that skip the Hub** (the member's own, unless the MCP gateway routes them) cannot be held. The
   Safeguards screen marks them **Can't be enforced**, judged by the admin's own machine.
+
+#### Opening company work from an unconfirmed device
+
+While a workspace asks for device confirmation, a paired phone, browser or linked machine that nobody has
+confirmed gets nothing that workspace owns. Default, Personal and Solo threads work as before. Settings →
+Banneret, and a company thread opened directly, say **Confirm this device to open <workspace>**. Company threads
+appear in the list once it is confirmed [apps/server/src/banneret/deviceGate.ts].
+
+| Read path                                         | What an unconfirmed device gets                                   |
+| ------------------------------------------------- | ----------------------------------------------------------------- |
+| A WebSocket call naming a thread, project, folder | `device_unconfirmed` when any of it is company work               |
+| A WebSocket call naming nothing                   | Only the handlers listed in `deviceGateWs.ts`; a feed stays quiet |
+| Thread lists and search                           | Company threads and projects left out                             |
+| The signed-in HTTP API                            | `device_unconfirmed` (403); the two thread lists filtered         |
+| A linked machine's thread tools and transcripts   | No company thread, even one it started or was granted             |
+
+- **Cached lists.** While filtered, the app is sent the whole thread list again rather than the changes since its
+  cache, and an open list reloads when a role starts asking.
+- **Closed by default.** A new WebSocket handler or HTTP route gives an unconfirmed device nothing until it is
+  listed as carrying no company data.
+- **Folders.** A call naming a folder is served only inside a known project or worktree, and not when company
+  work lies in it or around it.
+- **Not covered.** Command-line and agent sessions are not devices. A guest's shared thread keeps its own
+  access rules. An attachment link is served by its id, which is only learned by reading the thread.
 
 ### Tool levels
 
@@ -201,7 +225,9 @@ company allows ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
   Settings → Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the
   thread level. The Memory row is described on [memory](memory.md#memory-boxes).
 - **The chip** shows only what this thread changed, the Memory row included: `Banneret · Allow` when the only
-  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes.
+  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes. When the
+  composer's row has no room for their labels, it and the Memory chip show their icons only
+  [apps/web/src/components/chat/restingComposerControlsMeasurement.ts].
 - **Relay row.** **Allow** (the built-in) or **Ask first**. A tool row that is not set on its own follows it.
 - **Tool rows.** One per built-in write tool and per plugin write tool an agent has listed, with **Auto**,
   **Ask** or **Off**. The row shows the plain name, the tool id and where its value came from. Read-only tools
@@ -478,7 +504,7 @@ during any pause. A work item already dispatched to the thread queue keeps its p
 | Solo running → Pause                              | Save the local switch                                                                                                                                    |
 | Enterprise running → Pause                        | Set `agentsPaused` on the selected relay                                                                                                                 |
 | Either → Stop / Stop all                          | Interrupt the selected local run or all local runs. Save personal pause when possible and fall back to local pause on a write failure. Show each outcome |
-| 30 s after Stop, run still active and paused      | Force stop that run and list it in `forceStopped` in the pause status until a resume                                                                     |
+| 30 s after Stop, turn not ended and paused        | Force stop that run and list it in `forceStopped` in the pause status until a resume                                                                     |
 | Personal or local paused → Resume                 | Clear the applicable switch. A resume also clears any prior local pause on that machine. Drain eligible held messages in arrival order                   |
 | Company running / paused → Company pause / resume | Change the switch at the relay. The relay invalidates all enrolled machines. Personal switches still apply                                               |
 | Restart or reconnect                              | Reread the relay or the Solo switch. Drain only messages whose pause has cleared                                                                         |
@@ -501,13 +527,15 @@ local to the confirmation and does not change the active scope. The `banneret_pa
 approval. It can pause or resume the person or request a company pause or resume, subject to the relay role
 check. Stop and Stop all affect only that machine's running turns.
 
-A run that ignores Stop gets a 30-second grace period. If it is still running then, the Hub force stops it
-with the same internal operation as the thread's **Force stop**, which can end the agent process. A process
-shared with other working threads is left running. Resume during the grace period cancels this, including a
-resume from another of the person's machines. A failed pause read does not cancel it. A second Stop keeps the
-first deadline. The pause status lists the runs force stopped since the last resume, and the server logs each
-one. The pending force stop is held in memory, so a server restart drops it. Threads have no tool for force
-stop: upstream's `t3_thread_force_stop` is offered to outside MCP clients only
+A run that ignores Stop gets a 30-second grace period. A run has ignored it while the provider has not ended
+the turn and its session is open, even if the provider accepted the Stop and the run already reads
+interrupted. If so when the grace period ends, the Hub force stops it with the same internal operation as the
+thread's **Force stop**, which can end the agent process. A process shared with other working threads is left
+running. Resume during the grace period cancels this, including a resume from another of the person's machines.
+A failed pause read does not cancel it. A second Stop keeps the first deadline. The pause status lists the runs
+force stopped since the last resume, and the server logs each one. The pending force stop is held in memory, so
+a server restart drops it. Threads have no tool for force stop: upstream's `t3_thread_force_stop` is offered to
+outside MCP clients only
 [[Pause.ts](../../../apps/server/src/banneret/Pause.ts)].
 
 ### Read guards
@@ -723,8 +751,7 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 ## Known gaps
 
-- Device confirmation does not yet ask when an unconfirmed device opens or reads a company thread
-  ([PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md), H5).
+- An unconfirmed device's company workspace looks empty and does not say why.
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
 - The signed machine policy has no relay side yet. Its provider limit does not cover the text generation behind

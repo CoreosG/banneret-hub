@@ -1,12 +1,15 @@
-// Banneret Hub: the words and numbers behind the memory chip, the memory models list and the roundup
-// (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19, S27, S34). Tokens and percentages only, never money.
-import type {
-  MemoryBudgetLimits,
-  MemoryBudgetView,
-  MemoryModelEntry,
-  MemoryModelInput,
-  MemoryModelsView,
-  MemoryRoundupMode,
+// Banneret Hub: the words and numbers behind the memory chip, the memory models list, the roundup and the
+// learning settings (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19, S27, S34, S36, S37). Never money.
+import {
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  type MemoryBudgetLimits,
+  type MemoryBudgetView,
+  type MemoryModelEntry,
+  type MemoryModelInput,
+  type MemoryModelsView,
+  type MemoryNoteFade,
+  type MemoryRoundupMode,
+  type ServerProvider,
 } from "@t3tools/contracts";
 
 /** 7800 reads "7.8k", 850 reads "850". */
@@ -105,6 +108,53 @@ const STATUS_WORD: Record<MemoryModelEntry["status"], string> = {
 };
 export const statusWord = (status: MemoryModelEntry["status"]) => STATUS_WORD[status];
 
+type Provider = Pick<
+  ServerProvider,
+  "instanceId" | "driver" | "displayName" | "enabled" | "installed" | "models"
+>;
+
+const isOn = (provider: Provider) => provider.enabled && provider.installed;
+
+/**
+ * The shipped entry for each provider, which runs while the list is empty: the provider's small text
+ * model, from the same table the server reads. Null when it has none, so its chats get no memory work.
+ */
+export function shippedModels(providers: ReadonlyArray<Provider>) {
+  return providers.filter(isOn).map((provider) => {
+    const slug = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver];
+    return {
+      instanceId: provider.instanceId,
+      provider: provider.displayName ?? provider.driver,
+      model:
+        slug === undefined
+          ? null
+          : (provider.models.find((model) => model.slug === slug)?.name ?? slug),
+    };
+  });
+}
+
+/** Who answers while the list is empty: the one shipped model, or each chat's provider's own. */
+export function shippedAnswering(shipped: ReturnType<typeof shippedModels>) {
+  const [first, ...others] = new Set(shipped.flatMap(({ model }) => model ?? []));
+  if (first === undefined) return "No model";
+  return others.length === 0 ? first : "The chat provider's small model";
+}
+
+/**
+ * What Add model offers: the providers that are on, and apart from them the enabled model APIs from
+ * Settings → Providers. `targets` holds both; a model API is one whose id is in `modelApis`.
+ */
+export function addModelChoices<T extends Provider>(
+  targets: ReadonlyArray<T>,
+  modelApis: Readonly<Record<string, unknown>>,
+) {
+  const on = targets.filter(isOn);
+  return {
+    providers: on.filter((target) => !Object.hasOwn(modelApis, target.instanceId)),
+    modelApis: on.filter((target) => Object.hasOwn(modelApis, target.instanceId)),
+  };
+}
+
 /** What memory work the list does, in the words the person knows. */
 export const MEMORY_WORK = [
   "Chat summaries",
@@ -149,3 +199,35 @@ export const boxLabel = (box: string) => BOX_LABELS[box.toLowerCase()] ?? box;
 
 export const waitingLine = (count: number) =>
   `${count} ${count === 1 ? "note waits" : "notes wait"} in To review`;
+
+export const FADE_FIELDS: ReadonlyArray<{
+  readonly key: keyof MemoryNoteFade;
+  readonly label: string;
+}> = [
+  { key: "staleDays", label: "Notes: stale after (days)" },
+  { key: "archiveDays", label: "Notes: archived after (days)" },
+  { key: "skillStaleDays", label: "Skills: stale after (days)" },
+  { key: "skillArchiveDays", label: "Skills: archived after (days)" },
+];
+
+const wholeWithin = (text: string, least: number, most: number) => {
+  const value = Number(text);
+  return Number.isInteger(value) && value >= least && value <= most ? value : null;
+};
+
+export const idleMinutesFrom = (text: string) => wholeWithin(text, 5, 10080);
+
+/** The typed days, or null when the server would refuse them. */
+export function noteFadeFrom(draft: Record<keyof MemoryNoteFade, string>): MemoryNoteFade | null {
+  const days = (key: keyof MemoryNoteFade) => wholeWithin(draft[key], 1, 36500);
+  const staleDays = days("staleDays");
+  const archiveDays = days("archiveDays");
+  const skillStaleDays = days("skillStaleDays");
+  const skillArchiveDays = days("skillArchiveDays");
+  if (!staleDays || !archiveDays || !skillStaleDays || !skillArchiveDays) return null;
+  if (staleDays >= archiveDays || skillStaleDays >= skillArchiveDays) return null;
+  return { staleDays, archiveDays, skillStaleDays, skillArchiveDays };
+}
+
+export const fadeText = (fade: MemoryNoteFade) =>
+  `Notes are stale after ${fade.staleDays} days and archived after ${fade.archiveDays}. Skills: ${fade.skillStaleDays} and ${fade.skillArchiveDays}.`;

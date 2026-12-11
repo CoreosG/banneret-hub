@@ -410,8 +410,11 @@ export type ChatNewHandoff = typeof ChatNewHandoff.Type;
 export const Handoff = Schema.Struct({
   byRule: Schema.optionalKey(Schema.Literal(true)),
   newThread: Schema.optionalKey(Schema.Literal(true)),
-  /** Set by this machine's Hub, never the relay: the receiver's rule found no orchestrator to take it. */
-  waitsForOrchestrator: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set by this machine's Hub, never the relay: there is no orchestrator to send the task to, on this
+   * machine (`here`) or on the other one chosen to take it (`elsewhere`).
+   */
+  waitsForOrchestrator: Schema.optionalKey(Schema.Literals(["here", "elsewhere"])),
   fromMachineId: Schema.String,
   threadRootId: Schema.optionalKey(Schema.String),
   receipts: Schema.Array(AskReceipt),

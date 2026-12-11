@@ -68,6 +68,8 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
   been left. Nothing arrives unassigned from a hand-off any more.
 - Agent decision, pending review: a thread in a project may continue in the other machine's No project; a Solo
   workspace's may not, because No project there would drop its workspace.
+- Agent decision, pending review: a destination the move would be refused for is left out of the list, not shown
+  disabled. A machine left with none says why in its place.
 - Agent decision, pending review: a destination that is not an existing folder is a reserved project id with no
   folder path: No project, and a new project, whose id carries the name asked for.
 - Agent decision, pending review: the other machine's list leaves out a project that is an earlier No project

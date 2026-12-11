@@ -18,6 +18,7 @@ import { useConnectedEnvironmentIds } from "../state/environments";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { refreshDesignations } from "./threadMenu";
 import { ThreadMovePicker } from "./ThreadMovePicker";
+import { KeepProjectOffersRead } from "./ThreadProjectOffers";
 import {
   answerQuestion,
   closeQuestion,
@@ -62,6 +63,7 @@ export function ThreadMoveHost() {
     <>
       <QuestionDialog />
       <ThreadMovePicker />
+      <KeepProjectOffersRead environmentIds={connected} />
     </>
   );
 }

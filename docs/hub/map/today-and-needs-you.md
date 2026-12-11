@@ -215,6 +215,9 @@ an approval or a thread question.
 Needs you is the one place that lists what waits on the person's decision. A background wait that only the
 person can end counts as a thread question: the relay is told the agent waits on a question, and the item stays
 until the wait ends [apps/server/src/banneret/NeedsWorkspace.ts] [apps/server/src/banneret/relay/Facts.ts].
+It has no question card in the thread, so its row on the Work tab reads **Waiting** and "Opens the thread", and
+this machine titles the relay's item "An agent is waiting for you"
+[apps/web/src/banneret/orchestratorSurface/needsYou.ts].
 
 **Workflow questions.** In a company workspace, each open question of a workflow run is listed under **Workflow
 questions** (All and Questions), on the Work tab, and in the Needs you count. **Open in Workflows** opens the
@@ -275,9 +278,11 @@ and its relay row is withheld. Entering Needs you keeps the current workspace.
 | `handoff_stalled`  | Hand-off waiting on <login>               | same                                                                     |
 | `approval_request` | An approval request needs your attention  | [relay-v1 contract](../../banneret/relay-v1/README.md#approval-requests) |
 
-The Hub adds "No orchestrator is set up, so it waits for you to accept it." to the title of a `handoff_offer` that
-the person's own rule covers when this machine has no orchestrator to send it to
-([Take and hand-off routing](orchestrators.md#take-and-hand-off-routing)).
+When there is no orchestrator to send a hand-off to, the Hub says so
+([Take and hand-off routing](orchestrators.md#take-and-hand-off-routing)). It adds "No orchestrator is set up, so it
+waits for you to accept it." to the title of a `handoff_offer` that the person's own rule covers. For one they already
+accepted it makes its own item, `handoff_waiting` ("Hand-off from <login>." and the reason), from the next check on. It
+lists it first, opens the hand-off, and drops the relay's `handoff_stalled` for the same one.
 
 The question or hand-off goal is carried in its own field (`ask.question`, `goal`, at most 300 characters) and shown
 under the title to the person only [apps/web/src/banneret/TodayRows.tsx:203-225]

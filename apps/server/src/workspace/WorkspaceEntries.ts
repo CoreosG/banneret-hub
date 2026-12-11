@@ -29,6 +29,7 @@ import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { folderTextAllowed, linkedMatchesAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
@@ -84,7 +85,17 @@ export const WorkspaceEntriesBrowseError = Schema.Union([
 ]);
 export type WorkspaceEntriesBrowseError = typeof WorkspaceEntriesBrowseError.Type;
 
+export class WorkspaceContentLockedError extends Schema.TaggedError<WorkspaceContentLockedError>()(
+  "WorkspaceContentLockedError",
+  { cwd: Schema.String },
+) {
+  override get message(): string {
+    return "Your company has locked file transfer, so file contents cannot be searched here.";
+  }
+}
+
 export const WorkspaceEntriesError = Schema.Union([
+  WorkspaceContentLockedError,
   WorkspaceEntriesReadDirectoryError,
   WorkspacePaths.WorkspaceRootNotExistsError,
   WorkspacePaths.WorkspaceRootCreateFailedError,
@@ -419,12 +430,17 @@ export const make = Effect.gen(function* () {
     "WorkspaceEntries.searchContents",
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    const locked = new WorkspaceContentLockedError({ cwd: normalizedCwd });
+    if (!(yield* folderTextAllowed(normalizedCwd))) return yield* locked;
     const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
     markSearched(indexKey, yield* Clock.currentTimeMillis);
-    return yield* Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
       return yield* searchIndex.searchContents(input);
     }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+    const matched = result.matches.map((match) => match.path);
+    if (!(yield* linkedMatchesAllowed(normalizedCwd, matched))) return yield* locked;
+    return result;
   });
 
   const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(

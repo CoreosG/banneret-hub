@@ -22,6 +22,14 @@ it("marks another machine the relay says is behind", () => {
   ).toMatchObject({ offline: false });
 });
 
+it("calls no other machine offline while the relay's list is out of date", () => {
+  expect(machinePolicyRow({ ...other, policyOutdated: true }, undefined, true)).toEqual({
+    status: "outdated",
+    thisMachine: false,
+    offline: false,
+  });
+});
+
 it("goes by what this machine says about itself, not the relay", () => {
   // It joined without the company's key, so it enforces nothing and nothing is blocked.
   expect(machinePolicyRow({ ...mine, policyOutdated: true }, undefined)).toBeUndefined();

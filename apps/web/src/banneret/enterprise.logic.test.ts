@@ -18,6 +18,8 @@ import {
   joinDetails,
   lastResultMessage,
   letterAvatar,
+  machineListBlock,
+  machineStatus,
   machineLabelFrom,
   needsItemLabel,
   pendingJoins,
@@ -465,5 +467,60 @@ describe("differingRelayLabel", () => {
     expect(
       differingRelayLabel("Travel laptop", { state: "revoked", label: "Ada s laptop" }),
     ).toBeNull();
+  });
+});
+
+describe("machineListBlock", () => {
+  it.each([
+    ["unreachable", "relay unreachable"],
+    ["refused", "the relay refused this machine"],
+    ["forbidden", "the relay does not allow this machine"],
+    ["clock_wrong", "this machine's clock is off"],
+    ["unknown_machine", "the relay no longer knows this machine"],
+    ["invalid_reply", "the relay's answers don't match this version of Banneret Hub"],
+    ["invalid_capabilities", "the relay's settings could not be verified"],
+  ] as const)("says why no machines are listed while the relay is %s", (health, reason) => {
+    expect(machineListBlock(health)?.reason).toBe(reason);
+  });
+
+  it.each([
+    ["unreachable", false],
+    ["refused", false],
+    ["clock_wrong", false],
+    ["unknown_machine", false],
+    ["forbidden", true],
+    ["invalid_reply", true],
+    ["invalid_capabilities", true],
+  ] as const)("knows whether a list can still come while the relay is %s", (health, may) => {
+    expect(machineListBlock(health)?.mayStillList).toBe(may);
+  });
+
+  it("gives no reason while the relay lists them", () => {
+    expect(machineListBlock("healthy")).toBeNull();
+    expect(machineListBlock("outside_check_pending")).toBeNull();
+    expect(machineListBlock(undefined)).toBeNull();
+  });
+});
+
+describe("machineStatus", () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const machine = { connected: true, lastHeardAt: "2026-12-11T11:55:00Z" };
+
+  it("does not say Connected while the relay is unreachable, and says when it was last seen", () => {
+    expect(machineStatus(machine, true, now)).toBe("Unknown: relay unreachable, last seen 5m ago");
+    expect(machineStatus({ connected: false, lastHeardAt: null }, true, now)).toBe(
+      "Unknown: relay unreachable",
+    );
+  });
+
+  it("shows what the relay says once it is reachable again", () => {
+    expect(machineStatus(machine, false, now)).toBe("Connected");
+    expect(machineStatus({ ...machine, connected: false }, false, now)).toBe("Not heard from");
+  });
+
+  it("keeps a removed machine removed, reachable or not", () => {
+    const removed = { ...machine, revokedAt: "2026-12-10T00:00:00Z" };
+    expect(machineStatus(removed, true, now)).toBe("Removed");
+    expect(machineStatus(removed, false, now)).toBe("Removed");
   });
 });

@@ -560,6 +560,11 @@ export interface ThreadManagementServiceShape {
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
+  /** Whether the provider has not ended the run's turn, whatever the run's status says. */
+  readonly isRunTurnOpen: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<boolean, OrchestrationV2ForceStopThreadError>;
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
@@ -1806,6 +1811,34 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const isRunTurnOpen: ThreadManagementServiceShape["isRunTurnOpen"] = Effect.fn(
+    "ThreadManagementService.isRunTurnOpen",
+  )(
+    function* ({ threadId, runId }) {
+      const { runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+        "runs",
+        "providerThreads",
+      ]);
+      const run = runs.find((candidate) => candidate.id === runId);
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === run?.providerThreadId,
+      );
+      const providerSessionId = providerThread?.providerSessionId;
+      if (run === undefined || providerThread === undefined || providerSessionId == null) {
+        return false;
+      }
+      return yield* sessions.isTurnOpen({
+        providerSessionId,
+        providerThreadId: providerThread.id,
+        runOrdinal: run.ordinal,
+      });
+    },
+    (effect, { threadId }) =>
+      effect.pipe(
+        Effect.mapError((cause) => new OrchestrationV2ForceStopThreadError({ threadId, cause })),
+      ),
+  );
+
   const stopWorkflow: ThreadManagementServiceShape["stopWorkflow"] = Effect.fn(
     "ThreadManagementService.stopWorkflow",
   )(
@@ -2217,6 +2250,7 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    isRunTurnOpen,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

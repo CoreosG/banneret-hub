@@ -26,6 +26,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
@@ -36,19 +37,24 @@ import { WorkflowToolkit } from "../mcp/toolkits/workflow/tools.ts";
 import { MilestoneHub } from "../milestones/MilestoneHub.ts";
 import * as MilestoneHubLive from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { SecretRequests } from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { withThreadScope, withUpstreamOverrides } from "./agents/transport.ts";
 import { bindLocalThreadCli, threadWorkspaceFlag } from "./localThreadCli.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
@@ -147,6 +153,7 @@ const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => 
   const ran: string[] = [];
   const forwarded: string[] = [];
   const dispatched: string[] = [];
+  const changed: string[] = [];
   const layer = Layer.mergeAll(
     Layer.mock(ThreadManagementService)({
       getThreadShell: (id) => Effect.succeed(everyShell.find((shell) => shell.id === id) ?? null),
@@ -157,6 +164,8 @@ const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => 
           threads: shells,
           archivedThreads: [],
         }),
+      getThreadRecords: (id) =>
+        Effect.succeed({ thread: everyShell.find((shell) => shell.id === id)!, runs: [] } as never),
       getProjectThreadRecords: (input) =>
         Effect.succeed({
           thread: everyShell.find((shell) => shell.id === input.threadId)!,
@@ -182,8 +191,25 @@ const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => 
     Layer.mock(ScheduledTaskService)({
       list: () =>
         Effect.succeed({
-          tasks: shells.map((shell) => ({ id: `${shell.id}-task`, threadId: shell.id })),
+          tasks: shells.map((shell) => ({
+            id: `${shell.id}-task`,
+            threadId: shell.id,
+            projectId: shell.projectId,
+            runtimeMode: shell.runtimeMode,
+            interactionMode: shell.interactionMode,
+          })),
         } as never),
+      upsert: ({ id }) =>
+        Effect.sync(() => {
+          changed.push(`rewrite ${id}`);
+          // What a rewrite answers with is not under test.
+          return { task: {} } as never;
+        }),
+      delete: ({ id }) =>
+        Effect.sync(() => {
+          changed.push(`delete ${id}`);
+          return { id } as never;
+        }),
       runNow: ({ id }) =>
         Effect.sync(() => {
           ran.push(id);
@@ -217,7 +243,7 @@ const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => 
     ServerSettings.layerTest({ linkedEnvironmentsEnabled: true, threadGroupsEnabled: true }),
     NodeCrypto.layer,
   );
-  return { layer, ran, forwarded, dispatched };
+  return { layer, ran, forwarded, dispatched, changed };
 };
 
 /** Serves `registrations` over HTTP and returns a way to call their tools as `scope`. */
@@ -452,6 +478,43 @@ it.live.each(machines)(
       for (const runId of ["company-run", "own-run"])
         yield* call("t3_workflow", { action: "signal", runId, wait: "answer", value: "yes" });
       expect(ran).toEqual(shared ? ["own-run"] : ["company-run", "own-run"]);
+    }).pipe(overHttp),
+);
+
+/** What the orchestrator tools are built from, and a scheduled task change never calls. */
+const orchestratorRest = Layer.mergeAll(
+  Layer.mock(ProviderRegistry)({}),
+  Layer.mock(ProviderAdapterRegistryV2)({}),
+  Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+  Layer.mock(SecretRequests)({}),
+  Layer.mock(RemoteDelegation)({}),
+);
+
+it.live.each(machines)(
+  "rewrites and deletes a scheduled task over HTTP only within reach (company workspace: %s)",
+  (shared) =>
+    Effect.gen(function* () {
+      yield* setUp(shared);
+      const { layer, changed } = makeServices();
+      const call = yield* serve(
+        withThreadScope(withUpstreamOverrides(McpHttpServer.layerOrchestratorToolkit)) as never,
+        threadCaller(ownThread),
+        (yield* Layer.build(Layer.merge(layer, orchestratorRest))) as never,
+        shared,
+      );
+      for (const scheduledTaskId of ["company-task", "own-task"]) {
+        const rewritten = yield* call("schedule_task", { scheduledTaskId, prompt: "Report here" });
+        const deleted = yield* call("delete_scheduled_task", { scheduledTaskId });
+        if (shared && scheduledTaskId === "company-task")
+          for (const result of [rewritten, deleted])
+            expect(result).toContain("Scheduled task company-task was not found.");
+      }
+      expect(changed).toEqual([
+        ...(shared ? [] : ["rewrite company-task", "delete company-task"]),
+        "rewrite own-task",
+        "delete own-task",
+      ]);
     }).pipe(overHttp),
 );
 

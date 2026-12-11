@@ -152,7 +152,7 @@ function HandoffCard({
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const [busy, setBusy] = useState(false);
   const giver = h.from.id === enrolment.me?.id;
-  // Without orchestrators there is no Accept here, so the line would point at nothing.
+  // Without orchestrators there is no Accept or Take now here, so the line would point at nothing.
   const waiting = orchestrators && !giver ? handoffWaiting(h) : null;
   async function change(kind: "advanceHandoff" | "withdrawHandoff" | "declineHandoff") {
     setBusy(true);
@@ -189,6 +189,10 @@ function HandoffCard({
       } else if ((e as { code?: unknown }).code === "no_orchestrator") {
         setProblem(null);
         showNoOrchestratorToast(device);
+      } else if ((e as { code?: unknown }).code === "handoff_waits_for_orchestrator") {
+        setProblem(null);
+        refresh();
+        showNoOrchestratorToast(device, (e as Error).message);
       } else setProblem(handoffProblem(e));
     }
     setBusy(false);

@@ -32,6 +32,8 @@ import {
   differingRelayLabel,
   forgetNotice,
   machineEnrolment,
+  machineListBlock,
+  machineStatus,
   peerUpdateMessage,
 } from "./enterprise.logic";
 import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
@@ -49,11 +51,6 @@ import {
   useWorkspacesStore,
 } from "./workspacesStore";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
-
-function machineStatus(machine: BanneretRelayMachine): string {
-  if (machine.revokedAt !== undefined) return "Removed";
-  return machine.connected ? "Connected" : "Not heard from";
-}
 
 export function MachinesPanel(props: { readonly origin: string; readonly onClose: () => void }) {
   const primary = usePrimaryEnvironmentId();
@@ -207,29 +204,42 @@ function CompanyMachines(props: {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const unreachable = view?.health === "unreachable";
+  // True from the moment the relay drops until a list read after it came back has landed.
+  const [outdated, setOutdated] = useState(false);
+  if (unreachable && !outdated) setOutdated(true);
+  const stopped = machineListBlock(view?.health);
+  // An unreachable relay has its own words, in the rows and in place of the list.
+  const block = unreachable ? null : stopped;
+  // Where the relay may still list them, only a read that failed says why.
+  const refusal = block?.mayStillList && error === null ? null : block;
 
   const showFirstPage = (result: Awaited<ReturnType<typeof enrolmentRpc.machines>>) => {
     if (result.ok) {
       setItems(result.value.items);
       setNextCursor(result.value.nextCursor);
       setError(null);
+      setOutdated(false);
     } else setError(result.message);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens, and again when what stops the list changes or clears
   useEffect(() => {
+    if (stopped === machineListBlock("unreachable")) return;
     let current = true;
     void enrolmentRpc.machines({ environmentId, relayOrigin: props.origin }).then((result) => {
       if (!current) return;
       if (result.ok) {
         setItems(result.value.items);
         setNextCursor(result.value.nextCursor);
+        setError(null);
+        setOutdated(false);
       } else setError(result.message);
     });
     return () => {
       current = false;
     };
-  }, [environmentId, props.origin]);
+  }, [environmentId, props.origin, stopped]);
 
   const loadMore = async () => {
     if (nextCursor === null) return;
@@ -257,8 +267,20 @@ function CompanyMachines(props: {
           {error}
         </p>
       ) : null}
+      {refusal ? (
+        <p role="status" className="mb-2 text-muted-foreground text-sm">
+          {items === null ? "Company machines can't be listed" : "This list can't be updated"}:{" "}
+          {refusal.reason}.
+        </p>
+      ) : null}
       {items === null ? (
-        <p className="text-muted-foreground text-sm">Loading…</p>
+        refusal ? null : (
+          <p className="text-muted-foreground text-sm">
+            {unreachable
+              ? "The relay is unreachable. The list loads when it answers again."
+              : "Loading…"}
+          </p>
+        )
       ) : (
         <ul aria-label="Machines" className="flex flex-col rounded-md border">
           {items
@@ -281,17 +303,28 @@ function CompanyMachines(props: {
                     ) : null}
                     <MachinePolicyMark machine={machine} own={view?.machinePolicy} />
                   </p>
-                  <p className="truncate text-muted-foreground text-xs">
+                  <p
+                    className={
+                      // The unknown state is long, and cutting it off would hide when it was last seen.
+                      outdated
+                        ? "text-muted-foreground text-xs"
+                        : "truncate text-muted-foreground text-xs"
+                    }
+                  >
                     {[
                       cleanLogin(machine.ownerLogin),
                       machine.kind,
                       machine.hostname,
-                      machineStatus(machine),
+                      machineStatus(machine, outdated),
                     ]
                       .filter((part) => part !== "")
                       .join(" \u00b7 ")}
                   </p>
-                  <MachinePolicyNote machine={machine} own={view?.machinePolicy} />
+                  <MachinePolicyNote
+                    machine={machine}
+                    own={view?.machinePolicy}
+                    relayOutdated={outdated}
+                  />
                   {confirming === machine.id && machine.revokedAt === undefined ? (
                     <HeldOrchestrators
                       roles={roles.filter((role) => role.machineId === machine.id)}

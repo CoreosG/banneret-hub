@@ -34,7 +34,7 @@ the **join line**.
 | Served skills installed on a machine (opt-in)       | app server            | [apps/server/src/banneret/skills/served.ts], [apps/server/src/banneret/skills/ServedSkills.ts]            |
 | Join line and join page                             | app server            | [apps/server/src/banneret/agents/join.ts:6-13, 105-133]                                                   |
 | Provider profiles (which files each provider reads) | plugin kit            | [docs/banneret/provider-profiles.md:21-35]                                                                |
-| What this chat follows (server read, no screen)     | app server            | [apps/server/src/banneret/memory/chatFollows.ts], [apps/server/src/banneret/memory/instructionChain.ts]   |
+| What this chat follows                              | app server, web       | [apps/server/src/banneret/memory/chatFollows.ts], [apps/web/src/banneret/ChatFollows.tsx]                 |
 
 ## Behaviour
 
@@ -147,8 +147,12 @@ default, or when the catalog cannot be read, the page states its rules as before
 
 One read, `memory.chatFollows {threadId}`, answers what a chat's agent is told to follow, in order. Only the person
 can call it. It writes nothing, asks no model, keeps no state and returns no file contents
-[apps/server/src/banneret/memory/chatFollows.ts], [packages/contracts/src/banneretChatFollows.ts]. No screen
-shows it yet.
+[apps/server/src/banneret/memory/chatFollows.ts], [packages/contracts/src/banneretChatFollows.ts].
+
+The chat's [Memory panel](memory.md) shows it as a closed group named **What this chat follows**
+[apps/web/src/banneret/ChatFollows.tsx], [apps/web/src/banneret/ChatFollowsList.tsx]. Opening it reads the files,
+and it reads them again when a turn ends. It lists the files with their size and state, the checks under **Worth a
+look**, the memory rules, and in a company workspace the company's rules.
 
 1. **Instruction files** the chat's provider reads for the chat's folder, from its
    [profile](../../banneret/provider-profiles.md): the organization's file, the personal files, then project files
@@ -297,12 +301,15 @@ help text says [apps/server/src/banneret/instructions/Instructions.ts],
 
 #### A project's files
 
-**Project instructions**, under the personal group: the person picks a project and previews the same merge for the
-files in its root folder. A provider that does not read `AGENTS.md` there but imports files (Claude Code) has its
-own project files turned into pointers. The Hub never writes a file git tracks. When the merge would change one,
-the preview offers **Copy merged text** and **Ask an agent to apply**, which opens a new thread in that project
-with the merged files as its prompt. A merge of untracked files only is applied and undone like the personal one.
-The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files).
+**Project instructions**, under the personal group: the person picks a project and previews the same merge for its
+root folder and each folder below that holds a provider's own instructions file. Each folder is merged into the
+`AGENTS.md` in it. A provider that does not read `AGENTS.md` there but imports files (Claude Code) has its own
+files turned into pointers. The whole project is one preview, one apply and one undo. The Hub never writes a file
+git tracks. When the merge would change one, in any folder, the preview offers **Copy merged text** and **Ask an
+agent to apply**, which opens a new thread in that project with the merged files as its prompt. A merge of
+untracked files only is applied and undone like the personal one. The rules are in
+[project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files)
+[apps/server/src/banneret/instructions/folders.ts], [apps/server/src/banneret/instructions/targets.ts].
 
 ## Interactions
 
@@ -327,6 +334,7 @@ The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.
 | Default skill trust word                        | mechanism                                                                             | `shipped`            | code                                                      | [apps/server/src/banneret/skills/catalog.ts]                                                        |
 | Proposal size 4,096; checkout file 65,536 bytes | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/agents/tools.ts:476-481], [apps/server/src/banneret/skills/catalog.ts:48] |
 | Only the person approves a skill proposal       | fixed rule                                                                            | on                   | code                                                      | [apps/server/src/banneret/memory/store.ts:341-354]                                                  |
+| Folder search 8 deep, 20,000 entries, 50 found  | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/instructions/folders.ts]                                                  |
 
 ## Known gaps
 
@@ -340,10 +348,11 @@ The rules are in [project files](../prd/PRD-MEM-canonical-instructions-and-shim.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- [A project's files](#a-projects-files) are merged in its root folder only, and a provider that neither reads
-  `AGENTS.md` nor imports files gets no help there. See
+- A provider that neither reads `AGENTS.md` nor imports files gets no help with a
+  [project's instructions](#a-projects-files). See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
-- **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
+- **What this chat follows** is only in a chat's Memory panel, not in the switch notice or Settings → Memory, and
+  nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
   Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
 
@@ -450,14 +459,20 @@ switches off leaves no setup polling active. Personal differences appear as prop
 read-only notices. Neither flow writes an instruction file or copies the text to a provider; the personal merge
 is [one instructions file](#one-instructions-file).
 
-A local adapter can supplement a built-in target's translation. The operator registers its
+A local adapter can supplement a built-in target's translation, or add a provider. The operator registers its
 [plugin manifest](../../banneret/plugins.md#setup-translation) in
 `<stateDir>/banneret/setup-adapters/<provider>.json`. **Try local adapter** sends the sanitized item to
 `POST /translate` on IPv4 loopback, only for an item kind the manifest declares. The adapter answers with a
 `proposal` JSON object or a `refusal` reason, which the item shows. A proposal goes through the same preview
 and apply path as an agent proposal. The adapter receives the scope kind without a path. Missing or
-incompatible registrations produce a reason without a write. Provider paths come from the built-in profiles
-and the file formats from the built-in adapters, so a manifest cannot add a provider.
+incompatible registrations produce a reason without a write. The three built-in providers keep the paths
+from their profiles.
+
+A manifest for any other provider declares a skills folder, a commands folder or both, per scope, inside that
+provider's own dot folder. The provider is only a target: each skill or command it has no file for appears in
+**Sync details** under the provider's id, and nothing is copied until the person reviews the adapter's
+proposal. Server and hook files are not written for it. The same path, secret, preview, backup and undo
+checks apply. An added adapter with an invalid or unsupported manifest is listed with the reason.
 
 Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
 [native files](../../../apps/server/src/banneret/setupSync/files.ts),

@@ -88,6 +88,12 @@ describe("the projects a hand-off lists", () => {
     ).toEqual(["clone", "other"]);
   });
 
+  it("adds nothing to a list the other machine calls complete", () => {
+    const known = [project("clone"), project("company")];
+    expect(ids(handoffProjectCandidates([project("clone")], known, true))).toEqual(["clone"]);
+    expect(handoffProjectCandidates([], known, true)).toEqual([]);
+  });
+
   it("filters by name or folder, and always keeps the new project", () => {
     const fresh = { id: handoffNewProjectId("app"), title: "app" };
     const listed = [project("billing"), project("Café"), noProject, fresh];

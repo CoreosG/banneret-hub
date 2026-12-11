@@ -28,6 +28,10 @@ export function noteFiles(
   };
 }
 
+/** The other projects to choose among, so the choice is offered only when there is one. */
+export const otherProjects = ({ projects = [] }: MemoryProviderFilesView) =>
+  projects.some((project) => !project.current) ? projects : [];
+
 /** The picker's rows. Two learned files of one agent are told apart by name. */
 export function importableFiles(sources: MemoryProviderFilesView["sources"]): MemoryFile[] {
   return sources.map((source) => {

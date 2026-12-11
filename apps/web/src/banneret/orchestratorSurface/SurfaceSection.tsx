@@ -1,9 +1,19 @@
 // Banneret Hub: a collapsible section of the Orchestrator surface. A folded section keeps a one-line
 // summary in its header, so a problem stays visible when the section is closed.
-import { AlertTriangleIcon, ChevronDownIcon } from "lucide-react";
+import { AlertTriangleIcon, ChevronDownIcon, InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
+
+/** A line of explanation inside a section. */
+export function SurfaceNote(props: { readonly children: ReactNode; readonly icon?: boolean }) {
+  return (
+    <p className="flex items-start gap-1.5 px-1 py-1 text-muted-foreground text-xs leading-4.5">
+      {props.icon ? <InfoIcon aria-hidden className="mt-0.5 size-3 shrink-0" /> : null}
+      <span>{props.children}</span>
+    </p>
+  );
+}
 
 export function SurfaceSection(props: {
   readonly id: string;

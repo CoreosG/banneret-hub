@@ -95,6 +95,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  STUCK_SUBAGENT_WINDOW_MS,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -625,6 +626,8 @@ export interface ActiveShellIndexEntry extends Pick<
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
+  /** False unless it is a subagent with a run that failed or was interrupted recently. */
+  readonly mayBeStuck: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
 }
@@ -11959,6 +11962,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     }, Effect.mapError(shellSnapshotReadError));
 
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
+      const stuckSince = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { milliseconds: STUCK_SUBAGENT_WINDOW_MS }),
+      );
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -11975,6 +11981,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
+        readonly may_be_stuck: number;
         readonly has_remote_tasks: number;
       }>`
         SELECT
@@ -11996,6 +12003,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
           (${mayBeLiveSql}) AS may_be_live,
+          -- Only a subagent's runs are looked up, through the (thread_id, status) index.
+          CASE WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            THEN EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.thread_id = t.thread_id
+                AND r.status IN ('failed', 'interrupted')
+                AND (r.completed_at IS NULL OR r.completed_at >= ${stuckSince})
+            )
+            ELSE 0 END AS may_be_stuck,
           -- One list for the whole read, found through the child_thread_id index. A lookup per
           -- thread would parse the payload of every subagent row.
           t.thread_id IN (
@@ -12031,6 +12047,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
+        mayBeStuck: row.may_be_stuck === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));

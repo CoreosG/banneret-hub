@@ -64,8 +64,7 @@ def allowlist(fallback=()):
 
 def current_modes(runner):
     modes = runner.get('control', ['inside', 'outside'])
-    return [mode for mode in modes if mode in ('inside', 'outside')
-            and (mode != 'inside' or not runner.get('sign_ins'))]
+    return [mode for mode in modes if mode in ('inside', 'outside')]
 
 
 def status_path(origin):
@@ -74,8 +73,7 @@ def status_path(origin):
 
 
 def describe(runner):
-    # Personal bookings use rootless Podman, which cannot use the idmapped sign-in binds.
-    return {'allowlist': allowlist(runner.get('network_allow', [])), 'signInsUnavailable': True}
+    return {'allowlist': allowlist(runner.get('network_allow', []))}
 
 
 def local_config():

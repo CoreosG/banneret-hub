@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import {
+  ReviewDiffLockedError,
   VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
   type ReviewBranchCommitsInput,
@@ -17,6 +18,7 @@ import {
   type ReviewDiffPreviewResult,
 } from "@t3tools/contracts";
 
+import { repositoryTextAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -93,6 +95,12 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const assertDiffUnlocked = Effect.fnUntraced(function* (cwd: string) {
+    if (!(yield* repositoryTextAllowed(cwd))) {
+      return yield* new ReviewDiffLockedError({ reason: "company_locked", cwd });
+    }
+  });
+
   const getBranchCommits: ReviewService["Service"]["getBranchCommits"] = Effect.fn(
     "ReviewService.getBranchCommits",
   )(function* (input) {
@@ -114,6 +122,7 @@ export const make = Effect.gen(function* () {
     "ReviewService.getDiffPreview",
   )(function* (input) {
     yield* assertWorkspaceBoundCwd("ReviewService.getDiffPreview", input.cwd);
+    yield* assertDiffUnlocked(input.cwd);
 
     const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
     if (!handle) {
@@ -131,6 +140,7 @@ export const make = Effect.gen(function* () {
     "ReviewService.getDiffFileContents",
   )(function* (input) {
     yield* assertWorkspaceBoundCwd("ReviewService.getDiffFileContents", input.cwd);
+    yield* assertDiffUnlocked(input.cwd);
 
     const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
     if (handle?.kind !== "git") {
