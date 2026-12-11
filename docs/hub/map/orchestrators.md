@@ -1013,8 +1013,10 @@ Heartbeats go out three times per hold timeout, on a timer only. Each reports th
 duty's model and nothing about what the person does: whether the usage window is used up, and, where the person
 and the company policy share usage, its used percentage, which the relay shows only if the company turns that on. The reading is the fullest window that applies
 to the model, on whichever account here that runs it has the most left; usage that cannot be read is never reported
-as used up [apps/server/src/banneret/personas/dutyUsage.ts]. A used-up report releases the duty, and the persona's
-page says **Usage exhausted · Duty released**. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
+as used up [apps/server/src/banneret/personas/dutyUsage.ts]. Usage is otherwise refreshed only while an app is
+open, so when a reading is five minutes old a heartbeat asks the provider again and a later one reports the answer.
+A used-up report releases the duty, and the persona's page on that machine says **Usage exhausted · Duty released**
+until the Hub restarts; other machines show no one on duty. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
 machine shows as "You, on another machine" without controls.
 
 Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports,

@@ -463,7 +463,7 @@ export const setupPersonaChats = Effect.gen(function* () {
       Effect.provideContext(context),
     ),
   );
-  yield* installDutyUsage((yield* ProviderRegistry).getProviders);
+  yield* installDutyUsage(yield* ProviderRegistry);
   if (yield* dutyLoopEnabled) yield* Effect.forkScoped(runDutyLoops);
   // Every finished tool call of a persona chat goes to the persona's audit log, by name only.
   const recorded = new Set<string>();
