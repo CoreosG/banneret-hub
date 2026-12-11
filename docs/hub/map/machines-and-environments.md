@@ -73,7 +73,9 @@ sending it.
 The relay derives a machine's status; the app shows it [apps/web/src/banneret/enterprise.logic.ts, `machineStatus`].
 While the Hub reading the list cannot reach the relay, what it read before is not shown as current: every machine that
 was not removed reads Unknown. The list is read again when the relay answers, and rows stay Unknown until that read
-succeeds [apps/web/src/banneret/MachinesDialog.tsx].
+succeeds [apps/web/src/banneret/MachinesDialog.tsx]. Until then no other machine is called offline either: a row
+behind on the company's policy keeps its badge without the "when it's back online" note
+[apps/web/src/banneret/machinePolicy.logic.ts, `machinePolicyRow`].
 
 | Status (UI text)                        | Condition                                                                                                                               | Stored where             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
