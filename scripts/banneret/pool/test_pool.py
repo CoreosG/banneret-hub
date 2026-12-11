@@ -112,6 +112,9 @@ class PoolKit(unittest.TestCase):
         self.assertEqual(resources["disk"], dict(used=99*1024, limit=100*1024, warn=True))
         self.assertIsNone(resources["notMeasured"])
         self.assertTrue(all(resources["warnings"].values()))
+        self.assertEqual(report["workspaces"][0]["state"], "ready_to_join")
+        seat["removing"] = True
+        self.assertEqual(facts(330)["workspaces"][0]["state"], "suspended")
 
     def test_unknown_backing_image_is_never_mounted_or_formatted(self):
         datadir = self.root / DATA[1:]

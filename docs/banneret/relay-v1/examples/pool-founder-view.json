@@ -115,5 +115,15 @@
       "personId": "p_alice",
       "state": "asked"
     }
+  ],
+  "seats": [
+    {
+      "hostId": "dev",
+      "personId": "p_bob",
+      "number": 2,
+      "sandboxes": 1,
+      "removing": false,
+      "reportedAt": "2026-12-11T12:00:00Z"
+    }
   ]
 }

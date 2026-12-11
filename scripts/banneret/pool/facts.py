@@ -85,7 +85,8 @@ def collect(root, config, warnings, seats, quotas, history, measured_at, now=Non
                                                 for k, sample in local.items()))
         if oom_kill:
             flags["oomKill"] = oom_warn
-        workspaces.append(dict(personId=seat["person"], state="ready_to_join",
+        workspaces.append(dict(personId=seat["person"],
+                               state="suspended" if seat.get("removing") else "ready_to_join",
                                resources=dict(disk=disk, inodes=inodes, warnings=flags,
                                               notMeasured="missing_files" if incomplete else None)))
     return dict(limits=config["limits"], sizes=config["sizes"], running=[], workspaces=workspaces,

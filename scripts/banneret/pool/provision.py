@@ -132,7 +132,7 @@ def read_seats(directory):
 
 
 def in_service(seat):
-    """A seat being removed or already removed takes no bookings and is not reported."""
+    """A seat being removed or already removed takes no bookings."""
     return not (seat.get("removing") or seat.get("removed"))
 
 
