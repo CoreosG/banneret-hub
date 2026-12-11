@@ -377,6 +377,9 @@ untracked files only is applied and undone like the personal one. The rules are 
 | Proposal size 4,096; checkout file 65,536 bytes | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/agents/tools.ts:476-481], [apps/server/src/banneret/skills/catalog.ts:48] |
 | Only the person approves a skill proposal       | fixed rule                                                                            | on                   | code                                                      | [apps/server/src/banneret/memory/store.ts:341-354]                                                  |
 | Folder search 8 deep, 20,000 entries, 50 found  | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/instructions/folders.ts]                                                  |
+| Saving the `AGENTS.md` setting (per machine)    | safety                                                                                | off                  | setup sync state                                          | [apps/server/src/banneret/setupSync/agentsSetting.ts]                                               |
+| Session hook text limit 10,000 characters       | default                                                                               | as listed            | provider profile                                          | [apps/server/src/banneret/instructions/sessionHook.ts]                                              |
+| The setting works from Claude Code 2.1.277      | default                                                                               | as listed            | provider profile                                          | [apps/server/src/banneret/instructions/sessionHook.ts]                                              |
 
 ## Known gaps
 
@@ -460,7 +463,9 @@ preserved exactly.
 Edits keep the destination’s UTF-8 BOM, line-ending style and final newline. TOML edits also preserve comments
 and unrelated bytes. Undo restores the original bytes. A file with mixed line endings stays untouched
 and shows **Mixed line endings — not changed**. Unsupported layouts are skipped. A mixed
-document whose recovery would require saving unrecognized settings is ineligible for writes.
+document whose recovery would require saving unrecognized settings is ineligible for writes. The
+[`AGENTS.md` setting](#saving-the-setting-for-your-own-sessions) is the one exception: its write keeps every
+other key, and the whole file is previewed and backed up.
 Linked, tracked and managed paths are protected in both scopes. The journal pins its storage folder
 and rejects linked records and recovery destinations outside the provider’s declared paths.
 
