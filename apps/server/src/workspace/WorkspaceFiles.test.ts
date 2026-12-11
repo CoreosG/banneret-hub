@@ -485,10 +485,12 @@ describe("a company's file transfer lock", () => {
       expect(await statuses(company)).toEqual(locked);
       const refused = await app.handler(new Request(base + company.download));
       expect(await refused.json()).toEqual({ reason: "company_locked" });
-      // A file that is gone reads as missing, not as locked.
-      NodeFS.rmSync(NodePath.join(root, "shot.png"));
+      // A file that is gone reads as missing, not as locked. It is moved back, not rewritten:
+      // the link is for that one file, and a new file at the same path is another one.
+      const shot = NodePath.join(root, "shot.png");
+      NodeFS.renameSync(shot, `${shot}.away`);
       expect((await app.handler(new Request(base + company.download))).status).toBe(404);
-      NodeFS.writeFileSync(NodePath.join(root, "shot.png"), "shot.png");
+      NodeFS.renameSync(`${shot}.away`, shot);
       Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
       expect(await statuses(company)).toEqual(every(200));
     } finally {
