@@ -19,6 +19,9 @@ limits. Set up this companion for explicit cross-workspace grants.
    from the installed checkout as the authority account. Use a restrictive umask such as `0007`,
    with the socket directory set to inherit the shared group. Start the Hub with
    `BANNERET_GRANT_AUTHORITY_SOCKET` set to that socket. Use a dedicated companion and database per Hub.
+   For the background service, add `BANNERET_GRANT_AUTHORITY_SOCKET=<socket>` to `~/.banneret/service.env`
+   and run `banneret service restart`. A variable set only in a terminal does not reach the service. The
+   installer sets no socket, because the companion must run under its own account.
 3. On the confirmed person's device, open **Settings → Environments → your machine → Cross-workspace
    access → Device approval key → Copy public key**. Add the public key from that person's device
    to the authority's public key file, one key per line. Install changes to the key file atomically.
