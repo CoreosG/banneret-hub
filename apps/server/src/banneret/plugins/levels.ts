@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 export const toolkitSource = "banneret";
 export const pluginSource = (source: string) => "plugin:" + source;
@@ -35,7 +36,7 @@ export const setLevel = (thread: ThreadId, source: string, level: ToolLevel) =>
         file + ".new",
         yield* encodeGrants({ ...all, [key(thread, source)]: level }),
       );
-      yield* fs.rename(file + ".new", file);
+      yield* retryLockedRename(fs.rename(file + ".new", file));
     }),
   );
 

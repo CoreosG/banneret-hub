@@ -35,6 +35,7 @@ import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { installPersonaTurnGate, type PersonaTurn } from "./turnGate.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Chat = Schema.Struct({
   relayOrigin: Schema.String,
@@ -76,7 +77,7 @@ const saveChat = (threadId: string, change: (chat: Chat | undefined) => Chat) =>
         yield* encodeChats({ chats: { ...chats, [threadId]: chat } }),
         { mode: 0o600 },
       );
-      yield* fs.rename(file + ".new", file);
+      yield* retryLockedRename(fs.rename(file + ".new", file));
       return chat;
     }),
   );

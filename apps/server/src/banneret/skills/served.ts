@@ -14,7 +14,9 @@ import {
   type SetupSyncProvider,
   setupSyncProviders,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { retryLockedRename } from "../retryLockedRename.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { adapters, safeText } from "../setupSync/adapters.ts";
 import type { SetupFiles } from "../setupSync/files.ts";
@@ -190,7 +192,15 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     const path = savedPath(stateDir);
     await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
     await NodeFSP.writeFile(`${path}.new`, JSON.stringify(saved), { mode: 0o600 });
-    await NodeFSP.rename(`${path}.new`, path);
+    await Effect.runPromise(
+      retryLockedRename(
+        Effect.tryPromise({
+          try: () => NodeFSP.rename(`${path}.new`, path),
+          catch: (cause) => ({ cause }),
+        }),
+        // Rejects with the rename's own error.
+      ).pipe(Effect.catch(({ cause }) => Effect.die(cause))),
+    );
   };
 
   const skillsDir = (provider: SetupSyncProvider) =>

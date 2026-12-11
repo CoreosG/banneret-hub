@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Ledger = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(ThreadId)));
 const isTaskLeaseError = Schema.is(TaskLeaseError);
@@ -37,7 +38,7 @@ const save = Effect.fn("ThreadLeaseOwnership.save")(function* (ledger: typeof Le
   const { dir, file } = yield* location;
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(`${file}.new`, yield* encode(ledger));
-  yield* fs.rename(`${file}.new`, file);
+  yield* retryLockedRename(fs.rename(`${file}.new`, file));
 }, Effect.uninterruptible);
 
 /** The task as every claim path names it. Trackers differ between the board and its source. */

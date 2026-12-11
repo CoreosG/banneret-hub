@@ -34,6 +34,7 @@ import {
 } from "./OrchestratorWatchSources.ts";
 import { makePauseStore } from "./PauseStore.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -259,7 +260,7 @@ const writeWatchFile = Effect.fn("BanneretWatch.write")(function* (next: WatchFi
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encodeFile(next));
-  yield* fs.rename(file + ".new", file);
+  yield* retryLockedRename(fs.rename(file + ".new", file));
   cache.set(file, next);
 });
 
