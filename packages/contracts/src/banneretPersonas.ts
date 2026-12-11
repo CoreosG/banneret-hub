@@ -79,6 +79,11 @@ const catalogEntry = Schema.Struct({
   duty: Schema.NullOr(holder),
 }).annotate({ identifier: "PersonaCatalogEntry" });
 export const PersonaCatalog = Schema.Struct({ items: Schema.Array(catalogEntry) });
+const bundleVersion = Schema.Struct({
+  bundleHash: hash,
+  version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  createdAt: timestamp,
+}).annotate({ identifier: "PersonaBundleVersion" });
 
 const proof = Schema.Struct({ sessionId: id, bundleHash: hash, model }).annotate({
   identifier: "PersonaProof",
@@ -163,6 +168,7 @@ export const PersonaCommand = Schema.Union([
   command("put_bundle", { bundle: PersonaBundle }),
   command("approve_bundle", { bundleHash: hash }),
   command("read_bundle", { bundleHash: hash }),
+  command("bundles", {}),
   command("start", { mode, bundleHash: hash, model }),
   acting("session_state", {}),
   acting("assume", {}),
@@ -203,6 +209,7 @@ export const PersonaResult = Schema.Union([
   command("settings", { config: PersonaConfig }),
   command("bundle", { bundleHash: hash }),
   command("bundle_content", { bundleHash: hash, bundle: PersonaBundle }),
+  command("bundles", { items: Schema.Array(bundleVersion) }),
   command("session", {
     session,
     bundle: PersonaBundle,

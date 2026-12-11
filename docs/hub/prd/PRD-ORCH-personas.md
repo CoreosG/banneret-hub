@@ -10,7 +10,9 @@ Approved PRD · 2026-12-01. Partly built.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)). It runs no persona
-  execution loop and has no company settings screen.
+  execution loop.
+- R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
+  scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
 - R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
 
@@ -25,6 +27,10 @@ Approved PRD · 2026-12-01. Partly built.
   or shared.
 - Agent decision, pending review: every persona action that changes something needs a verified person, including
   taking duty and deciding a request.
+- Agent decision, pending review: using a template stores its first version unapproved, so a manager reads it before
+  anyone can use the persona.
+- Agent decision, pending review: the template list is on the **Manage personas** screen, also once personas exist.
+- Agent decision, pending review: a request type is typed as free text, because the relay lists none.
 
 ## Requirements
 

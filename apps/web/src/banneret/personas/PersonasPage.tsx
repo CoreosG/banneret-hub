@@ -24,6 +24,7 @@ import { Section, SectionRow } from "../ui/Section";
 import { TYPE, toneProps } from "../ui/tokens";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { NoteDialog, ReasonDialog, SessionDialog } from "./PersonaDialogs";
+import { PersonaSettingsView, PersonaTemplates } from "./PersonaSettings";
 import {
   dutyHint,
   dutyLine,
@@ -37,7 +38,7 @@ import {
 } from "./personas.logic";
 import { runPersonaAction, usePersonaCatalog } from "./personasStore";
 
-export type PersonaTab = "overview" | "queue" | "reports";
+export type PersonaTab = "overview" | "queue" | "reports" | "settings";
 
 export function PersonasPage(props: { readonly personaId?: string; readonly tab?: PersonaTab }) {
   const enterprise = useEnterpriseFeed();
@@ -65,6 +66,34 @@ export function PersonasPage(props: { readonly personaId?: string; readonly tab?
   }
   const company = enterprise.workspace.name;
   const item = props.personaId && catalog.items?.find(({ id }) => id === props.personaId);
+  if (props.tab === "settings" && (!props.personaId || item)) {
+    const persona = item || null;
+    return (
+      <FeedFrame
+        title={persona ? "Settings" : "Manage personas"}
+        company={company}
+        parent={{ label: "Personas", onOpen: () => open() }}
+      >
+        <PageHeader title={persona ? `${persona.name} settings` : "Company personas"}>
+          {persona && (
+            <Button size="sm" variant="outline" onClick={() => open(persona.id)}>
+              Back to {persona.name}
+            </Button>
+          )}
+        </PageHeader>
+        {!abilities.manage ? (
+          <QuietLine fact="Ask a persona manager to edit company personas." />
+        ) : persona ? (
+          <PersonaSettingsView key={persona.id} target={enterprise.target} personaId={persona.id} />
+        ) : (
+          <PersonaTemplates
+            target={enterprise.target}
+            onCreated={(personaId) => open(personaId, "settings")}
+          />
+        )}
+      </FeedFrame>
+    );
+  }
   if (props.personaId && item) {
     return (
       <PersonaDetail
@@ -81,18 +110,38 @@ export function PersonasPage(props: { readonly personaId?: string; readonly tab?
   }
   return (
     <FeedFrame title="Personas" company={company}>
-      <PageHeader title="Company personas" />
+      <PageHeader title="Company personas">
+        {abilities.manage && !!catalog.items?.length && (
+          <Button size="sm" variant="outline" onClick={() => open(undefined, "settings")}>
+            Manage personas
+          </Button>
+        )}
+      </PageHeader>
       {catalog.problem && <Problem text={catalog.problem} />}
       {catalog.items === null ? (
         catalog.problem ? null : (
           <QuietLine fact="Loading…" />
         )
       ) : catalog.items.length === 0 ? (
-        <QuietLine
-          icon={BotIcon}
-          fact="No company personas yet."
-          hint="They appear here when a persona manager adds one."
-        />
+        abilities.manage ? (
+          <>
+            <QuietLine icon={BotIcon} fact="Company personas appear here when you add one." />
+            <Button
+              size="sm"
+              variant="outline"
+              className="self-start"
+              onClick={() => open(undefined, "settings")}
+            >
+              Browse templates
+            </Button>
+          </>
+        ) : (
+          <QuietLine
+            icon={BotIcon}
+            fact="No company personas yet."
+            hint="They appear here when a persona manager adds one."
+          />
+        )
       ) : (
         <section
           aria-label="Company personas"
@@ -231,7 +280,7 @@ function PersonaDetail(props: {
               Load approved bundle
             </Button>
           )}
-          {(mine || chatInMenu) && (
+          {(mine || chatInMenu || abilities.manage) && (
             <Menu>
               <MenuTrigger
                 render={
@@ -247,6 +296,11 @@ function PersonaDetail(props: {
                 {chatInMenu && (
                   <MenuItem onClick={() => setDialog({ kind: "chat" })}>
                     Start personal chat
+                  </MenuItem>
+                )}
+                {abilities.manage && (
+                  <MenuItem onClick={() => props.onOpen(item.id, "settings")}>
+                    Open company settings
                   </MenuItem>
                 )}
               </MenuPopup>
