@@ -108,6 +108,26 @@ it.effect("keeps one item whose briefing only grows, and option ids that stay pu
   }),
 );
 
+it.effect("gives a list row one line: the newest thing the briefing says", () =>
+  Effect.gen(function* () {
+    const { store, raise } = yield* harness;
+    const created = yield* raise("Red build");
+    const line = Effect.map(
+      store.list({ workspace: "personal" }),
+      (listed) => listed.items[0]!.summary,
+    );
+    expect([created.summary, yield* line]).toEqual(["The build is red.", "The build is red."]);
+    // An entry that only records an action or a link says nothing new for the row.
+    yield* store.update(created.id, main(), { entry: { done: ["Paused the merge queue."] } });
+    expect(yield* line).toBe("The build is red.");
+    const long = `Both tests\nfail ${"again ".repeat(60)}`;
+    const updated = yield* store.update(created.id, main(), { entry: { findings: [long] } });
+    expect(updated.summary).toBe(yield* line);
+    expect(updated.summary).toMatch(/^Both tests fail again /);
+    expect(updated.summary).toHaveLength(200);
+  }),
+);
+
 it.effect("refuses an empty entry and two recommended options", () =>
   Effect.gen(function* () {
     const { raise } = yield* harness;

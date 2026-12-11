@@ -13,6 +13,9 @@ built is described in [orchestrators](../map/orchestrators.md), including R2's a
 Project orchestrator offer (R34 to R36): built, with the card from the approved mockup (2026-12-11). R39's demote
 suggestion has no screen yet.
 
+Needs you strip (R19): built (2026-12-11), without an approved mockup. Its screens are in the mockup render for
+the design pass.
+
 ## Requirements
 
 - Use the existing thread-title menu for Memory, Tool access, Wake settings, Pause new work and Stop all. Place machine actions in a separate group after thread actions. Keep the existing availability and permissions.
@@ -143,7 +146,17 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R18.** The briefing accumulates. An update adds to it. The orchestrator updates the item instead of asking the
   person again.
 - **R19.** Open items show in Work › Open items, newest change first, with an **Updated** marker until the person
-  opens the item. In the thread they show as expandable cards.
+  opens the item. In an orchestrator's chat they show in a **Needs you** strip above the messages, one row each,
+  which opens into the same card as in the panel.
+- Agent decision, pending review: the strip lists the open items of the role the thread holds and any the thread
+  raised, and replaces the cards at the end of the chat. It starts open, remembers being folded for each thread on
+  the device, and hides when empty. A count in the thread header opens and closes it.
+- Agent decision, pending review: it holds open items only. The panel's other Needs you rows (held calls,
+  questions, drafts) have no decision card and stay where they are.
+- Agent decision, pending review: an option is picked in one click and sent with Answer. **Add note** sends free
+  text as the answer, with an option only when the person picks one.
+- Agent decision, pending review: no "urgent" mark and no "suggested by" on an option, because an item records no
+  blocking signal and no suggesting model or thread.
 - **R20.** The person answers from the panel or the card: **Answer**, **Approve**, **Decide later** or
   **Dismiss**. The orchestrator receives the person's choice as a normal turn. **Decide later** keeps the item open
   and clears the marker. A dismissed or answered item moves to Closed and can be reopened.
@@ -222,8 +235,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   and the new-thread picker. The "Project orchestrator" marker beside the title stays.
 - Agent decision, pending review: an answered card stays as its one line for 24 hours, then leaves the chat. It also
   leaves as soon as the answer no longer holds (offers turned back on, or the orchestrator demoted).
-- Agent decision, pending review: the card sits at the end of the main orchestrator's chat, beside its open items,
-  and is read again every 20 seconds.
+- Agent decision, pending review: the card sits at the end of the main orchestrator's chat and is read again every
+  20 seconds.
 - Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
   orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
   time the menu is opened.

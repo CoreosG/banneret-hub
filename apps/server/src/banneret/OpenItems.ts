@@ -66,6 +66,7 @@ interface ItemRow {
   readonly updated_at: string;
   readonly closed_at: string | null;
   readonly entries?: number;
+  readonly latest?: string | null;
 }
 interface EntryRow {
   readonly item_id: string;
@@ -107,6 +108,13 @@ const decodeResolution = Schema.decodeSync(Resolution);
 const fail = (code: OpenItemError["code"], message: string) => new OpenItemError({ code, message });
 const notFound = () => fail("not_found", "That open item was not found.");
 const stale = () => fail("stale", "The item was updated. Review it again.");
+
+/** A list row's one line, so a list stays small however long a briefing is. */
+const ROW_LINE_MAX = 200;
+const oneLine = (text: string | undefined): Pick<OpenItemSummary, "summary"> => {
+  const line = text?.replace(/\s+/g, " ").trim();
+  return line ? { summary: line.slice(0, ROW_LINE_MAX) } : {};
+};
 
 const currentOptions = (entries: ReadonlyArray<OpenItemEntry>): ReadonlyArray<OpenItemOption> => {
   const latest = entries.findLast(
@@ -199,7 +207,13 @@ export const makeOpenItems = Effect.gen(function* () {
 
   const now = Effect.map(DateTime.now, DateTime.formatIso);
 
-  const summaryOf = (row: ItemRow, entries: number): OpenItemSummary => ({
+  /** `latest` is the newest entry that says something: its first words are the row's one line. */
+  const summaryOf = (
+    row: ItemRow,
+    entries: number,
+    latest?: Pick<OpenItemEntry, "happened" | "findings">,
+  ): OpenItemSummary => ({
+    ...oneLine(latest?.happened ?? latest?.findings?.[0]),
     id: row.id as OpenItemSummary["id"],
     workspace: row.workspace,
     thread: row.thread_id as ThreadId,
@@ -232,7 +246,11 @@ export const makeOpenItems = Effect.gen(function* () {
       ...decodeBody(entry.body),
     }));
     return {
-      ...summaryOf(row, briefing.length),
+      ...summaryOf(
+        row,
+        briefing.length,
+        briefing.findLast((entry) => entry.happened ?? entry.findings?.[0]),
+      ),
       options: currentOptions(briefing),
       briefing,
     } satisfies OpenItem;
@@ -454,7 +472,11 @@ export const makeOpenItems = Effect.gen(function* () {
     const projects = input.holder?.projects ?? [];
     const show = input.show ?? "open";
     const rows = yield* sql<ItemRow>`SELECT i.*,
-        (SELECT COUNT(*) FROM banneret_open_item_entries e WHERE e.item_id = i.id) AS entries
+        (SELECT COUNT(*) FROM banneret_open_item_entries e WHERE e.item_id = i.id) AS entries,
+        (SELECT e.body FROM banneret_open_item_entries e WHERE e.item_id = i.id
+          AND (json_extract(e.body, '$.happened') IS NOT NULL
+            OR json_extract(e.body, '$.findings[0]') IS NOT NULL)
+          ORDER BY e.seq DESC LIMIT 1) AS latest
       FROM banneret_open_items i
       WHERE i.workspace = ${input.workspace}
         AND (${everything} = 1 OR (i.role = 'project' AND i.project_id IN ${sql.in(projects)}))
@@ -466,7 +488,9 @@ export const makeOpenItems = Effect.gen(function* () {
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
-      items: page.map((row) => summaryOf(row, row.entries ?? 0)),
+      items: page.map((row) =>
+        summaryOf(row, row.entries ?? 0, row.latest ? decodeBody(row.latest) : undefined),
+      ),
       nextCursor: rows.length > limit && last ? `${last.updated_at}|${last.id}` : null,
     } satisfies OpenItemList;
   });

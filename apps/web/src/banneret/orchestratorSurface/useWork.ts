@@ -6,7 +6,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNeedsWaiting } from "./useNeedsWaiting";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -37,18 +37,8 @@ import {
 } from "./needsYou";
 import { byNewestChange, useOpenItems } from "./openItems";
 import type { OrchestratorRole } from "./role";
+import { useNow } from "./useNow";
 import { projectOrchestratorRow, pullRequestRows, workRows } from "./workModel";
-
-/** The current time, moved on once a minute, for "12 min ago" lines. */
-function useNow() {
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clock for relative times
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 /** The Subagents tab's tree of this thread, from the same reads that tab makes. */
 function useSubagentTree(thread: ScopedThreadRef) {

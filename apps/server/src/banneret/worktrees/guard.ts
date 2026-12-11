@@ -51,6 +51,29 @@ export const runningProcessReason = Effect.fn("BanneretWorktrees.runningProcess"
       : `running processes could not be checked (${check.detail})`;
 });
 
+/**
+ * Git removes a worktree with submodules only with force, which deletes whatever is there by then.
+ * So the worktree and each submodule are asked once more, right before that removal.
+ */
+const forcedRemovalReason = Effect.fn("BanneretWorktrees.keepForcedReason")(function* (
+  git: Git,
+  cwd: string,
+) {
+  const own = yield* unsavedWorkReason(git, cwd);
+  if (own !== null) return own;
+  const submodules = yield* git.execute({
+    operation: "BanneretWorktrees.submodules",
+    cwd,
+    args: ["submodule", "foreach", "--recursive", "--quiet", 'printf "%s\\0" "$toplevel/$sm_path"'],
+    maxOutputBytes: 64 * 1024,
+  });
+  for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
+    const reason = yield* unsavedWorkReason(git, submodule);
+    if (reason !== null) return `submodule ${reason}`;
+  }
+  return null;
+});
+
 const housekeeping = new Map<string, (cwd: string) => Effect.Effect<boolean>>();
 
 export const installHousekeepingScope = (
@@ -99,6 +122,9 @@ const folderReason = Effect.fn("BanneretWorktrees.keepFolderReason")(function* (
 interface Guard {
   readonly worktree: typeof worktreeReason;
   readonly folder: typeof folderReason;
+  readonly forced: typeof forcedRemovalReason;
+  /** Files Git does not report, in a deinitialized submodule's folder, also keep a worktree. */
+  readonly keepsUntracked: boolean;
   /** `-X` deletes ignored files only, so a file created after the check outlives `git clean`. */
   readonly cleanFlags: "-ffdX" | "-ffdx";
 }
@@ -111,7 +137,13 @@ interface Guard {
 export const AutomaticRemovalGuard = Context.Reference<Guard>(
   "t3/banneret/worktrees/guard/AutomaticRemovalGuard",
   {
-    defaultValue: () => ({ worktree: worktreeReason, folder: folderReason, cleanFlags: "-ffdX" }),
+    defaultValue: () => ({
+      worktree: worktreeReason,
+      folder: folderReason,
+      forced: forcedRemovalReason,
+      keepsUntracked: true,
+      cleanFlags: "-ffdX",
+    }),
   },
 );
 
@@ -119,6 +151,8 @@ export const AutomaticRemovalGuard = Context.Reference<Guard>(
 export const UPSTREAM_TEST_GUARD: Guard = {
   worktree: () => Effect.succeed(null),
   folder: () => Effect.succeed(null),
+  forced: () => Effect.succeed(null),
+  keepsUntracked: false,
   cleanFlags: "-ffdx",
 };
 

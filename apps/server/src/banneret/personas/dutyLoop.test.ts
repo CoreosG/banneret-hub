@@ -1,26 +1,45 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { PersonaHubAction } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import {
   PERSONA_ID,
   startPersonaCompany,
 } from "../../../../../scripts/banneret/personas-browser.mjs";
+import * as ServerConfig from "../../config.ts";
 import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { savedDutyReports } from "./savedReports.ts";
 
 const model = { provider: "codex", id: "release-model" };
+
+const stateDir = ServerConfig.layerTest(process.cwd(), { prefix: "persona-reports-test-" }).pipe(
+  Layer.provideMerge(NodeServices.layer),
+);
+
+/** A saved report file, and a relay clock the test moves past the 60-second hold. */
+const restartable = Effect.gen(function* () {
+  const saved = yield* savedDutyReports("https://relay.test");
+  const clock = { now: 1_800_000_000_000 };
+  const options = { saved, dutyTimeoutSeconds: 60, clock: () => clock.now };
+  return { saved, clock, options };
+});
 
 /** Agent runs the test ends by hand. */
 const fakeRunner = () => {
   const tasks: DutyTask[] = [];
   const stopped: string[] = [];
-  const results = new Map<string, { ended: boolean; reply?: string }>();
+  const results = new Map<string, ReturnType<typeof dutyRunState>>();
+  /** Says where the newest run stands. */
+  const look = (state: ReturnType<typeof dutyRunState>) =>
+    void results.set(`run-${tasks.length}`, state);
   return {
     tasks,
     stopped,
+    look,
     /** Ends the newest run, with its last message. */
-    end: (reply?: string) =>
-      results.set(`run-${tasks.length}`, { ended: true, ...(reply !== undefined && { reply }) }),
+    end: (reply?: string) => look({ ended: true, reply }),
     runner: {
       start: (task: DutyTask) => Effect.sync(() => `run-${tasks.push(task)}`),
       read: (runId: string) => Effect.sync(() => results.get(runId) ?? { ended: false }),
@@ -30,9 +49,11 @@ const fakeRunner = () => {
 };
 
 /** A company where ada holds the duty and ria's release reviews are the persona's to judge. */
-const onDuty = Effect.gen(function* () {
+const onDutyWith = Effect.fnUntraced(function* (
+  options: Parameters<typeof startPersonaCompany>[0] = {},
+) {
   const company = yield* Effect.acquireRelease(
-    Effect.promise(() => startPersonaCompany()),
+    Effect.promise(() => startPersonaCompany(options)),
     (started) => Effect.promise(() => started.close()),
   );
   const { ada } = company.people;
@@ -54,23 +75,34 @@ const onDuty = Effect.gen(function* () {
     personaId: PERSONA_ID,
     note: { goal: "", done: "", next: "" },
   });
+  /** The two looks it takes the loop to count an end. */
+  const settled = Effect.andThen(loop.tick, loop.tick);
   /** Takes one request through its judgement, leaving the run that does it going. */
   const accepted = Effect.gen(function* () {
     yield* Effect.promise(() => company.request("Check the release notes."));
     yield* loop.tick;
     fake.end('{"decision": "accept", "reason": "In scope."}');
-    yield* loop.tick;
+    yield* settled;
     yield* loop.tick;
   });
-  return { ...company, ...fake, loop, act, reports, held, release, accepted };
+  return { ...company, ...fake, loop, settled, act, reports, held, release, accepted };
 });
+const onDuty = onDutyWith();
 
 const nothing = { kind: "reports", items: [] };
+const idle = { pendingRuntimeRequest: null, queuedTurn: false };
+const turn = (id: string, ordinal: number, status = "completed") => ({ id, ordinal, status });
+const said = (runId: string, text: string) => ({
+  runId,
+  role: "assistant",
+  text,
+  streaming: false,
+});
 
 describe("the duty loop", () => {
   it.effect("judges a waiting request, does it, and holds the report for the holder", () =>
     Effect.gen(function* () {
-      const { loop, tasks, end, request, reports, held, act } = yield* onDuty;
+      const { loop, settled, tasks, end, request, reports, held, act } = yield* onDuty;
       yield* loop.tick;
       expect(tasks).toHaveLength(0);
 
@@ -83,11 +115,14 @@ describe("the duty loop", () => {
       expect(tasks).toHaveLength(1);
 
       end('```json\n{"decision": "accept", "reason": "In scope."}\n```');
-      yield* loop.tick;
+      yield* settled;
       yield* loop.tick;
       expect(tasks.map(({ phase }) => phase)).toEqual(["judge", "work"]);
 
       end("The notes match the release.");
+      yield* loop.tick;
+      // One look is not enough: the turn that continues the run may not have started yet.
+      expect(yield* held).toMatchObject({ items: [] });
       yield* loop.tick;
       expect(yield* reports).toEqual(nothing);
       expect(yield* held).toMatchObject({
@@ -122,10 +157,10 @@ describe("the duty loop", () => {
 
   it.effect("drops a report the holder discards, and does not do the request again", () =>
     Effect.gen(function* () {
-      const { loop, tasks, end, accepted, reports, held, act } = yield* onDuty;
+      const { loop, settled, tasks, end, accepted, reports, held, act } = yield* onDuty;
       yield* accepted;
       end("The notes match the release.");
-      yield* loop.tick;
+      yield* settled;
       expect(
         yield* act({
           kind: "discardReport",
@@ -142,13 +177,13 @@ describe("the duty loop", () => {
 
   it.effect("posts a report at once only after the holder turns auto-post on", () =>
     Effect.gen(function* () {
-      const { loop, end, accepted, reports, held, act } = yield* onDuty;
+      const { settled, end, accepted, reports, held, act } = yield* onDuty;
       expect(yield* act({ kind: "setAutoPost", personaId: PERSONA_ID, autoPost: true })).toEqual({
         kind: "decided",
       });
       yield* accepted;
       end("The notes match the release.");
-      yield* loop.tick;
+      yield* settled;
       expect(yield* reports).toMatchObject({ items: [{ text: "The notes match the release." }] });
       expect(yield* held).toMatchObject({ items: [], autoPost: [PERSONA_ID] });
     }),
@@ -206,10 +241,10 @@ describe("the duty loop", () => {
 
   it.effect("loses the reports still waiting when the duty is released", () =>
     Effect.gen(function* () {
-      const { loop, tasks, end, accepted, release, reports, held, act } = yield* onDuty;
+      const { settled, tasks, end, accepted, release, reports, held, act } = yield* onDuty;
       yield* accepted;
       end("The notes match the release.");
-      yield* loop.tick;
+      yield* settled;
       yield* release;
       expect(yield* held).toMatchObject({ items: [] });
       expect(
@@ -221,11 +256,11 @@ describe("the duty loop", () => {
 
   it.effect("leaves a request alone after a run that answered nothing", () =>
     Effect.gen(function* () {
-      const { loop, tasks, end, request } = yield* onDuty;
+      const { loop, settled, tasks, end, request } = yield* onDuty;
       yield* Effect.promise(() => request("Check the first note."));
       yield* loop.tick;
       end();
-      yield* loop.tick;
+      yield* settled;
       yield* loop.tick;
       expect(tasks).toHaveLength(1);
       // The next request still gets its turn.
@@ -238,27 +273,70 @@ describe("the duty loop", () => {
     }),
   );
 
-  it("reads the answer from the last message of the run it asked for", () => {
-    const run = (status: string) => [
-      { id: "later", ordinal: 2, status: "running" },
-      { id: "asked", ordinal: 1, status },
+  it.effect("posts nothing while a turn that ended has work going", () =>
+    Effect.gen(function* () {
+      const { loop, look, accepted, act, reports, held } = yield* onDuty;
+      yield* act({ kind: "setAutoPost", personaId: PERSONA_ID, autoPost: true });
+      yield* accepted;
+      const early = [said("asked", "I started a subagent and will report back.")];
+      const waiting = { ...idle, pendingBackgroundTasks: [{ kind: "subagent" as const }] };
+      look(dutyRunState(waiting, [turn("asked", 1)], early));
+      yield* loop.tick;
+      yield* loop.tick;
+      yield* loop.tick;
+      expect(yield* reports).toEqual(nothing);
+      expect(yield* held).toMatchObject({ items: [] });
+
+      // The subagent is done, and the turn it wakes starts between two looks.
+      look(dutyRunState(idle, [turn("asked", 1)], early));
+      yield* loop.tick;
+      look(dutyRunState(idle, [turn("asked", 1), turn("woken", 2, "running")], early));
+      yield* loop.tick;
+      expect(yield* reports).toEqual(nothing);
+
+      const answer = [...early, said("woken", "The notes match the release.")];
+      look(dutyRunState(idle, [turn("asked", 1), turn("woken", 2)], answer));
+      yield* loop.tick;
+      yield* loop.tick;
+      yield* loop.tick;
+      expect(yield* reports).toMatchObject({
+        items: [{ text: "The notes match the release." }],
+      });
+    }),
+  );
+
+  it("is over only when nothing is left to continue the run", () => {
+    type Thread = Partial<Parameters<typeof dutyRunState>[0]>;
+    const state = (thread: Thread) =>
+      dutyRunState({ ...idle, ...thread }, [turn("asked", 1)], [said("asked", "Done.")]);
+    const over = { ended: true, turn: "asked", reply: "Done." };
+    expect(state({})).toEqual(over);
+    const held: ReadonlyArray<Thread> = [
+      { activityRunStatus: "running" },
+      { pendingRuntimeRequest: {} },
+      { queuedTurn: true },
+      { pendingBackgroundTasks: [{ kind: "subagent" }] },
+      { pendingBackgroundTasks: [{ kind: "background_task" }] },
+      { pendingBackgroundTasks: [{ kind: "command", awaited: true }] },
     ];
-    const message = (runId: string, role: string, text: string) => ({
-      runId,
-      role,
-      text,
-      streaming: false,
-    });
+    for (const going of held) expect(state(going)).toEqual({ ended: false });
+    // A command it did not wait for, such as a server it started, does not hold the report.
+    expect(state({ pendingBackgroundTasks: [{ kind: "command" }] })).toEqual(over);
+  });
+
+  it("reads the answer from the last message of the latest turn", () => {
     const messages = [
-      message("asked", "user", "Check the release notes."),
-      message("asked", "assistant", "Reading them."),
-      message("asked", "assistant", "They match."),
-      message("later", "assistant", "Something the holder asked afterwards."),
+      said("asked", "I will report back."),
+      said("woken", "Reading them."),
+      said("woken", "They match."),
+      { ...said("woken", "Check the release notes."), role: "user" },
     ];
-    expect(dutyRunState(run("running"), messages)).toEqual({ ended: false });
-    expect(dutyRunState(run("completed"), messages)).toEqual({ ended: true, reply: "They match." });
-    // A run that failed or was stopped has no answer, whatever it had written.
-    expect(dutyRunState(run("interrupted"), messages)).toEqual({ ended: true });
+    const woken = (status: string) =>
+      dutyRunState(idle, [turn("woken", 2, status), turn("asked", 1)], messages);
+    expect(woken("running")).toEqual({ ended: false });
+    expect(woken("completed")).toEqual({ ended: true, turn: "woken", reply: "They match." });
+    // A turn that failed or was stopped has no answer, whatever it had written.
+    expect(woken("interrupted")).toEqual({ ended: true, turn: "woken" });
   });
 
   it.effect("starts nothing once the duty is released", () =>
@@ -301,5 +379,74 @@ describe("the duty loop", () => {
         ),
       ).toMatchObject({ _tag: "Failure", failure: { result: { kind: "notHolding" } } });
     }),
+  );
+
+  it.effect("keeps a held report through a restart, and posts it once", () =>
+    Effect.gen(function* () {
+      const { saved, clock, options } = yield* restartable;
+      const company = yield* onDutyWith(options);
+      yield* company.accepted;
+      company.end("The notes match the release.");
+      yield* company.settled;
+      const requestId = company.tasks[1]!.request.id;
+
+      // The Hub restarts, and its duty lapses on the relay before the holder takes it again.
+      const hub = company.people.ada.restart();
+      clock.now += 61_000;
+      const act = (action: PersonaHubAction) => Effect.promise(() => hub.run(action));
+      const post = { kind: "postReport", personaId: PERSONA_ID, requestId } as const;
+      expect(yield* act(post)).toEqual({ kind: "notHolding" });
+      yield* act({ kind: "assume", personaId: PERSONA_ID, model });
+      expect(yield* act({ kind: "heldReports" })).toMatchObject({
+        items: [{ requestId, text: "The notes match the release." }],
+        autoPost: [],
+      });
+      // The work is not done a second time.
+      const fake = fakeRunner();
+      yield* makeDutyLoop(hub.desk.duty, fake.runner).tick;
+      expect(fake.tasks).toHaveLength(0);
+
+      expect(yield* act(post)).toEqual({ kind: "decided" });
+      expect(yield* act(post)).toEqual({ kind: "closed" });
+      expect(yield* act({ kind: "reports", personaId: PERSONA_ID })).toMatchObject({
+        items: [{ text: "The notes match the release." }],
+      });
+      expect(yield* saved.read(PERSONA_ID)).toMatchObject({ reports: { [requestId]: null } });
+
+      // Releasing the duty takes what it held off the disk.
+      yield* act({
+        kind: "release",
+        personaId: PERSONA_ID,
+        note: { goal: "", done: "", next: "" },
+      });
+      expect(yield* saved.read(PERSONA_ID)).toBeNull();
+    }).pipe(Effect.provide(stateDir)),
+  );
+
+  it.effect("does not post again when the answer to a post was lost", () =>
+    Effect.gen(function* () {
+      const { saved, clock, options } = yield* restartable;
+      const { accepted, settled, end, tasks, act, reports, people } = yield* onDutyWith(options);
+      yield* accepted;
+      end("The notes match the release.");
+      yield* settled;
+      const requestId = tasks[1]!.request.id;
+      // The Hub posts, then restarts before it records the answer: its file still holds the report.
+      const before = yield* saved.read(PERSONA_ID);
+      yield* act({ kind: "postReport", personaId: PERSONA_ID, requestId });
+      yield* saved.write(PERSONA_ID, before);
+      const hub = people.ada.restart();
+      clock.now += 61_000;
+      yield* Effect.promise(() => hub.run({ kind: "assume", personaId: PERSONA_ID, model }));
+      expect(
+        yield* Effect.promise(() =>
+          hub.run({ kind: "postReport", personaId: PERSONA_ID, requestId }),
+        ),
+      ).toEqual({ kind: "closed" });
+      expect(yield* Effect.promise(() => hub.run({ kind: "heldReports" }))).toMatchObject({
+        items: [],
+      });
+      expect(yield* reports).toMatchObject({ items: [{ text: "The notes match the release." }] });
+    }).pipe(Effect.provide(stateDir)),
   );
 });

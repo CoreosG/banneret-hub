@@ -56,6 +56,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -741,7 +742,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, restoreArchived, ...input }, check) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
@@ -792,8 +793,34 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
         const commandId = yield* newCommandId();
+        // A folder that cannot be read is left for the create to report.
+        const existing = yield* projects
+          .getByWorkspaceRoot(workspaceRoot)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(existing) && existing.value.archivedAt != null) {
+          const { id, title } = existing.value;
+          if (restoreArchived === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Nothing was changed: "${title}" (${id}) is an archived project on this folder. Ask the user which they want, then call again with restoreArchived: true to bring it back with its threads, or restoreArchived: false to start a new project and leave it archived.`,
+            });
+          // Either way the folder is already registered here, which a linked caller may not reuse.
+          yield* assertNotLinked(yield* check, "reuse an archived project's folder here");
+          if (restoreArchived) {
+            const unarchived = yield* projects
+              .update({ projectId: id, archived: false, commandId })
+              .pipe(Effect.mapError(projectFailure));
+            return (yield* withSavedProjectSettingsAfterCreate)(unarchived);
+          }
+        }
         const created = yield* projects
-          .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
+          .create({
+            ...input,
+            workspaceRoot,
+            commandId,
+            projectId: ProjectId.make(commandId),
+            startFresh: restoreArchived === false,
+          })
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),

@@ -14,7 +14,11 @@ Approved PRD · 2026-12-01. Partly built.
 - Windows has a running-process check that is off unless the server's environment has
   `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. It has not run
   against a whole real process list in a test.
-- `docs/user/project-settings.md` still says cleanup is off by default [docs/user/project-settings.md:38]. Citations in this section are at fork `3435387e59`.
+- A worktree with submodules is removed with `--force`, which skips Git's own check, so the Hub looks for unsaved
+  work in the worktree and each submodule again right before [apps/server/src/banneret/worktrees/guard.ts].
+- Agent decision, pending review: the settings schema keeps "off" as each rule's own default, and the shipped
+  values are written once at first start. Settings are stored only where they differ from the schema, so changing
+  the schema would turn cleanup back on for everyone who had turned it off.
 
 ## Requirements
 

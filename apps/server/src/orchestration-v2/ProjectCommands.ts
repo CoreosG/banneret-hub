@@ -24,6 +24,7 @@ export interface ProjectCreateCommand {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly startFresh?: boolean;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
@@ -171,7 +172,11 @@ export function planProjectCommand(input: {
       }
       const scriptError = invalidScriptId(command.scripts);
       if (scriptError !== undefined) return scriptError;
-      const conflict = requireWorkspaceAvailable(command.workspaceRoot);
+      // Starting fresh steps past an archived project only, never an open one.
+      const conflict =
+        command.startFresh === true && state.workspaceOwner?.archivedAt != null
+          ? undefined
+          : requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
       return Result.succeed({
         ...base,

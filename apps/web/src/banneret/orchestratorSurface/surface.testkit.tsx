@@ -70,6 +70,7 @@ export const item = (extra: Record<string, unknown> = {}) =>
     role: "main",
     project: null,
     title: "The retry test fails: change the test or the fix?",
+    summary: "The merge is paused.",
     kind: "answer",
     status: "open",
     createdAt: "2026-12-06T11:48:00.000Z",
@@ -177,6 +178,6 @@ export const cleanUp = (): Disposable => ({
     vi.mocked(useQuietThreadShells).mockRestore();
     vi.mocked(useDescendantSubagentShells).mockRestore();
     vi.mocked(readThreadShell).mockRestore();
-    useSurfaceState.setState({ byPerson: {} });
+    useSurfaceState.setState({ byPerson: {}, foldedStrips: [] });
   },
 });

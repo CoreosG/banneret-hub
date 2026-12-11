@@ -11,8 +11,9 @@ Approved PRD · 2026-12-01. Partly built.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)).
 - R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests.
-  Its reports wait for the holder to post them unless the holder turns on **Auto-post reports** for that duty, and a
-  run stops when its duty ends. R25 is partly built: a run may use its provider's subagents on the holder's machine.
+  A report is taken once the run's subagents and background tasks are done, waits for the holder to post it unless
+  the holder turns on **Auto-post reports** for that duty, survives a restart and is posted once; a run stops when
+  its duty ends. R25 is partly built: a run may use its provider's subagents on the holder's machine.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
@@ -63,8 +64,12 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: a verdict is sent without waiting, with a fixed reason unless auto-post is on.
 - Agent decision, pending review: no requirement or mockup places the auto-post switch, so it sits in the Duty card
   of the persona's page, on the machine that holds the duty.
-- Agent decision, pending review: held reports are kept in memory only, because the duty that could post them ends
-  with a restart or a release anyway.
+- Agent decision, pending review: held reports are saved on the holder's machine and come back when the same
+  person takes the duty again after a restart; they are posted only when that person chooses **Post report**, and
+  releasing or losing the duty deletes them.
+- Agent decision, pending review: a duty report waits for the run's subagents, background tasks and awaited work,
+  as a thread's done state does; a command left running does not hold it, so a forgotten server cannot block the
+  persona.
 - Agent decision, pending review: a persona gets `send_to_user`, `tool_search`, `tool_call` and the `banneret_*`
   tools its bundle names, and none of the person's MCP servers; a duty run gets only the bundle tools that read.
 - Agent decision, pending review: a duty heartbeat asks the provider for usage again once the reading is five
@@ -210,7 +215,9 @@ Approved PRD · 2026-12-01. Partly built.
 2. A session on a model outside the persona's list cannot assume it.
 3. Two people cannot hold the duty at once; the second assume is refused with the current holder's name.
 4. When the holder's usage window is exhausted, the duty is Unheld within one heartbeat and the next mention is
-   queued.
+   queued. Accepted limit (agent decision, pending review): the heartbeat reports the last usage reading, so when
+   usage runs out elsewhere with no app open, release takes about five minutes plus two heartbeats (about ten
+   minutes on Antigravity).
 5. Mentions sent while unheld are delivered to the next holder in arrival order.
 6. A personal-mode chat never appears in the report feed unless marked; its tool calls appear in the audit log.
 7. With an empty request policy, a request creates approval cards for every `persona.approve` holder; the first

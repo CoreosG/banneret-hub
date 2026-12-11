@@ -79,6 +79,7 @@ const ADDS_NOTHING = new Set([
   "14-plugin-warning/empty",
   "14-plugin-warning/warning",
   "14-plugin-warning/refused",
+  "15-needs-you-strip/empty",
 ]);
 
 const scenes = import.meta.glob<{ readonly default: Scene }>("../../mockups/scenes/*.tsx");

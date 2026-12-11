@@ -183,7 +183,12 @@ const decodeToolResult = Schema.decodeUnknownEffect(ToolResult);
 
 const ProjectListResult = Schema.Struct({
   projects: Schema.Array(
-    Schema.Struct({ id: ProjectId, title: Schema.String, workspaceRoot: Schema.String }),
+    Schema.Struct({
+      id: ProjectId,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   ),
   nextCursor: Schema.NullOr(Schema.Int),
 });
@@ -413,6 +418,8 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       .toSorted(
         (left, right) =>
           right.root.length - left.root.length ||
+          // A folder's project in use wins over an archived one.
+          Number(left.project.archivedAt != null) - Number(right.project.archivedAt != null) ||
           matchingPathLength(right.project.workspaceRoot) -
             matchingPathLength(left.project.workspaceRoot),
       );

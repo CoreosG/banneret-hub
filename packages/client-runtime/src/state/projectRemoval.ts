@@ -19,6 +19,8 @@ export function planProjectRemoval<
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
     readonly unloadedThreadCount?: number;
+    /** Says what a whole project's removal deletes and keeps, in place of the default line. */
+    readonly wholeProjectNote?: string;
   },
   resolve: M = mFallback,
 ) {
@@ -81,7 +83,8 @@ export function planProjectRemoval<
           ),
         ]),
     isWholeGroup && !hasOtherMembers
-      ? resolve(msg("This removes only the project entries, not the files on disk."))
+      ? (options.wholeProjectNote ??
+        resolve(msg("This removes only the project entries, not the files on disk.")))
       : resolve(msg("Other entries in this grouped project are unaffected.")),
     resolve(msg("This action cannot be undone.")),
   ].join("\n");

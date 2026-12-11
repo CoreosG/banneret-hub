@@ -766,6 +766,49 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("starts fresh beside an archived project, which then cannot come back", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const shelved = ProjectId.make("project:fresh:shelved");
+      const fresh = ProjectId.make("project:fresh:new");
+      const create = (projectId: ProjectId, suffix: string, startFresh?: boolean) =>
+        service.create({
+          commandId: CommandId.make(`command:fresh:${suffix}`),
+          projectId,
+          title: suffix,
+          workspaceRoot: "/work/fresh",
+          startFresh,
+        });
+      const unarchive = (suffix: string) =>
+        service.update({
+          commandId: CommandId.make(`command:fresh:${suffix}`),
+          projectId: shelved,
+          archived: false,
+        });
+      yield* create(shelved, "shelved");
+
+      // An open project is never stepped past.
+      assert.equal(
+        (yield* create(fresh, "beside-open", true).pipe(Effect.flip))._tag,
+        "ProjectConflictError",
+      );
+      yield* service.update({
+        commandId: CommandId.make("command:fresh:archive"),
+        projectId: shelved,
+        archived: true,
+      });
+      assert.equal(
+        (yield* create(fresh, "unasked").pipe(Effect.flip))._tag,
+        "ProjectConflictError",
+      );
+
+      yield* create(fresh, "fresh", true);
+      assert.isNotNull(Option.getOrThrow(yield* service.getById(shelved)).archivedAt);
+      assert.equal(Option.getOrThrow(yield* service.getByWorkspaceRoot("/work/fresh")).id, fresh);
+      assert.equal((yield* unarchive("back").pipe(Effect.flip))._tag, "ProjectConflictError");
+    }),
+  );
+
   it.effect("treats a deleted project as missing for updates and new deletes", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

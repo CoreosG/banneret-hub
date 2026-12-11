@@ -160,6 +160,20 @@ export class ProjectAlreadyExistsError extends Schema.TaggedError<ProjectAlready
   }
 }
 
+export class ProjectArchivedError extends Schema.TaggedError<ProjectArchivedError>()(
+  "ProjectArchivedError",
+  {
+    operation: Schema.Literal("addProject"),
+    projectId: ProjectId,
+    title: Schema.String,
+    workspaceRoot: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Nothing was changed: '${this.title}' (${this.projectId}) is an archived project at '${this.workspaceRoot}'. Run again with --restore-archived to bring it back with its threads, or --no-restore-archived to start a new project and leave it archived.`;
+  }
+}
+
 export class ProjectTooManyTrackedFoldersError extends Schema.TaggedError<ProjectTooManyTrackedFoldersError>()(
   "ProjectTooManyTrackedFoldersError",
   {
@@ -214,6 +228,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectNotFoundError,
   ProjectAmbiguousError,
   ProjectAlreadyExistsError,
+  ProjectArchivedError,
   ProjectTooManyTrackedFoldersError,
   ProjectTrackedFolderEmptyError,
   ProjectNotEmptyError,
@@ -287,17 +302,23 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot);
 });
 
-// An exact match wins; otherwise Windows paths match in any letter case, as the server does.
-const findByWorkspaceRoot = <P extends { readonly workspaceRoot: string }>(
+// The project in use wins over an archived one. An exact match wins; otherwise Windows paths match
+// in any letter case, as the server does.
+const findByWorkspaceRoot = <
+  P extends { readonly workspaceRoot: string; readonly archivedAt?: string | null | undefined },
+>(
   projects: ReadonlyArray<P>,
   workspaceRoot: string,
-) =>
-  projects.find((project) => project.workspaceRoot === workspaceRoot) ??
-  projects.find(
-    (project) =>
-      normalizeProjectPathForComparison(project.workspaceRoot) ===
-      normalizeProjectPathForComparison(workspaceRoot),
-  );
+) => {
+  const among = (candidates: ReadonlyArray<P>) =>
+    candidates.find((project) => project.workspaceRoot === workspaceRoot) ??
+    candidates.find(
+      (project) =>
+        normalizeProjectPathForComparison(project.workspaceRoot) ===
+        normalizeProjectPathForComparison(workspaceRoot),
+    );
+  return among(projects.filter((project) => project.archivedAt == null)) ?? among(projects);
+};
 
 const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
   workspaceRoot: string,
@@ -471,6 +492,12 @@ const projectAddCommand = Command.make("add", {
     ),
     Flag.atLeast(0),
   ),
+  restoreArchived: Flag.Boolean("restore-archived").pipe(
+    Flag.withDescription(
+      "For an archived project's folder: bring that project back. --no-restore-archived starts a new one.",
+    ),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription("Add a project."),
   Command.withHandler((flags) => {
@@ -511,8 +538,16 @@ const projectAddCommand = Command.make("add", {
           .filter(
             (folder, index, all) => all.findIndex((other) => other.path === folder.path) === index,
           );
-        // Re-adding an archived project's folder restores it, matching the clients.
-        if (existingProject?.archivedAt != null) {
+        const archived = existingProject?.archivedAt != null ? existingProject : undefined;
+        if (archived && Option.isNone(flags.restoreArchived)) {
+          return yield* new ProjectArchivedError({
+            operation: "addProject",
+            projectId: archived.id,
+            title: archived.title,
+            workspaceRoot,
+          });
+        }
+        if (existingProject && archived && Option.getOrUndefined(flags.restoreArchived) === true) {
           const title = Option.isSome(flags.title)
             ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
             : undefined;
@@ -543,7 +578,7 @@ const projectAddCommand = Command.make("add", {
             ? unarchived
             : `${unarchived} It now also covers ${added.length} more ${added.length === 1 ? "folder" : "folders"}.`;
         }
-        if (existingProject) {
+        if (existingProject && !archived) {
           return yield* new ProjectAlreadyExistsError({
             operation: "addProject",
             projectId: existingProject.id,
@@ -569,6 +604,7 @@ const projectAddCommand = Command.make("add", {
           projectId,
           title,
           workspaceRoot,
+          ...(archived ? { startFresh: true } : {}),
           ...(trackedFolders.length === 0 ? {} : { trackedFolders }),
         });
         const added = `Added project ${projectId} (${title}) at ${workspaceRoot}.`;

@@ -59,6 +59,17 @@ export function projectOwnership(
   );
 }
 
+/** Whether a sidebar row holds a project whose owning workspace is unclear. */
+export function isOwnershipUnclear(
+  group: { readonly isScratch?: boolean; readonly memberProjects: ReadonlyArray<ProjectIdentity> },
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+) {
+  return (
+    !group.isScratch &&
+    group.memberProjects.some((project) => projectOwnership(project, workspaces) === null)
+  );
+}
+
 /** The projects no company has before `changed` is saved, and one has after. */
 export function newlySharedProjects<TProject extends ProjectIdentity>(
   projects: ReadonlyArray<TProject>,

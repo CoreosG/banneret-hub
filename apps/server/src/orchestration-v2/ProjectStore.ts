@@ -242,24 +242,31 @@ export const make = Effect.gen(function* () {
       includeDeleted: options?.includeDeleted === true,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
+  // A folder may hold archived projects beside the one in use, which is the one to answer with.
+  const openRowFirst = <Row extends { readonly archivedAt: unknown }>(rows: ReadonlyArray<Row>) =>
+    rows.find((row) => row.archivedAt === null) ?? rows[0];
+
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
   ) =>
     selectRows({ workspaceRoot, includeDeleted: false }).pipe(
-      Effect.flatMap(([exact]) =>
-        exact !== undefined || !isWindowsAbsolutePath(workspaceRoot)
-          ? Effect.succeed(exact)
+      Effect.flatMap((exact) => {
+        const found = openRowFirst(exact);
+        return found?.archivedAt === null || !isWindowsAbsolutePath(workspaceRoot)
+          ? Effect.succeed(found)
           : // Windows paths are case-insensitive: another spelling of the folder is the same project.
             selectRows({ includeDeleted: false }).pipe(
               Effect.map((rows) =>
-                rows.find(
-                  (row) =>
-                    normalizeProjectPathForComparison(row.workspaceRoot) ===
-                    normalizeProjectPathForComparison(workspaceRoot),
+                openRowFirst(
+                  rows.filter(
+                    (row) =>
+                      normalizeProjectPathForComparison(row.workspaceRoot) ===
+                      normalizeProjectPathForComparison(workspaceRoot),
+                  ),
                 ),
               ),
-            ),
-      ),
+            );
+      }),
       NodeSqliteClient.readOnly,
       Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),

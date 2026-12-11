@@ -7,6 +7,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
+import { resolveReAdd } from "../banneret/archivedProjectChoice";
 import { claimNewProject } from "../banneret/claimNewProject";
 import { useWorkspacesStore } from "../banneret/workspacesStore";
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
@@ -24,7 +25,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
- * existing project opens (and unarchives), a new one is added. Used by `t3 <dir>`
+ * existing project opens (an archived one only if asked for), a new one is added. Used by `t3 <dir>`
  * activations and folders dropped on the sidebar. `ready` is false until that
  * environment's projects have loaded, so a known folder is not added twice.
  */
@@ -41,8 +42,9 @@ export function useOpenLocalWorkspace() {
     localEnvironment.serverConfig !== null &&
     shellHasSnapshot;
 
-  const open = (request: DesktopAppActivationRequest) =>
-    handleDesktopAppActivationRequest(request, {
+  const open = (request: DesktopAppActivationRequest) => {
+    let startFresh = false;
+    return handleDesktopAppActivationRequest(request, {
       getTarget: () => {
         if (
           localEnvironment?.connection.phase !== "connected" ||
@@ -55,11 +57,26 @@ export function useOpenLocalWorkspace() {
           platform: localEnvironment.serverConfig.environment.platform.os,
         };
       },
-      findProject: (environmentId, workspaceRoot) =>
-        findProjectByPath(
-          readProjects().filter((project) => project.environmentId === environmentId),
-          workspaceRoot,
-        ) ?? null,
+      findProject: async (environmentId, workspaceRoot) => {
+        const readd = await resolveReAdd(
+          findProjectByPath(
+            readProjects().filter((project) => project.environmentId === environmentId),
+            workspaceRoot,
+          ),
+        );
+        if (readd.action === "cancel") return "dismissed";
+        if (readd.action === "create") {
+          startFresh = readd.startFresh;
+          return null;
+        }
+        if (readd.restore) {
+          void updateProject({
+            environmentId,
+            input: { projectId: readd.project.id, archived: false },
+          }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
+        }
+        return readd.project;
+      },
       createProject: async (environmentId, workspaceRoot) => {
         const projectId = newProjectId();
         const workspaceId = useWorkspacesStore.getState().activeId;
@@ -71,6 +88,7 @@ export function useOpenLocalWorkspace() {
             workspaceRoot,
             createWorkspaceRootIfMissing: false,
             defaultModelSelection: null,
+            ...(startFresh ? { startFresh } : {}),
           },
         });
         if (result._tag === "Failure") {
@@ -85,22 +103,9 @@ export function useOpenLocalWorkspace() {
       waitForProject: async (projectRef) => {
         await waitForProject(projectRef);
       },
-      openThread: (projectRef) => {
-        const project = readProjects().find(
-          (candidate) =>
-            candidate.environmentId === projectRef.environmentId &&
-            candidate.id === projectRef.projectId,
-        );
-        // Opening an archived project's folder again brings the project back.
-        if (project?.archivedAt != null) {
-          void updateProject({
-            environmentId: projectRef.environmentId,
-            input: { projectId: projectRef.projectId, archived: false },
-          }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
-        }
-        return openThread(projectRef);
-      },
+      openThread: (projectRef) => openThread(projectRef),
     });
+  };
 
   return { ready, open };
 }

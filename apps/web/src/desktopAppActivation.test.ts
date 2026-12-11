@@ -23,7 +23,7 @@ function dependencies(
 ): DesktopAppActivationDependencies {
   return {
     getTarget: () => ({ environmentId, platform: "linux" }),
-    findProject: () => ({
+    findProject: async () => ({
       id: existingProjectId,
       environmentId,
       workspaceRoot: request.workspaceRoot,
@@ -39,7 +39,7 @@ describe("desktop app activation", () => {
   it("waits for a created project before it opens the thread", async () => {
     const order: string[] = [];
     const deps = dependencies({
-      findProject: () => null,
+      findProject: async () => null,
       createProject: vi.fn(async () => {
         order.push("create");
         return createdProjectId;
@@ -57,5 +57,15 @@ describe("desktop app activation", () => {
 
     expect(order).toEqual(["create", "project-event", "open-thread"]);
     expect(response).toMatchObject({ ok: true, projectId: createdProjectId });
+  });
+
+  it("adds and opens nothing when the question about an archived project is dismissed", async () => {
+    const deps = dependencies({ findProject: async () => "dismissed" });
+
+    const response = await handleDesktopAppActivationRequest(request, deps);
+
+    expect(response).toMatchObject({ ok: false });
+    expect(deps.createProject).not.toHaveBeenCalled();
+    expect(deps.openThread).not.toHaveBeenCalled();
   });
 });
