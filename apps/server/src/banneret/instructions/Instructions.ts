@@ -49,6 +49,11 @@ export class Instructions extends Context.Reference<{
 }) {}
 
 const isInstructionsError = Schema.is(InstructionsError);
+/** A failure the engine did not expect: logged with its cause, then answered as `failed`. */
+class InstructionsUnexpected extends Schema.TaggedError<InstructionsUnexpected>()(
+  "InstructionsUnexpected",
+  { cause: Schema.Defect() },
+) {}
 const ended = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 const failed = () => new InstructionsError({ reason: "failed" });
 
@@ -119,8 +124,11 @@ export const layer = Layer.effect(
       );
       if (!project || project.archivedAt != null) return yield* failed();
       const resolve = (path: string) =>
-        Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: (cause) => cause }).pipe(
-          Effect.tapError((cause) =>
+        Effect.tryPromise({
+          try: () => NodeFSP.realpath(path),
+          catch: (cause) => new InstructionsUnexpected({ cause }),
+        }).pipe(
+          Effect.tapError(({ cause }) =>
             Effect.logWarning("Banneret instruction files: a folder could not be found", {
               path,
               cause,
@@ -216,16 +224,23 @@ export const layer = Layer.effect(
             : engine;
         return yield* lock
           .withPermits(1)(
-            Effect.tryPromise({ try: () => act(on, input, now), catch: (cause) => cause }),
+            Effect.tryPromise({
+              try: () => act(on, input, now),
+              catch: (cause) =>
+                isInstructionsError(cause) ? cause : new InstructionsUnexpected({ cause }),
+            }),
           )
           .pipe(
-            Effect.catch((cause) =>
-              isInstructionsError(cause)
-                ? Effect.fail(cause)
-                : Effect.logWarning("Banneret instruction files could not be read or written", {
+            Effect.tapError((error) =>
+              error._tag === "InstructionsUnexpected"
+                ? Effect.logWarning("Banneret instruction files could not be read or written", {
                     kind: input.kind,
-                    cause,
-                  }).pipe(Effect.andThen(Effect.fail(failed()))),
+                    cause: error.cause,
+                  })
+                : Effect.void,
+            ),
+            Effect.mapError((error) =>
+              error._tag === "InstructionsUnexpected" ? failed() : error,
             ),
           );
       }),
