@@ -369,6 +369,39 @@ export function makePersonaDesk(relay: PersonaRelay) {
     } as const;
   });
 
+  const readSession = (personaId: string, command: PersonaCommand) =>
+    relay.post(personaId, command).pipe(
+      Effect.mapError((error) => refused(refusal(error))),
+      Effect.flatMap(({ body }) => {
+        const decoded = decodeResult(body);
+        return Option.isSome(decoded) && decoded.value.op === "session"
+          ? // The hash covers the bytes the relay sent, not what decoding kept of them.
+            Effect.succeed({ ...decoded.value, sent: record(body)?.bundle })
+          : Effect.fail(refused({ kind: "unavailable" }));
+      }),
+    );
+
+  /** What a chat may run with, only if the session and the bundle it came with are the approved ones. */
+  const admit = Effect.fn("BanneretPersonas.admit")(function* (
+    mode: "personal" | "duty",
+    personaName: string,
+    approved: string,
+    reply: Effect.Success<ReturnType<typeof readSession>>,
+  ) {
+    if (
+      reply.session.mode !== mode ||
+      reply.session.bundleHash !== approved ||
+      (yield* sha256(canonicalJson(reply.sent))) !== approved
+    )
+      return yield* refused({ kind: "outdated" });
+    return {
+      personaName,
+      bundleHash: approved,
+      bundle: reply.bundle,
+      notes: reply.memory.map(({ text, state }) => ({ text, shared: state === "shared" })),
+    } satisfies PersonaChatContext;
+  });
+
   /**
    * Admits one personal chat now: the relay checks the permission, the approved hash and the model,
    * and the bundle it returns must hash to that approved hash. A live session is reused; an ended
@@ -383,17 +416,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const entry = yield* entryOf(personaId);
     const approved = entry.approvedHash;
     if (approved === null) return yield* refused({ kind: "outdated" });
-    const read = (command: PersonaCommand) =>
-      relay.post(personaId, command).pipe(
-        Effect.mapError((error) => refused(refusal(error))),
-        Effect.flatMap(({ body }) => {
-          const decoded = decodeResult(body);
-          return Option.isSome(decoded) && decoded.value.op === "session"
-            ? // The hash covers the bytes the relay sent, not what decoding kept of them.
-              Effect.succeed({ ...decoded.value, sent: record(body)?.bundle })
-            : Effect.fail(refused({ kind: "unavailable" }));
-        }),
-      );
+    const read = (command: PersonaCommand) => readSession(personaId, command);
     const known = chats.get(chatId);
     const live =
       known &&
@@ -410,24 +433,31 @@ export function makePersonaDesk(relay: PersonaRelay) {
         : null;
     const reply =
       live ?? (yield* read({ op: "start", mode: "personal", bundleHash: approved, model }));
-    const { session } = reply;
-    if (
-      session.mode !== "personal" ||
-      session.bundleHash !== approved ||
-      (yield* sha256(canonicalJson(reply.sent))) !== approved
-    )
-      return yield* refused({ kind: "outdated" });
+    const context = yield* admit("personal", entry.name, approved, reply);
     if (started !== generation) return yield* refused({ kind: "unavailable" });
     chats.set(chatId, {
       personaId,
-      proof: { sessionId: session.sessionId, bundleHash: approved, model },
+      proof: { sessionId: reply.session.sessionId, bundleHash: approved, model },
     });
-    return {
-      personaName: entry.name,
-      bundleHash: approved,
-      bundle: reply.bundle,
-      notes: reply.memory.map(({ text, state }) => ({ text, shared: state === "shared" })),
-    } satisfies PersonaChatContext;
+    return context;
+  });
+
+  /** The same admission for one run of the duty loop, on the duty session this machine holds. */
+  const openDutyRun = Effect.fn("BanneretPersonas.openDutyRun")(function* (
+    chatId: string,
+    personaId: string,
+    model: PersonaHubModel,
+  ) {
+    const { proof } = yield* proofOf(personaId);
+    if (proof.model.provider !== model.provider || proof.model.id !== model.id)
+      return yield* refused({ kind: "modelNotAllowed" });
+    const entry = yield* entryOf(personaId);
+    const approved = entry.approvedHash;
+    if (approved === null) return yield* refused({ kind: "outdated" });
+    const reply = yield* readSession(personaId, { op: "session_state", proof });
+    const context = yield* admit("duty", entry.name, approved, reply);
+    chats.set(chatId, { personaId, proof });
+    return context;
   });
 
   /** Everything the settings screen shows. The relay refuses all of it without `persona.manage`. */
@@ -599,6 +629,32 @@ export function makePersonaDesk(relay: PersonaRelay) {
     } as const;
   });
 
+  /** What the duty loop may do with the duties this machine holds. */
+  const duty = {
+    held: () =>
+      [...sessions].map(([personaId, { proof, note }]) => ({
+        personaId,
+        model: proof.model,
+        note,
+      })),
+    /** Reading the queue also admits the requests that waited for a holder. */
+    queue: (personaId: string) =>
+      Effect.flatMap(proofOf(personaId), ({ proof }) =>
+        send(personaId, { op: "queue", proof }, "queue"),
+      ).pipe(Effect.map((reply) => reply.items.map(request))),
+    open: (chatId: string, personaId: string, model: PersonaHubModel) =>
+      lockFor("chat:" + chatId).withPermits(1)(openDutyRun(chatId, personaId, model)),
+    judge: (personaId: string, requestId: string, decision: "accept" | "refuse", reason: string) =>
+      Effect.flatMap(proofOf(personaId), ({ proof }) =>
+        send(personaId, { op: "judge", proof, requestId, decision, reason }, "request"),
+      ).pipe(Effect.asVoid),
+    /** Posts the report that closes one accepted request. */
+    report: (personaId: string, requestId: string, text: string) =>
+      Effect.flatMap(proofOf(personaId), ({ proof }) =>
+        send(personaId, { op: "report", proof, requestId, text }, "report"),
+      ).pipe(Effect.asVoid),
+  };
+
   const act = (action: PersonaHubAction): Effect.Effect<PersonaHubResult, Refused> => {
     switch (action.kind) {
       case "catalog":
@@ -615,23 +671,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
           writeNote(action.personaId, action.note, action.kind === "release"),
         );
       case "queue":
-        return Effect.flatMap(proofOf(action.personaId), ({ proof }) =>
-          send(action.personaId, { op: "queue", proof }, "queue"),
-        ).pipe(Effect.map((reply) => ({ kind: "queue", items: reply.items.map(request) })));
+        return Effect.map(duty.queue(action.personaId), (items) => ({ kind: "queue", items }));
       case "judge":
-        return Effect.flatMap(proofOf(action.personaId), ({ proof }) =>
-          send(
-            action.personaId,
-            {
-              op: "judge",
-              proof,
-              requestId: action.requestId,
-              decision: action.decision,
-              reason: action.reason,
-            },
-            "request",
-          ),
-        ).pipe(Effect.as({ kind: "decided" }));
+        return Effect.as(
+          duty.judge(action.personaId, action.requestId, action.decision, action.reason),
+          { kind: "decided" },
+        );
       case "reports":
         return send(action.personaId, { op: "reports" }, "reports").pipe(
           Effect.map((reply) => ({
@@ -801,6 +846,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
             .pipe(Effect.catch((refused) => Effect.succeed(refused.result))),
     heartbeat,
     personal,
+    duty,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
     interval: () => (feature === null ? 60_000 : heartbeatMillis(feature)),
     /** Resolves when something asks for a beat now (a new hold, a reload, a changed interval). */
