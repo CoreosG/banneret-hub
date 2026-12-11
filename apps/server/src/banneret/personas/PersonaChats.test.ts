@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { BANNERET_RELAY_FEED_WS_METHODS, type PersonaHubAction } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,7 +22,8 @@ const layer = Layer.mergeAll(
   Layer.mock(BanneretRelayFeed)({}),
   Layer.mock(ThreadLaunchService)({}),
   Layer.mock(ThreadManagementService)({}),
-  Layer.mock(ManagedProjectFolders)({}),
+  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+  SecureRandom.layerWebCrypto,
   Layer.mock(ProviderRegistry)({}),
   Layer.mock(ServerSettingsService)({}),
 ).pipe(
