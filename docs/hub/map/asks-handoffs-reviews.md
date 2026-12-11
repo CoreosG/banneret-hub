@@ -199,6 +199,9 @@ the work tracker. [relay chat/handoffs.go:14-54] [relay-v1/README.md:1599-1635]
 - Rule acceptance needs the receiver's own machine, no pause, asks not `off`, usage within the limit, and a rule
   naming the giver with kind `handoff`; otherwise 403 `auto_accept_scope` and the offer stays open.
   [relay chat/handoffs.go:556-612]
+- The receiver's Hub accepts by rule only when it has an orchestrator to send the task to. Without one the offer stays
+  open, and the card and the Needs item say why. See
+  [Take and hand-off routing](orchestrators.md#take-and-hand-off-routing).
 - Offering needs `agents.ask`. [relay chat/handoffs.go:412-414]
 - Lines that need the task thread but were written by a call that did not read the board are kept as "owed" and
   written by the next sweep that did. [relay chat/handoffs.go:45-53]
