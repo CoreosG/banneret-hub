@@ -16,7 +16,6 @@ import {
   type PersonaHubResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -39,7 +38,7 @@ import { isSandboxRuntime } from "../sandbox/control.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
-import { type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { dutyLoopEnabled, type DutyTask, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, revokePersona, type PersonaTurn } from "./turnGate.ts";
@@ -321,11 +320,6 @@ const runDutyLoops = Effect.gen(function* () {
   );
 });
 const DUTY_LOOP_INTERVAL = "1 minute";
-// Anything but a clear yes leaves it off.
-const dutyLoopEnabled = Config.Boolean("BANNERET_PERSONA_DUTY_LOOP").pipe(
-  Config.withDefault(false),
-  Effect.orElseSucceed(() => false),
-);
 type DutyRunnerOf = ReturnType<typeof threadRunner>;
 type DutyCall = ReturnType<DutyRunnerOf[keyof DutyRunnerOf]>;
 type DutyFailure = Effect.Error<DutyCall>;

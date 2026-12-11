@@ -28,6 +28,7 @@ const company = (
   options: {
     viewOnly?: boolean;
     empty?: boolean;
+    dutyLoop?: boolean;
     /** What ada's machine reports about its provider usage. */
     usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
   } = {},
@@ -675,6 +676,64 @@ describe("persona settings", () => {
       const second = settingsOf(yield* save("The second.", hash)).bundle!.hash;
       const third = settingsOf(yield* save("The third.", second)).bundle!.hash;
       expect(yield* save("The second.", third)).toEqual({ kind: "duplicate" });
+    }),
+  );
+
+  it.effect("shows the duty loop's settings only where the loop is on", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company();
+      const read = yield* Effect.promise(() =>
+        people.ada.run({ kind: "settings", personaId: release }),
+      );
+      expect(settingsOf(read).bundle).not.toHaveProperty("duty");
+    }),
+  );
+
+  it.effect("saves the duty loop's settings as a new version, also when going back", () =>
+    Effect.gen(function* () {
+      const { people } = yield* company({ dutyLoop: true });
+      const { ada, ria } = people;
+      const read = Effect.map(
+        Effect.promise(() => ada.run({ kind: "settings", personaId: release })),
+        settingsOf,
+      );
+      const before = yield* read;
+      expect(before.bundle?.duty).toEqual({ watchMinutes: null, runsOn: "any" });
+      const save = (
+        baseHash: string,
+        watchMinutes: number | null,
+        runsOn: "any" | "shared" | "sandbox",
+        as = ada,
+      ) =>
+        Effect.promise(() =>
+          as.run({ kind: "saveDutySettings", personaId: release, baseHash, watchMinutes, runsOn }),
+        );
+      const first = before.bundle!.hash;
+      expect(yield* save(first, 60, "shared", ria)).toEqual({ kind: "forbidden" });
+
+      const on = settingsOf(yield* save(first, 60, "shared"));
+      expect(on).toMatchObject({
+        approvedVersion: before.approvedVersion,
+        pending: { version: 2 },
+        bundle: {
+          instructions: before.bundle!.instructions,
+          duty: { watchMinutes: 60, runsOn: "shared" },
+        },
+      });
+      expect(yield* save(first, 30, "any")).toEqual({ kind: "changed" });
+      // Saving what is already there adds nothing.
+      expect(settingsOf(yield* save(on.bundle!.hash, 60, "shared")).pending?.version).toBe(2);
+
+      // Off again has the first version's settings, and still becomes a version to approve.
+      const off = settingsOf(yield* save(on.bundle!.hash, null, "any"));
+      expect(off).toMatchObject({
+        pending: { version: 3 },
+        bundle: { duty: { watchMinutes: null, runsOn: "any" } },
+      });
+      expect(settingsOf(yield* save(off.bundle!.hash, 60, "shared"))).toMatchObject({
+        pending: { version: 4 },
+        bundle: { duty: { watchMinutes: 60, runsOn: "shared" } },
+      });
     }),
   );
 

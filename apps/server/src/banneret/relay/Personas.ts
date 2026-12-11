@@ -30,9 +30,11 @@ import * as Duration from "effect/Duration";
 import {
   type DutyPlan,
   dutyPlan,
+  dutySettingsOf,
   type HandOffEntry,
   handOffNote,
   subjectOf,
+  withDutySettings,
 } from "../personas/handOff.ts";
 
 /** What a duty heartbeat reports about this machine's provider usage. */
@@ -56,6 +58,8 @@ export interface PersonaRelay {
     personaId: string,
     command: PersonaCommand,
   ) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
+  /** This Hub's duty loop is on, so the settings screen shows the settings the loop reads. */
+  readonly dutyLoop?: boolean;
   /** This machine's provider usage on a duty's model; without it a heartbeat reports none. */
   readonly usage?: (model: PersonaHubModel) => Effect.Effect<DutyUsage>;
   /** Where held reports outlast a restart; without it a restart loses them. */
@@ -631,6 +635,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
           skills: content.bundle.skills,
           tools: content.bundle.tools.map(({ name }) => name),
           settings: settingsText(content.bundle.settings),
+          ...(relay.dutyLoop && { duty: dutySettingsOf(content.bundle.settings) }),
         },
         proposals: memory.items.map(({ id, text, operator }) => ({
           id,
@@ -694,6 +699,20 @@ export function makePersonaDesk(relay: PersonaRelay) {
     return yield* settings(personaId);
   });
 
+  /** The newest version, refused if it is no longer the one an edit started from. */
+  const editing = Effect.fnUntraced(function* (personaId: string, baseHash: string) {
+    const versions = yield* send(personaId, { op: "bundles" }, "bundles");
+    if (versions.items.at(-1)?.bundleHash !== baseHash) return yield* refused({ kind: "changed" });
+    const { bundle } = yield* send(
+      personaId,
+      { op: "read_bundle", bundleHash: baseHash },
+      "bundle_content",
+    );
+    return { versions: new Set(versions.items.map(({ bundleHash }) => bundleHash)), bundle };
+  });
+  const putBundle = (personaId: string, bundle: typeof PersonaBundle.Type) =>
+    send(personaId, { op: "put_bundle", bundle }, "bundle", typed);
+
   /**
    * A new version of the bundle with edited instructions and skills; its tools and settings stay.
    * Nobody runs it until a manager approves it.
@@ -702,27 +721,36 @@ export function makePersonaDesk(relay: PersonaRelay) {
     personaId: string,
     edit: Extract<PersonaHubAction, { kind: "saveBundle" }>,
   ) {
-    const versions = yield* send(personaId, { op: "bundles" }, "bundles");
-    const newest = versions.items.at(-1);
-    if (newest?.bundleHash !== edit.baseHash) return yield* refused({ kind: "changed" });
-    const { bundle } = yield* send(
-      personaId,
-      { op: "read_bundle", bundleHash: edit.baseHash },
-      "bundle_content",
-    );
-    const stored = yield* send(
-      personaId,
-      {
-        op: "put_bundle",
-        bundle: { ...bundle, instructions: edit.instructions, skills: edit.skills },
-      },
-      "bundle",
-      typed,
-    );
+    const { versions, bundle } = yield* editing(personaId, edit.baseHash);
+    const stored = yield* putBundle(personaId, {
+      ...bundle,
+      instructions: edit.instructions,
+      skills: edit.skills,
+    });
     // The relay adds no version for content it already has, so the newest would not be this one.
-    const earlier = versions.items.some(({ bundleHash }) => bundleHash === stored.bundleHash);
-    if (earlier && stored.bundleHash !== edit.baseHash)
+    if (versions.has(stored.bundleHash) && stored.bundleHash !== edit.baseHash)
       return yield* refused({ kind: "duplicate" });
+    return yield* settings(personaId);
+  });
+
+  /** The same for the duty loop's two settings. */
+  const saveDutySettings = Effect.fn("BanneretPersonas.saveDutySettings")(function* (
+    personaId: string,
+    edit: Extract<PersonaHubAction, { kind: "saveDutySettings" }>,
+  ) {
+    const { versions, bundle } = yield* editing(personaId, edit.baseHash);
+    const before = dutySettingsOf(bundle.settings);
+    if (before.watchMinutes === edit.watchMinutes && before.runsOn === edit.runsOn)
+      return yield* settings(personaId);
+    const next = withDutySettings(bundle.settings, edit);
+    const stored = yield* putBundle(personaId, { ...bundle, settings: next });
+    // Going back to an earlier choice repeats an earlier version's content, which the relay does
+    // not add again. The time of the save makes it a new one.
+    if (versions.has(stored.bundleHash))
+      yield* putBundle(personaId, {
+        ...bundle,
+        settings: { ...next, dutySavedAt: DateTime.formatIso(yield* DateTime.now) },
+      });
     return yield* settings(personaId);
   });
 
@@ -1087,6 +1115,10 @@ export function makePersonaDesk(relay: PersonaRelay) {
       case "saveBundle":
         return lockFor("config:" + action.personaId).withPermits(1)(
           saveBundle(action.personaId, action),
+        );
+      case "saveDutySettings":
+        return lockFor("config:" + action.personaId).withPermits(1)(
+          saveDutySettings(action.personaId, action),
         );
       case "approveBundle":
         return send(

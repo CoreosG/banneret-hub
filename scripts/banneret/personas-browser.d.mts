@@ -18,6 +18,8 @@ export declare const PERSONA_ID: string;
 export declare function startPersonaCompany(options?: {
   readonly viewOnly?: boolean;
   readonly empty?: boolean;
+  /** Whether ada's Hub has its duty loop on. */
+  readonly dutyLoop?: boolean;
   readonly dutyTimeoutSeconds?: number;
   readonly clock?: () => number;
   /** Where ada's machine saves held reports. */

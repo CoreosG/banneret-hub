@@ -1,6 +1,11 @@
 // Banneret Hub: what a persona's duty tells the next one, and what a bundle's settings say about the
 // duty loop. docs/hub/map/orchestrators.md, "The duty loop".
-import type { PersonaHubNote, PersonaHubRequest } from "@t3tools/contracts";
+import type {
+  PersonaHubAction,
+  PersonaHubNote,
+  PersonaHubRequest,
+  PersonaHubSettings,
+} from "@t3tools/contracts";
 
 export interface DutyPlan {
   /** Where the persona's work runs. Absent: wherever the duty is held. */
@@ -23,6 +28,30 @@ export function dutyPlan(settings: Readonly<Record<string, unknown>>): DutyPlan 
       dutyWatchMinutes > 0 && {
         watchMinutes: Math.max(MIN_WATCH_MINUTES, dutyWatchMinutes),
       }),
+  };
+}
+
+type DutySettings = NonNullable<NonNullable<PersonaHubSettings["bundle"]>["duty"]>;
+
+/** The two settings as the settings screen shows them: what the loop would do with them. */
+export function dutySettingsOf(settings: Readonly<Record<string, unknown>>): DutySettings {
+  const { runsOn = "any", watchMinutes = null } = dutyPlan(settings);
+  return { runsOn, watchMinutes };
+}
+
+/** A bundle's settings with the two as chosen on that screen. Every other setting stays. */
+export function withDutySettings<Value>(
+  settings: Readonly<Record<string, Value>>,
+  {
+    watchMinutes,
+    runsOn,
+  }: Pick<Extract<PersonaHubAction, { kind: "saveDutySettings" }>, "watchMinutes" | "runsOn">,
+) {
+  const { dutyWatchMinutes: _watch, dutyRunsOn: _runs, dutySavedAt: _saved, ...rest } = settings;
+  return {
+    ...rest,
+    ...(watchMinutes !== null && { dutyWatchMinutes: watchMinutes }),
+    ...(runsOn !== "any" && { dutyRunsOn: runsOn }),
   };
 }
 

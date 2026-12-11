@@ -1073,6 +1073,11 @@ or its held reports
   rules**: Human approval, Persona judges or Accept automatically), buffering requests while on duty, and showing
   the holder's usage percentage. Each save changes only what was edited. A model list shorter than the minimum tier
   is refused.
+- **Duty loop**, only on a Hub whose [duty loop](#the-duty-loop) is on: how often it makes a scheduled check and
+  which machines its work runs on, with **Edit duty loop** to set the minutes (15 or more, or none) and **Any
+  machine**, **A shared machine** or **A sandbox**. The screen says the relay does not enforce the choice of machine.
+  Saving makes a new version that waits for approval, also when it goes back to an earlier choice
+  [apps/web/src/banneret/personas/PersonaSettings.tsx].
 - **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
   [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.

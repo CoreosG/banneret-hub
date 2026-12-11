@@ -19,6 +19,7 @@ import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
 import {
   BundleDialog,
+  DutyDialog,
   ModelsDialog,
   NameDialog,
   RulesDialog,
@@ -28,6 +29,7 @@ import {
 import {
   activityLabel,
   bundleStatus,
+  dutySummary,
   handlingLabel,
   modelText,
   refusalMessage,
@@ -72,9 +74,9 @@ export function PersonaSettingsView(props: {
   const [settings, setSettings] = useState<PersonaHubSettings | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<"name" | "models" | "bundle" | "scope" | "rules" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    "name" | "models" | "bundle" | "scope" | "rules" | "duty" | null
+  >(null);
   const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
   const [decided, setDecided] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads this persona's settings from the relay while shown
@@ -272,6 +274,15 @@ export function PersonaSettingsView(props: {
           />
         </Setting>
       </Section>
+      {bundle?.duty && (
+        <Section title="Duty loop">
+          <Setting name="Checks and machines" detail={dutySummary(bundle.duty)}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog("duty")}>
+              Edit duty loop
+            </Button>
+          </Setting>
+        </Section>
+      )}
       <Section title="Memory proposals">
         {decided && (
           <p role="status" className="px-2.5 py-2 text-muted-foreground text-xs">
@@ -357,6 +368,14 @@ export function PersonaSettingsView(props: {
           bundle={bundle}
           onClose={() => setDialog(null)}
           onSave={(edit) => closing(apply({ kind: "saveBundle", personaId, ...edit }))}
+        />
+      )}
+      {dialog === "duty" && bundle?.duty && (
+        <DutyDialog
+          hash={bundle.hash}
+          duty={bundle.duty}
+          onClose={() => setDialog(null)}
+          onSave={(edit) => closing(apply({ kind: "saveDutySettings", personaId, ...edit }))}
         />
       )}
       {dialog === "scope" && (

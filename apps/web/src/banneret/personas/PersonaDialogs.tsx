@@ -28,6 +28,7 @@ import { Textarea } from "../../components/ui/textarea";
 import { useEnvironmentProviders } from "../../state/environments";
 import type { RelayTarget } from "../enrolmentStore";
 import {
+  dutyMachineLabel,
   EMPTY_NOTE,
   handlingLabel,
   machineModels,
@@ -38,6 +39,7 @@ import {
   refusalMessage,
   repositoryLines,
   requestTypeId,
+  watchMinutesTyped,
   type ModelChoice,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
@@ -531,6 +533,94 @@ export function BundleDialog(props: {
             Cancel
           </Button>
           <Button type="submit" disabled={pending || !complete}>
+            Save new version
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+type DutyEdit = Pick<
+  Extract<PersonaHubAction, { kind: "saveDutySettings" }>,
+  "baseHash" | "watchMinutes" | "runsOn"
+>;
+
+/** The two settings the duty loop reads: how often it checks, and which machines do the work. */
+export function DutyDialog(props: {
+  readonly hash: string;
+  readonly duty: NonNullable<NonNullable<PersonaHubSettings["bundle"]>["duty"]>;
+  readonly onClose: () => void;
+  readonly onSave: (edit: DutyEdit) => Promise<PersonaHubResult>;
+}) {
+  // The version this edit started from, even if the screen behind reads a newer one.
+  const [baseHash] = useState(props.hash);
+  const [minutes, setMinutes] = useState(String(props.duty.watchMinutes ?? ""));
+  // A saved value this Hub does not know has no choice to show, so one has to be picked.
+  const [runsOn, setRunsOn] = useState(props.duty.runsOn === "nowhere" ? null : props.duty.runsOn);
+  const id = useId();
+  const watchMinutes = watchMinutesTyped(minutes);
+  const { pending, problem, submit } = useSubmit(() =>
+    watchMinutes !== undefined && runsOn
+      ? props.onSave({ baseHash, watchMinutes, runsOn })
+      : Promise.resolve({ kind: "invalid" }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Duty loop</DialogTitle>
+          <DialogDescription>
+            Saving makes a new version. The persona uses it once a manager approves it.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-minutes`}>Minutes between scheduled checks</Label>
+              <Input
+                id={`${id}-minutes`}
+                inputMode="numeric"
+                value={minutes}
+                placeholder="No scheduled check"
+                onChange={(event) => setMinutes(event.target.value)}
+              />
+              <p className="text-muted-foreground text-xs">
+                At least 15. Leave it empty for no scheduled check.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-machine`}>Where work runs</Label>
+              <Select
+                value={runsOn}
+                onValueChange={(value) => value && setRunsOn(value as DutyEdit["runsOn"])}
+              >
+                <SelectTrigger id={`${id}-machine`} aria-label="Where work runs">
+                  {runsOn ? dutyMachineLabel[runsOn] : "Choose"}
+                </SelectTrigger>
+                <SelectPopup>
+                  {(["any", "shared", "sandbox"] as const).map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {dutyMachineLabel[value]}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <p className="text-muted-foreground text-xs">
+                The relay does not enforce this. The Hub that holds the duty follows it, so someone
+                who controls that machine can get around it.
+              </p>
+            </div>
+            <Problem
+              text={watchMinutes === undefined ? "Write a whole number, 15 or more." : problem}
+            />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || watchMinutes === undefined || !runsOn}>
             Save new version
           </Button>
         </DialogFooter>

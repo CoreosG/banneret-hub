@@ -248,6 +248,37 @@ export function modelLines(text: string): ReadonlyArray<PersonaHubModel> | null 
   return [...models.values()];
 }
 
+type DutySettings = NonNullable<NonNullable<PersonaHubSettings["bundle"]>["duty"]>;
+
+export const dutyMachineLabel = {
+  any: "Any machine",
+  shared: "A shared machine",
+  sandbox: "A sandbox",
+} as const;
+
+/** The minutes typed between checks: null for none, undefined for what the Hub does not take. */
+export function watchMinutesTyped(text: string): number | null | undefined {
+  const typed = text.trim();
+  if (!typed) return null;
+  return /^\d{1,6}$/.test(typed) && Number(typed) >= 15 ? Number(typed) : undefined;
+}
+
+/** What a persona's two duty loop settings amount to. */
+export function dutySummary({ watchMinutes, runsOn }: DutySettings): string {
+  const check =
+    watchMinutes === null
+      ? "No scheduled check."
+      : `A scheduled check every ${watchMinutes} minutes.`;
+  const work = {
+    any: "Work runs on whichever machine holds the duty.",
+    shared:
+      "Work runs only while a shared machine holds the duty. The relay does not enforce this.",
+    sandbox: "Work runs only while a sandbox holds the duty. The relay does not enforce this.",
+    nowhere: "The saved machine setting is not one this Hub knows, so work waits.",
+  }[runsOn];
+  return `${check} ${work}`;
+}
+
 /** "Version 7 approved · Version 8 ready for review". */
 export function bundleStatus(settings: PersonaHubSettings): string {
   const { approvedVersion, pending } = settings;

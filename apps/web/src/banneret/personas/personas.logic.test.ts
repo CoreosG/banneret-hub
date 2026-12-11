@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   dutyLine,
+  dutySummary,
+  watchMinutesTyped,
   expiryText,
   grantConditions,
   grantScope,
@@ -161,6 +163,22 @@ describe("settings", () => {
     expect(bundleStatus({ ...settings, pending: null })).toBe("Version 7 approved");
     expect(bundleStatus({ ...settings, approvedVersion: null, pending: null })).toBe(
       "No version yet",
+    );
+  });
+
+  it("takes 15 minutes or more between checks, or none", () => {
+    expect(watchMinutesTyped(" 60 ")).toBe(60);
+    expect(watchMinutesTyped("")).toBeNull();
+    for (const typed of ["14", "0", "-30", "15.5", "an hour"])
+      expect(watchMinutesTyped(typed)).toBeUndefined();
+  });
+
+  it("says that the relay does not enforce where work runs", () => {
+    expect(dutySummary({ watchMinutes: null, runsOn: "any" })).toBe(
+      "No scheduled check. Work runs on whichever machine holds the duty.",
+    );
+    expect(dutySummary({ watchMinutes: 60, runsOn: "shared" })).toBe(
+      "A scheduled check every 60 minutes. Work runs only while a shared machine holds the duty. The relay does not enforce this.",
     );
   });
 
