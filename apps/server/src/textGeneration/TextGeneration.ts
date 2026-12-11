@@ -20,6 +20,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { machinePolicyTextRefusal } from "../banneret/machinePolicyGate.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
@@ -86,12 +87,14 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
+    // Banneret Hub: a company's signed policy may limit who reads this project's code.
+    const refused = yield* machinePolicyTextRefusal(projectId);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
     const textGeneratorId = selection.instanceId;
     const textGeneratorCannotRun =
       textGenerator !== undefined && operation === "generateReviewGuide";
-    if (textGenerator !== undefined && !textGeneratorCannotRun) {
+    if (textGenerator !== undefined && !textGeneratorCannotRun && !refused(textGeneratorId)) {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
@@ -107,6 +110,7 @@ export const make = Effect.gen(function* () {
     const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
+      refused(selection.instanceId) !== null ||
       textGeneratorCannotRun ||
       selectedDisabled ||
       (selected?.enabled === true &&
@@ -133,6 +137,7 @@ export const make = Effect.gen(function* () {
           (instanceId, driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
+              !refused(instanceId) &&
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
@@ -152,6 +157,8 @@ export const make = Effect.gen(function* () {
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
+    const denied = refused(selection.instanceId);
+    if (denied) return yield* new TextGenerationError({ operation, detail: denied });
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({
         operation,

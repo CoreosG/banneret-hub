@@ -319,10 +319,11 @@ program has a file open or works in it, so they remove nothing and say to close 
 [apps/server/src/banneret/worktrees/guard.ts] [apps/server/src/banneret/worktrees/openFiles.windows.test.ts].
 
 **A delete that stops partway.** A locked file or a read-only folder can do this on any system. Cleanup, **Archive
-patch** and **Delete** all put the missing tracked files back from Git and report the failure. After **Archive
-patch** or **Delete**, the worktree is at its last commit and its uncommitted changes are in the patch the message
-names
-[apps/server/src/banneret/worktrees/Janitor.ts] [apps/server/src/banneret/worktrees/guard.ts].
+patch** and **Delete** all put the missing tracked files back from Git and report the failure. Cleanup of a task
+folder does the same for each checkout in it. After **Archive patch** or **Delete**, the worktree is at its last
+commit and its uncommitted changes are in the patch the message names
+[apps/server/src/banneret/worktrees/Janitor.ts] [apps/server/src/banneret/worktrees/guard.ts]
+[apps/server/src/banneret/worktrees/taskFolderPutBack.test.ts].
 
 **Pull request merged or closed.** Thread settlement settles the thread through the provider-neutral pull request
 lookup, and the settled rule then removes its worktree, unless the list above keeps it. Settlement leaves alone a
@@ -444,8 +445,7 @@ Remove flow:
   against real processes only where the tests run on a Mac.
   → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
 - The Windows running-process check is off by default and never sees open files, so automatic cleanup there can
-  delete the ignored files of a worktree a program is still using before an open file stops it. A task folder's
-  checkouts are not put back after such a stop.
+  delete the ignored files of a worktree a program is still using before an open file stops it.
 - The settings schema's own default for each removal rule is off [packages/contracts/src/settings.ts:1376-1388], so
   a rule returned to that default is off, not the shipped value. The shipped values are written once, and changing
   the schema would turn cleanup back on for everyone who had turned it off.

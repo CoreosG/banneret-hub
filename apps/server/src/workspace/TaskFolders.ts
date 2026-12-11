@@ -41,6 +41,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import { machinePolicyLayoutRefusal } from "../banneret/machinePolicyGate.ts";
+import { putBackDeletedFiles } from "../banneret/worktrees/guard.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -1089,6 +1090,17 @@ const make = Effect.gen(function* () {
         force,
         keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
       ).pipe(
+        // Banneret Hub: cleanup, which inspected it clean, puts back what a failed delete took.
+        Effect.tapError((error) =>
+          input.inspect
+            ? putBackDeletedFiles(
+                gitDriver,
+                checkout.worktreePath,
+                error,
+                taskFolder.repositories.map((repository) => repository.worktreePath),
+              )
+            : Effect.void,
+        ),
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),
         Effect.catch((cause) =>

@@ -20,7 +20,11 @@ import { ProcessRunner } from "../processRunner.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { machinePolicyLayoutRefusal, machinePolicyTurnRefusal } from "./machinePolicyGate.ts";
+import {
+  machinePolicyLayoutRefusal,
+  machinePolicyTextRefusal,
+  machinePolicyTurnRefusal,
+} from "./machinePolicyGate.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Safeguards from "./safeguards.ts";
 import { hasWorkspacePolicy, toolAsksFirst, workspacePolicyFor } from "./workspacePolicy.ts";
@@ -84,7 +88,13 @@ const withJoins = <A, E, R>(
           ),
       }),
       Layer.mock(ProjectService)({
-        getShell: (id) => Effect.succeedSome({ id, workspaceRoot: `/work/${id}` } as never),
+        // The project `scratch` is the machine's No project.
+        getShell: (id) =>
+          Effect.succeedSome({
+            id,
+            workspaceRoot: `/work/${id}`,
+            legacyScratch: id === "scratch",
+          } as never),
       }),
       Layer.mock(ProjectEnrichmentService)({
         readRepositoryIdentity: () => Effect.succeed(null),
@@ -202,6 +212,30 @@ it.effect("runs only the signed policy's providers in that company's workspace",
       expect(yield* turnIn("in-home", "claudeAgent")).toBeNull();
       // A thread that cannot be placed takes every company's limits.
       expect(yield* turnIn("unknown-thread", "claudeAgent")).not.toBeNull();
+    }),
+  ),
+);
+
+const textIn = (projectId: string | null, instanceId: string) =>
+  Effect.map(
+    machinePolicyTextRefusal(projectId === null ? null : ProjectId.make(projectId)),
+    (refused) => refused(ProviderInstanceId.make(instanceId)),
+  );
+
+it.effect("writes a company project's text only with the signed policy's providers", () =>
+  withJoins(
+    [join("ent-a", undefined, codexOnly), join("ent-b")],
+    Effect.gen(function* () {
+      expect(yield* textIn("ent-a", "claudeAgent")).toBe(
+        "ent-a's policy does not allow Claude in this workspace.",
+      );
+      expect(yield* textIn("ent-a", "codex")).toBeNull();
+      expect(yield* textIn("ent-b", "claudeAgent")).toBeNull();
+      expect(yield* textIn("home", "claudeAgent")).toBeNull();
+      // Dictation names no project, and No project alone names no workspace.
+      expect(yield* textIn(null, "claudeAgent")).not.toBeNull();
+      expect(yield* textIn("scratch", "claudeAgent")).not.toBeNull();
+      expect(yield* textIn("scratch", "codex")).toBeNull();
     }),
   ),
 );
