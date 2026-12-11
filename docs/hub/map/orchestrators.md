@@ -1096,8 +1096,9 @@ run.
 - **The holder releases each report.** A finished report waits in the holder's **Needs you**, under Persona
   approvals, with the whole text and **Post report** and **Discard**. Held reports live in the Hub's memory and go
   when the duty ends or the Hub restarts.
-- **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
-  and it is off again at the next duty.
+- **Auto-post** is off. The holder turns it on with **Auto-post reports** in the Duty card of the persona's page,
+  shown only on the machine that holds the duty [apps/web/src/banneret/personas/PersonasPage.tsx]. Later reports are
+  then posted at once; reports already waiting still wait. It is off again at the next duty.
 - **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed
   sentence unless auto-post is on, so no text a run wrote leaves the machine before the holder releases it.
 
@@ -1257,9 +1258,10 @@ Besides "Moving a thread", what ships:
   or sandboxes → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
 - A duty run that ends its turn before the work is done, such as to wait for something in the background, makes
   what it had written the report → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- Auto-post has no switch on any screen, Needs you shows a newly held report only when it is next opened or the
-  company feed changes, and a held report is lost when its duty ends or the Hub restarts. The switch needs an
-  approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- Needs you shows a newly held report only when it is next opened or the company feed changes, and a held report is
+  lost when its duty ends or the Hub restarts → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- **Auto-post reports** has no approved mockup, and it also shows on a machine whose duty loop is off, where it
+  changes nothing → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
   and Grok may still load MCP servers from their own config files
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
