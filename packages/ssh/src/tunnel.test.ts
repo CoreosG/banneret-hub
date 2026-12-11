@@ -28,7 +28,13 @@ import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTestHarness.ts";
+import {
+  captureLauncher,
+  captureLauncherFor,
+  posixPath,
+  posixShell,
+  runLauncher,
+} from "./launcherTestHarness.ts";
 import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
@@ -156,9 +162,9 @@ describe("ssh tunnel scripts", () => {
         runner,
         SshTunnel.buildRemoteT3RunnerScript({ ...ARCHIVE, releaseBaseUrl: base + query }),
       );
-      NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+      NodeChildProcess.spawnSync(posixShell, [runner, "--version"], {
         encoding: "utf8",
-        env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+        env: { HOME: NodePath.join(root, "home"), PATH: posixPath(bin, process.env.PATH ?? "") },
       });
       const release = `https://mirror.example/t3/v${ARCHIVE.archiveVersion}`;
       assert.deepEqual(
@@ -195,9 +201,9 @@ describe("ssh tunnel scripts", () => {
           releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
         }),
       );
-      const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+      const result = NodeChildProcess.spawnSync(posixShell, [runner, "--version"], {
         encoding: "utf8",
-        env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+        env: { HOME: NodePath.join(root, "home"), PATH: posixPath(bin, process.env.PATH ?? "") },
       });
       assert.notEqual(result.status, 0);
       assert.include(result.stderr, "mirror.example/t3");
@@ -231,9 +237,9 @@ describe("ssh tunnel scripts", () => {
         );
         const runner = NodePath.join(root, "run-t3.sh");
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
-        const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+        const result = NodeChildProcess.spawnSync(posixShell, [runner, "serve"], {
           encoding: "utf8",
-          env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+          env: { HOME: NodePath.join(root, "home"), PATH: posixPath(bin, process.env.PATH ?? "") },
         });
         if (reuses) {
           assert.equal(result.status, 0);
