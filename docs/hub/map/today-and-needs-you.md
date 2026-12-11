@@ -249,8 +249,8 @@ and its relay row is withheld. Entering Needs you keeps the current workspace.
 **Sources the relay merges, per person** [relay internal/hub/enrolment/needs.go:144-264]:
 
 1. The person's chat inbox: asks, mentions, DMs, review and hand-off items (CHAT owns these).
-2. Seat requests on a shared machine whose level is `staff`, for people with `hub.pool` (see Known gaps for the
-   role check).
+2. Seat requests on a shared machine, for people with `hub.pool` (see Known gaps for the role check). Only a
+   machine that offers workspaces takes requests.
 3. Pull request approvals from the board source, only for tasks the person may see.
 4. Agent threads waiting on the person (a question or a permission), only from machines heard within 90 seconds
    [relay internal/hub/enrolment/needs.go:203-219] [relay internal/hub/store/relay_team.go:18].

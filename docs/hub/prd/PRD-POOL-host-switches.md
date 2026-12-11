@@ -2,15 +2,16 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built: R1 to R6, in this repository (#342) and in the relay (banneret-platform #925). The Pool card shows counts only; listing the names that `showNames` allows is a follow-up (#587).
 
 ## Current behaviour
 
-- Each shared machine has `level`, `staff` or `community` [relay internal/hub/pool/config.go:75-78] [packages/contracts/src/banneretPool.ts:10].
-- Seat requests and approvals work only on a `staff` host [relay internal/hub/pool/store.go:112] [relay internal/hub/pool/founder.go:76] [apps/web/src/banneret/PoolPage.tsx:94] [scripts/banneret/pool/provision.py:84-85].
-- Only `staff` hosts show who holds slots and who waits; others show counts only [relay internal/hub/pool/view.go:42, 66, 70].
-- A host refuses a report or seat policy whose level differs from its file [relay internal/hub/pool/store.go:45] [scripts/banneret/pool/provision.py:59].
-- Sandbox sizes must be exactly `small` and `large` [relay-v1/openapi.yaml, `PoolSizes`] [packages/contracts/src/banneretPoolFounder.ts].
+- Each shared machine has two switches, `workspaces` and `showNames`, in the relay config and in the host file. A switch is on only when both say `on` [relay internal/hub/pool/config.go:171-197] [packages/banneret-relay-fake/src/pool.ts:188-189].
+- With `workspaces` off, seat requests and approvals return 403 `not_offered` [relay internal/hub/pool/store.go:163-186] [relay internal/hub/pool/founder.go:117], the Pool card has no request button [apps/web/src/banneret/PoolPage.tsx:144] and the host refuses to prepare a seat [scripts/banneret/pool/provision.py:106-111].
+- With `showNames` off, the relay sends holder and waiting counts with empty lists. With it on, the lists carry person IDs [relay internal/hub/pool/view.go:75-87]. The Pool card shows the counts in both cases [apps/web/src/banneret/PoolPage.tsx:101-104].
+- The template pack has a second host template with both switches off [pool-host-sandboxes-only.json](../../banneret/template-pack/pool-host-sandboxes-only.json).
+- Sandbox sizes are an open map of name to `{cpu, memory, disk}`, with slots per name [relay-v1/openapi.yaml, `PoolSizeCeilings` and `PoolSlots`] [packages/contracts/src/banneretPoolFounder.ts:28]. The Pool page offers every size that has slots [apps/web/src/banneret/SandboxControls.tsx:273-322].
+- No `level` field remains. The relay creates its pool tables on a fresh store and refuses a partial or older pool schema, so an operator wipes an older pool store [relay internal/hub/pool/schema.go:45-70].
 
 ## Requirements
 
