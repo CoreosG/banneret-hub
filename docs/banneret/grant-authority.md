@@ -39,7 +39,8 @@ acknowledgement must name the exact journal entry and target.
 
 A revoke made while the Hub holds no signed grant is journaled too, so an approval signed earlier cannot
 apply afterwards. It names only the target, so it cannot be checked against an authority ID, and it never
-offers a restore.
+offers a restore. The exception is the cleanup of an ended link on a Hub with no authority socket set: an
+unsigned grant is deleted and nothing is left pending.
 
 The companion also keeps a receipt of each signed answer it accepts. The Hub asks for it before it reports
 a stored answer as confirmed.

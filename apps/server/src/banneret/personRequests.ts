@@ -353,11 +353,10 @@ export const personRequests = Effect.gen(function* () {
     yield* Effect.forEach(
       granted,
       ({ link_id, thread_id }) =>
-        grants.revoke({
-          id: NodeCrypto.randomUUID(),
-          threadId: ThreadId.make(thread_id),
-          linkId: link_id,
-        }),
+        grants.revoke(
+          { id: NodeCrypto.randomUUID(), threadId: ThreadId.make(thread_id), linkId: link_id },
+          true,
+        ),
       { discard: true },
     );
     const deleted = yield* sql.withTransaction(

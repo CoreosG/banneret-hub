@@ -1040,6 +1040,8 @@ that agent would wake it now. All of these hold:
 - for anyone but the person themself: the handle's wake setting is `everyone`, the caller holds `agents.wakeOthers`,
   and the [chat rules](#delivery-rules-the-write-path) for an outside collaborator allow it.
 
+The relay sends no `wake` for a main orchestrator whose machine is revoked, because no message can reach it.
+
 Waking has no call of its own. The client opens the direct message (`POST /chat/conversations`) and posts one
 message (`POST /chat/messages`), and the relay applies the delivery rules to it as to any other. `wake` grants
 nothing. It names the one handle of a colleague's main orchestrator to a caller who may wake it; the rest of their

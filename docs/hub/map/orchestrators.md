@@ -657,7 +657,8 @@ revoke removed an active grant.
 A revoke is final. Every one reaches the authority, also when the Hub holds no grant for the target and when it
 removes the grants of an ended link, so nothing signed before it applies after it: not a grant or restore still on
 its way, and not a proof written back into the database. A restore the authority recorded but the Hub lost can be
-signed again while no later revoke or grant has come.
+signed again while no later revoke or grant has come. One removal tells nobody: an ended link's grant that holds no
+signature, on a Hub with no grant authority set up, is deleted and leaves no pending revocation.
 
 The authority keeps a receipt of every answer a device signed. Repeating an answer reports it confirmed only when
 the authority holds that receipt for that request and target. A request the database marks confirmed with no receipt
