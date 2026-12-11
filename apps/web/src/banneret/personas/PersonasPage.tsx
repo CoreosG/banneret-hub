@@ -148,7 +148,12 @@ export function PersonasPage(props: { readonly personaId?: string; readonly tab?
           className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card p-1"
         >
           {catalog.items.map((persona) => (
-            <SectionRow key={persona.id} onSelect={() => open(persona.id)}>
+            <SectionRow
+              key={persona.id}
+              onSelect={() => open(persona.id)}
+              // On a phone the duty status takes its own line, so the name stays readable.
+              className="max-[440px]:flex-wrap max-[440px]:gap-y-0.5"
+            >
               <PersonaAvatar />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate font-medium">{persona.name}</span>
@@ -158,7 +163,10 @@ export function PersonasPage(props: { readonly personaId?: string; readonly tab?
                   </span>
                 )}
               </span>
-              <DutyStatus item={persona} className="shrink-0 text-right" />
+              <DutyStatus
+                item={persona}
+                className="shrink-0 text-right max-[440px]:w-full max-[440px]:pl-9"
+              />
             </SectionRow>
           ))}
         </section>
@@ -173,7 +181,7 @@ function PersonaAvatar(props: { readonly large?: boolean }) {
       aria-hidden
       className={cn(
         "grid shrink-0 place-items-center rounded-lg border bg-muted text-muted-foreground",
-        props.large ? "size-9" : "size-7",
+        props.large ? "size-9 max-[440px]:hidden" : "size-7",
       )}
     >
       <BotIcon className={props.large ? "size-4.5" : "size-4"} />
@@ -252,7 +260,7 @@ function PersonaDetail(props: {
       company={props.company}
       parent={{ label: "Personas", onOpen: () => props.onOpen() }}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 max-[440px]:items-start">
         <div className="flex min-w-0 items-center gap-3">
           <PersonaAvatar large />
           <div className="flex min-w-0 flex-col">
@@ -309,7 +317,7 @@ function PersonaDetail(props: {
         </div>
       </header>
       {tabs.length > 1 && (
-        <nav aria-label={item.name} className="-mt-1 flex gap-5 border-b">
+        <nav aria-label={item.name} className="-mt-1 flex gap-5 border-b max-[440px]:gap-3">
           {tabs.map(([id, label]) => (
             <button
               key={id}
