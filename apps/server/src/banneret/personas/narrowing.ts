@@ -14,9 +14,13 @@ interface LineageThread {
 /** Subagents and forks of persona chats seen since the server started. */
 const descendants = new Set<string>();
 
+/** The same, asked of the thread's own record: true before anything has noted it. */
+export const isPersonaThread = ({ id, lineage }: LineageThread) =>
+  isPersonaChatThread(id) || isPersonaChatThread(lineage.rootThreadId);
+
 /** Tells such a thread apart: its id has no persona prefix, but its root's does. */
-export function notePersonaLineage({ id, lineage }: LineageThread) {
-  if (isPersonaChatThread(lineage.rootThreadId)) descendants.add(id);
+export function notePersonaLineage(thread: LineageThread) {
+  if (isPersonaThread(thread)) descendants.add(thread.id);
 }
 
 /** A persona chat, or a thread that came out of one. It carries the conversation, so it is held alike. */
@@ -74,9 +78,7 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
     ),
     rules: open("Command rules the person saved in Codex still apply."),
     mcp: held("No MCP server from the person's settings or Codex config is connected."),
-    memory: open(
-      "The Hub asks Codex to turn its memory off, but cannot check that it did, and Codex still reads the person's own AGENTS.md.",
-    ),
+    memory: open("Codex's memory is off, but Codex still reads the person's own AGENTS.md."),
   },
   // The driver behind both Cursor and Grok Build.
   cursor: {
@@ -109,12 +111,36 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
   },
 };
 
-export const providerLimits = (driver: string): ProviderLimits =>
-  (Object.hasOwn(PROVIDERS, driver) ? PROVIDERS[driver] : undefined) ?? OTHER;
+/**
+ * What changes when the agent runs from a settings folder of the Hub's own instead of the person's.
+ * `hasOwnSettings` says which instances can.
+ */
+const WITH_OWN_SETTINGS: Readonly<Record<string, Partial<ProviderLimits>>> = {
+  codex: {
+    rules: held(
+      "Codex runs from an empty settings folder of the Hub's, so none of the person's saved command rules, hooks or plugins apply. A company's managed Codex settings still do.",
+    ),
+    memory: held(
+      "Codex's memory is off, and no AGENTS.md outside this folder is read. Skills in the person's .agents folder can still be seen.",
+    ),
+  },
+};
+
+/**
+ * Whether an instance's agent still signs in from an empty settings folder. Codex does when the Hub
+ * holds the sign-in and hands it over at start; a `codex login` is kept in the person's own folder.
+ */
+export const hasOwnSettings = (driver: string, config: unknown) =>
+  driver === "codex" && record(config).setupMode === "managed";
+
+export const providerLimits = (driver: string, ownSettings = false): ProviderLimits => ({
+  ...((Object.hasOwn(PROVIDERS, driver) ? PROVIDERS[driver] : undefined) ?? OTHER),
+  ...(ownSettings ? WITH_OWN_SETTINGS[driver] : undefined),
+});
 
 /** The section of a persona's instructions that says what is and is not limited. */
-export function limitsSection(driver: string): ReadonlyArray<string> {
-  const limits = Object.values(providerLimits(driver));
+export function limitsSection(driver: string, ownSettings = false): ReadonlyArray<string> {
+  const limits = Object.values(providerLimits(driver, ownSettings));
   const list = (heading: string, wanted: boolean) => {
     const rows = limits.filter((limit) => limit.held === wanted);
     return rows.length === 0 ? [] : ["", heading, ...rows.map((limit) => `- ${limit.says}`)];
@@ -232,8 +258,10 @@ export function narrowClaude(
 }
 
 /**
- * A persona's Codex thread. Codex does not say whether one app-server honours these per thread, so
- * nothing here is claimed as held.
+ * A persona's Codex: sent with every thread, and given to its own app-server at start, where
+ * codex-cli 0.175.0 was seen to apply them. `project_root_markers` empty stops it reading AGENTS.md
+ * above the chat's folder. Supervision is not here: Codex refuses `approval_policy = "untrusted"`
+ * in config, so each turn carries it.
  */
 export const personaCodexConfig = {
   "features.apps": false,
@@ -242,4 +270,21 @@ export const personaCodexConfig = {
   "features.plugins": false,
   "memories.generate_memories": false,
   "memories.use_memories": false,
-} as const;
+  project_root_markers: [] as Array<string>,
+  sandbox_mode: "read-only",
+};
+
+/**
+ * The same settings as launch arguments, after any the instance already has. A feature is also
+ * named with `--disable`: an `--enable` among the instance's arguments beats a `-c` setting.
+ */
+export const personaCodexLaunchArgs = (launchArgs: string) =>
+  [
+    launchArgs,
+    ...Object.entries(personaCodexConfig).flatMap(([key, value]) => [
+      `-c ${JSON.stringify(`${key}=${JSON.stringify(value)}`)}`,
+      ...(key.startsWith("features.") ? [`--disable ${key.slice("features.".length)}`] : []),
+    ]),
+  ]
+    .filter(Boolean)
+    .join(" ");

@@ -1,4 +1,5 @@
 import * as Banneret from "../banneret/orchestratorHooks.ts";
+import { isPersonaThread } from "../banneret/personas/narrowing.ts";
 import { SentMessages } from "../banneret/safety/sentMessages.ts";
 import { HeldOriginals } from "../banneret/safety/heldOriginals.ts";
 import type {
@@ -1950,11 +1951,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessionIdFor = (input: {
     readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
     readonly providerInstanceId: ProviderInstanceId;
-    readonly threadId: ThreadId;
+    readonly thread: OrchestrationV2AppThread;
   }) =>
     input.adapter.getCapabilities().pipe(
       Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+        // Banneret Hub: a persona's agent starts with other settings, so it never shares a process.
+        capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+        !isPersonaThread(input.thread)
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -1962,7 +1965,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
           : idAllocator.allocate.providerSession({
               providerInstanceId: input.providerInstanceId,
-              threadId: input.threadId,
+              threadId: input.thread.id,
             }),
       ),
     );
@@ -3308,7 +3311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionIdFor({
               adapter,
               providerInstanceId: queuedRun.providerInstanceId,
-              threadId,
+              thread: projection.thread,
             }),
           ),
           Effect.mapError(
@@ -7472,7 +7475,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter: targetAdapter,
             providerInstanceId: input.modelSelection.instanceId,
-            threadId: input.command.threadId,
+            thread: input.projection.thread,
           }),
         ));
       const targetProviderThreadBase: OrchestrationV2ProviderThread =
@@ -9285,7 +9288,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter,
             providerInstanceId: modelSelection.instanceId,
-            threadId: command.threadId,
+            thread: projection.thread,
           }),
         ));
       const providerThreadId =
@@ -9734,7 +9737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerSessionIdFor({
           adapter,
           providerInstanceId: modelSelection.instanceId,
-          threadId: command.threadId,
+          thread: projection.thread,
         }),
       ));
     const existingProviderSession = projection.providerSessions.find(

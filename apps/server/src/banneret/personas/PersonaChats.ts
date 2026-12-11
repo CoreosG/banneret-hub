@@ -14,6 +14,7 @@ import {
   type PersonaHubChat,
   type PersonaHubModel,
   type PersonaHubResult,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -30,12 +31,14 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { threadHasQueuedTurnStart } from "../../orchestration-v2/ThreadSettlementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import type { PersonaChatContext, PersonaDesk, Refused } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
 import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
 import { type DutyTask, dutyLoopEnabled, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { hasOwnSettings } from "./narrowing.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, revokePersona, type PersonaTurn } from "./turnGate.ts";
@@ -117,11 +120,21 @@ class BundleWriteError extends Schema.TaggedError<BundleWriteError>()("BundleWri
   cause: Schema.Defect(),
 }) {}
 
-const writeFiles = (folder: string, context: PersonaChatContext, driver: string) =>
-  Effect.tryPromise({
-    try: () => writeBundleFiles(folder, context, driver),
+/** The bundle files, told what the chat's provider instance is held to. */
+const writeFiles = Effect.fn("PersonaChats.writeFiles")(function* (
+  folder: string,
+  context: PersonaChatContext,
+  driver: string,
+  instanceId: ProviderInstanceId,
+) {
+  const { providerInstances } = yield* (yield* ServerSettingsService).getSettings;
+  const config = providerInstances[instanceId]?.config;
+  yield* Effect.tryPromise({
+    try: () =>
+      writeBundleFiles(folder, context, { driver, ownSettings: hasOwnSettings(driver, config) }),
     catch: (cause) => new BundleWriteError({ cause }),
   });
+});
 
 const modelOf = Effect.fn("PersonaChats.modelOf")(function* (
   selection: PersonaTurn["modelSelection"],
@@ -148,7 +161,7 @@ const admitTurn = Effect.fn("PersonaChats.admitTurn")(function* (turn: PersonaTu
   const context = chat.duty
     ? yield* desk.duty.open(turn.threadId, chat.personaId, model, chat.dutySession ?? "")
     : yield* desk.personal.open(turn.threadId, chat.personaId, model);
-  yield* writeFiles(chat.folder, context, model.provider);
+  yield* writeFiles(chat.folder, context, model.provider, turn.modelSelection.instanceId);
   return {
     admitted: {
       ...(chat.duty && { duty: true }),
@@ -209,7 +222,7 @@ const openThread = Effect.fn("PersonaChats.openThread")(function* (
     .pipe(withScratchWorkspace(workspace.id));
   const folder = (yield* (yield* ThreadManagementService).getThreadShell(threadId))?.worktreePath;
   if (!folder) return UNAVAILABLE;
-  yield* writeFiles(folder, context, model.provider);
+  yield* writeFiles(folder, context, model.provider, provider.instanceId);
   yield* saveChat(threadId, () => ({
     relayOrigin,
     personaId,

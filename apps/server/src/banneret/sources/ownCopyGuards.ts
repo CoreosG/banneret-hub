@@ -1,5 +1,7 @@
 // Banneret Hub: puts ownCopies.ts in front of the two places a Hub chat starts its agent, Codex's
 // app-server requests and Claude's query. It wraps the services themselves, so no adapter changes.
+import { ProviderDriverKind } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +17,15 @@ import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as SessionSettings from "../instructions/sessionSettings.ts";
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
-import { isPersonaSession, narrowClaude, personaCodexConfig } from "../personas/narrowing.ts";
+import { ServerConfig } from "../../config.ts";
+import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  hasOwnSettings,
+  isPersonaSession,
+  narrowClaude,
+  personaCodexConfig,
+  personaCodexLaunchArgs,
+} from "../personas/narrowing.ts";
 import {
   hasCompanyEntry,
   isT3Server,
@@ -45,7 +55,7 @@ interface CodexLaunch {
  * must not start with a copy that was never looked for. When the company's servers could not be looked
  * up, all of the person's are switched off.
  */
-const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
+const guardCodexClient = (client: CodexAppServer, personsSettings: boolean): CodexAppServer => {
   /** A resume can name no folder. Codex then loads the servers of the thread's own saved folder. */
   const savedFolder = (threadId: string) =>
     client.raw.request("thread/read", { threadId, includeTurns: false }).pipe(
@@ -62,6 +72,13 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
       const hubThread = config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`];
       const persona = typeof hubThread === "string" && isPersonaSession(hubThread);
       const unchecked = persona || isUnchecked(hubThread);
+      // Only a persona chat that was given the shared process before personas had their own.
+      if (persona && personsSettings)
+        return Effect.fail(
+          CodexErrors.CodexAppServerRequestError.internalError(
+            "This persona chat did not start: it is tied to a Codex process that runs with your own settings. Start a new persona chat.",
+          ),
+        );
       if (!config || (!company && !unchecked)) return send(params as never);
       return Effect.gen(function* () {
         const folder = cwd || (threadId ? yield* savedFolder(threadId) : undefined);
@@ -226,14 +243,77 @@ export const claudeGuard = Layer.effect(
   }),
 );
 
-const codexGuard = Layer.effect(
+/** What would configure Codex, were it written into a persona's own home. Its sessions stay. */
+const HOME_SETTINGS = [
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "config.toml",
+  "hooks.json",
+  "memories",
+  "memories_v2",
+  "rules",
+  "skills",
+];
+
+type CodexOpen = Parameters<CodexAdapterV2.CodexAppServerClientFactory["Service"]["open"]>[0];
+
+/**
+ * A persona's own app-server. With the sign-in held by the Hub, its CODEX_HOME is a folder of the
+ * Hub's, emptied of settings before each start, so the person's `~/.codex` is never opened.
+ */
+const personaAppServer = Effect.fn("BanneretPersona.codexHome")(function* (
+  input: CodexOpen,
+  stateDir: string,
+) {
+  const settings = {
+    ...input.settings,
+    launchArgs: personaCodexLaunchArgs(
+      resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+    ),
+  };
+  // Left in, this variable would replace those arguments.
+  const { T3CODE_CODEX_LAUNCH_ARGS: _launchArgs, ...environment } = input.environment;
+  if (!hasOwnSettings("codex", settings)) return { ...input, settings, environment };
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = path.join(stateDir, "providers", "codex", input.instanceId, "persona-home");
+  yield* fs.makeDirectory(home, { recursive: true, mode: 0o700 });
+  yield* Effect.forEach(HOME_SETTINGS, (name) =>
+    fs.remove(path.join(home, name), { recursive: true, force: true }),
+  );
+  return {
+    ...input,
+    settings: { ...settings, homePath: home },
+    environment: { ...environment, CODEX_HOME: home },
+  };
+});
+
+/** Exported for its test, which puts a stand-in factory under it. */
+export const codexGuard = Layer.effect(
   CodexAdapterV2.CodexAppServerClientFactory,
   Effect.gen(function* () {
     const factory = yield* CodexAdapterV2.CodexAppServerClientFactory;
-    const open = Effect.fn("BanneretOwnCopies.openCodex")(function* (
-      input: Parameters<typeof factory.open>[0],
-    ) {
-      return guardCodexClient(yield* factory.open(input));
+    const { stateDir } = yield* ServerConfig;
+    const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+    const open = Effect.fn("BanneretOwnCopies.openCodex")(function* (input: CodexOpen) {
+      const persona = isPersonaSession(input.threadId);
+      const opened = persona
+        ? yield* personaAppServer(input, stateDir).pipe(
+            Effect.provideContext(services),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: ProviderDriverKind.make("codex"),
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          )
+        : input;
+      return guardCodexClient(
+        yield* factory.open(opened),
+        !persona && hasOwnSettings("codex", input.settings),
+      );
     });
     return { open };
   }),
