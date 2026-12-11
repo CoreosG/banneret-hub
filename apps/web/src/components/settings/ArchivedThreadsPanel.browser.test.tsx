@@ -91,3 +91,43 @@ it("puts every No project folder's archived threads under one No project", async
   await expect.element(page.getByText("Sort photos")).toBeVisible();
   expect(page.getByRole("heading", { name: "No project" }).elements()).toHaveLength(1);
 });
+
+it("lists No project once when only the archive knows a folder, and names a claimed one apart", async () => {
+  using stack = new DisposableStack();
+  // The live list has only the current home; the archive also has an earlier home and a folder a
+  // workspace claims, which the server titled "No project" but does not flag.
+  stack.use(vi.mocked(useProjects).mockReturnValue([projects[0]] as never));
+  stack.use(
+    vi.mocked(useSettingsScope).mockReturnValue({
+      scope: { kind: "all", environmentIds: [environmentId] },
+      groups: [],
+      environments: [],
+    } as never),
+  );
+  stack.use(
+    vi.mocked(useArchivedThreadSnapshots).mockReturnValue({
+      snapshots: [
+        {
+          environmentId,
+          snapshot: {
+            projects: [...projects, project("claimed", "C:\\Users\\ada\\.t3\\scratch\\2026-start")],
+            threads: [
+              thread("a", "home", "Plan the garden"),
+              thread("b", "old-home", "Sort photos"),
+              thread("c", "claimed", "Start a repository"),
+            ],
+          },
+        },
+      ] as never,
+      error: null,
+      isLoading: false,
+      refresh: () => undefined,
+    }),
+  );
+
+  await using _screen = await render(<ArchivedThreadsPanel />);
+
+  await expect.element(page.getByText("Start a repository")).toBeVisible();
+  expect(page.getByRole("heading", { name: "No project", exact: true }).elements()).toHaveLength(1);
+  await expect.element(page.getByRole("heading", { name: "No project (project)" })).toBeVisible();
+});
