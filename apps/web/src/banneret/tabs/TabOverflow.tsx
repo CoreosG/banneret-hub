@@ -92,12 +92,15 @@ function label({ mark, needs, side }: TabOverflow) {
   return mark === "working" ? `${where}, agent working` : where;
 }
 
-export function TabOverflowButton(props: {
+export function TabOverflowButton({
+  ref,
+  strip,
+  overflow,
+}: {
   ref: RefObject<HTMLButtonElement | null>;
   strip: RefObject<HTMLElement | null>;
   overflow: TabOverflow;
 }) {
-  const { overflow } = props;
   const Chevron = overflow.side === "left" ? ChevronLeftIcon : ChevronRightIcon;
   const text = label(overflow);
   return (
@@ -105,14 +108,14 @@ export function TabOverflowButton(props: {
       <TooltipTrigger
         render={
           <button
-            ref={props.ref}
+            ref={ref}
             type="button"
             aria-label={text}
             // A fixed width: a button that resized with its mark would resize the strip while it scrolls.
             className="flex h-7 w-12 shrink-0 items-center justify-center gap-1 rounded-lg bg-foreground/7 text-foreground [-webkit-app-region:no-drag]"
             onClick={() => {
               if (overflow.targetIndex === null) return;
-              const tabs = props.strip.current?.querySelectorAll('[role="tab"]');
+              const tabs = strip.current?.querySelectorAll('[role="tab"]');
               tabs?.[overflow.targetIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
             }}
           />
