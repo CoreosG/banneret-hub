@@ -54,6 +54,13 @@ export const personaTurnRefusal = (turn: PersonaTurn): Effect.Effect<string | nu
   });
 };
 
+// Threads under a persona chat that opened an agent session of their own.
+const under = new Set<string>();
+export const markPersonaThread = (threadId: string) => void under.add(threadId);
+/** A persona chat, or a thread under one: both get a persona's limits. */
+export const isPersonaThread = (threadId: string) =>
+  isPersonaChatThread(threadId) || under.has(threadId);
+
 /** Takes back what the relay admitted, until it admits a turn of this chat again. */
 export const revokePersona = (threadId: string) => void admitted.delete(threadId);
 

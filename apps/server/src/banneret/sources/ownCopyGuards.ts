@@ -14,6 +14,8 @@ import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
+import { PERSONA_CODEX_CONFIG, personaClaudeOptions } from "../personas/providerLimits.ts";
+import { isPersonaThread } from "../personas/turnGate.ts";
 import {
   hasCompanyEntry,
   isT3Server,
@@ -57,10 +59,9 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
       const { threadId, cwd, config } = params as CodexLaunch;
       const company = hasCompanyEntry(config);
       // One app-server serves many threads; the config names the one this launch is for.
-      const unchecked = isUnchecked(
-        config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`],
-      );
-      if (!config || (!company && !unchecked)) return send(params as never);
+      const chat = config?.[`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`];
+      const persona = typeof chat === "string" && isPersonaThread(chat);
+      if (!config || (!company && !persona && !isUnchecked(chat))) return send(params as never);
       return Effect.gen(function* () {
         const folder = cwd || (threadId ? yield* savedFolder(threadId) : undefined);
         const read = yield* client.request("config/read", {
@@ -73,7 +74,10 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
             return yield* CodexErrors.CodexAppServerRequestError.internalError(
               `This chat did not start: the Hub could not check your company's servers, and cannot switch off these MCP servers of yours: ${off.stillOn.join(", ")}. Try again, or rename them.`,
             );
-          return yield* send({ ...(params as object), config: off.config } as never);
+          return yield* send({
+            ...(params as object),
+            config: persona ? { ...off.config, ...PERSONA_CODEX_CONFIG } : off.config,
+          } as never);
         }
         const plan = switchOffInCodex(config, read.config.mcp_servers);
         const response = yield* send({ ...(params as object), config: plan.config } as never);
@@ -150,21 +154,25 @@ export const claudeGuard = Layer.effect(
       input: Parameters<typeof runner.open>[0],
     ) {
       const { options } = input;
-      // The company's servers could not be looked up: only T3's own server, and none from a
-      // settings file, plugin or claude.ai connector. managed-mcp.json already shuts those out,
-      // and Claude refuses the flag beside it.
-      if (isUnchecked(input.threadId)) {
+      // A persona session, or the company's servers could not be looked up: only T3's own server,
+      // and none from a settings file, plugin or claude.ai connector. managed-mcp.json already
+      // shuts those out, and Claude refuses the flag beside it.
+      const persona = isPersonaThread(input.threadId);
+      if (persona || isUnchecked(input.threadId)) {
         const managed = yield* hasClaudeManagedMcpConfig().pipe(Effect.provideContext(services));
+        const closed = {
+          ...options,
+          mcpServers: Object.fromEntries(
+            Object.entries(options.mcpServers ?? {}).filter(([name]) => isT3Server(name)),
+          ),
+          ...(managed ? {} : { strictMcpConfig: true }),
+          env: { ...(options.env ?? hostEnvironment), ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+        };
         return yield* runner.open({
           ...input,
-          options: {
-            ...options,
-            mcpServers: Object.fromEntries(
-              Object.entries(options.mcpServers ?? {}).filter(([name]) => isT3Server(name)),
-            ),
-            ...(managed ? {} : { strictMcpConfig: true }),
-            env: { ...(options.env ?? hostEnvironment), ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-          },
+          options: persona
+            ? yield* personaClaudeOptions(closed).pipe(Effect.provideContext(services))
+            : closed,
         });
       }
       if (!hasCompanyEntry(options.mcpServers)) return yield* runner.open(input);

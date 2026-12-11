@@ -156,8 +156,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   () => {
     const threadId = ThreadId.make("own-copy-codex");
 
-    const codexChat = Effect.fn("Test.codexChat")(function* () {
-      const { issueConfig, ownCopy } = yield* companyThread(threadId);
+    const codexChat = Effect.fn("Test.codexChat")(function* (on: ThreadId = threadId) {
+      const { issueConfig, ownCopy } = yield* companyThread(on);
       const codex = fakeCodex(
         yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "fake-codex-" }),
       );
@@ -180,7 +180,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         serverConfig: yield* ServerConfig,
       });
       const runtime = yield* adapter.openSession({
-        threadId,
+        threadId: on,
         providerSessionId: ProviderSessionId.make("session-own-copy"),
         modelSelection: MODEL,
         runtimePolicy,
@@ -191,12 +191,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         hubEntry,
         issueConfig,
         ownCopy,
-        start: runtime.ensureThread({ threadId, modelSelection: MODEL, runtimePolicy }),
+        start: runtime.ensureThread({ threadId: on, modelSelection: MODEL, runtimePolicy }),
         resume: (providerThread: Parameters<typeof runtime.resumeThread>[0]["providerThread"]) =>
-          runtime.resumeThread({ providerThread, threadId, runtimePolicy }),
+          runtime.resumeThread({ providerThread, threadId: on, runtimePolicy }),
         resumeWithoutFolder: (
           providerThread: Parameters<typeof runtime.resumeThread>[0]["providerThread"],
-        ) => runtime.resumeThread({ providerThread, threadId }),
+        ) => runtime.resumeThread({ providerThread, threadId: on }),
       };
     });
 
@@ -330,10 +330,35 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             expect(config!["mcp_servers.fixture-direct.enabled"]).toBe(false);
             expect(config!["mcp_servers.mine.enabled"]).toBe(false);
             expect(config).toHaveProperty(["mcp_servers.t3-code"]);
+            // Only a persona chat loses Codex's memory.
+            expect(config).not.toHaveProperty(["memories.use_memories"]);
           }
         }),
       ),
     );
+
+    it.live("switches the person's servers and Codex's memory off for a persona chat", () => {
+      const persona = ThreadId.make("persona-chat-own-codex");
+      return inThread(
+        persona,
+        Effect.gen(function* () {
+          const chat = yield* codexChat(persona);
+          chat.codex.own({ mine: { command: "x" } });
+
+          const providerThread = yield* chat.start;
+          yield* chat.resume(providerThread);
+
+          for (const method of ["thread/start", "thread/resume"]) {
+            const [config] = chat.codex.configs(method);
+            expect(config).toMatchObject({
+              "mcp_servers.mine.enabled": false,
+              "memories.use_memories": false,
+              "memories.generate_memories": false,
+            });
+          }
+        }).pipe(Effect.provide(providers)),
+      );
+    });
 
     it.live("does not start such a thread over a server it cannot switch off", () =>
       run(
@@ -442,6 +467,7 @@ describe("a Claude launch in a company chat", () => {
   const launch = Effect.fn("Test.claudeLaunch")(function* (
     config: McpProviderSessionConfig,
     options: { cwd: string; env: Record<string, string>; settings?: string | object },
+    on: ThreadId = threadId,
   ) {
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const base = Layer.mock(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner)({
@@ -457,7 +483,7 @@ describe("a Claude launch in a company chat", () => {
     });
     yield* Effect.flatMap(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, (runner) =>
       runner.open({
-        threadId,
+        threadId: on,
         providerSessionId: ProviderSessionId.make("claude-own-copy"),
         options: {
           ...options,
@@ -543,9 +569,72 @@ describe("a Claude launch in a company chat", () => {
         expect(Object.keys(options.mcpServers!)).toEqual(["t3-code"]);
         expect(options.strictMcpConfig).toBe(true);
         expect(options.env).toEqual({ ...settings.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
+        // Only a persona session leaves the person's settings out.
+        expect(options.settingSources).toBeUndefined();
+        expect(options.settings).toBeUndefined();
       }),
     ),
   );
+
+  it.live("keeps the person's own setup out of a persona session", () => {
+    const persona = ThreadId.make("persona-chat-own-claude");
+    return inThread(
+      persona,
+      Effect.gen(function* () {
+        const { issueConfig } = yield* companyThread(persona);
+        const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "persona-claude-",
+        });
+        NodeFS.mkdirSync(NodePath.join(home, ".claude"));
+        NodeFS.writeFileSync(
+          NodePath.join(home, ".claude", "settings.json"),
+          JSON.stringify({
+            env: {
+              ANTHROPIC_BASE_URL: "https://models.example.test",
+              CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0",
+            },
+            apiKeyHelper: "/bin/helper",
+            permissions: {
+              allow: ["Bash(*)"],
+              deny: ["Read(~/.ssh/**)"],
+              defaultMode: "bypassPermissions",
+              additionalDirectories: ["/home"],
+            },
+            hooks: { SessionStart: [] },
+            enabledPlugins: { "mine@market": true },
+          }),
+        );
+        const cwd = NodePath.join(home, "chats", "persona");
+
+        const options = yield* launch(
+          yield* issueConfig,
+          { cwd, env: { HOME: home }, settings: { showThinkingSummaries: true } },
+          persona,
+        );
+
+        expect(options.settingSources).toEqual(["project"]);
+        expect(options.strictMcpConfig).toBe(true);
+        expect(options.env).toEqual({
+          HOME: home,
+          ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        });
+        expect(options.disallowedTools).toContain("RemoteTrigger");
+        const { claudeMdExcludes, ...kept } = options.settings as Record<string, unknown>;
+        expect(kept).toEqual({
+          showThinkingSummaries: true,
+          autoMemoryEnabled: false,
+          apiKeyHelper: "/bin/helper",
+          env: { ANTHROPIC_BASE_URL: "https://models.example.test" },
+          permissions: { deny: ["Read(~/.ssh/**)"] },
+        });
+        // Instruction files above the chat's folder are the person's; its own are the persona's.
+        expect(claudeMdExcludes).toContain(NodePath.join(home, "CLAUDE.md"));
+        expect(claudeMdExcludes).toContain(NodePath.join(home, ".claude", "CLAUDE.md"));
+        expect(claudeMdExcludes).not.toContain(NodePath.join(cwd, "CLAUDE.md"));
+      }),
+    );
+  });
 
   it.live("denies the company address even when it finds no copy, and shows no note", () =>
     inThread(

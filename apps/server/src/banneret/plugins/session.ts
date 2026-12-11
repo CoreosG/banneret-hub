@@ -8,6 +8,7 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { isPersonaChatThread } from "@t3tools/contracts";
+import { isPersonaThread, markPersonaThread } from "../personas/turnGate.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -118,7 +119,7 @@ const sessionPlugins = Effect.fn(function* <E, R>(
 ) {
   // A persona chat gets T3's own MCP server only, which offers it the persona's tools. Counting it
   // as unchecked switches off every server of the person's, in settings or in the agent's config.
-  if (isPersonaChatThread(threadId)) return { company: true, plugins: [], unchecked: true };
+  if (isPersonaThread(threadId)) return { company: true, plugins: [], unchecked: true };
   const thread = yield* readThread;
   // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
@@ -165,7 +166,7 @@ export type McpSessionRegistry = Registry.McpSessionRegistry;
 export const McpSessionRegistry = Effect.gen(function* () {
   const registry = yield* Registry.McpSessionRegistry;
   const issue = Effect.fnUntraced(function* (request: Registry.McpCredentialRequest) {
-    if (isPersonaChatThread(request.threadId)) {
+    if (isPersonaThread(request.threadId)) {
       const issued = yield* registry.issue({ ...request, browserToolsAvailable: false });
       const tools = issued.config.tools ?? EMPTY_MCP_PROVIDER_SESSION_TOOLS;
       return { config: { ...issued.config, tools: { ...tools, servers: [] } } };
@@ -193,6 +194,15 @@ export const McpSessionRegistry = Effect.gen(function* () {
   return {
     ...registry,
     issue: Effect.fn("SoloPlugins.issue")(function* (request: Registry.McpCredentialRequest) {
+      // A thread under a persona chat gets the chat's limits when it opens a session of its own.
+      // One that cannot be read is held to a company's limits below.
+      yield* Effect.flatMap(ProjectionStoreV2, (store) => store.getThread(request.threadId)).pipe(
+        Effect.map((thread) => {
+          if (isPersonaChatThread(thread.lineage.rootThreadId)) markPersonaThread(request.threadId);
+        }),
+        Effect.provideContext(services),
+        Effect.ignore,
+      );
       const issued = yield* issue(request);
       if (isOutsideThread(request.threadId)) return issued;
       const session = issued.config;

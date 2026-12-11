@@ -1,12 +1,11 @@
 // Banneret Hub: which of the Hub's agent tools a persona chat or duty run may use. The MCP server
 // itself hides and refuses every other one, so no pre-approval rule or `tool_call` reaches it.
 // The list: docs/hub/map/orchestrators.md, "Tools a persona may use".
-import { isPersonaChatThread } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
-import { isReadTool, personaChatOffers, personaOfferedTools } from "./turnGate.ts";
+import { isPersonaThread, isReadTool, personaChatOffers, personaOfferedTools } from "./turnGate.ts";
 
 /** Showing the person something, and finding a tool. `tool_call` is checked again on its target. */
 const ALWAYS: ReadonlySet<string> = new Set(["send_to_user", "tool_search", "tool_call"]);
@@ -23,7 +22,7 @@ export const personaToolVisible = Effect.fnUntraced(function* ({
   target: string;
 }) {
   const thread = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext))?.thread;
-  if (thread && isPersonaChatThread(thread.threadId))
+  if (thread && isPersonaThread(thread.threadId))
     return (
       (method === "tools/list" || method === "tools/call") &&
       personaToolAllowed(thread.threadId, target)
@@ -36,7 +35,7 @@ export const personaToolVisible = Effect.fnUntraced(function* ({
  * bundle names. Undefined for every other thread. `tool_call` is left to the permission mode.
  */
 export const personaPreapproved = (threadId: string): ReadonlyArray<string> | undefined =>
-  isPersonaChatThread(threadId)
+  isPersonaThread(threadId)
     ? [
         "send_to_user",
         "tool_search",

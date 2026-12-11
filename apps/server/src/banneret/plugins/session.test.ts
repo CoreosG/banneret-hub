@@ -3,15 +3,20 @@ import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import { McpServer } from "effect/ai";
 
+import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { personaPreapproved } from "../personas/toolAccess.ts";
 import {
   breakFile,
   companyPolicy,
   environmentId,
   inThread,
   makeHub,
+  shellOf,
 } from "../sources/company.testkit.ts";
 import { isUnchecked } from "../sources/ownCopies.ts";
 import { put, workspacesFilePath } from "../Workspaces.ts";
@@ -200,5 +205,41 @@ it.live("switches every server of the person's off for a persona thread", () =>
       expect(plugins.switchOffInOpenCode!(own, true)).toEqual(["mine"]);
       expect(isUnchecked(persona)).toBe(true);
     }),
+  ),
+);
+
+const child = ThreadId.make("thread:subagent:under-persona");
+const childStore = Layer.mock(ProjectionStoreV2)({
+  getThread: () =>
+    Effect.sync(() => ({
+      ...idleThreadProjection(shellOf(child)).thread,
+      lineage: {
+        parentThreadId: persona,
+        relationshipToParent: "subagent" as const,
+        rootThreadId: persona,
+      },
+    })),
+});
+
+it.live("holds a thread under a persona chat to its limits when it opens its own session", () =>
+  inThread(
+    child,
+    Effect.gen(function* () {
+      expect(personaPreapproved(child)).toBeUndefined();
+      const { issue } = yield* makeHub(McpServer.McpServer)({
+        threadId: child,
+        url: "https://mcp.fixture.test/mcp",
+      });
+
+      const plugins = (yield* issue)!;
+
+      expect(plugins).toMatchObject({ companyOwned: true, companyWorkspace: true });
+      expect(plugins.pluginClaude).toEqual({});
+      expect(isUnchecked(child)).toBe(true);
+      expect(personaPreapproved(child)).toEqual([
+        "mcp__t3-code__send_to_user",
+        "mcp__t3-code__tool_search",
+      ]);
+    }).pipe(Effect.provide(childStore)),
   ),
 );
