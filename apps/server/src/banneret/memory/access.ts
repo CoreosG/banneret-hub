@@ -267,7 +267,8 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
         if (!(yield* available)) return yield* featureOff();
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         // A locked store is looked at again on the next open.
-        if (capability === "memory") yield* Effect.ignore(Effect.try(() => repo.resume()));
+        if (capability === "memory")
+          yield* Effect.ignore(Effect.try({ try: () => repo.resume(), catch: unavailable }));
         const now = yield* Clock.currentTimeMillis;
         const scan = yield* secretScan;
         return yield* Effect.try({
