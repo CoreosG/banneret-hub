@@ -3,7 +3,11 @@
 // has, and notes imported by link (docs/hub/map/memory.md#provider-files). Words go from a file into a
 // note only when the person asks for those exact words, and provider files are never written.
 import * as NodeCrypto from "node:crypto";
-import { TaskLeaseError, type MemoryProviderFilesRequest } from "@t3tools/contracts";
+import {
+  MEMORY_FILE_CHANGED,
+  TaskLeaseError,
+  type MemoryProviderFilesRequest,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -162,8 +166,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
     case "import": {
       const file = yield* sourceFile(input.source);
       const read = yield* readSafely(file.path, scan);
-      if (read.digest !== input.digest)
-        return yield* refused("The file changed since you saw it. Preview it again.");
+      if (read.digest !== input.digest) return yield* refused(MEMORY_FILE_CHANGED);
       const picked = ruleEntries(read.content, file.topic).filter(
         (entry) => input.lines.includes(entry.line) && entry.text.length <= longest,
       );
