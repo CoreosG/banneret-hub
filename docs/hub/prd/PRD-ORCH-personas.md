@@ -46,8 +46,6 @@ Approved PRD · 2026-12-01. Partly built.
   session, even after the session ended, so an outage longer than a duty's hold loses nothing.
 - Agent decision, pending review: the Hub sends a call's id and time only to a relay whose `personas` capability
   says `lateToolCalls`. To any other, a waiting call is sent only while its session can act.
-- Agent decision, pending review: the audit log shows when a late call ran, as the Hub reports it; the relay keeps
-  its own time too.
 - Agent decision, pending review: the Hub keeps at most 1,000 unsent audit calls for each company and drops the
   oldest beyond that.
 - Agent decision, pending review: search shows a persona chat to exactly the sessions whose thread list shows it.

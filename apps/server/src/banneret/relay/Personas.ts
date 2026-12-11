@@ -620,13 +620,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
         activity: log.items
           .slice(-50)
           .toReversed()
-          .map(({ id, action, target, operator, requester, at, calledAt }) => ({
+          .map(({ id, action, target, operator, requester, at }) => ({
             id,
             action,
             ...(target?.kind === "tool" && { tool: target.name }),
             operator: person(operator),
             requester: person(requester),
-            at: calledAt ?? at,
+            at,
           })),
       },
     } satisfies PersonaHubResult;

@@ -1384,7 +1384,8 @@ Besides "Moving a thread", what ships:
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A persona tool call is still missing from the audit log if the Hub stops before saving it, if the relay refuses
   it, or if more than 1,000 are waiting. With a relay that does not take late calls, one is also missing when its
-  session ends first → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
+  session ends first. **Activity** shows when the relay received a call; the time it ran is stored on the relay
+  and not shown → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R13.
 - Proactive checks read the company relay feed. Default has no check source yet.
 
 ## Decisions
