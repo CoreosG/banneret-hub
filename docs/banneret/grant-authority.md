@@ -37,6 +37,17 @@ binds the request and its receipt to that companion's authority ID. The companio
 at or below the last journal entry for that target, including after a Hub database rollback. A device
 acknowledgement must name the exact journal entry and target.
 
+A revoke made while the Hub holds no signed grant is journaled too, so an approval signed earlier cannot
+apply afterwards. It names only the target, so it cannot be checked against an authority ID, and it never
+offers a restore.
+
+The companion also keeps a receipt of each signed answer it accepts. The Hub asks for it before it reports
+a stored answer as confirmed.
+
+When you update a Hub, restart its companion from the same checkout. A new Hub with an old companion fails
+closed: repeated answers are not reported confirmed, and revokes with no signed grant stay pending until the
+companion is updated.
+
 If the companion is unavailable or the CLI points to another Hub's companion, the Hub removes access locally
 and reports that the revoke is awaiting durable recording. The retry keeps the original proof and authority ID.
 The Hub retries before verifying or creating a signed grant for that target. Durable protection starts when

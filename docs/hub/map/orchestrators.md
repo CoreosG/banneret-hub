@@ -642,7 +642,7 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
 **Asking a person.** `grant` records a request (`banneret_person_requests`) and changes nothing; the command prints
 "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows it as **Waiting for
 you** with **Confirm** and **Decline**. It is `pending` and ends `confirmed`, `declined`, `withdrawn` or `expired`
-(24 hours after it was made), and then never changes. Confirming needs the device's signature, and applies the grant
+(24 hours after it was made), and then never changes, unless it is marked confirmed without a receipt (below). Confirming needs the device's signature, and applies the grant
 in the same database transaction that marks the request confirmed, so two confirmations at once apply it once.
 Asking again while one is open is the same request.
 
@@ -654,6 +654,16 @@ with the pending revocation and retries before it accepts another proof for that
 older grants even after the Hub database is rolled back. Restore is offered only when the authority records that the
 revoke removed an active grant.
 
+A revoke is final. Every one reaches the authority, also when the Hub holds no grant for the target and when it
+removes the grants of an ended link, so nothing signed before it applies after it: not a grant or restore still on
+its way, and not a proof written back into the database. A restore the authority recorded but the Hub lost can be
+signed again while no later revoke or grant has come.
+
+The authority keeps a receipt of every answer a device signed. Repeating an answer reports it confirmed only when
+the authority holds that receipt for that request and target. A request the database marks confirmed with no receipt
+goes back to waiting for the person, and while the authority cannot be asked it is not reported confirmed
+[apps/server/src/banneret/grantAuthorityCompanion.ts; apps/server/src/banneret/personRequests.ts].
+
 Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how many requests wait,
 not a grant, request, link, environment or thread name. A decision names the action, thread and link the person was
 shown, and a request that is not exactly that is refused. Whether a request is still open is read at the moment of
@@ -664,7 +674,8 @@ confirmed, and a local one a live local thread. A confirmation that cannot be ch
 stays pending.
 
 Once a link is revoked or expires, the app stops listing its grants and pending requests. A person reading the list
-there deletes them, with their signatures and withdrawal receipt files, once the link is revoked.
+there revokes its grants and deletes them, with their signatures, pending requests and withdrawal receipt files,
+once the link is revoked.
 **Agent decision.** An expired link's are deleted only a week after the expiry, so a host clock that jumps less than
 a week past it and is then set back loses no grant. `revoke --link` follows the same rule for a link that is no
 longer live, and refuses an id that no incoming link session has. A grant or request is listed, in the app and by
