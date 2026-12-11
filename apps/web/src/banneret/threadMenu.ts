@@ -24,6 +24,7 @@ import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { readFeature } from "./featuresStore";
 import { showOrchestratorSetup } from "./orchestratorSurface/surface";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
+import { offerAgain, offersAreOff } from "./projectOffers";
 import { askQuestion, navigateToThread, openMovePicker, planThreadMove } from "./threadMoveStore";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { currentWorkspaces } from "./workspacesStore";
@@ -285,6 +286,23 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     holdsRole ||= Object.values(designationsOf(scope).projects).includes(ref.threadId);
   if (roles.length > 0)
     items.push({ id: "banneret-orchestrator", label: "Orchestrator", children: roles });
+
+  // "Never for this project" is undone here. Read from what the app already holds: no menu waits.
+  const off = scopes
+    .map((scope) => ({
+      environmentId: ref.environmentId,
+      workspaceId: scope.workspaceId ?? "personal",
+      projectId: project.id,
+    }))
+    .filter((place) => offersAreOff(place.environmentId, place.workspaceId, place.projectId));
+  if (off.length > 0) {
+    actions.set("banneret-offer-again", () => offerAgain(off));
+    items.push({
+      id: "banneret-offer-again",
+      label: "Offer a project orchestrator again",
+      separatorBefore: true,
+    });
+  }
 
   return {
     items,

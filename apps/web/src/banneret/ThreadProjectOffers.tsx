@@ -1,8 +1,9 @@
 // Banneret Hub: the offers a main orchestrator raised, as cards at the end of its own chat. Only a
-// click here answers one.
+// click here answers one. The lists are also kept read for the menus that undo "Never".
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type {
+  EnvironmentId,
   ProjectOrchestratorActInput,
   ProjectOrchestratorOffer,
   ScopedThreadRef,
@@ -11,13 +12,15 @@ import type {
 import { useRef, useState } from "react";
 
 import { formatRelativeTimeLabel } from "../timestampFormat";
+import { readFeature } from "./featuresStore";
+import { useOrchestrators } from "./orchestratorStore";
 import { useOrchestratorRole } from "./orchestratorSurface/role";
 import {
   ProjectOfferAnswer,
   ProjectOfferCard,
   ProjectOfferChatPicker,
 } from "./ProjectOrchestratorOffer";
-import { offerAnswer } from "./projectOffers.logic";
+import { offerAnswer, relaysWithMain } from "./projectOffers.logic";
 import {
   answerProjectOffer,
   projectOffersAtom,
@@ -25,6 +28,28 @@ import {
   shownProjectOffers,
 } from "./projectOffers";
 import { scopeOf } from "./threadMenu";
+
+/** Reads each offer list from start-up, so a menu knows on its first click whether offers are off. */
+export function KeepProjectOffersRead({
+  environmentIds,
+}: {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+}) {
+  const byRelay = useOrchestrators((state) => state.byRelay);
+  return environmentIds.flatMap((environmentId) =>
+    relaysWithMain(byRelay, environmentId).flatMap((relayOrigin) => {
+      const scope = scopeOf(environmentId, relayOrigin);
+      if (!scope || !readFeature(environmentId, scope.workspaceId, "orchestrators")) return [];
+      const key = projectOffersKey(environmentId, scope.workspaceId ?? "personal");
+      return [<ReadOffers key={key} offersKey={key} />];
+    }),
+  );
+}
+
+function ReadOffers({ offersKey }: { readonly offersKey: string }) {
+  useAtomValue(projectOffersAtom(offersKey));
+  return null;
+}
 
 export function ThreadProjectOffers(thread: ScopedThreadRef) {
   const role = useOrchestratorRole(thread);
