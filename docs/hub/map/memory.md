@@ -453,6 +453,29 @@ cannot stop it.
 
 Edit uses the existing review action `edit` with the current `version`.
 
+### Notes about you
+
+Confirmed notes of kind `user` or `feedback` that sit in a company workspace's store are offered once, in the
+main orchestrator's chat, to move to Personal: **Some notes here are about you**. Nothing is ticked at the start
+and nothing moves unless the person picks it [apps/web/src/banneret/PromoteNotes.tsx],
+[apps/server/src/banneret/memory/promote.ts].
+
+- Offered only to a verified person at the main orchestrator of a company workspace, with Personal among that
+  chat's ticked and allowed boxes. A machine with no company never shows it.
+- Every project's notes in the store are listed. A disputed note, or one that names a project file or path, is
+  not.
+- A move uses Change's durable record, so a restart finishes it. A note that changed since it was shown, or whose
+  key Personal already holds, stays, and the card says which, with **Try again**.
+- **Undo** moves back only what left this store, and only while the Personal note still reads as it did. Words
+  written in Personal never reach the company this way. With everything back, the card is offered again.
+- **Keep them here** closes the card for good. After either answer, the Memory page offers **Move to Personal**
+  on each remaining note of this kind, with Undo.
+- The company store keeps whether the person chose to keep the notes (`promote_kept`) and, for each that left,
+  its key, project and a digest of its text, not the text (`promoted`). The card counts as answered after
+  **Keep them here**, or while a note that left is still gone [apps/server/src/banneret/memory/promoteState.ts].
+
+All of it is `memory.retarget`: Change, and the cases `toPersonal`, `keepHere` and `undo`.
+
 ### Chat memory
 
 A short summary of one chat's working state: goal, decisions, current step, open items and files touched,

@@ -19,6 +19,17 @@ are on the main orchestrator's Memory page.
 - Agent decision, pending review: the screens sit on the Memory page opened from the orchestrator, not in Settings,
   because the provider-file call needs an orchestrator chat.
 
+The one card that moves notes about the person from a company workspace to Personal is built
+([notes about you](../map/memory.md#notes-about-you)).
+
+- Agent decision, pending review: the card is offered only where the orchestrator chat has Personal ticked and the
+  company allows it.
+- Agent decision, pending review: undoing the whole move offers the card again.
+- Agent decision, pending review: Undo refuses a note whose text changed in Personal, so nothing written there goes
+  to the company.
+- Agent decision, pending review: the line left by an answer stays only while that chat is open; after that the
+  Memory page is the way to move a note.
+
 ## Current behaviour
 
 - The turn hook offers the private index to eligible Hub chats, including builders. It includes recently confirmed

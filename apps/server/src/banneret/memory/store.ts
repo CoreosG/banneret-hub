@@ -30,6 +30,7 @@ import {
 
 import { sameRule, correctives } from "./corrections.ts";
 import { fileLinkState, fileLinkTables, type NoteLink } from "./fileLinkState.ts";
+import { promoteState, promoteTables } from "./promoteState.ts";
 import { type NoteFade, noteFadeFor } from "./noteFade.ts";
 
 export const indexHeader =
@@ -181,6 +182,7 @@ export function withNotes<T>(
         projectId text);
       ${moveTables}
       ${fileLinkTables}
+      ${promoteTables}
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
@@ -308,6 +310,7 @@ function notes(
     repo: syncState(db),
     copy: relayCopyState(db),
     files: fileLinkState(db),
+    promote: promoteState(db, masked),
     /** The confirmed notes a provider could be sent, for matching them against its own files. */
     deliverableNotes(driver: string) {
       return db

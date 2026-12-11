@@ -8,6 +8,7 @@ import { forwardCandidate, newNoteKey, recoverForwards, roleKey } from "../memor
 import { chatMemory } from "../memory/chatMemory.ts";
 import { chatMemoryDir } from "../memory/chatSummary.ts";
 import { changeTargets, holderOf, recoverMoves, retarget } from "../memory/retarget.ts";
+import { moveBack, moveToPersonal } from "../memory/promote.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
@@ -32,7 +33,11 @@ import { chatFollowsHandlers } from "../memory/chatFollows.ts";
 import { storedNoteKind } from "../memory/personalNotes.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
-import type { MemoryConfirmProposalsInput, memoryReviewInput } from "@t3tools/contracts";
+import type {
+  MemoryConfirmProposalsInput,
+  MemoryRetargetInput,
+  memoryReviewInput,
+} from "@t3tools/contracts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { skillCatalog, describeSkill } from "../skills/catalog.ts";
 import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
@@ -1986,21 +1991,33 @@ export const rpcHandlers = {
     const row = chatMemory(yield* chatMemoryDir).read(threadId);
     return row?.text ? { place, text: row.text } : null;
   }, Effect.mapError(memoryRpcError)),
-  /** Change: moves a queued proposal to a layer its sending chat ticked, refusing anything else. */
-  "memory.retarget": Effect.fn("BanneretMemory.retarget")(function* ({
-    threadId,
-    key,
-    version,
-    scope,
-  }: {
-    threadId: ThreadId;
-    key: string;
-    version: string;
-    scope: "project" | "workspace" | "personal";
-  }) {
+  /**
+   * Change: moves a queued proposal to a layer its sending chat ticked, refusing anything else. With a
+   * `kind`, moves notes about the person out of a company workspace, or back.
+   */
+  "memory.retarget": Effect.fn("BanneretMemory.retarget")(function* (input: MemoryRetargetInput) {
+    const { threadId } = input;
     const access = yield* mainAccess(threadId);
     yield* recoverMoves(access);
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    if ("kind" in input) {
+      const company =
+        access.enterprise &&
+        // Undo stays open after Personal is unticked; nothing more leaves.
+        (input.kind === "undo" ||
+          (yield* threadMemoryBoxes(threadId, environment)).boxes.includes("personal"));
+      if (!company)
+        return yield* new TaskLeaseError({
+          reason: "unavailable",
+          detail: "Moving notes to Personal is not available here.",
+        });
+      if (input.kind === "toPersonal")
+        return { failed: yield* moveToPersonal(access, input.notes) };
+      if (input.kind === "undo") return { failed: yield* moveBack(access, input.keys) };
+      yield* access.open((s) => s.promote.keep());
+      return { failed: [] };
+    }
+    const { key, version, scope } = input;
     const note =
       (yield* access.open((s) => s.queuedNote(key))) ??
       (yield* access.openPersonal((s) => s.queuedNote(key), undefined, false));
@@ -2013,6 +2030,7 @@ export const rpcHandlers = {
           "That layer is not one the chat that sent it ticked, or your company does not allow it.",
       });
     yield* retarget(access, { key, version, scope });
+    return { failed: [] };
   }, Effect.mapError(memoryRpcError)),
   /** + New note: a confirmed note the person wrote, whole or not at all. */
   "memory.addNote": Effect.fn("BanneretMemory.addNote")(function* ({
@@ -2160,6 +2178,8 @@ export const rpcHandlers = {
           : Effect.succeed(card),
       );
     }).pipe(Effect.orElseSucceed(() => []));
+    // Offered only where the person ticked Personal and the company allows it.
+    const mayMove = access.enterprise && access.main && ticked.includes("personal");
     return yield* access.open((store) => {
       const clashes = layerConflicts.length ? { layerConflicts } : {};
       if (access.orchestrator) {
@@ -2174,6 +2194,14 @@ export const rpcHandlers = {
           dropped: store.droppedCandidates(queue).length,
           place,
           main: access.main,
+          ...(mayMove
+            ? {
+                promote: {
+                  offer: !store.promote.answered(),
+                  notes: store.promote.candidates(),
+                },
+              }
+            : {}),
           ...(watcher.enabled()
             ? {
                 reminders: {
