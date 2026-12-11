@@ -472,9 +472,12 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
 - **File transfer.** A Hub with `BANNERET_POOL_HOST_ID` runs on a machine the company provides. There the host
-  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves and
-  the text `projects.readFile` returns [apps/server/src/banneret/files/transferAccess.ts]
+  company's `workspaceFileTransfer` lock covers every file: uploads, downloads, what the asset route serves, the
+  text `projects.readFile` returns, content search and diffs [apps/server/src/banneret/files/transferAccess.ts]
   [apps/server/src/banneret/files/assetFileAccess.ts]. A person's own machine never applies it.
+
+  The lock covers what the Hub sends to a client. It does not stop a terminal or an agent on the machine from
+  reading a file and showing or sending its text; keeping them away from files is the sandbox's job.
 
   The host company is the one joined company whose relay lists this host in `GET /pool`; a host listed as
   `personal` does not count. If none or several do, every file is refused. The Hub keeps a relay's answer for
@@ -494,6 +497,17 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   locked file answers differently from a missing one: the asset route sends 403 with
   `{"reason": "company_locked"}`, `projects.readFile` fails with `company_locked`, and the upload and download
   routes send 403.
+
+  Search and diffs are refused whole, never filtered, when one file they could show is locked:
+
+  | Request                                               | Refused when a file is locked in                   |
+  | ----------------------------------------------------- | -------------------------------------------------- |
+  | `projects.searchContents`                             | the searched folder, or behind a link that matched |
+  | `review.getDiffPreview`, `review.getDiffFileContents` | the repository that holds the folder               |
+  | Turn and full-thread diffs                            | any repository the thread's checkpoints cover      |
+  | Pull request diff and file contents, from a client    | the checkout the pull request is read through      |
+
+  Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
 
 - **Needs you.** Seat requests appear as `workspace_request` items. See [Today and Needs you](today-and-needs-you.md).
 - **Office.** Desk details show the same resource summary [apps/web/src/banneret/offices/DeskDetails.tsx:48].
