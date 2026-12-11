@@ -116,8 +116,8 @@ agent, workflow or recipe that asked gets what was written. After a Hub restart:
   dismiss it and ask the guest to send it again.
 - Handed-over history and a goal reach the provider as stored. A Codex goal that was paused until a wake does
   not resume on its own, and a Claude goal's check count stops until Claude reports the goal again.
-- A run's result that had a part masked is not returned. The thread wait fails, the workflow step fails, or the
-  recipe run ends without a result, and each says why.
+- A run's result that had a part masked is not returned. Every thread wait that lands on that turn fails, as
+  does a workflow step, and a recipe run ends without a result. Each says why.
 - An undelivered answer is dropped, as every undelivered answer is on a restart.
 
 The server scans formatted console output and serialized OTLP log bodies. A console entry or OTLP batch
