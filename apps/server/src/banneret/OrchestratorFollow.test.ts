@@ -1634,6 +1634,37 @@ const moveStartedBy = (source: Hub, by: "the person" | "an agent") => {
   );
 };
 
+it.effect("the move picker offers a Default orchestrator its destinations", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { source } = yield* mainMachines;
+      yield* source.run(saveDesignations("personal", { main: old, projects: { [repo]: old } }));
+      const offered = [
+        {
+          environmentId: EnvironmentId.make("machine-b"),
+          label: "Desktop",
+          projectId: null,
+          reason: null,
+          projectSelectionRequired: true,
+          projectChoices: [{ id: repo, title: "App", workspaceRoot: "/repo" }],
+        },
+      ];
+      const fixtures = Layer.merge(
+        Layer.mock(ProjectEnrichmentService)({
+          readRepositoryIdentity: () => Effect.succeed(null),
+        }),
+        Layer.mock(ThreadHandoff)({ options: () => Effect.succeed(offered) }),
+      );
+      const options = yield* source.run(
+        Effect.flatMap(ThreadHandoff, (handoff) => handoff.options(old)).pipe(
+          Effect.provide(guardedHandoff.pipe(Layer.provide(fixtures))),
+        ),
+      );
+      expect(options).toEqual(offered);
+    }),
+  ),
+);
+
 const defaultMain = (machine: Hub) =>
   machine.run(readDesignations).pipe(Effect.map((all) => all.personal?.main ?? null));
 
