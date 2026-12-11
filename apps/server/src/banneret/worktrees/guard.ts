@@ -5,6 +5,7 @@ import { ServerConfig } from "../../config.ts";
 // `git clean` or deleting a scratch folder.
 import { GitCommandError, type WorktreeKeepWhen } from "@t3tools/contracts";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -83,7 +84,16 @@ const isGitCommandError = Schema.is(GitCommandError);
  * index. Otherwise cleanup would keep it for good, as a worktree with uncommitted changes.
  */
 export const putBackDeletedFiles = Effect.fn("BanneretWorktrees.putBackDeletedFiles")(
-  function* (git: Git, worktree: string, removal: unknown) {
+  function* (
+    git: Git,
+    worktree: string,
+    removal: unknown,
+    /**
+     * A task folder's other checkouts. One removed from inside this one stays gone: an empty
+     * folder in its place would pass for a checkout that cannot be removed.
+     */
+    otherCheckouts: ReadonlyArray<string> = [],
+  ) {
     // Only after a delete that started. A refusal deletes nothing, and a file someone else
     // deleted stays deleted.
     if (!isGitCommandError(removal) || !removal.detail.startsWith("fatal: failed to delete"))
@@ -97,13 +107,21 @@ export const putBackDeletedFiles = Effect.fn("BanneretWorktrees.putBackDeletedFi
       args: ["ls-files", "--deleted", "-z"],
       maxOutputBytes: 16 * 1024 * 1024,
     });
-    if (missing.stdout === "") return;
+    const removedOnPurpose = new Set(
+      otherCheckouts.map((other) =>
+        NodePath.relative(worktree, other).split(NodePath.sep).join("/"),
+      ),
+    );
+    const files = missing.stdout
+      .split("\0")
+      .filter((file) => file !== "" && !removedOnPurpose.has(file));
+    if (files.length === 0) return;
     yield* git.execute({
       operation: "BanneretWorktrees.putBackFiles",
       cwd: worktree,
       env,
       args: ["checkout-index", "-z", "--stdin"],
-      stdin: missing.stdout,
+      stdin: files.map((file) => `${file}\0`).join(""),
     });
   },
   Effect.catch((error) =>

@@ -18,6 +18,9 @@ Approved PRD · 2026-12-01. Partly built.
   back and removes the worktree on a later run; **Archive patch** and **Delete** remove nothing
   [apps/server/src/banneret/worktrees/openFiles.windows.test.ts]. This test runs only through the manual
   **Windows Tests** workflow.
+- The same holds for each checkout of a multi-repository task folder
+  [apps/server/src/banneret/worktrees/taskFolderPutBack.test.ts]. A checkout already removed from inside another
+  stays removed.
 - A worktree with submodules is removed with `--force`, which skips Git's own check, so the Hub looks for unsaved
   work in the worktree and each submodule again right before [apps/server/src/banneret/worktrees/guard.ts].
 - Agent decision, pending review: the settings schema keeps "off" as each rule's own default, and the shipped
