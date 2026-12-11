@@ -811,13 +811,35 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   return <EnabledThreadSubagentsPanel threadRef={threadRef} />;
 }
 
-function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+/**
+ * The tab's list as a strip in the parent's chat: one line counting its subagents by status, which
+ * opens onto the list. Nothing for a thread with no subagents.
+ */
+export function ThreadSubagentsStrip({
+  threadRef,
+}: {
+  readonly threadRef: ScopedThreadRef | null;
+}) {
+  const configs = useServerConfigs();
+  if (threadRef === null || configs.get(threadRef.environmentId) === undefined) return null;
+  return <EnabledThreadSubagentsPanel key={threadKey(threadRef)} threadRef={threadRef} strip />;
+}
+
+function EnabledThreadSubagentsPanel({
+  threadRef,
+  strip = false,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly strip?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
-  useOpenThreadFamily(threadRef, true);
+  const [expanded, setExpanded] = useState(false);
+  // A closed strip counts what the chat already holds; opening it reads the idle subagents too.
+  useOpenThreadFamily(threadRef, !strip || expanded);
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
   );
@@ -875,6 +897,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   };
 
   if (overview.rows.length === 0) {
+    if (strip) return null;
     const loadingEmpty =
       familyReadState === "pending" ||
       (familyReadState !== "failed" &&
@@ -915,6 +938,27 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     );
   }
 
+  const list = (
+    <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
+      {overview.rows.map((row) => (
+        <SubagentRowItem key={row.key} row={row} />
+      ))}
+    </ul>
+  );
+  const counts = (
+    <>
+      {summarizeSubagentStatuses(overview.statuses, m)}
+      {" · "}
+      {gt`${plural(
+        { count: overview.totalCount },
+        {
+          one: part`${{ count: overview.totalCount }} subagent`,
+          other: part`${{ count: overview.totalCount }} subagents`,
+        },
+      )}`}
+    </>
+  );
+
   return (
     <TooltipProvider>
       <PanelCtx
@@ -947,45 +991,56 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
         }}
       >
-        <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
-            <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
-              {familyReadState === "failed" ? (
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
-                  <span className="min-w-0 truncate">
-                    <T>Could not load subagents</T>
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
-                  >
-                    <T>Retry</T>
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          </ScrollArea>
+        {strip ? (
+          <div
+            data-testid="thread-subagents-strip"
+            className="mb-1.5 overflow-hidden rounded-lg border border-border/60 bg-card text-xs"
+          >
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+              />
+              <span className="min-w-0 truncate tabular-nums">{counts}</span>
+            </button>
+            {expanded ? (
+              <div className="max-h-56 overflow-y-auto border-t border-border/60 p-1.5">{list}</div>
+            ) : null}
+          </div>
+        ) : (
+          <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
+            <ScrollArea scrollFade className="min-h-0 flex-1">
+              <div className="flex flex-col p-1.5">
+                {list}
+                {familyReadState === "failed" ? (
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
+                    <span className="min-w-0 truncate">
+                      <T>Could not load subagents</T>
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() =>
+                        threadFamilies.refresh(appAtomRegistry, environmentId, threadId)
+                      }
+                    >
+                      <T>Retry</T>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </ScrollArea>
 
-          <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 truncate tabular-nums">
-              {summarizeSubagentStatuses(overview.statuses, m)}
-              {" · "}
-              {gt`${plural(
-                { count: overview.totalCount },
-                {
-                  one: part`${{ count: overview.totalCount }} subagent`,
-                  other: part`${{ count: overview.totalCount }} subagents`,
-                },
-              )}`}
-            </span>
-          </footer>
-        </div>
+            <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
+              <span className="min-w-0 truncate tabular-nums">{counts}</span>
+            </footer>
+          </div>
+        )}
       </PanelCtx>
     </TooltipProvider>
   );

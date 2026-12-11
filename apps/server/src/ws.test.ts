@@ -1187,6 +1187,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
               rows().map((row) => ({
                 ...row,
                 mayBeLive: row.activityRunStatus !== null,
+                mayBeStuck: false,
                 hasRemoteTasks: false,
               })),
             ),
@@ -1526,6 +1527,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
                 pinnedAt: null,
                 snoozedUntil: null,
                 mayBeLive: thread.activityRunStatus !== null,
+                mayBeStuck: false,
                 hasRemoteTasks: thread.id.startsWith("remote-"),
               })),
             ),

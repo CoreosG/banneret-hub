@@ -51,7 +51,6 @@ import {
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
-  filterSearchableThreads,
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
@@ -1183,7 +1182,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = Banneret.useWorkspaceScopedThreads(useQuietThreadShells(isSearchingThreads));
+  const threads = Banneret.useWorkspaceScopedThreads(
+    useQuietThreadShells(isSearchingThreads),
+    isSearchingThreads,
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1454,7 +1456,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
+    ? Banneret.sidebarSearchCandidates(searchableThreads, threads, scopedProjectKeys)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);

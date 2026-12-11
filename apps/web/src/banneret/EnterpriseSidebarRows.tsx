@@ -34,6 +34,7 @@ import { needsFigure } from "./today.logic";
 import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { personaAbilities } from "./personas/personas.logic";
 
+import { OrphanSubagentsRow } from "./OrphanSubagentsRow";
 import { OutsideWorkspace } from "./OutsideWorkspace";
 
 export function EnterpriseSidebarRows() {
@@ -43,6 +44,7 @@ export function EnterpriseSidebarRows() {
       <CompanyRows />
       <PersonalRows />
       <HeldCallsRow />
+      <OrphanSubagentsRow />
     </>
   );
 }

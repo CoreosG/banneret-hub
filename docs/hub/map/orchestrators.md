@@ -846,7 +846,9 @@ The current tab and folded sections are remembered on the device. Empty sections
 - **Agents and chats** lists the agents of the thread's **Subagents** tab, with that tab's status words: each
   agent with the agents under it indented below, including agents on a linked machine. It also lists the other
   chats the orchestrator started, side chats among them. An agent or chat that failed or was interrupted comes
-  first, and an agent moves together with everything under it. [apps/web/src/banneret/orchestratorSurface/workModel.ts]
+  first, and an agent moves together with everything under it. _Agent decision, pending review:_ finished agents
+  are folded behind **N finished**, except those with an unfinished agent under them.
+  [apps/web/src/banneret/orchestratorSurface/workModel.ts]
 - **Memory** shows notes by layer. The main orchestrator has the **To review** queue and can restore dropped
   proposals. A project orchestrator shows what it still holds for its project.
   [Where memory appears](memory.md#where-memory-appears-in-the-ui)
