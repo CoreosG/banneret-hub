@@ -26,6 +26,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { asHub } from "./callOverrides.ts";
 import { LaunchWorkspace } from "./scratchCreation.ts";
 import { makeWorkspaceResolver } from "./workspaceThreadListFilter.ts";
 
@@ -45,15 +46,6 @@ const callerScope = Effect.serviceOption(McpInvocationContext).pipe(
 /** A linked machine's own call. It has no workspace on this machine. */
 const isLink = (caller: McpInvocationScope | undefined) =>
   caller !== undefined && caller.thread === undefined && caller.client?.linked === true;
-
-/** Runs `effect` as the Hub itself, so a thread that just left the caller's reach is still read. */
-const asHub = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.updateContext(
-      (context: Context.Context<R>) =>
-        Context.omit(McpInvocationContext)(context) as Context.Context<R>,
-    ),
-  );
 
 /** The rule over the given thread and project reads. */
 export const makeThreadGroupsFor = Effect.fnUntraced(function* (

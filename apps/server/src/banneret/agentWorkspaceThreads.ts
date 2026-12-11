@@ -1,5 +1,5 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-import { isPrivateThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread, relocatingCommands } from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
@@ -323,10 +323,16 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     threadId: ThreadId,
     op: PeerReachOp,
+    reachSelf = true,
   ) {
+    const self = reachSelf && caller.thread?.threadId === threadId;
     const owner = op !== "command" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    // A thread hidden from every agent (a private chat or one it delegated, or a No project thread
+    // nobody has assigned) still reaches itself.
+    if (self && target?.deletedAt === null && (yield* assigned([target])).length === 0)
+      return target;
     if (target === null) {
       if (!owner) yield* markPeerRefusal(caller, threadId);
       return null;
@@ -496,11 +502,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       ),
   };
 
-  const requireThread = (threadId: ThreadId, op: PeerReachOp = "read") =>
+  const requireThread = (threadId: ThreadId, op: PeerReachOp = "read", reachSelf = true) =>
     scope.pipe(
       Effect.flatMap((caller) =>
         caller
-          ? visibleThread(caller, threadId, op).pipe(Effect.map((thread) => thread !== null))
+          ? visibleThread(caller, threadId, op, reachSelf).pipe(
+              Effect.map((thread) => thread !== null),
+            )
           : Effect.succeed(true),
       ),
     );
@@ -526,10 +534,25 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const checkCommand = <A, E, R>(
     command: OrchestrationV2ServerCommand,
     operation: Effect.Effect<A, E, R>,
-  ) =>
-    Effect.forEach(commandTargets(command), (id) => checked(id, Effect.void, "command"), {
-      discard: true,
-    }).pipe(Effect.andThen(operation));
+  ) => {
+    // Reaching itself never lets a hidden thread copy or move its conversation out of hiding.
+    const stays = !relocatingCommands.has(command.type) && command.type !== "thread.merge_back";
+    // The local CLI answers a waiting question as part of `thread send`, so it reaches what a send does.
+    const reach: Effect.Effect<PeerReachOp> =
+      command.type === "runtime-request.respond"
+        ? Effect.map(cliCaller, (cli) => (cli ? "send" : "command"))
+        : Effect.succeed("command");
+    return Effect.flatMap(reach, (op) =>
+      Effect.forEach(
+        commandTargets(command),
+        (id) =>
+          requireThread(id, op, stays).pipe(
+            Effect.flatMap((allowed) => (allowed ? Effect.void : Effect.fail(missing(id)))),
+          ),
+        { discard: true },
+      ),
+    ).pipe(Effect.andThen(operation));
+  };
 
   const filterIds = (ids: ReadonlyArray<ThreadId>) => Effect.filter(ids, (id) => requireThread(id));
   const protectReads = (
@@ -922,11 +945,6 @@ const scopedThreadSearch = (
   });
 };
 
-export const ScopedMcpThreadSearch = Context.Reference<ThreadSearch["Service"] | undefined>(
-  "banneret/ScopedMcpThreadSearch",
-  { defaultValue: () => undefined },
-);
-
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
     const [
@@ -946,7 +964,6 @@ export const scopedThreads = Layer.effectContext(
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
-      Context.add(ScopedMcpThreadSearch, search),
       Context.add(
         ThreadDiscovery,
         ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf, canWaitOn }),

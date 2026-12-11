@@ -158,6 +158,8 @@ const threadTools = new Set([
   "t3_thread_send",
   "t3_thread_wait",
   "t3_thread_launch",
+  // `thread send` asks it whether the thread waits on a question, and answers with it.
+  "t3_pending_request",
 ]);
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
