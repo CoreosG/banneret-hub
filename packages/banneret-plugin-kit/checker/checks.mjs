@@ -20,7 +20,11 @@ async function discover(list, field) {
   return entries;
 }
 
-export async function check(manifest, client, { peer, taskId, workflow, today, versions } = {}) {
+export async function check(
+  manifest,
+  client,
+  { peer, taskId, personId, workflow, today, versions } = {},
+) {
   const { refused, warning } = checkContractVersion(manifest.contractVersion, today, versions);
   if (refused)
     return { passed: false, checks: [{ name: "contractVersion", status: "fail", hint: refused }] };
@@ -374,9 +378,98 @@ export async function check(manifest, client, { peer, taskId, workflow, today, v
       verify(await memory("read", { key }), "disputed", 1);
     });
   }
-  for (const capability of new Set(
-    manifest.capabilities.filter((c) => !["tasks", "memory", "skills"].includes(c)),
-  )) {
+  if (manifest.capabilities.includes("changes")) {
+    await run("changes list, read, checks, approvals and review requests", async () => {
+      requireResult(taskId, "Supply --task-id for a test task with an open change request.");
+      const { changes } = await call("changes_list_for_task", { taskId });
+      requireResult(changes.length, "Link at least one change request to the test task.");
+      const [listed] = changes;
+      const args = { changeId: listed.id };
+      const read = await call("changes_read", args);
+      requireResult(
+        ["id", "url", "title", "state"].every((key) => read[key] === listed[key]),
+        "Match the id, url, title and state of changes_read to changes_list_for_task.",
+      );
+      await expectError("changes_read", { changeId: NodeCrypto.randomUUID() });
+      await call("changes_checks", args);
+      await call("changes_approval", args);
+      const { approvers } = await call("changes_approvers", args);
+      requireResult(approvers.length, "Give the change request at least one eligible approver.");
+      const request = {
+        ...args,
+        personId: approvers[0].id,
+        idempotencyKey: NodeCrypto.randomUUID(),
+      };
+      for (const time of ["first", "repeated"]) {
+        requireResult(
+          (await call("changes_request_review", request)).status === "requested",
+          "Answer the " + time + " changes_request_review for an eligible approver with requested.",
+        );
+      }
+      const stranger = await invoke(client, "changes_request_review", {
+        ...args,
+        personId: NodeCrypto.randomUUID(),
+      });
+      requireResult(
+        stranger.isError === true || stranger.structuredContent?.status === "not_eligible",
+        "Answer not_eligible or a tool error for a reviewer who may not approve.",
+      );
+    });
+  }
+  if (manifest.capabilities.includes("identity")) {
+    await run("identity members, membership and second factor", async () => {
+      const members = await discover((p) => call("identity_list_members", p), "members");
+      requireResult(members.length, "Seed at least one member.");
+      requireResult(
+        new Set(members.map((m) => m.id)).size === members.length,
+        "List each member once across all pages.",
+      );
+      const isMember = async (id) => (await call("identity_is_member", { personId: id })).member;
+      requireResult(await isMember(members[0].id), "Answer member: true for a listed person.");
+      requireResult(
+        !(await isMember(NodeCrypto.randomUUID())),
+        "Answer member: false for an unknown person id.",
+      );
+      await call("identity_second_factor", { personId: members[0].id });
+    });
+  }
+  if (manifest.capabilities.includes("repoAccess")) {
+    await run("repository list and access", async () => {
+      requireResult(
+        personId,
+        "Supply --person-id for a test person who cannot read the first listed repository.",
+      );
+      const repositories = await discover((p) => call("repoaccess_list", p), "repositories");
+      requireResult(repositories.length, "Seed at least one repository.");
+      const access = { personId, repository: repositories[0].path };
+      const canRead = async () => (await call("repoaccess_can_read", access)).canRead;
+      requireResult(
+        !(await canRead()),
+        "Answer canRead: false. The --person-id person must not be able to read " +
+          access.repository +
+          ".",
+      );
+      if (!["repoaccess_grant", "repoaccess_revoke"].every((tool) => names.has(prefix + tool)))
+        return;
+      const grant = { ...access, idempotencyKey: NodeCrypto.randomUUID() };
+      try {
+        await call("repoaccess_grant", grant);
+        requireResult(await canRead(), "Answer canRead: true after repoaccess_grant.");
+        await call("repoaccess_revoke", { ...access, idempotencyKey: NodeCrypto.randomUUID() });
+        requireResult(!(await canRead()), "Answer canRead: false after repoaccess_revoke.");
+        await call("repoaccess_grant", grant);
+        requireResult(
+          !(await canRead()),
+          "Grant nothing for a repeated repoaccess_grant idempotencyKey.",
+        );
+      } catch (error) {
+        await Promise.allSettled([call("repoaccess_revoke", access)]);
+        throw error;
+      }
+    });
+  }
+  const exercised = ["tasks", "memory", "skills", "changes", "identity", "repoAccess"];
+  for (const capability of new Set(manifest.capabilities.filter((c) => !exercised.includes(c)))) {
     checks.push({
       name: capability,
       status: "skip",

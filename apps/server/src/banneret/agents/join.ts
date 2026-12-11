@@ -66,6 +66,26 @@ const ownerLines = (input: JoinInput) => {
     ],
     ["search", "Search", "it", ["search_query"]],
     ["chat", "Chat", "it", []],
+    [
+      "changes",
+      "Change requests",
+      "them",
+      [
+        "changes_list_for_task",
+        "changes_read",
+        "changes_checks",
+        "changes_approval",
+        "changes_approvers",
+        "changes_request_review",
+      ],
+    ],
+    [
+      "identity",
+      "Identity",
+      "it",
+      ["identity_list_members", "identity_is_member", "identity_second_factor"],
+    ],
+    ["repoAccess", "Repository access", "it", ["repoaccess_list", "repoaccess_can_read"]],
   ] as const;
   return rows.flatMap(([capability, label, pronoun, tools]) => {
     const owner = input.elsewhere?.[capability];
@@ -78,12 +98,9 @@ const ownerLines = (input: JoinInput) => {
   });
 };
 
-// Only the capabilities the text above names: agents get no tool for health, changes, identity or repoAccess.
-const NOT_NAMED = new Set(["health", "changes", "identity", "repoAccess"]);
-
 const missingSource = (input: JoinInput) =>
   Object.entries(input.elsewhere ?? {}).some(
-    ([capability, owner]) => !NOT_NAMED.has(capability) && owner.owner === "external",
+    ([capability, owner]) => capability !== "health" && owner.owner === "external",
   )
     ? [
         `If a co- server named here is not among your tools, tell ${input.login}. Do not use another tool in its place.`,

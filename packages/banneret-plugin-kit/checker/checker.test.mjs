@@ -280,20 +280,111 @@ test("company capabilities need their required tool names, not the optional ones
   };
   const report = await check(company, listing(required));
   NodeAssert.deepEqual(report.checks[0], { name: "tools/list", status: "pass" });
-  NodeAssert.deepEqual(
-    report.checks.slice(1).map((c) => [c.name, c.status]),
-    [
-      ["changes", "skip"],
-      ["identity", "skip"],
-      ["repoAccess", "skip"],
-    ],
-  );
   const short = await check(
     company,
     listing(required.filter((name) => name !== "forge_identity_second_factor")),
   );
   NodeAssert.equal(short.passed, false);
   NodeAssert.match(short.checks[0].hint, /forge_identity_second_factor/);
+});
+
+// A provider of the three company capabilities, seeded from the relay contract's example task.
+function forge(broken, { grants = true } = {}) {
+  const [pr] = card.prs;
+  const change = { id: "change-58", url: pr.url, title: card.task.title, state: pr.state };
+  const approver = card.lastRelease.by;
+  const members = [approver, { id: "p_second", login: "grace-example" }];
+  const repository = { path: "example-org/example-app", url: "https://github.com/example-org" };
+  const readers = new Set();
+  const results = new Map();
+  const answers = {
+    changes_list_for_task: () => ({ changes: [change] }),
+    changes_read: ({ changeId }) =>
+      (changeId === change.id || broken === "any-change") && {
+        ...change,
+        ...(broken === "other-title" && { title: "Another change" }),
+        draft: false,
+        author: approver,
+        base: pr.baseBranch,
+        head: "guild-invites",
+        mergeable: null,
+      },
+    changes_checks: () => pr.checks,
+    changes_approval: () => ({ approvals: pr.approvals }),
+    changes_approvers: () => ({ approvers: [approver] }),
+    changes_request_review: ({ personId }) => ({
+      status:
+        personId === approver.id || broken === "anyone-reviews" ? "requested" : "not_eligible",
+    }),
+    identity_list_members: ({ cursor }) =>
+      cursor ? { members: [members[1]] } : { members: [members[0]], nextCursor: "2" },
+    identity_is_member: ({ personId }) => ({
+      member: broken === "everyone-member" || members.some((m) => m.id === personId),
+    }),
+    identity_second_factor: () => ({ enabled: null }),
+    repoaccess_list: () => ({ repositories: [repository] }),
+    repoaccess_can_read: ({ personId }) => ({ canRead: readers.has(personId) }),
+    repoaccess_grant: ({ personId, idempotencyKey }) => {
+      if (broken === "ignores-key" || !results.has(idempotencyKey)) {
+        if (broken !== "ignores-grant") readers.add(personId);
+        results.set(idempotencyKey, { status: "granted" });
+      }
+      return results.get(idempotencyKey);
+    },
+    repoaccess_revoke: ({ personId }) => {
+      if (broken !== "ignores-revoke") readers.delete(personId);
+      return { status: "revoked" };
+    },
+  };
+  return {
+    listTools: async () => ({
+      tools: Object.keys(answers)
+        .filter((name) => grants || !/_(grant|revoke)$/.test(name))
+        .map((name) => ({ name })),
+    }),
+    async callTool({ name, arguments: args }) {
+      const structuredContent = answers[name](args);
+      return structuredContent ? { structuredContent } : { isError: true };
+    },
+  };
+}
+const companyCheck = (capability, client, inputs) =>
+  check({ ...manifest, toolPrefix: "", capabilities: [capability] }, client, inputs);
+const companyInputs = { taskId: card.task.id, personId: "p_outsider" };
+
+test.each([
+  ["changes", undefined],
+  ["changes", "other-title", "title and state of changes_read"],
+  ["changes", "any-change", "changes_read: return an MCP tool error"],
+  ["changes", "anyone-reviews", "may not approve"],
+  ["identity", undefined],
+  ["identity", "everyone-member", "unknown person id"],
+  ["repoAccess", undefined],
+  ["repoAccess", "ignores-grant", "after repoaccess_grant"],
+  ["repoAccess", "ignores-revoke", "after repoaccess_revoke"],
+  ["repoAccess", "ignores-key", "repeated repoaccess_grant"],
+])("%s provider with %s defect", async (capability, broken, hint) => {
+  const report = await companyCheck(capability, forge(broken), companyInputs);
+  NodeAssert.equal(report.passed, !broken, JSON.stringify(report));
+  if (broken) NodeAssert.ok(report.checks.at(-1).hint.includes(hint), report.checks.at(-1).hint);
+});
+
+test("a host that cannot grant access passes without grant and revoke", async () => {
+  const report = await companyCheck(
+    "repoAccess",
+    forge(undefined, { grants: false }),
+    companyInputs,
+  );
+  NodeAssert.equal(report.passed, true, JSON.stringify(report));
+});
+
+test.each([
+  ["changes", /--task-id/],
+  ["repoAccess", /--person-id/],
+])("%s without its test input says which flag to pass", async (capability, flag) => {
+  const report = await companyCheck(capability, forge(), {});
+  NodeAssert.equal(report.passed, false);
+  NodeAssert.match(report.checks.at(-1).hint, flag);
 });
 
 test("the bundled checker prints a profile and checks a draft", async (t) => {

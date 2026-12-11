@@ -12,8 +12,11 @@ import {
 } from "../src/providerProfile/index.ts";
 import { check } from "./checks.mjs";
 
-const usage = `node banneret-plugin-check.mjs --manifest FILE [--json] [--task-id ID] [--workflow FILE] (--url URL | -- COMMAND [ARG ...])
+const usage = `node banneret-plugin-check.mjs --manifest FILE [--json] [--task-id ID] [--person-id ID] [--workflow FILE]
+  (--url URL | -- COMMAND [ARG ...])
 For tasks, set BANNERET_CHECK_TOKEN and BANNERET_CHECK_PEER_TOKEN to distinct test credentials.
+For changes, --task-id names a task with an open change request.
+For repoAccess, --person-id names a person who cannot read the first listed repository.
 --workflow takes the relay's workflow document, or a joined capabilities response that carries it
 (JSON). The release check uses the first listed reason, or other with a note when the list is empty.
 With no list, it uses handing_over.
@@ -33,6 +36,7 @@ try {
       manifest: { type: "string" },
       url: { type: "string" },
       "task-id": { type: "string" },
+      "person-id": { type: "string" },
       workflow: { type: "string" },
       profile: { type: "string" },
       "print-profile": { type: "string" },
@@ -93,7 +97,12 @@ try {
     const workflow = values.workflow
       ? parseWorkflow(JSON.parse(await NodeFSP.readFile(values.workflow, "utf8")))
       : undefined;
-    report = await check(manifest, client, { peer, taskId: values["task-id"], workflow });
+    report = await check(manifest, client, {
+      peer,
+      taskId: values["task-id"],
+      personId: values["person-id"],
+      workflow,
+    });
   }
 } catch (error) {
   report = { passed: false, checks: [{ name: "setup", status: "fail", hint: error.message }] };

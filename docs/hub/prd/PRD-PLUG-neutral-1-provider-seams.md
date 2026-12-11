@@ -27,6 +27,8 @@ The Hub reads the workflow document inline from the capabilities response, and t
 `--workflow` (open points 3 and 13).
 R11's contract, Hub server and conformance cases are built and folded into
 [map/tasks-and-leases.md](../map/tasks-and-leases.md); no screen offers the action yet.
+The plugin checker has behaviour cases for R2's three capabilities, and the join page names their owners
+([map/plugins-and-capabilities.md](../map/plugins-and-capabilities.md)).
 
 ## Current behaviour
 
@@ -274,6 +276,11 @@ the plugin lists the tool, says this person may release this claim, and the rela
     offer nor the plugin's tool.
 20. Agent decision, pending review: the checker requires its first actor to be allowed to release the second's
     claim whenever a plugin lists the tool, and tests refusal only if the second actor lacks that right.
+21. Agent decision, pending review: the checker takes what it cannot discover as flags: `--task-id` names a task
+    with an open change request, and `--person-id` a person who cannot read the first listed repository.
+22. Agent decision, pending review: beyond the shapes of open point 7, the checker requires a tool error for an
+    unknown `changeId`, `not_eligible` or a tool error for a reviewer who may not approve, and `member: false` for
+    an unknown person.
 
 ## Folds into
 
