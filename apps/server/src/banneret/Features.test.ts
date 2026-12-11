@@ -296,3 +296,42 @@ it.effect.each([
     ).toBe(false);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("counts a company as joined while the join is set up or still holds its policy", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const join = (
+      workspaceId: string,
+      state: BanneretEnrolmentView["state"],
+      featurePolicy?: BanneretFeaturePolicy,
+    ): BanneretEnrolmentView => ({
+      state,
+      workspaceId,
+      relayOrigin: `https://${workspaceId}.example.test`,
+      ...(featurePolicy !== undefined && { featurePolicy }),
+    });
+    const services = layer.pipe(
+      Layer.provide(
+        Layer.succeed(BanneretEnrolment, {
+          ...BanneretEnrolment.defaultValue(),
+          list: Effect.succeed([
+            join("set-up", "configured"),
+            join("in-repair", "approved", {}),
+            join("unreadable", "none", null),
+            join("pairing", "requested"),
+            join("removed", "revoked"),
+          ]),
+        }),
+      ),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), dir)),
+    );
+    const joined = yield* Effect.flatMap(Features, (features) => features.joinedCompanies).pipe(
+      Effect.provide(services),
+    );
+    expect(joined.map((company) => company.workspaceId)).toEqual([
+      "set-up",
+      "in-repair",
+      "unreadable",
+    ]);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
