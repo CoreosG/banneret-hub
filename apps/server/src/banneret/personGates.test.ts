@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerConfig from "../config.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -40,6 +42,8 @@ const layer = Layer.mergeAll(
   Layer.mock(ScheduledTaskService)({}),
   Layer.mock(ServerSettingsService)({}),
   Layer.mock(HostResources.HostResources)({}),
+  Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(ProcessRunner.ProcessRunner)({}),
   SecureRandom.layerWebCrypto,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
