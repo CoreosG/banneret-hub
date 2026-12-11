@@ -1473,6 +1473,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly pending_handoff_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -2023,11 +2024,14 @@ function pendingRuntimeRequestSummary(
   };
 }
 
+/** The cards only the user answers. */
+const isUserCard = (item: OrchestrationV2TurnItem) =>
+  item.type === "secret_request" || item.type === "link_request" || item.type === "handoff_request";
+
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
-  if ((item?.type !== "secret_request" && item?.type !== "link_request") || item.nodeId === null)
-    return null;
+  if (item === null || !isUserCard(item) || item.nodeId === null) return null;
   return {
     id: RuntimeRequestId.make(item.id),
     kind: "user_input",
@@ -2038,10 +2042,10 @@ function secretRequestAsPendingInput(
 }
 
 /**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
+ * A secret card is answered while its agent waits in the run. A link or move
+ * card's agent asked without waiting, so the card waits on the user after its
+ * run, until the user writes in the thread again or a later run completes, either
+ * of which moves past it. The shell SQL checks the later run in its card queries.
  */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
@@ -2049,7 +2053,7 @@ const waitsOnUser = (
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
-  (item.type === "link_request" &&
+  ((item.type === "link_request" || item.type === "handoff_request") &&
     linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
@@ -10628,6 +10632,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_link_request_payload_json,
               (
+                SELECT move.payload_json
+                FROM orchestration_v2_projection_turn_items move
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE move.thread_id = t.thread_id
+                  AND move.status IN ('pending', 'running', 'waiting')
+                  AND move.type = 'handoff_request' AND move.status = 'waiting'
+                  -- linkCardStillAsks: a later completed run has moved past the card.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs later
+                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                      AND later.requested_at > COALESCE(
+                        json_extract(move.payload_json, '$.startedAt'), move.updated_at
+                      )
+                      AND NOT ${isSilentShellRun("later")}
+                  )
+                ORDER BY move.updated_at DESC, move.turn_item_id DESC
+                LIMIT 1
+              ) AS pending_handoff_request_payload_json,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id
@@ -11096,6 +11119,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                   )
               )
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items move
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE move.thread_id = t.thread_id
+                  AND move.status IN ('pending', 'running', 'waiting')
+                  AND move.type = 'handoff_request' AND move.status = 'waiting'
+                  -- A move card stops asking as a link card does.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs later
+                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                      AND later.requested_at > COALESCE(
+                        json_extract(move.payload_json, '$.startedAt'), move.updated_at
+                      )
+                      AND NOT ${isSilentShellRun("later")}
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages message
+                    WHERE message.thread_id = t.thread_id AND message.role = 'user'
+                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                      AND NOT ${isIdleCompactionMessage("message")}
+                      AND message.updated_at > COALESCE(
+                        json_extract(move.payload_json, '$.startedAt'), move.updated_at
+                      )
+                  )
+              )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
@@ -11318,11 +11367,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_link_request_payload_json === null
             ? null
             : yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
+          row.pending_handoff_request_payload_json === null
+            ? null
+            : yield* decodeTurnItemPayload(row.pending_handoff_request_payload_json),
         ]
           .filter((item) => item !== null)
           .filter(
             (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
+              item.type === "secret_request" ||
+              linkCardStillAsks(item, latestUserAuthoredMessageAt),
           );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
@@ -11699,6 +11752,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
         WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
+      )
+      OR t.thread_id IN (
+        SELECT move.thread_id FROM orchestration_v2_projection_turn_items move
+          INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+        WHERE move.status IN ('pending', 'running', 'waiting')
+          AND move.type = 'handoff_request' AND move.status = 'waiting'
       )
       OR t.thread_id IN (
         SELECT provider_thread.thread_id

@@ -280,8 +280,9 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
   thread belongs to the active workspace, including behind a modal. If the chat belongs elsewhere, the switcher
   restores the selected workspace's last available route, or opens Home [apps/web/src/banneret/useWorkspaceThreadRoute.ts]
   [apps/web/src/banneret/WorkspaceSwitcher.tsx].
-- A notification for a thread outside the active workspace uses generic text. An existing in-app toast also
-  updates when the workspace changes [apps/web/src/banneret/workspaceNotifications.ts].
+- A notification for a thread outside the active workspace never shows its title. It names the thread's
+  workspace ("A thread in `<workspace>` finished."), or names none when it cannot tell. An existing in-app toast
+  also updates when the workspace changes [apps/web/src/banneret/workspaceNotifications.ts].
 - Switching workspaces switches the company pages, because each Enterprise workspace has its own relay
   [apps/web/src/banneret/useEnterpriseFeed.ts:1-3].
 
