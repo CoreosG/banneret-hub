@@ -237,9 +237,11 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   leaves as soon as the answer no longer holds (offers turned back on, or the orchestrator demoted).
 - Agent decision, pending review: the card sits at the end of the main orchestrator's chat and is read again every
   20 seconds.
-- Agent decision, pending review: the project's menu never waits for the machine. It shows **Offer a project
-  orchestrator again** from the last list the app read, so right after a reload it can appear only from the second
-  time the menu is opened.
+- Agent decision, pending review: **Offer a project orchestrator again** is in the menu of each of that project's
+  threads, because the default sidebar has no menu on a project itself. The grouped sidebar also has it on the
+  project's menu.
+- Agent decision, pending review: no menu waits for the machine. The app reads the offer list from start-up and
+  every 20 seconds, only for a workspace that has a main orchestrator, so the item is there on the first click.
 - **Reconciles.** R34 to R36 add an offer on top of the designation rules and change none of them: a project may
   have one orchestrator, designation is the person's explicit choice, and no agent creates one. R36 and R35 take over
   from the sentence in the `banneret_route_task` prompt that tells the main orchestrator to agree with the person

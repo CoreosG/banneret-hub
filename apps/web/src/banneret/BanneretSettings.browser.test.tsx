@@ -31,13 +31,22 @@ import "~/index.css";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { banneretSettingsFeed, forgetPopoverViewForTests } from "./BanneretSettings";
+import { budgetResult } from "./memoryChip/fixtures.testkit";
 import { keepBrowserStorage } from "./test/browserStorage";
-import { expectNoOverlap, expectUnclipped, forEachViewport } from "./test/viewports";
+import {
+  expectClickable,
+  expectInside,
+  expectNoOverlap,
+  expectUnclipped,
+  forEachViewport,
+  numbered,
+} from "./test/viewports";
 
 // App imports start primary discovery, so its HTTP fixture must already be installed.
 const { thread } = await vi.hoisted(async () => {
@@ -486,6 +495,45 @@ forEachViewport("Banneret chip after the code chip", async (at) => {
     );
   await at.screenshot();
 });
+
+// At 1280 px the right panel leaves the message box under 400 px, so the row of controls has to count
+// the Banneret and Memory chips when it decides what fits.
+forEachViewport(
+  "message box controls beside the right panel",
+  async (at) => {
+    using resources = new DisposableStack();
+    resources.use(answerRpc("server.banneretMemoryBudget", () => Effect.succeed(budgetResult())));
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    useRightPanelStore.getState().open(ref, "files");
+    resources.defer(() => useRightPanelStore.getState().close(ref));
+    // A permissions chip and a changed setting, so the row is as full as a real thread's.
+    useComposerDraftStore.getState().setRuntimeMode(ref, "auto-accept-edits");
+    resources.defer(() => useComposerDraftStore.getState().setRuntimeMode(ref, null));
+    const world = companyWorld();
+    world.thread.banneret_chat_reply = "auto";
+    const { app } = await start(resources, world);
+    await using _app = app;
+    const memory = page.getByRole("button", { name: /^Memory:/ });
+    await expect.element(chip()).toBeVisible();
+    await expect.element(memory).toBeVisible();
+    const footer = document.querySelector("[data-chat-composer-footer]")!;
+    const box = footer.closest("form")!;
+    expect(box.getBoundingClientRect().width).toBeLessThan(500);
+    // The row measures itself again after each chip arrives.
+    await vi.waitFor(() => {
+      const controls = [...footer.querySelectorAll("button")].filter((button) =>
+        button.checkVisibility({ visibilityProperty: true }),
+      );
+      for (const control of controls)
+        expectInside(control, box.getBoundingClientRect(), control.ariaLabel ?? "control");
+      expectNoOverlap(numbered("control", controls));
+    });
+    expectClickable(chip().element(), "Banneret chip");
+    expectClickable(memory.element(), "Memory chip");
+    await at.screenshot();
+  },
+  [{ id: "1280x800", width: 1280, height: 800, deviceScaleFactor: 1 }],
+);
 
 const memorySection = () => document.querySelector<HTMLElement>('[data-banneret-section="memory"]');
 

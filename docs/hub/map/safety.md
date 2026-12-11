@@ -199,7 +199,9 @@ company allows ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
   Settings → Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the
   thread level. The Memory row is described on [memory](memory.md#memory-boxes).
 - **The chip** shows only what this thread changed, the Memory row included: `Banneret · Allow` when the only
-  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes.
+  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes. In a narrow
+  composer it and the Memory chip show their icons only
+  [apps/web/src/components/chat/restingComposerControlsMeasurement.ts].
 - **Relay row.** **Allow** (the built-in) or **Ask first**. A tool row that is not set on its own follows it.
 - **Tool rows.** One per built-in write tool and per plugin write tool an agent has listed, with **Auto**,
   **Ask** or **Off**. The row shows the plain name, the tool id and where its value came from. Read-only tools
