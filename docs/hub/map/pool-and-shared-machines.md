@@ -199,7 +199,7 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
   contention [relay internal/hub/pool/view.go:41] [relay-v1/README.md:1828-1831].
 - A host refuses a seat policy that names another host, exceeds its own file, or has workspaces off
   in either the effective policy or the host file
-  [scripts/banneret/pool/provision.py:57-75]. A hostile relay can lower limits but never raise them.
+  [scripts/banneret/pool/provision.py:106-127]. A hostile relay can lower limits but never raise them.
 
 ### Personal Linux runner
 
@@ -232,14 +232,14 @@ A seat is created by hand by the host administrator. The relay never creates an 
 [relay-v1/README.md:1917-1921].
 
 1. A person with `hub.pool` presses **Request a workspace on a shared machine** on a host card. This calls
-   `POST /pool/workspaces` and stores a request in state `asked` [apps/web/src/banneret/PoolPage.tsx:94-109]
-   [relay internal/hub/pool/store.go:110-128]. The card hides the button when the effective workspace
+   `POST /pool/workspaces` and stores a request in state `asked` [apps/web/src/banneret/PoolPage.tsx:144-160]
+   [relay internal/hub/pool/store.go:163-191]. The card hides the button when the effective workspace
    switch is off. Requests and approvals return 403 `not_offered` while the switch is off.
 2. The request appears in Needs you for the pool administrator as `workspace_request`
-   [relay internal/hub/enrolment/needs.go:165-180].
+   [relay internal/hub/enrolment/needs.go:169-191].
 3. The pool administrator presses **Approve workspace**. The relay approves only while seats plus approved
    requests stay below the effective `workspaceLimits.max`, else `pool_limit_reached`
-   [relay internal/hub/pool/founder.go:66-104].
+   [relay internal/hub/pool/founder.go:108-137].
 4. The administrator enters login, UID and seat port; the page shows the exact command
    `/opt/banneret-pool/banneret pool seat <person> <login> <uid> <port> --apply`
    [apps/web/src/banneret/PoolFounderPage.tsx:140-173].
@@ -535,6 +535,9 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
 
 - The external relay still checks the Founder template and `hub.pool` for pool administration.
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
+- The Pool card shows only holder and waiting counts. With `showNames` on, the relay also sends person IDs and
+  no page lists them, although the host setting reads **Show holder and queue names**
+  [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
 - Sandboxes on a person's own machine and the outside chat and tool connection are planned →
