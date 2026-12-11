@@ -1,5 +1,5 @@
-// A thread the machine will not hand over, in the whole app. It names no project, so no workspace
-// can be chosen for it; the pane still says why, and keeps saying it while the app asks again.
+// A thread the app cannot get, in the whole app: refused, broken or on a machine it is not
+// connected to. With no project to choose a workspace by, the pane still says why.
 import "../index.css";
 // Warm the app's lazy chat route before its controls are exercised.
 import "../components/ChatView";
@@ -76,7 +76,7 @@ const unlisted = (name: string) => ({
   olderSettled: true as const,
 });
 
-it("says why a thread will not load, and opens a company one once the device is confirmed", async () => {
+it("says why a thread cannot be shown, and opens a company one once the device is confirmed", async () => {
   using stack = new DisposableStack();
   stack.use(keepBrowserStorage());
   const held = unlisted("held-thread");
@@ -145,6 +145,9 @@ it("says why a thread will not load, and opens a company one once the device is 
   holdRetry = true;
   await expect.poll(() => hungRetries).toBeGreaterThan(0);
   await expect.element(failed).toBeVisible();
+
+  await router.navigate({ href: `/environment-elsewhere/${held.id}` });
+  await expect.element(main.getByText("Thread unavailable")).toBeVisible();
 
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${held.id}` });
   const prompt = main.getByText("Confirm this device to open Example Company", { exact: true });

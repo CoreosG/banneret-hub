@@ -1,6 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+
 import { useOpenThreadFamily, useThreadLoadFailure } from "../components/ThreadRouteView";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadShell } from "../state/entities";
+import { environmentUnreachableAtom } from "../state/presentation";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { useEnvironmentThread } from "../state/threads";
 import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../threadRoutes";
@@ -25,21 +28,21 @@ export function useWorkspaceThreadRoute() {
     shell === null ? (ref?.environmentId ?? null) : null,
     shell === null ? (ref?.threadId ?? null) : null,
   );
-  const loadFailure = useThreadLoadFailure(
-    shell === null ? ref : null,
-    resolveThreadRouteRenderState({
-      bootstrapComplete: isThreadRouteSnapshotAuthoritative(status),
-      serverThreadExists: false,
-      serverThreadDeleted: false,
-      unlistedThreadDetail: detail,
-      draftThreadExists: false,
-    }),
-    detail.error,
-  );
-  // A chat that was removed or will not load has no workspace to wait for. The route view has to
-  // see it, to leave it or to say why.
+  const renderState = resolveThreadRouteRenderState({
+    bootstrapComplete: isThreadRouteSnapshotAuthoritative(status),
+    serverThreadExists: false,
+    serverThreadDeleted: false,
+    unlistedThreadDetail: detail,
+    draftThreadExists: false,
+    environmentUnreachable: useAtomValue(environmentUnreachableAtom(ref?.environmentId ?? null)),
+  });
+  const loadFailure = useThreadLoadFailure(shell === null ? ref : null, renderState, detail.error);
+  // A chat that was removed, will not load or is on a machine out of reach has no workspace to
+  // wait for. The route view has to see it, to leave it or to say why.
   const unplaced =
     routed === null &&
-    (draftId !== null ? promoted === null : detail.status === "deleted" || loadFailure !== null);
+    (draftId !== null
+      ? promoted === null
+      : detail.status === "deleted" || renderState === "unreachable" || loadFailure !== null);
   return { ...route, shownTarget: decision === null || unplaced ? route.shownTarget : null };
 }
