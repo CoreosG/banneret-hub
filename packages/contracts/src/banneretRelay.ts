@@ -565,6 +565,8 @@ export {
   type MemoryRelayCopyInput,
   type MemoryRelayCopyView,
   MEMORY_REMOTE_UNCONFIRMED,
+  MEMORY_SYNCED,
+  MEMORY_PHRASE_REFUSED,
   type MemoryGitKeyInput,
   type MemoryGitKeyView,
 } from "./banneretMemory.ts";

@@ -21,7 +21,7 @@ import { Textarea } from "../components/ui/textarea";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
-import { MemoryRepo } from "./MemoryRepo";
+import { MemoryGitCopy } from "./MemoryGitCopy";
 
 const relayCopy = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-relay-copy",
@@ -70,22 +70,6 @@ function Row({
 
 const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-function GitRow({ children }: { children?: ReactNode }) {
-  return (
-    <Row
-      title="Private Git repository"
-      description={
-        <>
-          <span className="text-warning-foreground">Unencrypted</span> · Notes are copied as plain
-          text to a private repository you own.
-        </>
-      }
-    >
-      {children}
-    </Row>
-  );
-}
-
 /** The section's heading and its destinations box; the rows after the first two follow the box. */
 function CopiesFrame({ children }: { children: ReactNode }) {
   const headingId = useId();
@@ -118,7 +102,10 @@ export function MemoryCopiesUnchosen() {
   return (
     <CopiesFrame>
       <Row title="Company relay" description={choose} />
-      <GitRow />
+      <Row
+        title="Private Git repository"
+        description="Notes are copied to a private repository you own."
+      />
     </CopiesFrame>
   );
 }
@@ -244,9 +231,7 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
           )
         }
       />
-      <GitRow>
-        <MemoryRepo environmentId={environmentId} threadId={threadId} />
-      </GitRow>
+      <MemoryGitCopy environmentId={environmentId} threadId={threadId} />
       {state === "off" && (
         <div className="grid min-w-0 gap-1.5">
           <h4 className="font-medium text-xs">Recovery</h4>

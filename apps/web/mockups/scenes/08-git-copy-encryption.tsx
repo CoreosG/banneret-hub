@@ -35,7 +35,7 @@ const ROW: Record<string, GitCopyState> = {
   update: "newer",
 };
 
-/** Today's row, which the new one takes the place of. */
+/** The page's own row, which the one showing this state takes the place of. */
 const gitRow = () =>
   byText("h4", "Private Git repository")?.parentElement?.parentElement?.parentElement;
 
@@ -48,6 +48,8 @@ function Layer({ state }: { readonly state: string }) {
         <GitCopyRow
           state={row}
           address={row === "empty" ? "" : ADDRESS}
+          upToDate
+          projectNotes
           includeProjects={false}
           onAddressChange={noop}
           onIncludeProjectsChange={noop}
@@ -95,6 +97,7 @@ const scene: Scene = {
     answerRpc("memory.repoSetting", () =>
       Effect.succeed({ url: "", projects: false, enterprise: false, status: "" }),
     );
+    answerRpc("memory.gitCopyKey", () => Effect.succeed({ state: "off", status: "" }));
     MemoryRoute.update({
       component: () => (
         <SettingsPageContainer>
