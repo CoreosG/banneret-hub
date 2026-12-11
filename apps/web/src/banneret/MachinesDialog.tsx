@@ -209,7 +209,9 @@ function CompanyMachines(props: {
   const [outdated, setOutdated] = useState(false);
   if (unreachable && !outdated) setOutdated(true);
   // An unreachable relay has its own words, in the rows and in place of the list.
-  const refusal = unreachable ? null : machineListBlock(view?.health);
+  const block = unreachable ? null : machineListBlock(view?.health);
+  // Where the relay may still list them, only a list that failed says why.
+  const refusal = block?.mayStillList && (items !== null || error === null) ? null : block;
 
   const showFirstPage = (result: Awaited<ReturnType<typeof enrolmentRpc.machines>>) => {
     if (result.ok) {

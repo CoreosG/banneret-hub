@@ -255,17 +255,30 @@ export function joinLine(view: BanneretEnrolmentView): EnrolmentLine {
   }
 }
 
+// `mayStillList`: a relay forbids single calls, so it may still answer with the machines.
 const MACHINE_LIST_BLOCKS = {
-  unreachable: { summary: "Relay unreachable", reason: "relay unreachable" },
-  refused: { summary: "Machine refused", reason: "the relay refused this machine" },
-  forbidden: { summary: "Not allowed", reason: "the relay does not allow this machine" },
-  clock_wrong: { summary: "Clock is off", reason: "this machine's clock is off" },
+  unreachable: { summary: "Relay unreachable", reason: "relay unreachable", mayStillList: false },
+  refused: {
+    summary: "Machine refused",
+    reason: "the relay refused this machine",
+    mayStillList: false,
+  },
+  forbidden: {
+    summary: "Not allowed",
+    reason: "the relay does not allow this machine",
+    mayStillList: true,
+  },
+  clock_wrong: {
+    summary: "Clock is off",
+    reason: "this machine's clock is off",
+    mayStillList: false,
+  },
 } as const;
 
 export type MachineListBlock = (typeof MACHINE_LIST_BLOCKS)[keyof typeof MACHINE_LIST_BLOCKS];
 
 /**
- * Why the relay lists no company machines, for the health states that stop it; null for the rest.
+ * Why the relay may list no company machines, for the health states that stop it; null for the rest.
  * `summary` is for a folded section's header. The same state answers with the same object.
  */
 export function machineListBlock(health: BanneretRelayHealth | undefined): MachineListBlock | null {

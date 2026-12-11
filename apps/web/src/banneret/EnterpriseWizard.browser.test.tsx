@@ -815,7 +815,9 @@ describe("EnterpriseWizard", () => {
     await expect
       .element(page.getByText("Company machines can't be listed: the relay refused this machine."))
       .toBeVisible();
-    await expect.element(page.getByText("Loading…")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("dialog").getByText("Loading…", { exact: true }))
+      .not.toBeInTheDocument();
   });
 
   it("lets a stuck setup be cancelled or forgotten, and shows why it is stuck", async () => {

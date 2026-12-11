@@ -159,6 +159,7 @@ export function SetupLists(props: {
   const personal = workspaceId === "personal";
 
   const machines = machinesSummary(tab.machines);
+  const unlisted = relayBlock?.mayStillList && tab.machines.length > 0 ? null : relayBlock;
   const access = accessSummary(tab.access);
   const sources = sourcesOf(tab.rules);
   // A choice the list no longer has (another workspace, or the last of its rules gone) is All.
@@ -169,16 +170,16 @@ export function SetupLists(props: {
 
   return (
     <>
-      {relayBlock ? (
+      {unlisted ? (
         <SurfaceSection
           id="machines"
           title="Machines"
-          summary={relayBlock.summary}
+          summary={unlisted.summary}
           warn
           folded={folded("machines")}
           onToggle={toggle("machines")}
         >
-          <SurfaceNote icon>Company machines can't be listed: {relayBlock.reason}.</SurfaceNote>
+          <SurfaceNote icon>Company machines can't be listed: {unlisted.reason}.</SurfaceNote>
         </SurfaceSection>
       ) : tab.machines.length > 0 ? (
         <SurfaceSection

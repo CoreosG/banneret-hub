@@ -903,7 +903,8 @@ The current tab and folded sections are remembered on the device. Empty sections
   baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
   Machines, Rules and skills, and Access in Default. Company Machines lists the person’s machines enrolled
   there. While the company's relay is unreachable, refuses or does not allow the machine, or the machine's clock is
-  off, it says the machines can't be listed and why, until the tab has been read again. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
+  off, it says the machines can't be listed and why, until the tab has been read again. A relay that does not
+  allow one call may still list them, and then they are shown. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
   orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. The server
   accepts changes to these settings from a verified person. **Save changes** sends the changed values and
   preserves the chat name. The section shows the machine memory setting with a link to Settings and offers

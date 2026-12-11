@@ -480,6 +480,11 @@ describe("machineListBlock", () => {
     expect(machineListBlock(health)?.reason).toBe(reason);
   });
 
+  it("expects a list anyway only from a relay that forbids single calls", () => {
+    expect(machineListBlock("forbidden")?.mayStillList).toBe(true);
+    expect(machineListBlock("refused")?.mayStillList).toBe(false);
+  });
+
   it("gives no reason while the relay lists them", () => {
     expect(machineListBlock("healthy")).toBeNull();
     expect(machineListBlock("outside_check_pending")).toBeNull();
