@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -22,7 +23,7 @@ const thread = (id: string, extra: Record<string, unknown> = {}) =>
     hasPendingUserInput: false,
     pendingBackgroundTasks: [],
     ...extra,
-  }) as never;
+  }) as unknown as EnvironmentThreadShell;
 
 const threads = [
   thread("parent"),
