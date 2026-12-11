@@ -330,8 +330,8 @@ A person, or their agent, books a sandbox on a host with a size and an approved 
    ceilings. It runs the booking as the person's seat account, or an account in `runner.accounts`
    [scripts/banneret/pool/sandbox.py:92-143]. A host that joined with a company admin key also starts only
    the images the [signed machine policy](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)
-   pins, and none while the last policy served failed verification
-   [scripts/banneret/pool/relay.py, `refresh_machine_policy`].
+   pins, and none while the last policy served failed verification. It follows an admin key rotation as a Hub
+   does [scripts/banneret/pool/relay.py, `refresh_machine_policy`].
 5. The container's Hub must be paired and joined by the owner within 180 s. The host then reports `running`
    with the sandbox's machine ID [scripts/banneret/pool/sandbox.py:142, 212-225].
 6. The booking ends on cancel, time limit, idle limit, host reboot or failure. Cleanup removes the container
