@@ -280,6 +280,9 @@ Cross-provider without double loading
   projects of its own workspace, and the rules are proposed to that project and reviewed by the main orchestrator.
 - Agent decision, pending review: the main orchestrator's Memory page keeps listing those notes once confirmed.
   **To review** shows every note's source as text, theirs included; the link controls stay on the Memory page.
+- Agent decision, pending review: once such a note no longer follows its file, the page says "From <project> ·
+  <file> (no longer linked)" with no button, including while its project is outside the workspace; the link is
+  followed again if the project returns.
 - Agent decision, pending review: project orchestrators get no Memory page of their own, because S45 puts the page
   at the main orchestrator and in Settings.
 

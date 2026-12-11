@@ -25,6 +25,8 @@ export function noteFiles(
       sentAnyway: place.sendAnyway,
     })),
     link: view.links.find(own),
+    /** The project and file a note came from, once it no longer follows them. */
+    formerFile: view.unlinked?.find(own)?.file,
   };
 }
 

@@ -1247,6 +1247,26 @@ it.effect("imports another project's files from a main orchestrator under No pro
         { key: note!.key, file: "Alpha · CLAUDE.md", line: 1, state: "current" },
       ]);
 
+      // Its own project's files say who already has it, as for any note.
+      const matched = yield* files({ kind: "setMatching", threadId, enabled: true });
+      expect(matched.matches).toEqual([
+        {
+          layer: "workspace",
+          key: note!.key,
+          alsoIn: [{ provider: "Claude", file: "Alpha · CLAUDE.md", line: 1, sendAnyway: false }],
+          sentTo: ["Codex"],
+        },
+      ]);
+      const anyway = yield* files({
+        kind: "sendAnyway",
+        threadId,
+        layer: "workspace",
+        key: note!.key,
+        provider: "Claude",
+        on: true,
+      });
+      expect(anyway.matches[0]!.sentTo).toEqual(["Claude", "Codex"]);
+
       // Every control on it works from here, although it belongs to the other project.
       const linked = { threadId, layer: "workspace", key: note!.key } as const;
       yield* fs.writeFileString(file, `- ${editedNoteText}\n`);
@@ -1287,15 +1307,26 @@ it.effect("imports another project's files from a main orchestrator under No pro
       });
       expect(index.parts.join("\n")).not.toContain(editedNoteText);
 
-      // Once the project leaves the workspace, its file is not read again.
+      // Once the project leaves the workspace, its files are not read, and the note still names them.
+      const named = [{ layer: "workspace", key: note!.key, file: "Alpha · CLAUDE.md" }];
+      expect((yield* files({ kind: "read", threadId })).unlinked).toEqual([]);
       yield* claim(2, [claimed, alpha]);
-      expect(yield* links).toMatchObject([{ file: "CLAUDE.md", state: "missing", change: null }]);
+      expect(yield* files({ kind: "read", threadId })).toMatchObject({
+        links: [],
+        matches: [],
+        unlinked: named,
+      });
       expect(yield* Effect.flip(files(takeNewWording))).toMatchObject({
         detail: "That project is not in this workspace.",
       });
-      yield* files({ ...linked, kind: "unlink" });
-      expect(yield* links).toEqual([]);
       yield* claim(3, [claimed]);
+      expect(yield* links).toHaveLength(1);
+
+      // Unlinked by the person, it names them too.
+      expect(yield* files({ ...linked, kind: "unlink" })).toMatchObject({
+        links: [],
+        unlinked: named,
+      });
 
       // A project orchestrator keeps to its own project.
       yield* saveDesignations(PERSONAL_KEY, {

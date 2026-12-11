@@ -35,6 +35,7 @@ import {
   NoteAlsoIn,
   NoteSourceChanged,
   NoteSourceLink,
+  NoteSourceUnlinked,
   SkipKnownNotesSetting,
 } from "./MemorySources";
 import type { MemoryView } from "./memoryView";
@@ -184,7 +185,7 @@ export function MemoryPageWithFiles({
 
   const underNote = (note: MemoryReviewNote) => {
     if (!files) return null;
-    const { alsoIn, link } = noteFiles(files, note);
+    const { alsoIn, link, formerFile } = noteFiles(files, note);
     const target = { layer: noteLayer(note), key: note.key };
     return (
       <>
@@ -200,7 +201,9 @@ export function MemoryPageWithFiles({
             }
           />
         ))}
-        {!link ? null : link.state === "changed" && link.change ? (
+        {!link ? (
+          formerFile && <NoteSourceUnlinked file={formerFile} />
+        ) : link.state === "changed" && link.change ? (
           <NoteSourceChanged
             file={link.file}
             before={note.text}

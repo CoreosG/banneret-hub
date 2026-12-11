@@ -107,6 +107,13 @@ export const memoryProviderFilesView = Schema.Struct({
       ),
     }),
   ),
+  /**
+   * Notes imported from another project's file that no longer follow it, because they were unlinked or
+   * the project left the workspace. `file` names the project and file. Absent from older servers.
+   */
+  unlinked: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ layer, key: Schema.String, file: Schema.String })),
+  ),
   preview: Schema.NullOr(
     Schema.Struct({
       source: Schema.String,

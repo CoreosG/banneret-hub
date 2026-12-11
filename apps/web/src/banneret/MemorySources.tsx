@@ -111,6 +111,16 @@ export function NoteSourceLink({
   );
 }
 
+/** On an imported note that no longer follows its file. */
+export function NoteSourceUnlinked({ file }: { readonly file: string }) {
+  return (
+    <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <LinkIcon className="size-3.5" aria-hidden />
+      From {file} (no longer linked)
+    </p>
+  );
+}
+
 /** On the note itself when the line it came from now says something else. */
 export function NoteSourceChanged({
   file,

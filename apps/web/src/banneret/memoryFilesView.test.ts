@@ -48,6 +48,15 @@ describe("noteFiles", () => {
     ]);
   });
 
+  it("still names the file of a note that no longer follows it", () => {
+    const unlinked = [{ layer: "workspace" as const, key: "checks", file: "Alpha · CLAUDE.md" }];
+    const after = { ...view, unlinked };
+    expect(noteFiles(after, { key: "checks", scope: "project" }).formerFile).toBe(
+      "Alpha · CLAUDE.md",
+    );
+    expect(noteFiles(after, { key: "release-day", scope: "personal" }).formerFile).toBeUndefined();
+  });
+
   it("says nothing about matches while matching is off, and keeps the source link", () => {
     const off = { ...view, matching: false };
     expect(noteFiles(off, { key: "checks", scope: "workspace" }).alsoIn).toEqual([]);

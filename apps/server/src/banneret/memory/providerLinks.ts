@@ -145,6 +145,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   // Set when the main orchestrator reads a project it is not in.
   const other = named === thread.projectId ? undefined : named;
   let root = access.root ?? undefined;
+  let otherTitle: string | undefined;
   if (other) {
     if (!access.main)
       return yield* refused("Only the main orchestrator imports another project's files.");
@@ -152,12 +153,16 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
     if (!project || project.archivedAt)
       return yield* refused("That project is not in this workspace.");
     root = project.workspaceRoot;
+    otherTitle = project.title;
   }
   // The chat's own account for its provider, the default one for the other.
-  const found = yield* Effect.forEach(fileDrivers, (driver) =>
-    filesFor(driver, own && ownDriver === driver ? own : driver, root),
-  );
-  const files = found.flat().filter((file) => safeMemoryPayload(file.path, scan));
+  const filesIn = (folder: string | undefined) =>
+    Effect.forEach(fileDrivers, (driver) =>
+      filesFor(driver, own && ownDriver === driver ? own : driver, folder),
+    ).pipe(
+      Effect.map((found) => found.flat().filter((file) => safeMemoryPayload(file.path, scan))),
+    );
+  const files = yield* filesIn(root);
   const sourceFile = (id: string) => {
     const file = files.find((candidate) => sourceId(candidate) === id);
     return file
@@ -234,6 +239,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
                 topic: !!file.topic,
               },
               batch,
+              otherTitle && `${otherTitle} · ${file.label}`,
             ),
           ).length,
       );
@@ -289,18 +295,34 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       ),
     { concurrency: 8 },
   );
-  const loaded = yield* Effect.promise(async () => {
-    const byDriver = new Map<string, LoadedFile[]>();
-    for (const driver of fileDrivers)
-      byDriver.set(
-        driver,
-        await loadedFiles(
-          files.filter((file) => file.driver === driver),
-          mode === "layered",
-        ),
-      );
-    return byDriver;
-  });
+  const load = (found: ReadonlyArray<ProviderFile>) =>
+    Effect.promise(async () => {
+      const byDriver = new Map<string, LoadedFile[]>();
+      for (const driver of fileDrivers)
+        byDriver.set(
+          driver,
+          await loadedFiles(
+            found.filter((file) => file.driver === driver),
+            mode === "layered",
+          ),
+        );
+      return byDriver;
+    });
+  const loaded = yield* load(files);
+  const imports = access.main ? yield* open("workspace", (store) => store.mainImports()) : [];
+  // The other projects those notes belong to, with the files their own chats load. One that has left
+  // this workspace is absent, and nothing of it is read.
+  const elsewhere = new Map(
+    (yield* Effect.forEach(
+      new Set(imports.map(({ projectId }) => projectId as ProjectId)),
+      Effect.fnUntraced(function* (id) {
+        const project = id === thread.projectId ? null : yield* projectOf(id);
+        if (!project) return [];
+        const theirs = yield* load(yield* filesIn(project.workspaceRoot));
+        return [[id as string, { title: project.title, loaded: theirs }] as const];
+      }),
+    )).flat(),
+  );
   const stored = yield* Effect.forEach(layers, (layer) =>
     open(layer, (store) => {
       const matches = new Map<
@@ -315,21 +337,33 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
           sentTo: ("Claude" | "Codex")[];
         }
       >();
-      for (const driver of fileDrivers)
-        for (const note of store.deliverableNotes(driver)) {
+      for (const driver of fileDrivers) {
+        const candidates = [
+          ...store.deliverableNotes(driver).map((note) => ({ note, against: loaded, title: "" })),
+          ...(layer === "workspace" ? [...elsewhere] : []).flatMap(([id, project]) =>
+            store
+              .deliverableNotes(driver, id)
+              .map((note) => ({ note, against: project.loaded, title: project.title })),
+          ),
+        ];
+        for (const { note, against, title } of candidates) {
           const entry = matches.get(note.key) ?? { alsoIn: [], sentTo: [] };
           matches.set(note.key, entry);
-          const match = matchOf(store, note, loaded.get(driver)!);
+          const match = matchOf(store, note, against.get(driver)!);
           const sendAnyway = store.files.sendAnyway(note.key).includes(driver);
           if (match)
             entry.alsoIn.push({
               provider: names[driver],
-              file: match.file.label,
+              file:
+                title && match.file.where === "project"
+                  ? `${title} · ${match.file.label}`
+                  : match.file.label,
               line: match.line,
               sendAnyway,
             });
           if (!matching || !match || sendAnyway) entry.sentTo.push(names[driver]);
         }
+      }
       const versions = new Map(
         store.list(false, access.main).map((note) => [note.key, note.version]),
       );
@@ -344,40 +378,29 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       };
     }),
   );
+  // A note of another project is followed only while that project is still in this workspace.
   const linked = stored.flatMap((store, i) =>
-    store.links.map((entry) => ({
-      ...entry,
-      layer: layers[i]!,
-      elsewhere:
-        entry.projectId && entry.projectId !== thread.projectId
-          ? (entry.projectId as ProjectId)
-          : null,
-    })),
-  );
-  const otherProjects = new Map(
-    yield* Effect.forEach(
-      new Set(linked.flatMap(({ elsewhere }) => (elsewhere ? [elsewhere] : []))),
-      (id) => projectOf(id).pipe(Effect.map((project) => [id, project] as const)),
-    ),
+    store.links.flatMap((entry) => {
+      const away = !!entry.projectId && entry.projectId !== thread.projectId;
+      const project = away ? elsewhere.get(entry.projectId!) : undefined;
+      return away && !project ? [] : [{ ...entry, layer: layers[i]!, project }];
+    }),
   );
   const links = yield* Effect.promise(() =>
     Promise.all(
-      linked.map(async ({ layer, link, version, text, elsewhere }) => {
-        const project = elsewhere ? otherProjects.get(elsewhere) : undefined;
-        return {
-          layer,
-          key: link.key,
-          version,
-          provider: names[link.driver],
-          // Two projects' files share names, so another project's says which it is.
-          file: project ? `${project.title} · ${link.label}` : link.label,
-          // The file of a project that has left this workspace is not read.
-          ...(elsewhere && !project
-            ? { state: "missing" as const, line: link.line, change: null }
-            : await sourceState(link, text, scan)),
-        };
-      }),
+      linked.map(async ({ layer, link, version, text, project }) => ({
+        layer,
+        key: link.key,
+        version,
+        provider: names[link.driver],
+        // Two projects' files share names, so another project's says which it is.
+        file: project ? `${project.title} · ${link.label}` : link.label,
+        ...(await sourceState(link, text, scan)),
+      })),
     ),
+  );
+  const followed = new Set(
+    linked.flatMap(({ layer, link }) => (layer === "workspace" ? [link.key] : [])),
   );
   return {
     matching,
@@ -391,6 +414,16 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
     })),
     matches: stored.flatMap((store) => store.matches),
     links,
+    // Unlinked, or its project has left: the note still says where it came from.
+    ...(access.main
+      ? {
+          unlinked: imports.flatMap(({ key, source }) =>
+            source && !followed.has(key)
+              ? [{ layer: "workspace" as const, key, file: source }]
+              : [],
+          ),
+        }
+      : {}),
     preview,
     imported,
   };

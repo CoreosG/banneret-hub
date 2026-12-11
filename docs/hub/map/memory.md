@@ -279,10 +279,14 @@ from another project's file is proposed to that project and waits in the main or
 orchestrator reads only its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
 
 Once confirmed, that note stays on the main orchestrator's Memory page, under Project, with the same controls as
-its own notes, including edit, delete with Undo and the source line, which names the project. Only the person's screens
-reach across projects: no agent outside that project is given the note. If the project leaves the workspace, the
-note stays and its file is no longer read, so the page offers only **Unlink**
-[apps/server/src/banneret/memory/store.ts].
+its own notes, including edit, delete with Undo and the source line, which names the project. **Also in** and
+**Sent to** compare it with the files that project's chats load. Only the person's screens reach across projects: no
+agent outside that project is given the note.
+
+When the note is unlinked, or its project leaves the workspace, the page still names where it came from: "From
+Alpha · CLAUDE.md (no longer linked)", with the project's name as it was at the import. A project outside the
+workspace has none of its files read. Its note keeps the link, which is followed again if the project returns
+[apps/server/src/banneret/memory/providerLinks.ts].
 
 | Link state | Meaning                                   | What the person can do                          |
 | ---------- | ----------------------------------------- | ----------------------------------------------- |
@@ -952,8 +956,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
-- A note the main orchestrator imported for another project shows no **Also in** or **Sent to** on its Memory
-  page. Project orchestrators have no Memory page.
+- A note imported for another project keeps that project's old name in "(no longer linked)" after a rename. One
+  imported before the name was saved shows no source once unlinked. Project orchestrators have no Memory page.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

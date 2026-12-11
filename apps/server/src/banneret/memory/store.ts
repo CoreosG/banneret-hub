@@ -211,6 +211,7 @@ export function withNotes<T>(
         delete from uses where key=old.key; delete from review where key=old.key; end;`);
     // Additive bootstrap: a store made before this column existed gains it, empty. No migration, no rewrite.
     addColumn(db, "funnel", "projectId", "text");
+    addColumn(db, "main_imports", "source", "text");
     db.exec("begin immediate");
     removeApprovalTimes(db);
     const trust = trustSql(noteFadeFor(file));
@@ -317,13 +318,21 @@ function notes(
     copy: relayCopyState(db),
     files: fileLinkState(db),
     promote: promoteState(db, masked),
-    /** The confirmed notes a provider could be sent, for matching them against its own files. */
-    deliverableNotes(driver: string) {
+    /**
+     * The confirmed notes a provider could be sent, for matching them against its own files. With
+     * `importedFor`, the ones the main orchestrator imported for that project, for its Memory page.
+     */
+    deliverableNotes(driver: string, importedFor?: string) {
+      // Every statement binds $project, so the second clause names it without filtering on it.
+      const from =
+        importedFor === undefined
+          ? visible
+          : "notes.key in (select key from main_imports) and projectId=$importedFor and ($project is null or $project is not null)";
       return db
         .prepare(
-          `select key,text from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed') order by key`,
+          `select key,text from notes where ${from} and (${trust}) in ('pinned','trusted','confirmed') order by key`,
         )
-        .all(params)
+        .all(importedFor === undefined ? params : { ...params, importedFor })
         .flatMap((row) => {
           const note = { key: String(row.key), text: String(row.text) };
           const { providers } = scopeFor(note.key);
@@ -333,14 +342,30 @@ function notes(
         });
     },
     /** A proposal that links to the rule it came from. False when that rule is already a note here. */
-    importLinked(note: Proposal, link: NoteLink, batch: string) {
+    importLinked(note: Proposal, link: NoteLink, batch: string, source = link.label) {
       if (db.prepare("select 1 from notes where key=?").get(note.key)) return false;
       this.propose(note);
       db.prepare("insert into imports values(?,?)").run(note.key, batch);
       this.files.link(note.key, link);
       if (note.projectId && note.projectId !== project)
-        db.prepare("insert or ignore into main_imports values(?)").run(note.key);
+        db.prepare("insert or ignore into main_imports(key,source) values(?,?)").run(
+          note.key,
+          source,
+        );
       return true;
+    },
+    /** What the main orchestrator imported for other projects, and the file each came from. */
+    mainImports() {
+      return db
+        .prepare(
+          "select notes.key,projectId,main_imports.source from notes join main_imports using(key) where projectId is not null",
+        )
+        .all()
+        .map((row) => ({
+          key: String(row.key),
+          projectId: String(row.projectId),
+          source: typeof row.source === "string" ? row.source : null,
+        }));
     },
     /** A note this view sees, or for the main orchestrator one it manages for another project. */
     reviewable(key: string, main: boolean) {
