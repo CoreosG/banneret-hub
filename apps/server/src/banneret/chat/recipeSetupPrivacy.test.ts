@@ -10,13 +10,18 @@ import {
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { HttpServerResponse } from "effect/http";
+import * as ServerConfig from "../../config.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { installRecipeRpcPrivacy, installThreadRpcPrivacy } from "./recipeSetupWs.ts";
 import { makeRecipeSetupImportFilter } from "./recipeSetupImports.ts";
@@ -30,6 +35,7 @@ import {
   withSetupHttpPrivacy,
   type PersonaDelegates,
 } from "./recipeSetupPrivacy.ts";
+import { personaChatsPath } from "../personas/chatsPath.ts";
 
 const threadId = ThreadId.make("recipe-setup-00000000-0000-4000-8000-000000000001");
 const method = ORCHESTRATION_V2_WS_METHODS.getThreadProjection;
@@ -255,6 +261,39 @@ it.effect.each([false, true])(
         setupRpcAccess(WS_METHODS.threadHandoffStart, { threadId: child }, new Set([child])),
       ).toBe("deny");
     }).pipe(Effect.provide(layerMemory)),
+);
+
+const brokenDatabase = Layer.mergeAll(
+  NodeSqliteClient.layer({ filename: ":memory:" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "banneret-thread-privacy-" }).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  ),
+);
+
+it.effect.each([false, true])(
+  "with a failing lookup, refuses another session only what could be a persona's (persona chats here: %s)",
+  (personaChats) =>
+    Effect.gen(function* () {
+      if (personaChats) {
+        const fs = yield* FileSystem.FileSystem;
+        const file = yield* personaChatsPath;
+        yield* fs.makeDirectory((yield* Path.Path).dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, '{"chats":{}}');
+      }
+      const delegatesOf = yield* makePersonaDelegates;
+      const status = (id: string) =>
+        Effect.map(
+          withSetupHttpPrivacy(
+            { url: "/api/orchestration/threads/" + encodeURIComponent(id) },
+            Effect.succeed(false),
+            Effect.succeed(HttpServerResponse.text("messages")),
+            delegatesOf,
+          ),
+          (response) => response.status,
+        );
+      expect(yield* status("00000000-0000-4000-8000-00000000000a")).toBe(200);
+      expect(yield* status("thread:subagent:0123456789abcdef")).toBe(personaChats ? 404 : 200);
+    }).pipe(Effect.provide(brokenDatabase)),
 );
 
 it.effect.each([false, true])(

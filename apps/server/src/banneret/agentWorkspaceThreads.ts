@@ -1,5 +1,10 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-import { isPrivateThread, publicThread, relocatingCommands } from "./chat/recipeSetupPrivacy.ts";
+import {
+  isPrivateThread,
+  makePersonaDelegates,
+  publicThread,
+  relocatingCommands,
+} from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
@@ -116,6 +121,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     );
   const { reach: peerReach, grantedSender } = yield* makePeerReach;
   const sql = yield* SqlClient;
+  const delegatesOf = yield* makePersonaDelegates;
   const config = yield* ServerConfig;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
@@ -417,18 +423,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
       if (Option.isSome(owners)) {
-        // A persona chat's delegated thread has an ordinary id, so only its shell gives it away.
-        const delegated = new Set(
-          (yield* loadShellBatches(items.flat()))
-            .filter((shell) => !publicThread(shell))
-            .map((shell) => shell.id),
-        );
+        const delegates = yield* delegatesOf([...new Set(items.flat())]);
         return items.map((ids) =>
           ids.every(
             (id) =>
               owners.value[id] !== UNASSIGNED_SCRATCH_OWNER &&
               !isPrivateThread(id) &&
-              !delegated.has(id),
+              !delegates.has(id),
           ),
         );
       }

@@ -9,7 +9,9 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerResponse } from "effect/http";
@@ -17,6 +19,7 @@ import { ServerConfig } from "../../config.ts";
 import { isUnconfirmedDevice, isVerifiedPersonSession } from "../personSession.ts";
 import { deviceAccessChanges, reachableByDevice, withheldFromDevice } from "../deviceGate.ts";
 import { withDeviceHttpGate } from "../deviceGateHttp.ts";
+import { personaChatsPath } from "../personas/chatsPath.ts";
 
 export class RecipeSetupOwner extends Context.Reference<Effect.Effect<boolean>>(
   "banneret/RecipeSetupOwner",
@@ -50,12 +53,31 @@ export const publicThread = (thread: {
 /** Which of `ids` are threads a persona chat delegated to, however deep. */
 export type PersonaDelegates = (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>;
 
+/** Whether a persona chat was ever made on this Hub. True when that cannot be told. */
+const makeAnyPersonaChat = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path))
+    return Effect.succeed(true);
+  return personaChatsPath.pipe(
+    Effect.flatMap((file) => fs.value.exists(file)),
+    Effect.provideService(ServerConfig, config.value),
+    Effect.provideService(Path.Path, path.value),
+    Effect.orElseSucceed(() => true),
+  );
+});
+
+// The ids a delegated thread can have: a provider's subagent, in either form, or a delegated task.
+const delegatedThreadId = /^thread:(?:subagent|provider|delegated-task):/;
+
 /**
- * For a caller that holds only an id: a delegated thread's id is ordinary, so its lineage says
- * whose rule covers it. A lookup that fails counts every id it asked about as delegated.
+ * For a caller that holds only an id: a delegated thread's lineage says whose rule covers it. A Hub
+ * with no persona chat is never asked. A lookup that fails refuses only ids a delegated thread can have.
  */
 export const makePersonaDelegates = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const anyPersonaChat = yield* makeAnyPersonaChat;
   // A thread's lineage never changes, so what its row said is kept. A missing row is asked again.
   const known = new Map<string, boolean>();
   const lookUp = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
@@ -79,7 +101,15 @@ export const makePersonaDelegates = Effect.gen(function* () {
     return found;
   });
   const delegates: PersonaDelegates = (ids) =>
-    lookUp(ids).pipe(Effect.orElseSucceed(() => new Set(ids)));
+    Effect.flatMap(anyPersonaChat, (personas) =>
+      personas
+        ? lookUp(ids).pipe(
+            Effect.orElseSucceed(
+              () => new Set(ids.filter((id) => known.get(id) ?? delegatedThreadId.test(id))),
+            ),
+          )
+        : Effect.succeed(new Set<string>()),
+    );
   return delegates;
 });
 

@@ -18,7 +18,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Semaphore from "effect/Semaphore";
@@ -34,9 +33,10 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import type { PersonaChatContext, PersonaDesk, Refused } from "../relay/Personas.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { withScratchWorkspace } from "../scratchCreation.ts";
-import { readForMemory, workspacesFilePath } from "../Workspaces.ts";
+import { readForMemory } from "../Workspaces.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
 import { type DutyTask, dutyLoopEnabled, dutyRunState, makeDutyLoop } from "./dutyLoop.ts";
+import { personaChatsPath } from "./chatsPath.ts";
 import { installDutyUsage } from "./dutyUsage.ts";
 import { PERSONA_TEMPLATES } from "./templates.ts";
 import { installPersonaTurnGate, revokePersona, type PersonaTurn } from "./turnGate.ts";
@@ -62,14 +62,9 @@ const decodeChats = Schema.decodeUnknownEffect(ChatsFile);
 const encodeChats = Schema.encodeEffect(ChatsFile);
 
 const lock = Semaphore.makeUnsafe(1);
-const chatsPath = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  return path.join(path.dirname(yield* workspacesFilePath), "persona-chats.json");
-});
-
 const readChats = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const file = yield* chatsPath;
+  const file = yield* personaChatsPath;
   if (!(yield* fs.exists(file))) return {} as Record<string, Chat>;
   return (yield* decodeChats(yield* fs.readFileString(file))).chats as Record<string, Chat>;
 });
@@ -78,7 +73,7 @@ const saveChat = (threadId: string, change: (chat: Chat | undefined) => Chat) =>
   lock.withPermits(1)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const file = yield* chatsPath;
+      const file = yield* personaChatsPath;
       const chats = yield* readChats;
       const chat = change(chats[threadId]);
       yield* fs.writeFileString(
