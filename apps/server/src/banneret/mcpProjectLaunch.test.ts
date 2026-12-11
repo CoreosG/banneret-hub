@@ -1,5 +1,5 @@
-// An agent's t3_thread_launch into a registered project, from a thread on a machine where a company
-// claims a repository.
+// An agent's t3_thread_launch into a registered project on a machine where a company claims a
+// repository, from a thread there or from a linked machine.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -59,8 +59,26 @@ const company = (projectKeys: ReadonlyArray<string>) =>
     ],
   });
 
-const launch = (workspaceRoot: string | undefined) =>
-  prepareMcpThreadLaunch(undefined, scope, projectId).pipe(
+// A linked machine's delegate_task arrives as a client call with no thread, and t3_project_create
+// gives a project an `mcp:` id and no folder claim.
+const linkedMachine = {
+  environmentId,
+  thread: undefined,
+  client: {
+    sessionId: "linked-session",
+    label: "Laptop",
+    access: "full-access" as const,
+    linked: true,
+  },
+};
+const createdThere = ProjectId.make("mcp:client:linked-session:created");
+
+const launch = (
+  workspaceRoot: string | undefined,
+  from: Parameters<typeof prepareMcpThreadLaunch>[1] = scope,
+  target = projectId,
+) =>
+  prepareMcpThreadLaunch(undefined, from, target).pipe(
     Effect.provide(
       Layer.mock(ProjectService)({
         getShell: () =>
@@ -68,7 +86,7 @@ const launch = (workspaceRoot: string | undefined) =>
             workspaceRoot === undefined
               ? Option.none()
               : Option.some({
-                  id: projectId,
+                  id: target,
                   title: "New app",
                   workspaceRoot,
                   repositoryIdentity: null,
@@ -93,6 +111,45 @@ it.live("launches into a new project that has no Git remote", () =>
     const root = yield* folder;
     yield* git(root, ["init", "--quiet"]);
     expect(yield* launch(root)).toHaveProperty("launchThread");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("a linked machine launches into a project it created there with no Git remote", () =>
+  Effect.gen(function* () {
+    yield* company([claimedRepo]);
+    const root = yield* folder;
+    yield* git(root, ["init", "--quiet"]);
+    expect(yield* launch(root, linkedMachine, createdThere)).toHaveProperty("launchThread");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+const cloneOf = (repository: string) =>
+  Layer.mock(ProjectEnrichmentService)({
+    readRepositoryIdentity: () =>
+      Effect.succeed({
+        canonicalKey: `github.com/example/${repository}`,
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: `https://github.com/example/${repository}.git`,
+        },
+      }),
+  });
+
+it.live("a linked machine launches into a clone it created there that nobody claims", () =>
+  Effect.gen(function* () {
+    yield* company([claimedRepo]);
+    const prepared = launch(yield* folder, linkedMachine, createdThere);
+    expect(yield* prepared.pipe(Effect.provide(cloneOf("other")))).toHaveProperty("launchThread");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("refuses a new clone of a company's repository until its folder is assigned", () =>
+  Effect.gen(function* () {
+    yield* company([claimedRepo]);
+    const prepared = launch(yield* folder, linkedMachine, createdThere);
+    const failure = yield* Effect.flip(prepared.pipe(Effect.provide(cloneOf("company"))));
+    expect(failure.message).toContain("a company claims its repository but not this folder");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
