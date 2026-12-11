@@ -1,4 +1,4 @@
-export { useWorkspaceScopedProjects as useScope } from "./useWorkspaceScopedProjects";
+export { useSidebarWorkspaceProjects as useScope } from "./useWorkspaceScopedProjects";
 // Banneret Hub: the sidebar's project snapshots. No project is per machine: every scratch root a
 // machine has (its home, T3 Code's old one, an earlier install's) shares one group named
 // "No project · <machine>", never a folder path. This machine's group comes first.

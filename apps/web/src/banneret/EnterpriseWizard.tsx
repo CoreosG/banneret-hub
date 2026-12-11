@@ -54,8 +54,11 @@ import {
 } from "./enrolmentStore";
 import { deleteWorkspace, effectiveWorkspaceId } from "./workspaces.logic";
 import {
+  chosenRows,
+  confirmUnaskedShares,
   ProjectChecklist,
   usePickableProjectGroups,
+  withRow,
   WorkspaceKindChoice,
   workspaceIdsOfGroup,
   workspaceWithProjects,
@@ -477,6 +480,8 @@ function ProjectStep(props: {
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const [matched, setMatched] = useState<ReadonlySet<string> | null>(null);
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  /** Rows the person chose to share with this company. */
+  const [shared, setShared] = useState<ReadonlySet<string>>(new Set());
   const remoteUrls = remoteUrlsOf(groups.flatMap((group) => group.memberProjects));
   const remoteKey = remoteUrls.join("\n");
   const { environmentId, relayOrigin } = props.target;
@@ -520,17 +525,19 @@ function ProjectStep(props: {
       .map((group) => group.projectKey),
   );
 
-  const save = () => {
+  const save = async () => {
     if (workspace === null) return;
-    void saveWorkspaces(
-      workspaceWithProjects({
-        workspaces,
-        workspace,
-        groups,
-        changes,
-        now: new Date().toISOString(),
-      }),
-    );
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace,
+      groups,
+      changes,
+      shared,
+      now: new Date().toISOString(),
+    });
+    const chosen = chosenRows(changes, shared);
+    if (!(await confirmUnaskedShares({ workspaces, changed, groups, chosen }))) return;
+    void saveWorkspaces(changed);
     switchWorkspace(workspace.id);
     props.onClose();
   };
@@ -570,13 +577,17 @@ function ProjectStep(props: {
           onToggle={(projectKey, checked) =>
             setToggled((previous) => new Map(previous).set(projectKey, checked))
           }
+          shared={shared}
+          onShare={(projectKey, share) =>
+            setShared((previous) => withRow(previous, projectKey, share))
+          }
         />
       </div>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={props.onClose}>
           Later
         </Button>
-        <Button type="button" disabled={workspace === null} onClick={save}>
+        <Button type="button" disabled={workspace === null} onClick={() => void save()}>
           Save projects
         </Button>
       </div>

@@ -21,13 +21,16 @@ import {
   notSignedInWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
+  newlySharedProjects,
+  projectOwnership,
+  sidebarProjectsForWorkspace,
   resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
   workspaceIdForProject,
   workspaceProjectKey,
 } from "./workspaces.logic";
-import { workspaceWithProjects } from "./WorkspaceProjectPicker";
+import { projectRowText, workspaceWithProjects } from "./WorkspaceProjectPicker";
 import { claimNewProject } from "./claimNewProject";
 import { useWorkspacesStore } from "./workspacesStore";
 
@@ -562,8 +565,8 @@ describe("a folder and its repository claimed by two workspaces", () => {
 
   it.each([
     ["solo", [minePath]],
-    // The company also claims the folder of the checkout it shows, and not the one Solo holds.
-    ["company", [theirsPath, repoKey]],
+    // The folder of the checkout the company shows stays unshared: nobody chose Share.
+    ["company", [repoKey]],
   ])("moves nothing when %s saves without a change", (id, keys) => {
     for (const changes of [[], [["group", true]]] as [string, boolean][][]) {
       const changed = save(id, changes);
@@ -571,6 +574,20 @@ describe("a folder and its repository claimed by two workspaces", () => {
       expect(changed[0]?.projectKeys).toEqual(keys);
       expect(owners([company(), solo], changed)).toEqual(["solo", "company"]);
     }
+  });
+
+  it("claims the folder a company only shows once its row is chosen to Share", () => {
+    const workspaces = resolveWorkspaces([company(), solo]);
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces.find((entry) => entry.id === "company")!,
+      groups,
+      changes: new Map(),
+      shared: new Set(["group"]),
+      now,
+    });
+    expect(changed[0]?.projectKeys).toEqual([theirsPath, repoKey]);
+    expect(owners([company(), solo], changed)).toEqual(["solo", "company"]);
   });
 
   it("does not claim a folder the company released when it saves", () => {
@@ -583,7 +600,7 @@ describe("a folder and its repository claimed by two workspaces", () => {
       changes: new Map(),
       now,
     });
-    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[repoKey]]);
     expect(owners([released], changed)).toEqual(["company", null]);
   });
 
@@ -606,7 +623,7 @@ describe("a folder and its repository claimed by two workspaces", () => {
       changes: new Map([[theirs.id, false]]),
       now,
     });
-    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[repoKey]]);
     expect(owners([company()], changed)).toEqual(["company", null]);
   });
 
@@ -626,6 +643,105 @@ describe("a folder and its repository claimed by two workspaces", () => {
     });
     expect(owners([...useWorkspacesStore.getState().local])).toEqual(["company", null]);
     useWorkspacesStore.setState({ local: [] });
+  });
+});
+
+describe("one row per checkout", () => {
+  const mine = project("mine", { repo: "github.com/example/shared" });
+  const theirs = project("theirs", { repo: "github.com/example/shared" });
+  const [repoKey, minePath] = projectIdentityKeys(mine) as [string, string];
+  const theirsPath = projectIdentityKeys(theirs)[1]!;
+  const rows = [mine, theirs].map(
+    (member) => ({ projectKey: member.id, memberProjects: [member] }) as never,
+  );
+  const now = "2026-11-26T13:00:00.000Z";
+  const company = workspace({
+    id: "company",
+    kind: "enterprise",
+    relay: { origin: "https://relay.example", displayName: "Company" },
+  });
+  const tick = (workspaces: BanneretWorkspace[], ...ids: string[]) =>
+    workspaceWithProjects({
+      workspaces,
+      workspace: workspaces.find((entry) => entry.id === "company")!,
+      groups: rows,
+      changes: new Map(ids.map((id) => [id, true])),
+      now,
+    });
+  const owners = (workspaces: BanneretWorkspace[]) =>
+    [mine, theirs].map((entry) => projectOwnership(entry, workspaces)?.id);
+
+  it("shares only the ticked checkout of a repository", () => {
+    const changed = tick([company], mine.id);
+    expect(changed[0]?.projectKeys).toEqual([minePath]);
+    expect(owners(resolveWorkspaces([company], changed))).toEqual(["company", undefined]);
+  });
+
+  it("claims the repository once every checkout of it is ticked", () => {
+    expect(tick([company], mine.id, theirs.id)[0]?.projectKeys).toEqual([
+      minePath,
+      theirsPath,
+      repoKey,
+    ]);
+  });
+
+  it("leaves the other checkout in the Solo workspace that held the repository", () => {
+    const solo = workspace({ id: "solo", projectKeys: [repoKey] });
+    const changed = tick([company, solo], mine.id);
+    expect(owners(resolveWorkspaces([company, solo], changed))).toEqual(["company", "solo"]);
+  });
+
+  it("names the projects a delete would share without being asked", () => {
+    const holdsFolder = { ...company, projectKeys: [theirsPath] };
+    const solo = workspace({ id: "solo", projectKeys: [repoKey] });
+    const before = resolveWorkspaces([holdsFolder, solo]);
+    expect(projectOwnership(theirs, before)).toBeNull();
+    const changed = deleteWorkspace(
+      before.find((entry) => entry.id === "solo")!,
+      before,
+      now,
+    );
+    expect(
+      newlySharedProjects([mine, theirs], before, changed).map(({ project }) => project.id),
+    ).toEqual([theirs.id]);
+  });
+
+  it("shows a project of unclear ownership in Default too", () => {
+    const workspaces = [
+      { ...company, projectKeys: [repoKey] },
+      workspace({ id: "solo", projectKeys: [minePath] }),
+    ];
+    expect(filterProjectsForWorkspace([mine, theirs], workspaces, null)).toEqual([]);
+    // The server counts both claims against each checkout, so both can be fixed from Default.
+    expect(sidebarProjectsForWorkspace([mine, theirs], workspaces, null)).toEqual([mine, theirs]);
+    expect(sidebarProjectsForWorkspace([mine, theirs], workspaces, "company")).toEqual([theirs]);
+    expect(sidebarProjectsForWorkspace([mine, theirs], workspaces, "solo")).toEqual([mine]);
+  });
+
+  it("says where a row is only when its title or repository is not its own", () => {
+    const row = (id: string, title: string, repositoryIdentity: Project["repositoryIdentity"]) =>
+      ({
+        projectKey: id,
+        title,
+        workspaceRoot: `/projects/${id}`,
+        environmentId: "local",
+        repositoryIdentity,
+        memberProjects: [{ environmentId: "local", environmentLabel: "Desk" }],
+      }) as never;
+    const text = projectRowText([
+      row("a", "Site", mine.repositoryIdentity),
+      row("b", "Site test clone", theirs.repositoryIdentity),
+      row("c", "Notes", null),
+      row("d", "notes", null),
+      row("e", "Tools", null),
+    ]);
+    expect([...text.values()].map((entry) => entry.where)).toEqual([
+      "Desk · /projects/a",
+      "Desk · /projects/b",
+      "Desk · /projects/c",
+      "Desk · /projects/d",
+      null,
+    ]);
   });
 });
 

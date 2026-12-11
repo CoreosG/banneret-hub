@@ -4,6 +4,7 @@ import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-
 import {
   DEFAULT_WORKSPACE_LABEL,
   mergeBanneretWorkspaces,
+  uncontestedWorkspaceOwnerOfKeys,
   withWorkspaceClaims,
   workspaceOwnerOfKeys,
   workspaceOwnersByKey,
@@ -37,6 +38,41 @@ export function workspaceProjectKey(project: ProjectIdentity): string {
 export function projectIdentityKeys(project: ProjectIdentity): string[] {
   const path = `path:${derivePhysicalProjectKey(project)}`;
   return project.repositoryIdentity ? [workspaceProjectKey(project), path] : [path];
+}
+
+/** The same two keys by name, as `moveProjectFolderClaim` and the server read them. */
+export function projectClaimKeys(project: ProjectIdentity) {
+  return {
+    folder: `path:${derivePhysicalProjectKey(project)}`,
+    repo: project.repositoryIdentity ? workspaceProjectKey(project) : undefined,
+  };
+}
+
+/** The one workspace the server takes a project to be in: null when it cannot tell. */
+export function projectOwnership(
+  project: ProjectIdentity,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+) {
+  return uncontestedWorkspaceOwnerOfKeys(
+    workspaceOwnersByKey(workspaces),
+    projectIdentityKeys(project),
+  );
+}
+
+/** The projects no company has before `changed` is saved, and one has after. */
+export function newlySharedProjects<TProject extends ProjectIdentity>(
+  projects: ReadonlyArray<TProject>,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+  changed: ReadonlyArray<BanneretWorkspace>,
+) {
+  const after = mergeBanneretWorkspaces(workspaces, changed);
+  return projects.flatMap((project) => {
+    const workspace = projectOwnership(project, after);
+    return workspace?.kind === "enterprise" &&
+      projectOwnership(project, workspaces)?.id !== workspace.id
+      ? [{ project, workspace }]
+      : [];
+  });
 }
 
 /**
@@ -256,6 +292,26 @@ export function filterThreadsForWorkspace<
     return (project ? workspaceIdForThread(thread, project, workspaces, owners) : null) === active;
   });
   return visible.length === threads.length ? threads : visible;
+}
+
+/**
+ * The sidebar's projects: the workspace's own, and in Default also each project whose ownership is
+ * unclear, so it can be moved from there.
+ */
+export function sidebarProjectsForWorkspace<TProject extends Project>(
+  projects: ReadonlyArray<TProject>,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+  activeId: ActiveWorkspaceId,
+): ReadonlyArray<TProject> {
+  const shown = filterProjectsForWorkspace(projects, workspaces, activeId);
+  if (workspaces.length === 0 || effectiveWorkspaceId(activeId, workspaces) !== null) return shown;
+  const unclear = projects.filter(
+    (project) =>
+      !isWorkspaceScratch(project) &&
+      !shown.includes(project) &&
+      projectOwnership(project, workspaces) === null,
+  );
+  return unclear.length ? [...shown, ...unclear] : shown;
 }
 
 /**

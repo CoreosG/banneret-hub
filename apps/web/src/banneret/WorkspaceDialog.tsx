@@ -22,8 +22,11 @@ import { LeavePanel, MachinesPanel } from "./MachinesDialog";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { deleteWorkspace, effectiveWorkspaceId, notSignedInWorkspaces } from "./workspaces.logic";
 import {
+  chosenRows,
+  confirmUnaskedShares,
   ProjectChecklist,
   usePickableProjectGroups,
+  withRow,
   WorkspaceKindChoice,
   workspaceIdsOfGroup,
   workspaceWithProjects,
@@ -140,6 +143,8 @@ function WorkspaceEditor(props: {
   const [name, setName] = useState(editing?.name ?? "");
   // Only the rows the person touched: the rest follow the workspaces, also when they load late.
   const [changes, setChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
+  /** Rows the person chose to share with this company. */
+  const [shared, setShared] = useState<ReadonlySet<string>>(new Set());
   const held = (group: SidebarProjectSnapshot) =>
     editing !== null && workspaceIdsOfGroup(group, workspaces).includes(editing.id);
   const selection = new Set(
@@ -153,6 +158,7 @@ function WorkspaceEditor(props: {
     setSelectedId(workspace.id);
     setName(workspace.name);
     setChanges(new Map());
+    setShared(new Set());
     setConfirmingDelete(false);
   };
 
@@ -181,7 +187,7 @@ function WorkspaceEditor(props: {
   }
 
   const trimmedName = name.trim();
-  const save = () => {
+  const save = async () => {
     if (trimmedName.length === 0) return;
     const now = new Date().toISOString();
     const workspace: BanneretWorkspace = editing ?? {
@@ -191,15 +197,17 @@ function WorkspaceEditor(props: {
       projectKeys: [],
       updatedAt: now,
     };
-    void saveWorkspaces(
-      workspaceWithProjects({
-        workspaces,
-        workspace: { ...workspace, name: trimmedName },
-        groups,
-        changes,
-        now,
-      }),
-    );
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: { ...workspace, name: trimmedName },
+      groups,
+      changes,
+      shared,
+      now,
+    });
+    const chosen = chosenRows(changes, shared);
+    if (!(await confirmUnaskedShares({ workspaces, changed, groups, chosen }))) return;
+    void saveWorkspaces(changed);
     // A new workspace becomes active. An edit can take the open chat's project out of the active
     // one, and switching to it again leaves that chat.
     switchWorkspace(
@@ -209,9 +217,11 @@ function WorkspaceEditor(props: {
     );
     props.onClose();
   };
-  const remove = () => {
+  const remove = async () => {
     if (editing === null) return;
-    void saveWorkspaces(deleteWorkspace(editing, currentWorkspaces(), new Date().toISOString()));
+    const changed = deleteWorkspace(editing, currentWorkspaces(), new Date().toISOString());
+    if (!(await confirmUnaskedShares({ workspaces, changed, groups, chosen: new Set() }))) return;
+    void saveWorkspaces(changed);
     switchWorkspace(
       effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces()),
     );
@@ -223,7 +233,7 @@ function WorkspaceEditor(props: {
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-        save();
+        void save();
       }}
     >
       <DialogHeader>
@@ -274,6 +284,10 @@ function WorkspaceEditor(props: {
               onToggle={(projectKey, checked) =>
                 setChanges((previous) => new Map(previous).set(projectKey, checked))
               }
+              shared={shared}
+              onShare={(projectKey, share) =>
+                setShared((previous) => withRow(previous, projectKey, share))
+              }
             />
           </div>
         </div>
@@ -284,7 +298,7 @@ function WorkspaceEditor(props: {
             className="sm:mr-auto"
             type="button"
             variant={confirmingDelete ? "destructive" : "destructive-outline"}
-            onClick={() => (confirmingDelete ? remove() : setConfirmingDelete(true))}
+            onClick={() => (confirmingDelete ? void remove() : setConfirmingDelete(true))}
           >
             {confirmingDelete ? "Delete and return projects to Default" : "Delete workspace"}
           </Button>
