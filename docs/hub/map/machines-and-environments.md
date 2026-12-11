@@ -278,6 +278,11 @@ such as build output or `.env` copies, are removed with the worktree, as Git tre
 on the remote and on the local branch [guard.ts:15-38]. A squash-merged pull request whose remote branch was deleted
 leaves commits that no remote-tracking ref holds, so that worktree is kept.
 
+**Submodules.** Git removes a worktree with submodules only with `--force`, which skips its own look for unsaved
+work. So right before that, the worktree and each checked-out submodule are looked at again, and a deinitialized
+submodule folder that holds files keeps the worktree under every setting [apps/server/src/banneret/worktrees/guard.ts]
+[apps/server/src/storageCleanup.ts].
+
 **When it is checked.** While cleanup picks what to remove, again under the workspace lease, and right before
 `git clean` or deleting a scratch folder. Under **Edited tracked files** `git clean` deletes ignored files only,
 so a file created after the last check stays and `git worktree remove` refuses
@@ -410,11 +415,9 @@ Remove flow:
   real processes only where the tests run on a Mac. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
 - The Windows running-process check is off by default and never sees open files: automatic cleanup there can meet
   a file a program holds open and stop partway through deleting a clean, pushed worktree.
-- A removal of a worktree with submodules uses `--force`, so a file created just after its last check is not
-  protected. [apps/server/src/storageCleanup.ts:1920-1928]
 - The settings schema's own default for each removal rule is off [packages/contracts/src/settings.ts:1376-1388], so
-  a rule returned to that default is off, not the shipped value.
-- `docs/user/project-settings.md` says cleanup is off by default.
+  a rule returned to that default is off, not the shipped value. The shipped values are written once, and changing
+  the schema would turn cleanup back on for everyone who had turned it off.
 - `docs/banneret/enterprise.md:434-436` says an Enterprise workspace refuses agent links between machines of
   different owners. No code does this.
 - `sandbox` is always off from a personal server. No relay publishes the signed machine policy yet:

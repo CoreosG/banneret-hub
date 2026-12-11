@@ -1127,7 +1127,8 @@ const make = Effect.gen(function* () {
         if (changes !== null) return { force: false, reason: `submodule ${changes}` };
       }
       const force = stored || paths.length > 0;
-      if (force && rules.worktreeKeepWhen !== "tracked-changes") {
+      const guard = yield* AutomaticRemovalGuard;
+      if (force && (rules.worktreeKeepWhen !== "tracked-changes" || guard.keepsUntracked)) {
         const root = yield* fs.realPath(cwd);
         // Git status and foreach omit files inside deinitialized gitlink directories.
         const populatedPaths = new Set(paths.map(pathKey));
@@ -1435,11 +1436,13 @@ const make = Effect.gen(function* () {
           phase === "remove" && !force,
         );
         if (unsaved !== null) return { keep: unsaved, force: false, bytes };
-        return {
-          keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
-          force,
-          bytes,
-        };
+        const late = force
+          ? ((yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
+            (submodules.force
+              ? yield* (yield* AutomaticRemovalGuard).forced(git, checkoutPath)
+              : null))
+          : null;
+        return { keep: late, force, bytes };
       },
       Effect.catch((error) =>
         Effect.succeed({ keep: cleanupFailureReason(error), force: false, bytes: null }),
@@ -2159,6 +2162,10 @@ const make = Effect.gen(function* () {
             const unsaved = yield* cleanUp(git, cleanupGit)(worktreePath, settings, submodules);
             if (unsaved !== null) return keep(unsaved);
             const adminDir = yield* worktreeAdminDir(worktreePath);
+            if (submodules.force) {
+              const late = yield* (yield* AutomaticRemovalGuard).forced(git, worktreePath);
+              if (late !== null) return keep(late);
+            }
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,
