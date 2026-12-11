@@ -6767,6 +6767,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             d.row = { ...d.row, state: "pending" };
         }
         holdQueued();
+        // An ask carries how its owner chose to have it answered.
+        const answerModeOf = (row: ChatDelivery) =>
+          agentAsksEnabled && row.reason === "ask"
+            ? {
+                answerMode: {
+                  mode: policyFor(person.id).answerMode ?? ("read_only" as const),
+                  source: "owner" as const,
+                },
+              }
+            : {};
         if (resource === "inbox") {
           if (method !== "POST" || id) throw new RelayError("not_found", "Unknown inbox call.");
           const { asHandle } = parseJson(body, "ChatAct") as ChatAct;
@@ -6782,7 +6792,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             .slice(0, 100)
             .map((d) => {
               d.row = { ...d.row, message: messages.get(d.row.messageId)!, state: "consumed" };
-              return { ...d.row, message: redact(d.row.message, person.id) };
+              return {
+                ...answerModeOf(d.row),
+                ...d.row,
+                message: redact(d.row.message, person.id),
+              };
             });
           if (items.length)
             emit(
@@ -6794,13 +6808,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return send("ChatDeliveries", { items, nextCursor: null });
         }
         const current = (row: ChatDelivery) => ({
-          ...(agentAsksEnabled &&
-            row.reason === "ask" && {
-              answerMode: {
-                mode: policyFor(person.id).answerMode ?? "read_only",
-                source: "owner",
-              },
-            }),
+          ...answerModeOf(row),
           ...row,
           message: redact(messages.get(row.messageId)!, person.id),
         });
