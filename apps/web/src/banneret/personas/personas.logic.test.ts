@@ -3,6 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   bundleTools,
+  delegationDraft,
+  delegationsFrom,
+  delegationText,
   isBundleSettings,
   toolText,
   dutyLine,
@@ -234,5 +237,34 @@ describe("a persona's bundle as it is edited", () => {
       false,
       false,
     ]);
+  });
+});
+
+describe("what a persona may delegate", () => {
+  const delegation = {
+    permission: "merge.approve",
+    conditions: [
+      { kind: "checks_passed" as const },
+      { kind: "requester_role" as const, role: "staff" },
+    ],
+  };
+
+  it("keeps every condition through the editor", () => {
+    expect(delegationsFrom([delegationDraft(delegation)])).toEqual([delegation]);
+  });
+
+  it("saves no list with an unnamed or repeated permission", () => {
+    const draft = delegationDraft(delegation);
+    expect(delegationsFrom([{ ...draft, permission: " " }])).toBeNull();
+    expect(delegationsFrom([draft, { ...draft, permission: " merge.approve " }])).toBeNull();
+  });
+
+  it("reads as a sentence", () => {
+    expect(delegationText(delegation, () => "Staff")).toBe(
+      "merge.approve · only while checks pass and the requester has the Staff role",
+    );
+    expect(delegationText({ permission: "deploy.run", conditions: [] }, String)).toBe(
+      "deploy.run · no conditions",
+    );
   });
 });
