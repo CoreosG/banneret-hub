@@ -1757,6 +1757,30 @@ it("offers Wake and shows usage only for a person the relay allows it for, with 
   await expect.element(panel.getByRole("button", { name: /^Wake / })).not.toBeInTheDocument();
 });
 
+it("shows usage a person starts sharing once the window is back, without a reload", async () => {
+  using stack = new DisposableStack();
+  const { screen } = await openPeople(stack);
+  await using _screen = screen;
+  personMachine.controls = { ...personMachine.controls, p_cy: { canWake: false } };
+  await openPanel("cy-example");
+  const panel = page.getByTestId("person-panel");
+  await expect.element(panel.getByRole("heading", { name: "cy-example" })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Usage" })).not.toBeInTheDocument();
+
+  // cy-example turns sharing on; their next heartbeat carries the usage.
+  personMachine.controls = {
+    ...personMachine.controls,
+    p_cy: {
+      canWake: false,
+      usage: [{ provider: "claude", window: "5h", usedPercent: 12, resetsAt: null }],
+    },
+  };
+  window.dispatchEvent(new Event("focus"));
+  await expect
+    .element(panel.getByRole("meter", { name: "Claude · 5-hour usage" }))
+    .toHaveAttribute("aria-valuenow", "12");
+});
+
 it("says why a wake was refused, and a retry is the same message", async () => {
   using stack = new DisposableStack();
   const { screen } = await openPeople(stack, "Their agent is not connected.");

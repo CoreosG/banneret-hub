@@ -588,11 +588,52 @@ describe("BanneretFacts heartbeat", () => {
     ).pipe(onFreshHub(world));
   });
 
+  it.live(
+    "sends no usage until the person turns sharing on, and stops when they turn it off",
+    () => {
+      const world = emptyWorld();
+      world.providers = [
+        claude(readings([{ id: "five_hour", kind: "session", label: "S", usedPercent: 42 }])),
+      ];
+      return withFake((fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const office = (yield* (yield* Enrolment.BanneretEnrolment).relay(focus.origin))!;
+          // Never saved: the form shows the box unticked, so nothing is shared.
+          yield* waitFor(
+            Effect.sync(() => factsBodies(relay).length),
+            (count) => count >= 2,
+          );
+          expect(factsBodies(relay).every((body) => body.usage === undefined)).toBe(true);
+          expect(factsBodies(relay).every((body) => body.machine.shareUsage === false)).toBe(true);
+
+          yield* office.officeEdit({ kind: "sharing", share: "agents_only", shareUsage: true });
+          yield* waitForFacts(relay, (body) => body.usage !== undefined);
+
+          // A hidden machine shares nothing, even with the box saved as ticked.
+          yield* office.officeEdit({ kind: "sharing", share: "hidden", shareUsage: true });
+          const hidden = yield* waitForFacts(relay, (body) => body.machine.share === "hidden");
+          expect(hidden.usage).toBeUndefined();
+          expect(hidden.machine.shareUsage).toBe(false);
+
+          yield* office.officeEdit({ kind: "sharing", share: "agents_only", shareUsage: false });
+          relay.requests.length = 0;
+          const off = yield* waitForFacts(relay, () => true);
+          expect(off.usage).toBeUndefined();
+          expect(off.machine.shareUsage).toBe(false);
+        }).pipe(onFreshHub(world)),
+      );
+    },
+  );
+
   it.live("sends usage only when a reading is available, and only of the owner's logins", () => {
     const world = emptyWorld();
     return withFake((fake, relay) =>
       Effect.gen(function* () {
         yield* join(fake, relay);
+        const office = (yield* (yield* Enrolment.BanneretEnrolment).relay(focus.origin))!;
+        yield* office.officeEdit({ kind: "sharing", share: "agents_only", shareUsage: true });
+        relay.requests.length = 0;
         const first = yield* waitForFacts(relay, () => true);
         expect(first.usage).toBeUndefined();
 
