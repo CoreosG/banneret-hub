@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import { FIRST_DEVICE_CHANGES_WS_METHOD, type EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 
 export const FIRST_DEVICE_COMMAND = "banneret device confirm-first";
@@ -12,7 +12,11 @@ const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime
   idleTtlMs: 0,
 });
 
-export function useFirstDeviceStatus(environmentId: EnvironmentId) {
-  const snapshot = useAtomValue(changes({ environmentId, input: {} }));
+const noMachine = Atom.make(AsyncResult.initial<never, never>());
+
+export function useFirstDeviceStatus(environmentId: EnvironmentId | null) {
+  const snapshot = useAtomValue(
+    environmentId === null ? noMachine : changes({ environmentId, input: {} }),
+  );
   return AsyncResult.isSuccess(snapshot) ? snapshot.value : null;
 }

@@ -112,11 +112,17 @@ export function threadErrorText(error: string, resolve: M = mFallback): string {
 /** The thread is company work and this device is not confirmed. The web app shows how to confirm. */
 export const DEVICE_UNCONFIRMED_ERROR = "Confirm this device to open this thread.";
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+// The person confirms from another device, so nothing tells this one when to ask again.
+const DEVICE_UNCONFIRMED_RETRY_DELAY = "5 seconds";
+
+function isDeviceUnconfirmed(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return isAuthorizationError(error) && error.code === "device_unconfirmed";
+}
 
 function formatThreadError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  if (isAuthorizationError(error) && error.code === "device_unconfirmed")
-    return DEVICE_UNCONFIRMED_ERROR;
+  if (isDeviceUnconfirmed(cause)) return DEVICE_UNCONFIRMED_ERROR;
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : THREAD_SYNC_ERROR;
@@ -1631,6 +1637,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
+          // Unlike other authorization refusals, this one ends without a new session.
+          if (isDeviceUnconfirmed(cause)) {
+            yield* Effect.sleep(DEVICE_UNCONFIRMED_RETRY_DELAY);
+            yield* Queue.offer(resubscribes, undefined);
+          }
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),

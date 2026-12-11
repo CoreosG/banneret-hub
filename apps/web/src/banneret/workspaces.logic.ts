@@ -12,6 +12,7 @@ import {
   type ThreadId,
   UNASSIGNED_SCRATCH_OWNER,
   repositoryGroupingKeyOf,
+  type BanneretEnrolmentView,
   type BanneretWorkspace,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -192,6 +193,31 @@ export function effectiveWorkspaceId(
   workspaces: ReadonlyArray<BanneretWorkspace>,
 ): ActiveWorkspaceId {
   return workspaces.some((workspace) => workspace.id === activeId) ? activeId : null;
+}
+
+/**
+ * The machine whose enrolment with this relay asks for device confirmation: the primary one when
+ * it does, else the first. Null when none does.
+ */
+export function machineAskingConfirmation(
+  enrolments: Readonly<
+    Record<
+      string,
+      ReadonlyArray<Pick<BanneretEnrolmentView, "relayOrigin" | "state" | "safeguards">>
+    >
+  >,
+  relayOrigin: string | undefined,
+  primary: EnvironmentId | null,
+): EnvironmentId | null {
+  const asks = (id: string) =>
+    enrolments[id]?.some(
+      (view) =>
+        view.relayOrigin === relayOrigin &&
+        view.state === "configured" &&
+        view.safeguards?.deviceConfirmation === true,
+    ) === true;
+  if (primary !== null && asks(primary)) return primary;
+  return (Object.keys(enrolments).find(asks) as EnvironmentId | undefined) ?? null;
 }
 
 type ScratchThread = {
