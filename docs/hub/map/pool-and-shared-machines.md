@@ -133,7 +133,9 @@ after the probe. The relay carries the endpoint address and certificate pin. It 
 Live outside chat is off until Hub and the pool host are configured with a root-controlled
 attended proof signed by that host for the running Hub version and the attended run. A person
 opens an outside chat from a running booking. Claude starts in an empty local directory with its
-built-in tools off. Its sandbox file tools and command tool use one signed operation per TLS
+built-in tools off. The chat header says "Your machine runs the agent. Keep it connected."
+[apps/web/src/banneret/OutsideChat.tsx].
+Its sandbox file tools and command tool use one signed operation per TLS
 challenge. Commands and writes require approval each time. Plan mode permits reads only. Outside
 tools require a turn sent by a verified person. Booking notices do not start outside turns. The
 host tracks active tool calls for idle expiry. Disconnecting leaves the chat and booking in place
@@ -551,8 +553,9 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- A sandbox on a personal host gets no sign-ins, and an outside chat does not say "Keep it connected" (the booking
-  card does) → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3, O12.
+- A sandbox on a personal host gets no sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
+- In a narrow window the outside chat's header cuts its second line short, which can cut the connection sentence →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) O12.
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
 - Seat port range, UID range and host paths are fixed in the host kit → no PRD.
 
