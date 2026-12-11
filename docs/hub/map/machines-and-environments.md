@@ -156,7 +156,7 @@ One reading and one judgement serve the sidebar warning and the Machines dialog
   person's own slice warns only against a pool's thresholds.
 - macOS and Windows have no cgroup limits; the dialog shows the host's memory, disk and CPU cores instead. On Windows,
   a field with no reading says "Not available on Windows". Memory, CPU and I/O pressure are among them, so only disk
-  space can warn there.
+  space can warn there. **Show largest folders** is disabled there and says the same.
 
 Shared-machine pressure and quotas are POOL's [pool-and-shared-machines.md](pool-and-shared-machines.md).
 

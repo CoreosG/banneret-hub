@@ -1999,18 +1999,20 @@ describe("v2 run and attempt history", () => {
         timelineEntries: [
           message("prompt-1", "user", null, 0),
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
+          // The last command starts early and is still running when the user stops it.
           work("stopped-work-1", "turn-1", 2),
           work("stopped-work-2", "turn-1", 4),
-          interrupt("run_interrupt_result", 5),
-          message("prompt-2", "user", null, 10),
-          work("next-work", "turn-2", 12),
-          message("next-reply", "assistant", "turn-2", 14),
+          work("stopped-work-3", "turn-1", 5),
+          interrupt("run_interrupt_result", 87),
+          message("prompt-2", "user", null, 90),
+          work("next-work", "turn-2", 92),
+          message("next-reply", "assistant", "turn-2", 94),
         ],
         latestRun: {
           runId: "turn-2" as never,
           status: "completed",
-          startedAt: time(10),
-          completedAt: time(14),
+          startedAt: time(90),
+          completedAt: time(94),
         },
         isWorking: false,
         turnDiffSummaries: [],
@@ -2022,7 +2024,7 @@ describe("v2 run and attempt history", () => {
       expect(foldedRunIds).toContain("turn-1");
       expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
       expect(rows.find((row) => row.id === "turn-fold:turn-1")).toMatchObject({
-        label: "You stopped after 4s",
+        label: "You stopped after 1m 27s",
       });
     },
   );

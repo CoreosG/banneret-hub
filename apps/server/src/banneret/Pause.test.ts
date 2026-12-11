@@ -1,17 +1,51 @@
 import { Features } from "./Features.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { type BanneretEnrolmentView, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  type BanneretEnrolmentView,
+  CommandId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   ThreadManagementService,
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { makePause } from "./Pause.ts";
 import { admission, chatDeliveryKey, makePauseStore } from "./PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
@@ -637,4 +671,199 @@ it.effect("cancels the force stop when Pause is released during the grace period
       expect(forceStopped).toEqual([]);
     }),
   ),
+);
+
+// The real orchestration stack, with a provider that hangs on Stop.
+it.effect("ends a run whose provider ignores Stop, and closes its session, after 30 seconds", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("pause-force-stop");
+    const driver = ProviderDriverKind.make("codex");
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+    const interrupted = yield* Deferred.make<void>();
+    const closed: ProviderSessionId[] = [];
+    const killed: string[] = [];
+    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId,
+      driver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: ({ providerSessionId }) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(providerSessionId)));
+          return {
+            instanceId,
+            driver,
+            providerSessionId,
+            providerSession: {
+              id: providerSessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd,
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(events),
+            ensureThread: ({ threadId }) =>
+              Effect.succeed({
+                id: ProviderThreadId.make(`provider-thread:${threadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (turn) =>
+              Queue.offer(events, {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: {
+                  id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                  providerThreadId: turn.providerThread.id,
+                  nodeId: turn.rootNodeId,
+                  runAttemptId: turn.attemptId,
+                  nativeTurnRef: { driver, nativeId: "native-turn", strength: "strong" },
+                  ordinal: turn.providerTurnOrdinal,
+                  status: "running",
+                  startedAt: now,
+                  completedAt: null,
+                },
+              }),
+            // Never answers, and never reports the turn as ended.
+            interruptTurn: () =>
+              Deferred.succeed(interrupted, undefined).pipe(Effect.andThen(Effect.never)),
+            steerTurn: () => Effect.die("unused"),
+            respondToRuntimeRequest: () => Effect.die("unused"),
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+          };
+        }),
+    };
+    const database = SqlitePersistence.layerMemory;
+    const stack = ThreadManagement.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          database,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(database),
+          ),
+          EventStore.layer.pipe(Layer.provide(database)),
+          EffectOutbox.layer.pipe(Layer.provide(database)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "pause-force-stop" },
+            ProviderAdapterRegistry.layerFromAdapters([adapter]),
+            { databaseLayer: database, runEffectWorker: false },
+          ),
+        ),
+      ),
+      Layer.provideMerge(ServerSettings.layerTest()),
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(database))),
+      Layer.provide(
+        Layer.succeed(AgentScope, {
+          ...AgentScope.defaultValue(),
+          kill: (threadId) => Effect.sync(() => (killed.push(threadId), false)),
+        }),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threads = yield* ThreadManagementService;
+      const threadId = ThreadId.make("thread:pause-force-stop");
+      const run = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map((projection) => projection.runs[0]!));
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:pause-force-stop"),
+        threadId,
+        projectId: ProjectId.make("project:pause-force-stop"),
+        title: "Ignores Stop",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const turnRunning = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send:pause-force-stop"),
+        threadId,
+        messageId: MessageId.make("message:pause-force-stop"),
+        text: "work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(turnRunning);
+      const session = (yield* orchestrator.getThreadProjection(threadId)).providerThreads[0]!
+        .providerSessionId!;
+
+      const forced = yield* Deferred.make<string>();
+      const service = yield* makePause().pipe(
+        Effect.provideService(ThreadManagementService, {
+          ...threads,
+          forceStopThread: (input) =>
+            threads
+              .forceStopThread(input)
+              .pipe(Effect.tap(({ outcome }) => Deferred.succeed(forced, outcome))),
+        }),
+      );
+      yield* service.change({ kind: "stopAll" });
+      // The polite Stop reaches the provider, then gives up waiting for the turn to end.
+      const politeStop = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(interrupted);
+      yield* TestClock.adjust(ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+      yield* Fiber.join(politeStop);
+
+      yield* TestClock.adjust(29_000 - ProviderSessionManager.PROVIDER_INTERRUPT_TIMEOUT_MS);
+      expect((yield* run).status).toBe("running");
+      expect(yield* sessions.isLive(session)).toBe(true);
+      expect(killed).toEqual([]);
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* Deferred.await(forced)).toBe("released");
+      yield* worker.drain();
+      expect((yield* run).status).toBe("interrupted");
+      expect(killed).toEqual([threadId]);
+      expect(yield* sessions.isLive(session)).toBe(false);
+      expect(closed).toEqual([session]);
+      expect(yield* service.status()).toMatchObject({
+        running: [],
+        forceStopped: [{ threadId, title: "Ignores Stop" }],
+      });
+    }).pipe(Effect.provide(stack));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

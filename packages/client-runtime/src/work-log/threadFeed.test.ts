@@ -261,41 +261,44 @@ it("folds a stopped run once a newer run has finished after it", () => {
   const latestRun = {
     runId: nextRunId,
     status: "completed" as const,
-    startedAt: "2026-06-20T00:00:10.000Z",
-    completedAt: "2026-06-20T00:00:13.000Z",
+    startedAt: "2026-06-20T00:01:30.000Z",
+    completedAt: "2026-06-20T00:01:33.000Z",
   };
   const rows = deriveThreadFeedPresentation(
     buildThreadFeed([
       projected(userMessage(), 0),
+      // The last command starts early and is still running when the user stops it.
       projected(command(), 1),
+      projected({ ...command("2026-06-20T00:00:04.000Z"), id: TurnItemId.make("item-2") }, 2),
+      projected({ ...command("2026-06-20T00:00:06.000Z"), id: TurnItemId.make("item-3") }, 3),
       projected(
         {
-          ...base("interrupt-result", "2026-06-20T00:00:04.000Z", 2),
+          ...base("interrupt-result", "2026-06-20T00:01:28.000Z", 4),
           type: "run_interrupt_result",
           status: "interrupted",
           message: "Stopped by user",
         },
-        2,
-      ),
-      projected(
-        next({
-          ...userMessage("2026-06-20T00:00:10.000Z"),
-          id: TurnItemId.make("item-user-2"),
-          messageId: MessageId.make("message-user-2"),
-        }),
-        3,
-      ),
-      projected(
-        next({ ...command("2026-06-20T00:00:12.000Z"), id: TurnItemId.make("item-command-2") }),
         4,
       ),
       projected(
         next({
-          ...assistantMessage("2026-06-20T00:00:13.000Z"),
+          ...userMessage("2026-06-20T00:01:30.000Z"),
+          id: TurnItemId.make("item-user-2"),
+          messageId: MessageId.make("message-user-2"),
+        }),
+        5,
+      ),
+      projected(
+        next({ ...command("2026-06-20T00:01:32.000Z"), id: TurnItemId.make("item-command-2") }),
+        6,
+      ),
+      projected(
+        next({
+          ...assistantMessage("2026-06-20T00:01:33.000Z"),
           id: TurnItemId.make("item-assistant-2"),
           messageId: MessageId.make("message-assistant-2"),
         }),
-        5,
+        7,
       ),
     ]),
     latestRun,
@@ -304,7 +307,7 @@ it("folds a stopped run once a newer run has finished after it", () => {
 
   expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
     type: "run-fold",
-    label: "You stopped after 1s",
+    label: "You stopped after 1m 27s",
   });
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
     label: "Worked for 3s",
