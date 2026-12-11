@@ -88,8 +88,12 @@ export function nativeFiles(
   root: string | null,
   platform: NodeJS.Platform,
   invocation?: SelfInvocation,
+  /** Writes files a repository tracks too. Only for a change its person previewed and asked for. */
+  { writeTracked = false } = {},
 ): SetupFiles {
-  async function read(path: string, { allowTracked = false } = {}) {
+  const guardTracked = (path: string) => (writeTracked ? Promise.resolve() : untracked(path));
+
+  async function read(path: string, { allowTracked = writeTracked } = {}) {
     if (root && !allowTracked) await untracked(path);
     try {
       const info = await validate(path);
@@ -152,7 +156,7 @@ export function nativeFiles(
     async replace({ path, expected, after, restore }, journal) {
       if (!writableOn(platform)) throw new Error("unguarded");
       if (after !== null && !safeText(after)) throw new Error("unsafe");
-      await untracked(path);
+      await guardTracked(path);
       const parent = NodePath.dirname(path);
       if (platform !== "linux") {
         if (!invocation) throw new Error("unguarded");
@@ -171,7 +175,7 @@ export function nativeFiles(
           },
           async (next) => {
             await journal(next);
-            await untracked(path);
+            await guardTracked(path);
             const current = await read(path);
             if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
             const visible = await validate(parent);
@@ -216,7 +220,7 @@ export function nativeFiles(
           }
         }
         await journal(next);
-        await untracked(path);
+        await guardTracked(path);
         const current = await read(path);
         if (!sameStamp(current?.stamp ?? null, expected)) throw new Error("changed");
         const visible = await validate(parent);

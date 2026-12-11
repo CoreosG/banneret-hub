@@ -192,6 +192,8 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
       ["off", "Off"],
       ["preview", "Preview"],
       ["applied", "Applied"],
+      ["inStep", "Kept in step"],
+      ["project", "Project applied"],
       ["undo", "Confirm undo"],
       ["undone", "Undone"],
       ["edited", "File edited"],

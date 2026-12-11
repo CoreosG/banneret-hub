@@ -93,7 +93,7 @@ const services = Layer.mergeAll(
   Layer.provideMerge(BanneretRelayFeed.layer),
   // Below the feed, which tells it when the company's skills change.
   Layer.provideMerge(ServedSkills.layer),
-  Layer.provideMerge(Instructions.layer),
+  Layer.provideMerge(Instructions.layer.pipe(Layer.provide(ProjectStore.layer))),
   Layer.provideMerge(LeaseService.layer),
   // Below both: the feed writes each relay's workflow document, take and release read it.
   Layer.provideMerge(WorkflowDocument.layer),

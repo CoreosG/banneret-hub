@@ -14,9 +14,10 @@ Agents may propose personal or private project skills; the person approves them 
 The fork ships nine **default skills** (layer `default`) as examples a company can replace.
 
 **Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). The Hub reads them to
-list what a chat follows, to look for contradictions and to match memory notes. It writes only the personal ones,
-and only on a computer whose person turned [one instructions file](#one-instructions-file) on. The one Hub line a
-company adds to a repository's instructions is the **join line**.
+list what a chat follows, to look for contradictions and to match memory notes. It writes the personal ones only
+on a computer whose person turned [one instructions file](#one-instructions-file) on, and a project's only when
+its person [merges them](#a-projects-files). The one Hub line a company adds to a repository's instructions is the
+**join line**.
 
 ## Parts
 
@@ -267,8 +268,8 @@ A local edit is found at the next check or status read, not as it is typed.
 it there. It keeps their personal instructions in `~/AGENTS.md` and makes each installed provider follow that
 file, as its profile allows: a provider that imports files gets a three-line pointer, one that cannot gets a copy
 in a marked block of its own file, and one without a personal file gets nothing. The
-[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. Nothing a repository
-tracks is written.
+[shim spec](../prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec) has the rules. No file a repository
+tracks is written among the personal ones.
 
 The preview sorts the text that would move into **For every agent**, **Only for** that agent (moved to its own
 rules file) and **Said twice**, above each file's changes. A line is an agent's own when it, or a heading above
@@ -281,14 +282,25 @@ it, names the agent, its home folder or a feature its profile lists in `ownTerms
 | Applied               | Every file is as the Hub wrote it. Backups are listed for 30 days        | View a backup, undo                           |
 | Needs you, edited     | A pointer or copy block was edited                                       | Move to `AGENTS.md`, keep for the agent, drop |
 | Needs you, other      | A file was deleted, is behind, is hidden by an override or can't be read | Preview and apply again, where that helps     |
+| Kept in step          | Applied, with **Keep in step automatically** on (off until switched on)  | Switch it off                                 |
 | Undone                | After **Undo**. Files edited since apply are left and named              | Preview changes                               |
 | Reference only        | The computer is marked [reference only](#agent-setup-sync)               | Switch the mark off                           |
 | Couldn't write a file | A write failed during apply; files already written are put back          | Preview again                                 |
 
 Every request is the person's own, including reading the state, because the answers hold their files' text. A
 file that is linked, tracked by a repository, managed, or looks like it holds a secret is left alone and named.
-Files are read when the settings open, with no timer
+Files are read when the settings open and when a turn ends, with no timer; an open settings page then shows any
+drift. With **Keep in step automatically** on, that check also updates each untouched copy of `AGENTS.md`, and
+nothing else [apps/server/src/banneret/instructions/Instructions.ts],
 [apps/server/src/banneret/instructions/shim.ts], [apps/web/src/banneret/InstructionsGroup.tsx].
+
+#### A project's files
+
+**Project instructions**, under the personal group: the person picks a project, and the same preview, cards,
+backups and undo work on the files in its root folder. A provider that does not read `AGENTS.md` there but imports
+files (Claude Code) has its own project files turned into pointers. The files may be tracked by the repository;
+nothing is staged or committed, and the Hub never writes them by itself. The rules are in
+[project files](../prd/PRD-MEM-canonical-instructions-and-shim.md#project-files).
 
 ## Interactions
 
@@ -326,8 +338,8 @@ Files are read when the settings open, with no timer
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- [One instructions file](#one-instructions-file) has no **Keep in step automatically**, and nothing checks its
-  files when a turn ends. In a project, a provider that does not read `AGENTS.md` still gets no help. See
+- [A project's files](#a-projects-files) are merged in its root folder only, and a provider that neither reads
+  `AGENTS.md` nor imports files gets no help there. See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
 - **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].

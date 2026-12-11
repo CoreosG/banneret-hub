@@ -54,7 +54,11 @@ const SKIPPED: Record<InstructionsPreviewView["skipped"][number]["reason"], stri
   unknown: "is left alone: the Hub doesn't know enough about its files.",
 };
 
-export function previewModel(preview: InstructionsPreviewView): InstructionsPreview {
+/** `project`: the files are one project's own, so a repository may track them. */
+export function previewModel(
+  preview: InstructionsPreviewView,
+  project = false,
+): InstructionsPreview {
   const changed = preview.files.filter((file) => file.before !== null).length;
   const created = preview.files.length - changed;
   const summary = changed
@@ -68,17 +72,24 @@ export function previewModel(preview: InstructionsPreviewView): InstructionsPrev
     { title: "Said twice", lines: preview.twice.map((line) => `${line} (already in AGENTS.md)`) },
   ].filter((group) => group.lines.length > 0);
   return {
-    summary: `${summary} Files in your projects are not touched.`,
+    summary: `${summary} ${
+      project
+        ? "Nothing is committed: review the change in git."
+        : "Files in your projects are not touched."
+    }`,
     ...(preview.merged.length &&
       groups.length && {
-        sorted: `Your ${named(preview.merged)} ${preview.merged.length === 1 ? "file" : "files"}, sorted`,
+        sorted: `${project ? "This project's" : "Your"} ${named(preview.merged)} ${preview.merged.length === 1 ? "file" : "files"}, sorted`,
       }),
     groups: preview.merged.length ? groups : [],
     files: preview.files.map((file) => {
       const diff = lineDiff(file.before ?? "", file.after);
       return { title: changeTitle(file, diff), diff };
     }),
-    notes: preview.skipped.map(({ label, reason }) => `${label} ${SKIPPED[reason]}`),
+    notes: preview.skipped.map(
+      ({ label, reason }) =>
+        `${label} ${project && reason === "protected" ? "is left alone: it is linked or managed." : SKIPPED[reason]}`,
+    ),
   };
 }
 
@@ -95,6 +106,7 @@ export function driftNotice(
   drift: Exclude<InstructionsDrift["state"], "edited">,
   file: string,
   agent: string,
+  project = false,
 ) {
   switch (drift) {
     case "missing":
@@ -117,7 +129,9 @@ export function driftNotice(
     case "protected":
       return {
         title: `${file} can't be written`,
-        description: "It is now linked, tracked by a repository or managed, so it is left alone.",
+        description: project
+          ? "It is now linked or managed, so it is left alone."
+          : "It is now linked, tracked by a repository or managed, so it is left alone.",
       };
     case "source_missing":
       return {
@@ -127,14 +141,14 @@ export function driftNotice(
   }
 }
 
-export function problemText(reason: InstructionsError["reason"]) {
+export function problemText(reason: InstructionsError["reason"], project = false) {
   switch (reason) {
     case "stale":
       return "Your files changed in the meantime. Preview again.";
     case "refused":
       return "This computer is marked reference only, so nothing can be written to it.";
     case "empty":
-      return "There are no instructions yet. Write some in AGENTS.md in your home folder, then preview.";
+      return `There are no instructions yet. Write some in AGENTS.md in ${project ? "the project" : "your home folder"}, then preview.`;
     case "failed":
       return "Your instruction files couldn't be read or written.";
   }

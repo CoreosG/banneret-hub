@@ -4,13 +4,15 @@
 
 Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Built on
 2026-12-11: the personal level (R1 to R4, R6, R7, R11) with its screen
-([map](../map/skills-and-instructions.md#one-instructions-file)). Not built: the project and folder level (R5),
-**Keep in step automatically**, and checking drift when a turn ends.
+([map](../map/skills-and-instructions.md#one-instructions-file)), **Keep in step automatically**, the drift check
+when a turn ends, and a [merge of a project's own files](#project-files). Not built: the folder level, and R5's
+ways of reaching a provider without writing a file.
 
 ## Current behaviour
 
 - On a computer that opted in, the Hub writes the personal instruction files in the [shim spec](#shim-spec)
-  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting and no project file.
+  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting. It changes a project's files
+  only when the person applies a preview of [that project](#project-files).
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
@@ -28,12 +30,14 @@ Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R1
 - R4. **Personal level.** `AGENTS.md` is the personal source. A provider that can import gets a three-line shim
   in its personal file that imports `AGENTS.md`; the shim's visible line says to edit `AGENTS.md`. Provider-only
   text goes in that provider's own rules file, never in the shim.
-- R5. **Project and folder level.** The Hub writes nothing a repository tracks. A provider that does not read
+- R5. **Project and folder level.** The Hub writes nothing a repository tracks by itself; the person may merge a
+  project's files themselves ([project files](#project-files)). A provider that does not read
   `AGENTS.md` gets it, in order: its own setting (set for Hub sessions, and in its settings if the person
   ticks it), the text at session start through the hook adapter, a Hub note.
 - R6. **Existing personal content.** On an opted-in machine, the Hub offers once to merge the provider's
   personal file into `AGENTS.md`, sorted into shared, provider-only and duplicate parts. Nothing changes until
-  the person confirms. In a repository there is no merge offer; differing files only raise a notice.
+  the person confirms. In a repository the Hub never offers the merge unasked; the person starts it from the
+  project card.
 - R7. **Edits are never overwritten.** An edited shim raises a card (move to `AGENTS.md`, keep for this
   provider, discard). "Keep in step automatically" may rewrite only a shim or a Hub-marked block.
 - R8. **Checks (read-only, any machine).** Provider-only text in `AGENTS.md`; a chain over the provider's size
@@ -159,7 +163,7 @@ So who gets it stays as it was:
 
 ## Shim spec
 
-It covers the personal level only; the Hub writes nothing a repository tracks (R5).
+It covers the personal level; [project files](#project-files) says what differs in a project.
 
 The personal source is `~/AGENTS.md`, the file setup sync's **Compare instructions** already compares against.
 
@@ -214,7 +218,8 @@ Preview, Apply and Undo are the person's alone and are never agent tools.
 
 ### Drift
 
-Read when the state is asked for and when a turn ends. No timer.
+Read when the state is asked for and when a turn ends. No timer and no file watcher: an open settings page reads
+it again when a turn ends.
 
 | Found on disk                                   | File state     | The Hub                                           | The person can                                            |
 | ----------------------------------------------- | -------------- | ------------------------------------------------- | --------------------------------------------------------- |
@@ -227,8 +232,43 @@ Read when the state is asked for and when a turn ends. No timer.
 | An override file beside it holds text           | hidden         | shows a card: the provider does not read the shim | Remove the override themselves                            |
 | Now linked, tracked by a repository, or managed | protected      | never writes it                                   |                                                           |
 
+### Keep in step automatically
+
+A switch on the applied state, off until the person turns it on, kept for each computer. While it is on, an ended
+turn, opening the settings and turning it on give every untouched copy block the source's latest text. Nothing
+else is written: not an edited or deleted file, not on a reference-only machine, and not from a source that looks
+like it holds a secret. Pointers need no update. **Undo** turns it off.
+
+## Project files
+
+**Settings → Memory → Project instructions**: the person picks a project, and the same preview, apply, cards,
+backups and undo work on the files in its root folder.
+
+| In the project                           | What the merge does                                                    |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| `AGENTS.md`                              | The source. Created when only the other files hold instructions        |
+| `CLAUDE.md`, `.claude/CLAUDE.md`         | Text moves to the source; the file becomes a pointer with `@AGENTS.md` |
+| A line only for that provider            | Moves to `.claude/rules/banneret-only.md`                              |
+| `CLAUDE.local.md`                        | Left alone: it is one person's own                                     |
+| A provider that reads `AGENTS.md`        | Nothing to write                                                       |
+| A linked, managed or secret-looking file | Left alone and named                                                   |
+
+- Files a repository tracks are written, because a project's instruction files normally are tracked. Only an apply,
+  an undo or a choice on a card does it. Nothing is staged or committed.
+- A provider file that does not exist is not created.
+- A project whose folder is the home folder offers nothing: those files are the personal ones.
+- Each project folder has its own state and backups, under `<stateDir>/banneret/instructions-projects/`.
+- Line endings alone (a Git checkout) do not count as an edit.
+
 ## Decisions made while building
 
+- Agent decision, pending review: **Keep in step** is set per computer and checked when a turn ends and when the
+  settings open, with no file watcher.
+- Agent decision, pending review: the person may merge a project's tracked files, from a preview they apply. This
+  narrows [MEM-04](../decisions/MEM-04-one-instructions-source.md) point 4 to writes the Hub makes by itself.
+- Agent decision, pending review: the project merge covers the root folder only, creates no provider file, and
+  never moves a `.local.` file.
+- Agent decision, pending review: no card choice writes anything while the source is missing or empty.
 - Agent decision, pending review: a line moves to a provider's own rules when it, or a heading above it, names the
   provider, its home folder or a term in its profile's `ownTerms` (Claude: "plan mode"). An `@` import stays with
   its provider.

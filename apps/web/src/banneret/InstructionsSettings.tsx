@@ -1,7 +1,9 @@
 // Banneret Hub: keeping a person's instructions in AGENTS.md, with their other agents' files pointing
 // to it. They preview every change, the originals are backed up, and a file edited later is never
-// overwritten. Off until switched on, on each computer. InstructionsGroup.tsx wires these.
+// overwritten. Off until switched on, on each computer. A project's own files have a card of their
+// own. InstructionsGroup.tsx wires these.
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
@@ -32,6 +34,30 @@ import { DiffLines } from "./ui/DiffLines";
 /** "edited": applied, and one of the pointer files was changed since. */
 export type InstructionsStatus = "off" | "applied" | "edited" | "undone";
 
+function StatusBadge({ status }: { readonly status: InstructionsStatus }) {
+  if (status === "applied")
+    return (
+      <Badge variant="success">
+        <CheckIcon />
+        Applied
+      </Badge>
+    );
+  if (status === "edited")
+    return (
+      <Badge variant="warning">
+        <TriangleAlertIcon />
+        Needs you
+      </Badge>
+    );
+  return <Badge variant="outline">{status === "undone" ? "Undone" : "Off"}</Badge>;
+}
+
+const referenceOnlyNote = (
+  <span className="text-warning-foreground">
+    This computer is marked reference only, so nothing can be written to it.
+  </span>
+);
+
 export function InstructionsSection({
   status,
   agents,
@@ -39,8 +65,10 @@ export function InstructionsSection({
   canUndo = true,
   disabled = false,
   machine,
+  keepInStep,
   onPreview,
   onUndo,
+  onKeepInStepChange,
   onReferenceOnlyChange,
 }: {
   readonly status: InstructionsStatus;
@@ -53,8 +81,11 @@ export function InstructionsSection({
   readonly machine?: string;
   /** Nothing may be written on this computer. */
   readonly referenceOnly: boolean;
+  /** Copies of AGENTS.md are updated by themselves. */
+  readonly keepInStep: boolean;
   readonly onPreview: () => void;
   readonly onUndo: () => void;
+  readonly onKeepInStepChange: (value: boolean) => void;
   readonly onReferenceOnlyChange: (value: boolean) => void;
 }) {
   const applied = status === "applied" || status === "edited";
@@ -64,19 +95,7 @@ export function InstructionsSection({
         title={
           <span className="flex items-center gap-2">
             Use one instructions file
-            {status === "applied" ? (
-              <Badge variant="success">
-                <CheckIcon />
-                Applied
-              </Badge>
-            ) : status === "edited" ? (
-              <Badge variant="warning">
-                <TriangleAlertIcon />
-                Needs you
-              </Badge>
-            ) : (
-              <Badge variant="outline">{status === "undone" ? "Undone" : "Off"}</Badge>
-            )}
+            <StatusBadge status={status} />
           </span>
         }
         description={
@@ -86,13 +105,7 @@ export function InstructionsSection({
               ? "Your original files are back."
               : "Keep your instructions in AGENTS.md and point your other agents to it. Nothing is written until you apply."
         }
-        status={
-          referenceOnly ? (
-            <span className="text-warning-foreground">
-              This computer is marked reference only, so nothing can be written to it.
-            </span>
-          ) : undefined
-        }
+        status={referenceOnly ? referenceOnlyNote : undefined}
         control={
           applied && canUndo ? (
             <Button size="sm" variant="outline" disabled={disabled} onClick={onUndo}>
@@ -105,6 +118,20 @@ export function InstructionsSection({
           )
         }
       />
+      {applied ? (
+        <SettingsRow
+          title="Keep in step automatically"
+          description="Update the copies of AGENTS.md when it changes. A file you edited waits for you."
+          control={
+            <Switch
+              aria-label="Keep in step automatically"
+              checked={keepInStep}
+              disabled={disabled || referenceOnly}
+              onCheckedChange={onKeepInStepChange}
+            />
+          }
+        />
+      ) : null}
       <SettingsRow
         title="Reference only"
         description="Never write instruction files on this computer."
@@ -118,6 +145,88 @@ export function InstructionsSection({
         }
       />
     </SettingsSection>
+  );
+}
+
+/** The project card: its heading and the choice of project, with `children` for the chosen one. */
+export function ProjectPicker({
+  machine,
+  picker,
+  children,
+}: {
+  readonly machine?: string | undefined;
+  readonly picker: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <SettingsSection
+      title={machine ? `Project instructions · ${machine}` : "Project instructions"}
+      description="The files in a project's own folder. Nothing is committed for you."
+    >
+      <SettingsRow title="Project" control={picker} />
+      {children}
+    </SettingsSection>
+  );
+}
+
+/** The same merge for the files in one project's folder. Never done without the person asking. */
+export function ProjectInstructionsSection({
+  status,
+  agents,
+  referenceOnly,
+  canUndo = true,
+  disabled = false,
+  machine,
+  picker,
+  onPreview,
+  onUndo,
+}: {
+  readonly status: InstructionsStatus;
+  /** The agents whose project files follow AGENTS.md, or would after applying. */
+  readonly agents: ReadonlyArray<string>;
+  readonly referenceOnly: boolean;
+  readonly canUndo?: boolean;
+  readonly disabled?: boolean;
+  readonly machine?: string;
+  /** Chooses the project. */
+  readonly picker: ReactNode;
+  readonly onPreview: () => void;
+  readonly onUndo: () => void;
+}) {
+  const applied = status === "applied" || status === "edited";
+  const nothing = !applied && agents.length === 0;
+  return (
+    <ProjectPicker machine={machine} picker={picker}>
+      <SettingsRow
+        title={
+          <span className="flex items-center gap-2">
+            Use one instructions file here
+            {nothing ? null : <StatusBadge status={status} />}
+          </span>
+        }
+        description={
+          applied
+            ? `This project's AGENTS.md is the one place to edit. ${followers(agents)}`
+            : nothing
+              ? "Nothing to merge: your agents have no separate instructions file in this project."
+              : status === "undone"
+                ? "The original files are back."
+                : "Keep this project's instructions in its AGENTS.md and point your other agents' files to it. Nothing is written until you apply."
+        }
+        status={referenceOnly ? referenceOnlyNote : undefined}
+        control={
+          applied && canUndo ? (
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onUndo}>
+              Undo…
+            </Button>
+          ) : (
+            <Button size="sm" disabled={disabled || referenceOnly || nothing} onClick={onPreview}>
+              Preview changes
+            </Button>
+          )
+        }
+      />
+    </ProjectPicker>
   );
 }
 

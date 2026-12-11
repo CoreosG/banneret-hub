@@ -1,16 +1,18 @@
 // @effect-diagnostics nodeBuiltinImport:off - disposable home and state folders.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { nativeFiles } from "../setupSync/files.ts";
 import { referenceMarkerPath, RETENTION_MS } from "../setupSync/model.ts";
-import { makeInstructions, SHIM } from "./shim.ts";
-import { targetFor } from "./targets.ts";
+import { makeInstructions, shim, SHIM } from "./shim.ts";
+import { projectTargetsFor, targetFor } from "./targets.ts";
 
 const platform = Context.get(Context.empty(), HostProcess.Platform);
 const worker = {
@@ -32,6 +34,8 @@ async function machine(drivers = ["claudeAgent", "codex", "cursor"]) {
   await NodeFSP.mkdir(home);
   const at = (...parts: string[]) => NodePath.join(home, ...parts);
   return {
+    root,
+    home,
     state,
     source: at("AGENTS.md"),
     claude: at(".claude", "CLAUDE.md"),
@@ -210,5 +214,155 @@ describe("one instructions file", () => {
       skipped: [{ label: "CLAUDE.md", reason: "unsafe" }],
     });
     expect(await m.read(m.claude)).toBe(secret);
+  });
+
+  it("keeps copies in step only once the person switches that on, and only untouched ones", async () => {
+    const m = await applied();
+    expect((await m.engine.status(now)).keepInStep).toBe(false);
+    await m.write(m.source, "- New rule.\n");
+    await m.engine.keepUp();
+    expect(await m.read(m.codex)).not.toContain("- New rule.");
+
+    expect(await m.engine.keepInStep(true, now)).toMatchObject({ keepInStep: true, drift: [] });
+    expect(await m.read(m.codex)).toContain("- Answer briefly.\n\n<!-- banneret:copy sha256=");
+    expect(await m.read(m.codex)).toContain("- New rule.");
+
+    // An edited pointer and an edited block are left for their cards.
+    await m.write(m.claude, `${SHIM}Mine.\n`);
+    const edited = (await m.read(m.codex))!.replace("- New rule.", "- My rule.");
+    await m.write(m.codex, edited);
+    await m.write(m.source, "- Newer rule.\n");
+    await m.engine.keepUp();
+    expect(await m.read(m.codex)).toBe(edited);
+    expect(await m.read(m.claude)).toBe(`${SHIM}Mine.\n`);
+    expect((await m.engine.status(now)).drift.map((d) => d.state)).toEqual(["edited", "edited"]);
+  });
+
+  it("copies nothing that looks secret or on a reference-only machine, and Undo switches it off", async () => {
+    const m = await applied();
+    await m.engine.keepInStep(true, now);
+    const before = await m.read(m.codex);
+    await m.write(m.source, `password = ${"hunter2".repeat(2)}\n`);
+    await m.engine.keepUp();
+    expect(await m.read(m.codex)).toBe(before);
+
+    await m.write(m.source, "- Later.\n");
+    await m.write(referenceMarkerPath(m.state), "");
+    await m.engine.keepUp();
+    expect(await m.read(m.codex)).toBe(before);
+    await NodeFSP.rm(referenceMarkerPath(m.state));
+    await m.engine.keepUp();
+    expect(await m.read(m.codex)).toContain("- Later.");
+
+    expect(await m.engine.undo(now)).toMatchObject({ keepInStep: false, left: ["AGENTS.md"] });
+    expect(await m.read(m.codex)).toBe("- Answer briefly.\n");
+  });
+});
+
+const git = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/** A repository whose instruction files are committed, as a project's usually are. */
+async function repository(files: Record<string, string>) {
+  const m = await machine();
+  const repo = NodePath.join(m.root, "repo");
+  const at = (file: string) => NodePath.join(repo, file);
+  for (const [file, text] of Object.entries(files)) await m.write(at(file), text);
+  const run = async (...args: string[]) =>
+    (await git("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]))
+      .stdout;
+  await run("init", "-q");
+  await run("config", "core.autocrlf", "false");
+  await run("add", "-A");
+  await run("commit", "-qm", "start");
+  return {
+    ...m,
+    at,
+    run,
+    project: makeInstructions({
+      stateDir: m.state,
+      home: m.home,
+      project: repo,
+      files: nativeFiles(repo, platform, worker, { writeTracked: true }),
+      supported: true,
+      targets: async () =>
+        ["claudeAgent", "codex", "cursor"].flatMap((driver) => projectTargetsFor(driver, repo)),
+    }),
+  };
+}
+
+describe("one instructions file in a project", () => {
+  const own = "- Run the tests.\n- Use plan mode for large changes.\n@docs/style.md\n";
+
+  it("merges committed files only when applied, stages nothing, and undoes it", async () => {
+    const r = await repository({ "CLAUDE.md": own, "CLAUDE.local.md": "- Just for me.\n" });
+    expect(await r.project.status(now)).toMatchObject({ state: "off", agents: ["Claude"] });
+    const { preview } = await r.project.preview(now);
+    expect(preview!.files.map((file) => file.label)).toEqual([
+      "AGENTS.md",
+      "CLAUDE.md",
+      "Claude's own rules",
+    ]);
+    expect(await r.run("status", "--porcelain")).toBe("");
+
+    expect(await r.project.apply(preview!.id, now)).toMatchObject({ state: "applied", drift: [] });
+    expect(await r.read(r.at("AGENTS.md"))).toBe("- Run the tests.\n");
+    expect(await r.read(r.at("CLAUDE.md"))).toBe(shim("AGENTS.md"));
+    expect(await r.read(r.at(".claude/rules/banneret-only.md"))).toBe(
+      "- Use plan mode for large changes.\n\n@../../docs/style.md\n",
+    );
+    expect(await r.read(r.at("CLAUDE.local.md"))).toBe("- Just for me.\n");
+    expect(await r.run("diff", "--cached", "--name-only")).toBe("");
+    // The person's own files and their switch are separate.
+    expect((await r.engine.status(now)).state).toBe("off");
+    await expect(r.project.keepInStep(true, now)).rejects.toMatchObject({ reason: "refused" });
+
+    await r.project.undo(now);
+    expect(await r.read(r.at("CLAUDE.md"))).toBe(own);
+    expect(await r.run("status", "--porcelain")).toBe("");
+  });
+
+  it("changes an edited pointer only from its card, and does not count line endings as an edit", async () => {
+    const r = await repository({ "CLAUDE.md": own });
+    const { preview } = await r.project.preview(now);
+    await r.project.apply(preview!.id, now);
+
+    await r.write(r.at("CLAUDE.md"), shim("AGENTS.md").replaceAll("\n", "\r\n"));
+    expect((await r.project.status(now)).drift).toEqual([]);
+    expect((await r.project.preview(now)).preview!.files).toEqual([]);
+
+    const edited = `${shim("AGENTS.md")}Show the plan first.\n`;
+    await r.write(r.at("CLAUDE.md"), edited);
+    expect((await r.project.status(now)).drift).toMatchObject([
+      { label: "CLAUDE.md", state: "edited", added: "Show the plan first." },
+    ]);
+    expect((await r.project.preview(now)).preview!.files).toEqual([]);
+    expect(await r.read(r.at("CLAUDE.md"))).toBe(edited);
+    expect((await r.project.resolve(r.at("CLAUDE.md"), "move", now)).drift).toEqual([]);
+    expect(await r.read(r.at("AGENTS.md"))).toContain("Show the plan first.");
+  });
+
+  it("points a second file in the .claude folder at the same AGENTS.md", async () => {
+    const r = await repository({
+      "AGENTS.md": "- Be brief.\n",
+      ".claude/CLAUDE.md": "- Run the tests.\n",
+    });
+    const { preview } = await r.project.preview(now);
+    await r.project.apply(preview!.id, now);
+    expect(await r.read(r.at("AGENTS.md"))).toBe("- Be brief.\n- Run the tests.\n");
+    expect(await r.read(r.at(".claude/CLAUDE.md"))).toBe(shim("../AGENTS.md"));
+    expect(await r.read(r.at("CLAUDE.md"))).toBeNull();
+  });
+
+  it("leaves a file that holds a secret, and offers nothing where AGENTS.md is already read", async () => {
+    const secret = `password = ${"hunter2".repeat(2)}\n`;
+    const r = await repository({ "AGENTS.md": "- Be brief.\n", "CLAUDE.md": secret });
+    expect((await r.project.preview(now)).preview).toMatchObject({
+      files: [],
+      skipped: [{ label: "CLAUDE.md", reason: "unsafe" }],
+    });
+    expect(await r.read(r.at("CLAUDE.md"))).toBe(secret);
+
+    const plain = await repository({ "AGENTS.md": "- Be brief.\n" });
+    expect((await plain.project.status(now)).agents).toEqual([]);
   });
 });

@@ -61,6 +61,14 @@ describe("instructions settings", () => {
     ]);
   });
 
+  it("says a project's changes are the person's to commit", () => {
+    const model = previewModel(preview, true);
+    expect(model.summary).toBe(
+      "2 files change. Originals are saved first. Nothing is committed: review the change in git.",
+    );
+    expect(model.sorted).toBe("This project's Claude file, sorted");
+  });
+
   it("asks for the person when an applied file drifted", () => {
     const view = { state: "applied", drift: [] } as unknown as InstructionsView;
     expect(sectionStatus(view)).toBe("applied");

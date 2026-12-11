@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - the saved record and the backups beside the guarded writes.
-// Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md with each provider's file
-// following it, only after its person previewed and applied that
+// Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md, or one project's in its
+// AGENTS.md, with each provider's file following it, only after the person previewed and applied that
 // (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec). A file edited since the Hub
 // wrote it is never overwritten. Provider files go through setup sync's guarded reads and writes, so
-// links and git-tracked files stay untouched.
+// links stay untouched, and so do git-tracked files among the personal ones.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -25,8 +25,15 @@ import { append, knownLines, plain, sort, units, type Unit } from "./sort.ts";
 import type { Target, Unsupported } from "./targets.ts";
 
 const SHIM_MARK = "<!-- banneret:shim -->";
-const SHIM_LINE = "Edit ~/AGENTS.md, not this file.";
-export const SHIM = `${SHIM_MARK}\n${SHIM_LINE}\n@~/AGENTS.md\n`;
+const shimLine = "Edit AGENTS.md, not this file.";
+const homeShimLine = "Edit ~/AGENTS.md, not this file.";
+/** The whole of a pointer file. `source` is the shared file as that pointer reaches it. */
+export const shim = (source: string) =>
+  `${SHIM_MARK}\n${source.startsWith("~") ? homeShimLine : shimLine}\n@${source}\n`;
+export const SHIM = shim("~/AGENTS.md");
+
+/** Git may check a file out with other line endings; that is not an edit. */
+const lf = (text: string) => text.replaceAll("\r\n", "\n");
 
 const block = /<!-- banneret:copy sha256=([0-9a-f]{64}) -->[\s\S]*?<!-- banneret:copy end -->/;
 const copyBlock = (source: string) =>
@@ -60,6 +67,8 @@ const Saved = Schema.Struct({
   files: Schema.Record(Schema.String, Entry),
   /** What the last undo left as it was. */
   left: Schema.Array(Schema.String),
+  /** The person asked for copies to be updated by themselves. Off until then. */
+  keepInStep: Schema.optionalKey(Schema.Boolean),
 });
 type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeUnknownSync(Schema.fromJsonString(Saved));
@@ -94,14 +103,20 @@ function added(entry: Entry, text: string) {
 
 const edited = (entry: Entry, text: string) =>
   entry.kind === "copy"
-    ? block.exec(text)?.[0] !== block.exec(entry.wrote)?.[0]
-    : text !== entry.wrote;
+    ? lf(block.exec(text)?.[0] ?? "") !== lf(block.exec(entry.wrote)![0])
+    : lf(text) !== lf(entry.wrote);
 
-/** Lines moved into the rules folder still find the files they import. */
-const fromRulesFolder = (unit: Unit): Unit => ({
-  ...unit,
-  text: unit.text.replace(/^@(?![~/\\]|[A-Za-z]:)/, "@../"),
-});
+/** Lines moved from `file` into the rules file still find the files they import. */
+const moved = (file: string, rules: string) => {
+  const up = NodePath.relative(NodePath.dirname(rules), NodePath.dirname(file)).replaceAll(
+    NodePath.sep,
+    "/",
+  );
+  return (unit: Unit): Unit => ({
+    ...unit,
+    text: unit.text.replace(/^@(?![~/\\]|[A-Za-z]:)/, () => `@${up}/`),
+  });
+};
 
 export function makeInstructions(options: {
   readonly stateDir: string;
@@ -110,11 +125,18 @@ export function makeInstructions(options: {
   readonly supported: boolean;
   /** The providers on this machine that the Hub knows how to point at the shared file. */
   readonly targets: () => Promise<ReadonlyArray<Target | Unsupported>>;
+  /** The project's folder, when these are its own files and not the person's. */
+  readonly project?: string;
 }) {
-  const { stateDir, home, files } = options;
-  const sourcePath = NodePath.join(home, "AGENTS.md");
-  const savedPath = NodePath.join(stateDir, "banneret", "instructions.json");
-  const backups = NodePath.join(stateDir, "banneret", "instructions-backups");
+  const { stateDir, home, files, project } = options;
+  const sourcePath = NodePath.join(project ?? home, "AGENTS.md");
+  const own = NodePath.join(
+    stateDir,
+    "banneret",
+    ...(project ? ["instructions-projects", fingerprint(project).slice(0, 32)] : []),
+  );
+  const savedPath = NodePath.join(own, "instructions.json");
+  const backups = NodePath.join(own, "instructions-backups");
   /** A preview waiting for its apply; a restart forgets it. */
   let pending: Plan | undefined;
 
@@ -167,9 +189,10 @@ export function makeInstructions(options: {
     }
   };
 
+  /** `allowTracked` for a file that is only compared, never written because of this read. */
   const look = async (path: string, allowTracked = false): Promise<Read | "protected"> => {
     try {
-      return await files.read(path, { allowTracked });
+      return await files.read(path, allowTracked ? { allowTracked } : undefined);
     } catch {
       return "protected";
     }
@@ -237,6 +260,50 @@ export function makeInstructions(options: {
     return found;
   }
 
+  /** The providers an apply would point at the shared file. */
+  async function wouldFollow() {
+    const found = [];
+    for (const target of await options.targets()) {
+      if ("reason" in target) continue;
+      if (!target.existingOnly || (await look(target.file)) !== null) found.push(target.agent);
+    }
+    return found;
+  }
+
+  /**
+   * With Keep in step on, gives each untouched copy the shared file's latest text. It rewrites only
+   * the Hub's own marked block: an edited, deleted or secret-looking file waits for the person.
+   */
+  async function keepUp() {
+    const saved = await load();
+    if (saved?.state !== "applied" || !saved.keepInStep || (await referenceOnly())) return;
+    const source = await look(sourcePath, true);
+    if (source === "protected" || !source?.text.trim() || !safeText(source.text)) return;
+    const latest = fingerprint(source.text.trim());
+    const entries = { ...saved.files };
+    for (const [path, entry] of Object.entries(entries)) {
+      if (entry.kind !== "copy") continue;
+      const file = await look(path);
+      if (file === "protected" || !file || !safeText(file.text) || edited(entry, file.text))
+        continue;
+      if (block.exec(file.text)![1] === latest) continue;
+      const after = withBlock(file.text, copyBlock(source.text));
+      try {
+        await replace(path, file, after);
+      } catch {
+        // It stays behind and is shown as that.
+        continue;
+      }
+      entries[path] = {
+        ...entry,
+        wrote: after,
+        // Text of the person's own outside the block: Undo leaves the file.
+        ...((entry.mine || file.text !== entry.wrote) && { mine: true }),
+      };
+      await save({ ...saved, files: entries });
+    }
+  }
+
   async function status(now: number): Promise<InstructionsView> {
     await prune(now);
     const saved = await load();
@@ -246,7 +313,7 @@ export function makeInstructions(options: {
       ? entries.flatMap(([, entry]) =>
           entry.kind === "pointer" || entry.kind === "copy" ? [entry.agent!] : [],
         )
-      : (await options.targets()).flatMap((target) => ("reason" in target ? [] : [target.agent]));
+      : await wouldFollow();
     const savedBackups = [];
     for (const [path, entry] of entries) {
       if (entry.backup === null || now - entry.savedAt > RETENTION_MS) continue;
@@ -264,6 +331,7 @@ export function makeInstructions(options: {
       drift: applied ? await driftOf(saved) : [],
       backups: savedBackups,
       canUndo: applied && now - saved.appliedAt <= RETENTION_MS,
+      keepInStep: applied && saved.keepInStep === true,
       left: saved?.state === "undone" ? saved.left : [],
     };
   }
@@ -293,9 +361,13 @@ export function makeInstructions(options: {
         continue;
       }
       if (NodePath.relative(target.file, sourcePath) === "") continue;
-      const label =
-        target.mode === "pointer" ? NodePath.basename(target.file) : `${target.agent}'s AGENTS.md`;
+      const label = project
+        ? NodePath.relative(project, target.file).replaceAll(NodePath.sep, "/")
+        : target.mode === "pointer"
+          ? NodePath.basename(target.file)
+          : `${target.agent}'s AGENTS.md`;
       const file = await look(target.file);
+      if (target.existingOnly && file === null && !applied[target.file]) continue;
       if (file === "protected" || (file && !safeText(file.text))) {
         skipped.push({ label, reason: file === "protected" ? "protected" : "unsafe" });
         continue;
@@ -315,20 +387,21 @@ export function makeInstructions(options: {
         label,
         before: file?.text ?? null,
         expected: file?.stamp ?? null,
-        after: SHIM,
+        after: shim(target.source),
         rules: target.rules!,
         overrides: [],
       };
-      if (!file || file.text === SHIM) {
-        pointers.push(pointer);
+      if (!file || lf(file.text) === pointer.after) {
+        // Already a pointer: kept as it is on disk.
+        pointers.push(file ? { ...pointer, after: file.text } : pointer);
         continue;
       }
-      const own = file.text
+      const kept = file.text
         .split(/\r?\n/)
-        .filter((line) => line !== SHIM_MARK && line !== SHIM_LINE)
+        .filter((line) => line !== SHIM_MARK && line !== shimLine && line !== homeShimLine)
         .join("\n");
       const knownWithThis = new Set(known);
-      const sorted = sort(own, target.words, knownWithThis);
+      const sorted = sort(kept, target.words, knownWithThis);
       if (sorted.only.length) {
         const rulesLabel = `${target.agent}'s own rules`;
         const current = await look(target.rules!);
@@ -338,12 +411,16 @@ export function makeInstructions(options: {
           continue;
         }
         watched.set(target.rules!, current?.stamp.hash ?? null);
-        const there = knownLines(current?.text ?? "");
-        const moved = sorted.only
-          .map(fromRulesFolder)
+        // A second file of the same provider adds to what the first one already moved.
+        const earlier = rules.findIndex((change) => change.path === target.rules);
+        const base = earlier < 0 ? (current?.text ?? "") : rules[earlier]!.after;
+        const there = knownLines(base);
+        const fresh = sorted.only
+          .map(moved(target.file, target.rules!))
           .filter((unit) => !there.has([...knownLines(unit.text)][0]!));
-        const after = append(current?.text ?? "", moved);
-        if (after !== (current?.text ?? ""))
+        const after = append(base, fresh);
+        if (earlier >= 0) rules[earlier] = { ...rules[earlier]!, after };
+        else if (after !== base)
           rules.push({
             path: target.rules!,
             kind: "rules",
@@ -354,13 +431,16 @@ export function makeInstructions(options: {
             after,
             overrides: [],
           });
-        only.push({ agent: target.agent, lines: sorted.only.map(plain) });
+        const lines = sorted.only.map(plain);
+        const listed = only.find((group) => group.agent === target.agent);
+        if (listed) listed.lines.push(...lines);
+        else only.push({ agent: target.agent, lines });
       }
       known = knownWithThis;
       shared.push(...sorted.shared);
       said.push(...sorted.shared, ...sorted.twice);
       twice.push(...sorted.twice);
-      if (units(own).length) merged.push(target.agent);
+      if (units(kept).length && !merged.includes(target.agent)) merged.push(target.agent);
       pointers.push(pointer);
     }
 
@@ -416,6 +496,19 @@ export function makeInstructions(options: {
 
   return {
     status,
+    keepUp,
+
+    /** Turning it on brings the copies up to date at once. */
+    async keepInStep(on: boolean, now: number): Promise<InstructionsView> {
+      // The Hub writes nothing in a project by itself.
+      if (project) throw new InstructionsError({ reason: "refused" });
+      if (on) await refuseReferenceOnly();
+      const saved = await load();
+      if (saved?.state !== "applied") throw new InstructionsError({ reason: "stale" });
+      await save({ ...saved, keepInStep: on });
+      await keepUp();
+      return status(now);
+    },
 
     async preview(now: number): Promise<InstructionsView> {
       await refuseReferenceOnly();
@@ -472,6 +565,7 @@ export function makeInstructions(options: {
         appliedAt: prior?.appliedAt ?? now,
         files: entries,
         left: [],
+        ...(prior?.keepInStep && { keepInStep: true }),
       });
       const written: Planned[] = [];
       for (const change of planned.changes) {
@@ -520,7 +614,7 @@ export function makeInstructions(options: {
         await replace(path, file, before).catch(() => left.push(entry.label));
       }
       pending = undefined;
-      await save({ ...saved, state: "undone", left });
+      await save({ ...saved, state: "undone", left, keepInStep: false });
       return status(now);
     },
 
@@ -536,6 +630,10 @@ export function makeInstructions(options: {
       const file = await look(path);
       if (!entry || file === "protected" || !file || !edited(entry, file.text))
         throw new InstructionsError({ reason: "stale" });
+      const source = await look(sourcePath, true);
+      // Nothing is written while the shared file is gone: a pointer would lead nowhere.
+      if (source === "protected" || !source?.text.trim())
+        throw new InstructionsError({ reason: "failed", file: "AGENTS.md" });
       const lines = added(entry, file.text);
       let restored =
         entry.kind === "copy" && block.test(file.text)
@@ -555,7 +653,7 @@ export function makeInstructions(options: {
           await addTo(
             entry.rules,
             `${entry.agent}'s own rules`,
-            fromRulesFolder({ headings: [], text: lines }),
+            moved(path, entry.rules)({ headings: [], text: lines }),
           );
         // A copy keeps the provider's own lines outside the block.
         else restored = `${restored.trimEnd()}\n\n${lines}\n`;

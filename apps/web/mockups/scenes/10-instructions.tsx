@@ -6,10 +6,12 @@ import {
   InstructionsPreviewDialog,
   InstructionsSection,
   type InstructionsStatus,
+  ProjectInstructionsSection,
   UndoInstructionsDialog,
 } from "~/banneret/InstructionsSettings";
 import { MemoryPreferences } from "~/banneret/MemorySettings";
 import { SettingsPageContainer } from "~/components/settings/settingsLayout";
+import { Button } from "~/components/ui/button";
 import { Route as MemoryRoute } from "~/routes/_chat.settings.memory";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
@@ -49,6 +51,8 @@ const STATUS: Record<string, InstructionsStatus> = {
   undo: "applied",
   edited: "edited",
   undone: "undone",
+  inStep: "applied",
+  project: "applied",
 };
 
 function Page({ state }: { readonly state: string }) {
@@ -72,8 +76,10 @@ function Page({ state }: { readonly state: string }) {
         status={status}
         agents={["Claude"]}
         referenceOnly={state === "reference"}
+        keepInStep={state === "inStep"}
         onPreview={noop}
         onUndo={noop}
+        onKeepInStepChange={noop}
         onReferenceOnlyChange={noop}
       />
       {status === "applied" || status === "edited" ? (
@@ -85,6 +91,18 @@ function Page({ state }: { readonly state: string }) {
           onView={noop}
         />
       ) : null}
+      <ProjectInstructionsSection
+        status={state === "project" ? "applied" : "off"}
+        agents={["Claude"]}
+        referenceOnly={state === "reference"}
+        picker={
+          <Button size="sm" variant="outline">
+            web-shop
+          </Button>
+        }
+        onPreview={noop}
+        onUndo={noop}
+      />
       <MemoryPreferences />
     </SettingsPageContainer>
   );

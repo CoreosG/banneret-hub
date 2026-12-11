@@ -1,9 +1,11 @@
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { ProjectId } from "./baseSchemas.ts";
 
 // One instructions file for every agent, on a machine whose person turned it on
-// (docs/hub/map/skills-and-instructions.md#one-instructions-file).
+// (docs/hub/map/skills-and-instructions.md#one-instructions-file). The same merge works on one
+// project's own files, each time its person asks.
 
 /**
  * `source` is the shared AGENTS.md, `pointer` a provider's file that imports it, `rules` that
@@ -73,6 +75,8 @@ export const InstructionsView = Schema.Struct({
     Schema.Struct({ path: Schema.String, label: Schema.String, savedAt: Schema.String }),
   ),
   canUndo: Schema.Boolean,
+  /** The person asked the Hub to update copies by itself when the shared file changes. */
+  keepInStep: Schema.Boolean,
   /** After an undo: files left as they were because they had been edited since. */
   left: Schema.Array(Schema.String),
   /** Only in the answer to `preview`. */
@@ -82,16 +86,22 @@ export const InstructionsView = Schema.Struct({
 });
 export type InstructionsView = typeof InstructionsView.Type;
 
+/** A project's own instruction files, in its folder, instead of the person's. */
+const projectId = Schema.optionalKey(ProjectId);
+
 export const InstructionsInput = Schema.Union([
-  Schema.Struct({ kind: Schema.Literals(["status", "preview", "undo"]) }),
-  Schema.Struct({ kind: Schema.Literal("apply"), previewId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literals(["status", "preview", "undo"]), projectId }),
+  Schema.Struct({ kind: Schema.Literal("apply"), previewId: Schema.String, projectId }),
   /** What to do with lines someone added to a file that should follow the shared one. */
   Schema.Struct({
     kind: Schema.Literal("resolve"),
     path: Schema.String,
     choice: Schema.Literals(["move", "keep", "discard"]),
+    projectId,
   }),
-  Schema.Struct({ kind: Schema.Literal("backup"), path: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("backup"), path: Schema.String, projectId }),
+  /** Personal files only: the Hub never writes in a project by itself. */
+  Schema.Struct({ kind: Schema.Literal("keepInStep"), on: Schema.Boolean }),
 ]);
 export type InstructionsInput = typeof InstructionsInput.Type;
 
