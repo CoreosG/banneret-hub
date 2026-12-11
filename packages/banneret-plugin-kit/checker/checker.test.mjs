@@ -324,6 +324,9 @@ function forge(broken, { grants = true } = {}) {
     identity_second_factor: () => ({ enabled: null }),
     repoaccess_list: () => ({ repositories: [repository] }),
     repoaccess_can_read: ({ personId }) => ({ canRead: readers.has(personId) }),
+    repoaccess_is_private: ({ url }) => ({
+      private: url === repository.url || broken === "any-private" ? true : null,
+    }),
     repoaccess_grant: ({ personId, idempotencyKey }) => {
       if (broken === "ignores-key" || !results.has(idempotencyKey)) {
         if (broken !== "ignores-grant") readers.add(personId);
@@ -363,6 +366,7 @@ test.each([
   ["repoAccess", "ignores-grant", "after repoaccess_grant"],
   ["repoAccess", "ignores-revoke", "after repoaccess_revoke"],
   ["repoAccess", "ignores-key", "repeated repoaccess_grant"],
+  ["repoAccess", "any-private", "not on your host"],
 ])("%s provider with %s defect", async (capability, broken, hint) => {
   const report = await companyCheck(capability, forge(broken), companyInputs);
   NodeAssert.equal(report.passed, !broken, JSON.stringify(report));

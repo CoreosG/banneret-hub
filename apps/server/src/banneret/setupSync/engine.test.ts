@@ -95,6 +95,53 @@ async function fixture(platform: NodeJS.Platform = platformUnderTest, cursorInst
   };
 }
 
+/** A local adapter for a provider the Hub has no profile for, and an engine that reaches it. */
+async function exampleAdapter(f: Awaited<ReturnType<typeof fixture>>, translated: string) {
+  const seen: string[] = [];
+  const server = NodeHttp.createServer((request, response) => {
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => seen.push(chunk));
+    request.on("end", () => response.end(JSON.stringify({ proposal: { text: translated } })));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test port");
+  return {
+    seen,
+    engine: makeSetupSync(
+      f.state,
+      f.home,
+      platformUnderTest,
+      (root) => nativeFiles(root, platformUnderTest, worker),
+      Date.now,
+      localAdapters(f.state, platformUnderTest, async () => null),
+      undefined,
+      worker,
+    ),
+    register: (contractVersion: number, item: "prompt" | "skill", paths: object) =>
+      f.write(
+        NodePath.join(f.state, "banneret/setup-adapters/example.json"),
+        JSON.stringify({
+          source: "example-adapter",
+          description: "Example setup adapter",
+          capabilities: ["setupTranslation"],
+          contractVersion,
+          setupTranslation: {
+            provider: "example",
+            providerVersions: ["2.0.0"],
+            items: [item],
+            port: address.port,
+            paths,
+          },
+        }),
+      ),
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
 describe("agent setup sync", () => {
   it("round-trips a Cursor server edit and restores the original bytes on undo", async () => {
     const f = await fixture(platformUnderTest, true);
@@ -745,44 +792,11 @@ describe("agent setup sync", () => {
 
   it("translates declared items for a provider only a local adapter knows", async () => {
     const f = await fixture();
-    const seen: string[] = [];
-    const server = NodeHttp.createServer((request, response) => {
-      request.setEncoding("utf8");
-      request.on("data", (chunk: string) => seen.push(chunk));
-      request.on("end", () => response.end(JSON.stringify({ proposal: { text: "Check." } })));
-    });
+    const adapter = await exampleAdapter(f, "Check.");
+    const { engine, seen } = adapter;
+    const register = (contractVersion: number, prompts = ".example/commands") =>
+      adapter.register(contractVersion, "prompt", { personal: { prompts } });
     try {
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Missing test port");
-      const register = (contractVersion: number, prompts = ".example/commands") =>
-        f.write(
-          NodePath.join(f.state, "banneret/setup-adapters/example.json"),
-          JSON.stringify({
-            source: "example-adapter",
-            description: "Example setup adapter",
-            capabilities: ["setupTranslation"],
-            contractVersion,
-            setupTranslation: {
-              provider: "example",
-              providerVersions: ["2.0.0"],
-              items: ["prompt"],
-              port: address.port,
-              paths: { personal: { prompts } },
-            },
-          }),
-        );
-      const platform = platformUnderTest;
-      const engine = makeSetupSync(
-        f.state,
-        f.home,
-        platform,
-        (root) => nativeFiles(root, platform, worker),
-        Date.now,
-        localAdapters(f.state, platform, async () => null),
-        undefined,
-        worker,
-      );
       const run = (action: Parameters<typeof engine.run>[2]) => engine.run("global", null, action);
       const added = async () =>
         (await run({ kind: "preview" })).skips.filter(({ provider }) => provider === "example");
@@ -806,8 +820,43 @@ describe("agent setup sync", () => {
       expect(await f.read(target)).toBe("Check.");
       expect(await added()).toEqual([]);
     } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await adapter.close();
+    }
+  });
+
+  it("translates a project skill into the folder an added provider declares, and undoes it", async () => {
+    const f = await fixture();
+    const text = (body: string) =>
+      `---\nname: review\ndescription: Review a change.\n---\n${body}\n`;
+    const adapter = await exampleAdapter(f, text("Check it."));
+    try {
+      await adapter.register(1, "skill", { project: { skills: ".example/skills" } });
+      const run = (action: Parameters<typeof adapter.engine.run>[2]) =>
+        adapter.engine.run("p", f.project, action);
+      const added = async () =>
+        (await run({ kind: "preview" })).skips.filter(({ provider }) => provider === "example");
+      await f.write(f.skill(".claude"), text("Check the diff."));
+      const first = await run({ kind: "preview" });
+      await run({ kind: "apply", token: first.preview!.token });
+      expect(await added()).toMatchObject([{ id: "skill:review" }]);
+
+      const preview = await run({ kind: "localAdapter", id: "skill:review", provider: "example" });
+      const target = NodePath.join(f.project, ".example/skills/review/SKILL.md");
+      expect(preview.preview?.changes.map(({ after }) => after.path)).toEqual([target]);
+      expect(JSON.parse(adapter.seen.join(""))).toMatchObject({ scope: "project" });
+      expect(adapter.seen.join("")).not.toContain(f.project);
+      expect(await f.read(target)).toBeNull();
+      await run({ kind: "apply", token: preview.preview!.token });
+      expect(await f.read(target)).toBe(text("Check it."));
+      expect(await added()).toEqual([]);
+
+      // Removing a file is approved one at a time.
+      const undo = await run({ kind: "undo" });
+      expect(undo.hooks.map(({ after }) => after.path)).toEqual([target]);
+      await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:review" });
+      expect(await f.read(target)).toBeNull();
+    } finally {
+      await adapter.close();
     }
   });
 });

@@ -86,7 +86,12 @@ import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "../../worktreesDirectory.ts";
 import { savePatch, stillHolds, unarchivableReason } from "./archive.ts";
 import { createDiskReader } from "./disk.ts";
-import { installHousekeepingScope, runningProcessReason, unsavedWorkReason } from "./guard.ts";
+import {
+  installHousekeepingScope,
+  putBackDeletedFiles,
+  runningProcessReason,
+  unsavedWorkReason,
+} from "./guard.ts";
 import { occupied, putBack, recoverSetAside, SET_ASIDE_SUFFIX } from "./setAside.ts";
 import { makeJanitorState } from "./state.ts";
 
@@ -592,7 +597,10 @@ export const make = Effect.gen(function* () {
             force: false,
             execute: git.execute,
             run: (args) => run(repository, args),
-          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          }).pipe(
+            Effect.tapError((error) => putBackDeletedFiles(git, aside, error)),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
         );
       }).pipe(
         Effect.catch((cause) =>

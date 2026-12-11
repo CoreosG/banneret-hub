@@ -441,6 +441,15 @@ export async function check(
       );
       const repositories = await discover((p) => call("repoaccess_list", p), "repositories");
       requireResult(repositories.length, "Seed at least one repository.");
+      if (names.has(prefix + "repoaccess_is_private")) {
+        const isPrivate = async (url) => (await call("repoaccess_is_private", { url })).private;
+        await isPrivate(repositories[0].url);
+        // The Hub copies a person's memory without asking them when the answer is true.
+        requireResult(
+          (await isPrivate("https://host.invalid/" + NodeCrypto.randomUUID() + ".git")) === null,
+          "Answer private: null from repoaccess_is_private for a repository that is not on your host.",
+        );
+      }
       const access = { personId, repository: repositories[0].path };
       const canRead = async () => (await call("repoaccess_can_read", access)).canRead;
       requireResult(

@@ -776,7 +776,11 @@ const SettingsChip = memo(function SettingsChip(props: {
       >
         <BanneretMark className={cn("size-4", !suffix && "text-muted-foreground")} />
         <span data-composer-control-label>Banneret</span>
-        {suffix && <span className="font-normal text-muted-foreground">{`· ${suffix}`}</span>}
+        {suffix && (
+          <span data-composer-control-label className="font-normal text-muted-foreground">
+            {`· ${suffix}`}
+          </span>
+        )}
       </PopoverTrigger>
       <PopoverPopup
         {...menuProps}

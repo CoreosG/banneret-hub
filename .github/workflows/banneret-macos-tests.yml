@@ -1,0 +1,38 @@
+# Banneret Hub: the worktree cleanup tests on macOS, which deletes open files and lists running
+# processes with `lsof`. Linux runs them in banneret-server-tests.yml.
+name: Banneret macOS tests
+
+# Manual only, like windows-tests.yml: hosted macOS minutes cost 10x against a fixed monthly Actions budget.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: banneret-macos-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  worktree-tests:
+    name: Worktree cleanup on macOS
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Worktree cleanup tests
+        working-directory: apps/server
+        run: vp test run src/banneret/worktrees/ src/storageCleanup.test.ts
