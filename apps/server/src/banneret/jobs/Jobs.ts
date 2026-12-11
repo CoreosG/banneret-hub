@@ -34,6 +34,7 @@ import {
   stopWindowsJob,
   windowsListCommand,
 } from "./windowsJobs.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 /** Where jobs run and which slices get the agents' limits. Tests point it away from live agents. */
 export const JobSlices = Context.Reference<{ readonly jobs: string; readonly parent: string }>(
@@ -152,7 +153,7 @@ export const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHom
   ) {
     const pending = file(`${name}.${value.runId}.pending`);
     yield* fs.writeFileString(pending, encodeRecord(value));
-    yield* fs.rename(pending, file(`${name}.json`));
+    yield* retryLockedRename(fs.rename(pending, file(`${name}.json`)));
   });
   const removeRun = (name: string, runId: string) =>
     Effect.forEach(

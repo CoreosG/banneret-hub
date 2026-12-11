@@ -54,7 +54,7 @@ const policyOf = (
               tool,
               tool.server === undefined
                 ? []
-                : addresses?.namesAtSameAddress(tool.server, listedServers(item)),
+                : addresses?.namesAtSameAddress(tool.server, tool.surface, listedServers(item)),
             ),
           ),
       },

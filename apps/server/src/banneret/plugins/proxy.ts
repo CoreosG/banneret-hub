@@ -286,7 +286,7 @@ const proxy = Effect.gen(function* () {
         return refuse(denied(name, plugin.manifest.source, initial));
       const kind = sensitive ? "sensitive" : classify(listed, plugin.manifest.toolPrefix);
       const asksFirst = yield* toolAsksFirst(
-        { server: plugin.manifest.source, tool: name },
+        { server: plugin.manifest.source, tool: name, surface: "plugin" },
         { environmentId: invocation.environmentId, threadId: thread },
       );
       if (

@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import { retryLockedRename } from "../retryLockedRename.ts";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -80,13 +81,16 @@ export const mutateLogFile = <A>(operation: () => A) =>
   });
 
 export const replaceClosedLog: Swap = ({ file, before, temporary }) =>
-  mutateLogFile(() => {
-    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false, bigint: true });
-    if (!stat?.isFile() || [stat.ino, stat.size, stat.mtime.getTime()].join(":") !== before)
-      return false;
-    NodeFS.renameSync(temporary, file);
-    return true;
-  });
+  // Each attempt checks again that the log is still the one that was scrubbed.
+  retryLockedRename(
+    mutateLogFile(() => {
+      const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false, bigint: true });
+      if (!stat?.isFile() || [stat.ino, stat.size, stat.mtime.getTime()].join(":") !== before)
+        return false;
+      NodeFS.renameSync(temporary, file);
+      return true;
+    }),
+  );
 
 const rewrite = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,

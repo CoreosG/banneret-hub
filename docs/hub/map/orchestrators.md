@@ -642,7 +642,7 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
 **Asking a person.** `grant` records a request (`banneret_person_requests`) and changes nothing; the command prints
 "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows it as **Waiting for
 you** with **Confirm** and **Decline**. It is `pending` and ends `confirmed`, `declined`, `withdrawn` or `expired`
-(24 hours after it was made), and then never changes. Confirming needs the device's signature, and applies the grant
+(24 hours after it was made), and then never changes, unless it is marked confirmed without a receipt (below). Confirming needs the device's signature, and applies the grant
 in the same database transaction that marks the request confirmed, so two confirmations at once apply it once.
 Asking again while one is open is the same request.
 
@@ -654,6 +654,16 @@ with the pending revocation and retries before it accepts another proof for that
 older grants even after the Hub database is rolled back. Restore is offered only when the authority records that the
 revoke removed an active grant.
 
+A revoke is final. Every one reaches the authority, also when the Hub holds no grant for the target and when it
+removes the grants of an ended link, so nothing signed before it applies after it: not a grant or restore still on
+its way, and not a proof written back into the database. A restore the authority recorded but the Hub lost can be
+signed again while no later revoke or grant has come.
+
+The authority keeps a receipt of every answer a device signed. Repeating an answer reports it confirmed only when
+the authority holds that receipt for that request and target. A request the database marks confirmed with no receipt
+goes back to waiting for the person, and while the authority cannot be asked it is not reported confirmed
+[apps/server/src/banneret/grantAuthorityCompanion.ts; apps/server/src/banneret/personRequests.ts].
+
 Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how many requests wait,
 not a grant, request, link, environment or thread name. A decision names the action, thread and link the person was
 shown, and a request that is not exactly that is refused. Whether a request is still open is read at the moment of
@@ -664,7 +674,8 @@ confirmed, and a local one a live local thread. A confirmation that cannot be ch
 stays pending.
 
 Once a link is revoked or expires, the app stops listing its grants and pending requests. A person reading the list
-there deletes them, with their signatures and withdrawal receipt files, once the link is revoked.
+there revokes its grants and deletes them, with their signatures, pending requests and withdrawal receipt files,
+once the link is revoked.
 **Agent decision.** An expired link's are deleted only a week after the expiry, so a host clock that jumps less than
 a week past it and is then set back loses no grant. `revoke --link` follows the same rule for a link that is no
 longer live, and refuses an id that no incoming link session has. A grant or request is listed, in the app and by
@@ -951,8 +962,27 @@ as used up [apps/server/src/banneret/personas/dutyUsage.ts]. A used-up report re
 page says **Usage exhausted · Duty released**. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
 machine shows as "You, on another machine" without controls.
 
-Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports and
-approvals, and every other persona action is refused [apps/server/src/banneret/personas/PersonaChats.ts].
+Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports,
+approvals and the template list, and every other persona action is refused, including reading a persona's settings
+[apps/server/src/banneret/personas/PersonaChats.ts].
+
+**Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
+
+- **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
+  **Approve version N** while a newer one waits.
+- **Access and request rules**: the minimum model tier (a model's place in the persona's list), the repositories it
+  may work in (**Edit scope**), one rule per request type and role (**Edit rules**: Human approval, Persona judges
+  or Accept automatically), buffering requests while on duty, and showing the holder's usage percentage. Each save
+  changes only what was edited.
+- **Memory proposals**: **Add to shared memory** or **Keep private**.
+- **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
+
+**Manage personas** in the catalog (**Browse templates** while there are none) lists the built-in templates:
+Release guide, Code reviewer, Knowledge steward, Operations reviewer and Dispatch guide. **Use template** adds a
+persona under an unused id with empty rules and no repositories, and its first version waits for approval, so
+nobody can use it before a manager has read it. The Code reviewer template's settings block only on blocking
+findings and hand over to a human approver after 2 review rounds
+[apps/server/src/banneret/personas/templates.ts].
 
 ### Personal persona sessions
 
@@ -1071,9 +1101,9 @@ Besides "Moving a thread", what ships:
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
   posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- Not built: the company settings screen with templates, bundle approval and memory proposals (R2, R23, R29),
-  and proposing memory from a personal chat (R22)
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
+  remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,

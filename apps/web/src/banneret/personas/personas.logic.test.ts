@@ -10,6 +10,11 @@ import {
   permissionLabel,
   personaAbilities,
   refusalMessage,
+  activityLabel,
+  bundleStatus,
+  repositoryLines,
+  requestTypeId,
+  tierChoices,
 } from "./personas.logic";
 
 const ada = { id: "p_ada", login: "ada" };
@@ -40,8 +45,15 @@ describe("personaAbilities", () => {
       assume: false,
       approve: false,
       reports: false,
+      manage: false,
     });
-    expect(all).toEqual({ use: false, assume: true, approve: true, reports: false });
+    expect(all).toEqual({
+      use: false,
+      assume: true,
+      approve: true,
+      reports: false,
+      manage: false,
+    });
   });
 });
 
@@ -118,5 +130,54 @@ describe("grants", () => {
     expect(expiryText("2026-12-04T13:00:00Z", now)).toBe("Expires in 3 hours");
     expect(expiryText("2026-12-04T09:00:00Z", now)).toBe("Expired");
     expect(permissionLabel(grant.permission)).toBe("Sign off");
+  });
+});
+
+describe("settings", () => {
+  const settings = {
+    personaId: "release-guide",
+    name: "Release guide",
+    modelCount: 3,
+    minimumTier: null,
+    repositories: [],
+    rules: [],
+    bufferWhileHeld: false,
+    showUsage: false,
+    approvedVersion: 7,
+    pending: { bundleHash: "b8", version: 8 },
+    bundle: null,
+    proposals: [],
+    activity: [],
+  };
+
+  it("says which version is approved and which waits for review", () => {
+    expect(bundleStatus(settings)).toBe("Version 7 approved · Version 8 ready for review");
+    expect(bundleStatus({ ...settings, pending: null })).toBe("Version 7 approved");
+    expect(bundleStatus({ ...settings, approvedVersion: null, pending: null })).toBe(
+      "No version yet",
+    );
+  });
+
+  it("offers one tier for each listed model", () => {
+    expect(tierChoices(settings)).toEqual([1, 2, 3]);
+  });
+
+  it("reads typed repositories and request types as the relay's ids", () => {
+    expect(
+      repositoryLines(
+        "https://github.com/Example-Org/app.git\n\n github.com/example-org/docs/ \ngithub.com/example-org/docs",
+      ),
+    ).toEqual(["github.com/example-org/app", "github.com/example-org/docs"]);
+    expect(requestTypeId("Release review!")).toBe("release-review");
+    expect(requestTypeId("  ")).toBe("");
+  });
+
+  it("names a recorded tool and an action it does not know", () => {
+    const entry = { id: "a1", operator: ada, requester: kim, at: "2026-01-01T00:00:00Z" };
+    expect(activityLabel({ ...entry, action: "tool_used", tool: "web_search" })).toBe(
+      "Used the web search tool",
+    );
+    expect(activityLabel({ ...entry, action: "assume" })).toBe("Assumed duty");
+    expect(activityLabel({ ...entry, action: "something_new" })).toBe("something new");
   });
 });

@@ -219,6 +219,10 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
   member's machine.
 - Agent decision, pending review: a company server is keyed `mcp:<id>`; the name threads run it by, `co-<id>`,
   matches too.
+- Agent decision, pending review: the `co-` prefix is the company's. A member's own server under it does not
+  match `mcp:<id>` by name (at the company server's address it still asks), and a new plugin cannot take it.
+- Agent decision, pending review: a server name in a key follows the relay's key shape (up to 64 characters), not
+  T3's 48-character server-name rule, because a company source id may be longer.
 - Agent decision, pending review: a check that cannot name a workspace applies every safeguard any joined company
   turns on.
 - Agent decision, pending review: **Can't be enforced** is judged by the admin's own machine, not each member's.

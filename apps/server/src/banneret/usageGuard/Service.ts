@@ -60,6 +60,7 @@ import {
   type SwitchPorts,
 } from "./switching.ts";
 import { isEmptyPlan } from "./switchPlan.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Mark = Schema.Struct({ resetsAt: Schema.optionalKey(Schema.String) });
 const StopRecord = Schema.Struct({
@@ -730,7 +731,7 @@ const fileStorage = Effect.gen(function* () {
       const staging = `${file}.staging-${process.pid}`;
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       yield* fs.writeFileString(staging, yield* encodeGuardFile(data));
-      yield* fs.rename(staging, file);
+      yield* retryLockedRename(fs.rename(staging, file));
     }, Effect.orDie),
   } satisfies GuardStorage;
 });

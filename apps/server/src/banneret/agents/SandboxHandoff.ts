@@ -12,6 +12,7 @@ import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { type SandboxHandoff, sandboxHandoffOf } from "../relay/WorkflowDocument.ts";
 import { BanneretAgentRelays } from "./AgentRelays.ts";
 import { isOutsideThread, outsideChatEnabled } from "../sandbox/OutsideThread.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Watch = Schema.Struct({
   relayOrigin: Schema.String,
@@ -40,7 +41,7 @@ const write = Effect.fn("SandboxHandoff.write")(function* (watch: typeof Watch.T
   yield* fs.writeFileString(file + ".new", yield* encodeWatch(watch), {
     mode: 0o600,
   });
-  yield* fs.rename(file + ".new", file);
+  yield* retryLockedRename(fs.rename(file + ".new", file));
 });
 
 export const follow = (watch: Omit<typeof Watch.Type, "delivered">) =>

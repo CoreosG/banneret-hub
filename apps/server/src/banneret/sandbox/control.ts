@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const decode = Schema.decodeUnknownEffect(SandboxControlMode);
 const decodeCompanyDefault = Schema.decodeUnknownOption(
@@ -82,7 +83,7 @@ export const controlSetting = <R>(
         yield* Effect.gen(function* () {
           yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
           yield* fs.writeFileString(file + ".new", input.control, { mode: 0o600 });
-          yield* fs.rename(file + ".new", file);
+          yield* retryLockedRename(fs.rename(file + ".new", file));
         }).pipe(Effect.uninterruptible, Effect.mapError(writeFailure));
         return input.control;
       }),

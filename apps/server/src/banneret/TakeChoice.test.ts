@@ -106,6 +106,8 @@ interface WorldOptions {
   readonly orchestrator?: boolean;
   /** Folders another workspace already claims. */
   readonly otherClaims?: ReadonlyArray<string>;
+  /** Folders the company already claims, besides its repository project. */
+  readonly ownClaims?: ReadonlyArray<string>;
   /** A folder that is a checkout of a repository the other workspace claims. */
   readonly otherCheckout?: string;
   /** A folder that is a new checkout of a repository the company claims. */
@@ -239,6 +241,7 @@ const world = (options: WorldOptions = {}) => {
           updatedAt: "2026-11-20T00:00:00Z",
           projectKeys: [
             "path:local:/repo",
+            ...(options.ownClaims ?? []).map((root) => `path:local:${root}`),
             ...(options.ownCheckout ? ["repo:github.com/example/own"] : []),
           ],
           relay: { origin: relayOrigin, displayName: "Company" },
@@ -748,6 +751,72 @@ it.effect("start here refuses a folder another workspace claimed by a path throu
           reason: "refused",
         });
       expect(w.tracker.writes).toEqual([]);
+    }),
+  );
+});
+
+// A real folder to make new ones in, with a second way to it through a link.
+const newFolderPlace = () => {
+  const base = NodeFS.mkdtempSync(NodePath.join(TMP, "take-choice-new-"));
+  const parent = NodePath.join(base, "parent");
+  NodeFS.mkdirSync(parent);
+  NodeFS.symlinkSync(parent, NodePath.join(base, "link"), "junction");
+  const cleanUp = Effect.addFinalizer(() =>
+    Effect.sync(() => NodeFS.rmSync(base, { recursive: true, force: true })),
+  );
+  return { base, parent, cleanUp };
+};
+
+it.effect.each([
+  { name: "that folder, before it exists", claimed: "parent/work" },
+  { name: "that folder through a link", claimed: "link/work" },
+  { name: "a folder inside it", claimed: "parent/work/inner" },
+  { name: "a folder inside it through a link", claimed: "link/work/inner" },
+  { name: "the folder it is made in", claimed: "parent" },
+  { name: "the folder it is made in, through a link", claimed: "link" },
+  { name: "a folder further up", claimed: "." },
+])("start here refuses a new folder when another workspace claims $name", ({ claimed }) => {
+  const { base, parent, cleanUp } = newFolderPlace();
+  const w = world({ otherClaims: [NodePath.join(base, claimed)] });
+  return w.run(
+    Effect.gen(function* () {
+      yield* cleanUp;
+      expect(
+        yield* Effect.flip(w.take(w.input(here({ kind: "new_folder", name: "work", parent })))),
+      ).toMatchObject({ reason: "refused" });
+      expect(w.tracker.writes).toEqual([]);
+      expect(w.created).toEqual([]);
+      expect(NodeFS.existsSync(NodePath.join(parent, "work"))).toBe(false);
+    }),
+  );
+});
+
+it.effect("start here refuses a new folder inside a checkout another workspace claims", () => {
+  const { parent, cleanUp } = newFolderPlace();
+  const w = world({ otherCheckout: parent });
+  return w.run(
+    Effect.gen(function* () {
+      yield* cleanUp;
+      expect(
+        yield* Effect.flip(w.take(w.input(here({ kind: "new_folder", name: "work", parent })))),
+      ).toMatchObject({ reason: "refused" });
+      expect(w.tracker.writes).toEqual([]);
+    }),
+  );
+});
+
+it.effect("start here: a new folder follows the nearest claimed folder above it", () => {
+  const { base, parent, cleanUp } = newFolderPlace();
+  const w = world({
+    otherClaims: [base, NodePath.join(base, "elsewhere")],
+    ownClaims: [parent],
+  });
+  return w.run(
+    Effect.gen(function* () {
+      yield* cleanUp;
+      expect(
+        yield* w.take(w.input(here({ kind: "new_folder", name: "work", parent }))),
+      ).toMatchObject({ destination: { kind: "started" } });
     }),
   );
 });

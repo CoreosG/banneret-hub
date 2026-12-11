@@ -8,7 +8,8 @@
 //           pending --24 hours pass--------------------> expired   (a row past `expires_at` reads as expired)
 //   revoke: pending --confirm or restore, signed-------> confirmed
 //           pending --a newer revoke of the target-----> withdrawn
-//   confirmed, declined, withdrawn and expired are final.
+//   confirmed, declined, withdrawn and expired are final. A `confirmed` row is reported as such only when
+//   the grant authority holds the receipt of that answer; a row it never recorded goes back to pending.
 //   A pending request is deleted once its link is revoked, or a week after it expired (`pruneEndedLinks`).
 // @effect-diagnostics nodeBuiltinImport:off - a random request id.
 import * as NodeCrypto from "node:crypto";
@@ -159,7 +160,7 @@ export const personRequests = Effect.gen(function* () {
             ? yield* grants.revoke({ id, threadId, linkId: linkId ?? null })
             : undefined;
         if (revoked !== undefined) {
-          if (revoked.status === "absent" || revoked.id !== id)
+          if (revoked.status === "absent" || !revoked.held)
             return { id: revoked.id, receipt: null, revocation: revoked.status };
           yield* sql`UPDATE banneret_person_requests SET state = 'withdrawn', decided_at = ${now}
             WHERE state = 'pending' AND action = 'revoke' AND thread_id = ${threadId}
@@ -231,12 +232,14 @@ export const personRequests = Effect.gen(function* () {
     proof?: GrantSignature,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    return yield* sql.withTransaction(
+    const decided: Decided | undefined = yield* sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* find(id);
         const request = row === undefined ? undefined : requestOf(row, now);
         if (row === undefined || request === undefined) return undefined;
-        if (request.state !== "pending") {
+        const refused = (refusal: string) =>
+          ({ state: "pending", applied: false, refusal }) satisfies Decided;
+        if (request.state !== "pending" && request.state !== "confirmed") {
           if (row.state === "pending")
             yield* sql`UPDATE banneret_person_requests SET state = 'expired', decided_at = ${now}
               WHERE id = ${id} AND state = 'pending'`;
@@ -248,14 +251,21 @@ export const personRequests = Effect.gen(function* () {
           shown.threadId !== request.threadId ||
           shown.linkId !== request.linkId
         )
-          return {
-            state: "pending",
-            applied: false,
-            refusal: "That request is not the one you were shown. Reload and look again.",
-          } satisfies Decided;
+          return refused("That request is not the one you were shown. Reload and look again.");
+        // A repeated answer. The row says it was confirmed, but anything that writes this database can
+        // say that, so the grant authority's receipt decides.
+        if (request.state === "confirmed") {
+          const recorded = yield* grants.recorded(request);
+          if (recorded === true) return { state: "confirmed", applied: false } satisfies Decided;
+          if (recorded === undefined)
+            return refused("Could not check this answer with the grant authority. Try again.");
+          yield* sql`UPDATE OR IGNORE banneret_person_requests
+            SET state = 'pending', decided_at = NULL WHERE id = ${id} AND state = 'confirmed'`;
+          return refused(
+            "The grant authority never recorded that answer. Reload and answer again.",
+          );
+        }
         const restore = decision === "restore";
-        const refused = (refusal: string) =>
-          ({ state: "pending", applied: false, refusal }) satisfies Decided;
         if (
           (restore && request.action !== "revoke") ||
           (decision === "decline" && request.action === "revoke")
@@ -303,6 +313,7 @@ export const personRequests = Effect.gen(function* () {
         return { state: "confirmed", applied: true } satisfies Decided;
       }),
     );
+    return decided;
   });
 
   /** Sessions not revoked, and not expired for `longerThan`. */
@@ -326,12 +337,29 @@ export const personRequests = Effect.gen(function* () {
     return (yield* sql`SELECT 1 WHERE ${linkId} IN (${kept})`).length > 0 ? "lapsed" : "ended";
   });
 
-  /** Deletes the link grants, their signatures and pending requests whose `link_id` matches. */
+  /** Revokes the link grants and deletes the pending requests whose `link_id` matches. */
   const deleteLinkRows = Effect.fnUntraced(function* (
     matches: Statement.Fragment,
     stateDir: string,
   ) {
     const requests = sql`state = 'pending' AND link_id IS NOT NULL AND ${matches}`;
+    // Revoked at the grant authority too, so the same rows written back grant nothing. A revocation it
+    // has yet to record stays, so it is still retried. One transaction each: a slow authority never
+    // holds the database for all of them.
+    const granted = yield* sql<{
+      readonly link_id: string;
+      readonly thread_id: string;
+    }>`SELECT link_id, thread_id FROM banneret_cross_workspace_link_grants WHERE ${matches}`;
+    yield* Effect.forEach(
+      granted,
+      ({ link_id, thread_id }) =>
+        grants.revoke({
+          id: NodeCrypto.randomUUID(),
+          threadId: ThreadId.make(thread_id),
+          linkId: link_id,
+        }),
+      { discard: true },
+    );
     const deleted = yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`DELETE FROM banneret_person_request_receipts
@@ -341,11 +369,6 @@ export const personRequests = Effect.gen(function* () {
         const rows = yield* sql<{
           readonly id: string;
         }>`DELETE FROM banneret_person_requests WHERE ${requests} RETURNING id`;
-        // A revocation the grant authority has yet to record stays, so it is still retried.
-        yield* sql`DELETE FROM banneret_cross_workspace_proofs WHERE target IN (
-          SELECT json_array(link_id, thread_id) FROM banneret_cross_workspace_link_grants
-          WHERE ${matches})`;
-        yield* sql`DELETE FROM banneret_cross_workspace_link_grants WHERE ${matches}`;
         return rows;
       }),
     );

@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import type { ThreadId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
@@ -126,7 +127,7 @@ const writeDesignations = Effect.fn(function* (
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: saved }));
-  yield* fs.rename(file + ".new", file).pipe(
+  yield* retryLockedRename(fs.rename(file + ".new", file)).pipe(
     Effect.tap(() =>
       Effect.sync(() => {
         const workspace = subscribers.get(subscriptionKey(file, workspaceId));
