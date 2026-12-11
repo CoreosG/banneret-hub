@@ -65,6 +65,17 @@ describe.skipIf(host !== "linux" && host !== "darwin")(
       expect((await processInside(area.folder, host)).kind).toBe("inside");
     });
 
+    it("finds a process in a folder whose name is not ASCII", async () => {
+      await using area = await temporary();
+      const folder = NodePath.join(area.folder, "ação \\ 🚀");
+      await NodeFSP.mkdir(folder);
+      await using child = await started(":", [], folder);
+      expect(await processInside(folder, host)).toEqual({
+        kind: "inside",
+        detail: `sleep, pid ${child.pid}`,
+      });
+    });
+
     it("ignores processes beside the folder, including one in a folder sharing its prefix", async () => {
       await using area = await temporary();
       const sibling = `${area.folder}-2`;

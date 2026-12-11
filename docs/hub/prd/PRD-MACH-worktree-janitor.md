@@ -8,9 +8,13 @@ Approved PRD · 2026-12-01. Partly built.
 
 - R1 to R5 are in the code ([map/machines-and-environments.md](../map/machines-and-environments.md),
   "Worktrees").
-- Not shown yet: criterion 7 and R4 on macOS and Windows. No test reads worktree disk use there.
-- The macOS process check (`lsof`) is tested with injected output on every system, and against real processes where
-  the tests run on a Mac [apps/server/src/banneret/worktrees/processes.test.ts].
+- Not shown yet: criterion 7 and R4 on Windows. No test reads worktree disk use there.
+- On macOS the cleanup, janitor and disk tests run on a real Mac in the **Banneret macOS tests** workflow, when
+  worktree cleanup code changes [.github/workflows/banneret-macos-tests.yml].
+- macOS deletes a file that is open, so the running-process check (`lsof`, with no off switch) is what keeps a
+  worktree in use, from automatic cleanup and from **Archive patch** and **Delete**
+  [apps/server/src/banneret/worktrees/openFiles.macos.test.ts]
+  [apps/server/src/banneret/worktrees/processes.test.ts].
 - Windows has a running-process check that is off unless the server's environment has
   `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. With it on, a test
   on Windows keeps a worktree a real program works in. It does not see open files.
@@ -84,6 +88,10 @@ changes it: dirty or unpushed work is never removed automatically.
   files are not checked.
 - Agent decision, pending review: after a removal that stops partway, cleanup puts back the tracked files rather
   than first moving the folder to see whether Windows allows it. Ignored files already deleted are not recovered.
+- Agent decision, pending review: after **Archive patch** or **Delete** stops partway, the worktree is left at its
+  last commit; the saved changes stay in the patch and are not applied again.
+- Agent decision, pending review: the macOS tests run only when worktree cleanup code changes, not the whole server
+  suite on every pull request.
 - A squash-merged pull request whose remote branch was deleted leaves branch commits that no remote-tracking ref
   holds, so R2 keeps that worktree and R3 asks about it. Whether R5 may treat a merged pull request's commits as
   pushed is open.
