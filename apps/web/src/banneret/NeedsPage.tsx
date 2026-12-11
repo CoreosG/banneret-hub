@@ -149,7 +149,8 @@ export function NeedsPage() {
       </ul>
     </Section>
   );
-  const offersApprovals = feed.approvalRequests || personaApprovals.lists.length > 0;
+  const personaItems = personaApprovals.lists.length + personaApprovals.reports.length;
+  const offersApprovals = feed.approvalRequests || personaItems > 0;
   const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
   const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
@@ -238,8 +239,7 @@ export function NeedsPage() {
         ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
           (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
           (pendingCards.length > 0 && filter === "All") ||
-          (personaApprovals.lists.length > 0 &&
-            (filter === "All" || filter === "Approvals"))) ? null : (
+          (personaItems > 0 && (filter === "All" || filter === "Approvals"))) ? null : (
         <Section
           title="Needs you"
           icon={InboxIcon}

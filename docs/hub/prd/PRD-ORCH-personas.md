@@ -10,8 +10,10 @@ Approved PRD · 2026-12-01. Partly built.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
 - The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)).
-- R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests
-  and posts reports. R25 is partly built: a run may use its provider's subagents on the holder's machine.
+- R12 is partly built: an opt-in [duty loop](../map/orchestrators.md#the-duty-loop) judges and does queued requests.
+  Its reports wait for the holder to post them, and a run stops when its duty ends. R25 is partly built: a run may
+  use its provider's subagents on the holder's machine.
+- A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules, buffering and usage display, review proposed memory, and add personas from templates.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
@@ -41,6 +43,13 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: each duty request gets a new supervised thread, one at a time per persona, once a
   minute.
 - Agent decision, pending review: a request whose run gives no answer is left for the holder instead of retried.
+- Agent decision, pending review: a duty report waits for the holder to post it; auto-post is opted into for one
+  duty at a time and is off at the next.
+- Agent decision, pending review: a verdict is sent without waiting, with a fixed reason unless auto-post is on.
+- Agent decision, pending review: held reports are kept in memory only, because the duty that could post them ends
+  with a restart or a release anyway.
+- Agent decision, pending review: a persona gets `send_to_user`, `tool_search`, `tool_call` and the `banneret_*`
+  tools its bundle names, and none of the person's MCP servers; a duty run gets only the bundle tools that read.
 
 ## Requirements
 
