@@ -119,6 +119,10 @@ member's machine; a per-person sign-in on the server is what refuses it.
   [apps/server/src/banneret/textGenerationPolicy.test.ts].
 - Agent decision, pending review: dictation cleanup names no project, and No project's text names no thread, so
   both take every joined company's provider limit.
+- Agent decision, pending review: the provider limit also covers memory work (note capture, idle learning, chat
+  summaries, rule reminders and repeat checks), because it sends chat text to a provider. A refused memory model is
+  skipped for that chat, so the next allowed entry does the work; with none, the work is skipped. A model on this
+  machine is not exempt [apps/server/src/banneret/memory/memoryChip.test.ts].
 - Agent decision, pending review: a pool host accepts `limits` and enforces nothing from it.
 - Agent decision, pending review: the applied fingerprint goes in the existing `policyFingerprint` fact, in place of
   the local managed policy's.

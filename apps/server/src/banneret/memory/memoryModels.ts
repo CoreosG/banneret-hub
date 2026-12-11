@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
+import { machinePolicyTextRefusal, machinePolicyTurnRefusal } from "../machinePolicyGate.ts";
 import { retryLockedRename } from "../retryLockedRename.ts";
 
 const StoredEntry = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
@@ -121,6 +122,8 @@ export function placeEntries(input: {
   readonly ownDriver: string | undefined;
   readonly mode: "work" | "view";
   readonly infoOf: ReadonlyArray<EntryInfo>;
+  /** Why a company's signed policy keeps each entry from this chat; null when it may. */
+  readonly refused?: ReadonlyArray<string | null> | undefined;
 }): ReadonlyArray<Placement> {
   let active = false;
   return input.entries.map((entry, i) => {
@@ -129,6 +132,9 @@ export function placeEntries(input: {
     const local = info.local;
     if (info.unavailable !== null)
       return { id, local, status: "unavailable" as const, reason: info.unavailable };
+    // Skipped, not unavailable: it can still answer for a chat in another workspace.
+    const refused = input.refused?.[i];
+    if (refused) return { id, local, status: "skipped" as const, reason: refused };
     const foreign =
       input.ownDriver === undefined ? input.mode === "work" : info.driver !== input.ownDriver;
     if (input.sameProviderOnly && !local && foreign)
@@ -204,6 +210,7 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
   entries: ReadonlyArray<MemoryModelInput>,
   ownDriver: string | undefined,
   mode: "work" | "view",
+  refused?: ReadonlyArray<string | null>,
 ) {
   const infoOf = yield* Effect.forEach(entries, (entry) =>
     access ? access.info(entry) : Effect.succeed(notRunning),
@@ -216,9 +223,20 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
       ownDriver,
       mode,
       infoOf,
+      refused,
     }),
   };
 });
+
+/** Asks the signed policy about each entry. With no chat to place, every joined company's limit counts. */
+const policyRefusals = (thread: ThreadId | undefined, entries: ReadonlyArray<MemoryModelInput>) =>
+  thread
+    ? Effect.forEach(entries, ({ instanceId, model }) =>
+        machinePolicyTurnRefusal({ threadId: thread, modelSelection: { instanceId, model } }),
+      )
+    : Effect.map(machinePolicyTextRefusal(undefined), (refusal) =>
+        entries.map(({ instanceId }) => refusal(instanceId)),
+      );
 
 export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function* (
   thread: ThreadId | undefined,
@@ -227,7 +245,13 @@ export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function
   const status = yield* readStatus;
   const own = thread && access ? yield* access.own(thread) : undefined;
   const entries = list.entries as ReadonlyArray<MemoryModelInput>;
-  const { placed } = yield* place(list, entries, own?.driver, thread ? "work" : "view");
+  const { placed } = yield* place(
+    list,
+    entries,
+    own?.driver,
+    thread ? "work" : "view",
+    thread ? yield* policyRefusals(thread, entries) : undefined,
+  );
   return {
     entries: entries.map((entry, i) => ({ ...entry, ...placed[i]! })),
     sameProviderOnly: list.sameProviderOnly,
@@ -277,7 +301,8 @@ const forWork = Effect.fn("BanneretMemory.models.forWork")(function* (
   const own = thread && access ? yield* access.own(thread, source) : undefined;
   const shipped = list.entries.length === 0;
   const entries = shipped ? shippedEntry(own) : (list.entries as ReadonlyArray<MemoryModelInput>);
-  const { placed } = yield* place(list, entries, own?.driver, "work");
+  const refused = yield* policyRefusals(thread, entries);
+  const { placed } = yield* place(list, entries, own?.driver, "work", refused);
   return { list, shipped, entries, placed, driver: own?.driver };
 });
 

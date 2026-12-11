@@ -615,11 +615,11 @@ A company can also publish a **signed machine policy**, signed with an admin key
 machine gets the public half when it joins. Without that key, nothing changes. Its fingerprint replaces the
 managed policy's in `policyFingerprint`. It carries only:
 
-| Key                                    | Effect                                                                                                                                                                                                                                                              |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandboxImages`                        | The only images a sandbox on a shared machine starts from                                                                                                                                                                                                           |
-| `limits.providers.allowedDrivers`      | In that company's workspace, a turn with another provider does not start, and the thread says "<company>'s policy does not allow <provider> in this workspace." Titles, commit messages and other generated text there come from an allowed provider, or not at all |
-| `limits.worktreeLayoutCommands: false` | No `worktreeLayout` command of a project in that workspace runs                                                                                                                                                                                                     |
+| Key                                    | Effect                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandboxImages`                        | The only images a sandbox on a shared machine starts from                                                                                                                                                                                                                                                                        |
+| `limits.providers.allowedDrivers`      | In that company's workspace, a turn with another provider does not start, and the thread says "<company>'s policy does not allow <provider> in this workspace." Titles, commit messages and other generated text there come from an allowed provider, or not at all. So does [memory work](memory.md#memory-models) on its chats |
+| `limits.worktreeLayoutCommands: false` | No `worktreeLayout` command of a project in that workspace runs                                                                                                                                                                                                                                                                  |
 
 - **The stricter wins.** The machine's own managed policy still applies in full; the signed one only adds
   refusals. No key limits the permission mode, and a document with any other key is refused.
@@ -766,8 +766,8 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 - An unconfirmed device's company workspace looks empty and does not say why.
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- The signed machine policy has no relay side yet. Its provider limit does not cover memory note capture, and the
-  model picker still offers a refused provider:
+- The signed machine policy has no relay side yet, and the model picker still offers a provider its limit
+  refuses:
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - A company server with auth `none` accepts any process on a member's machine, an agent's shell in Full access
   included. Only a per-person sign-in on the server refuses it:
