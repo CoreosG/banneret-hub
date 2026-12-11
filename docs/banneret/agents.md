@@ -148,8 +148,14 @@ Other servers stay on in Codex, Claude, OpenCode and Antigravity. In Cursor, com
   In OpenCode 1.x, it happens on a server URL you set. Such a chat gets no company servers from the Hub.
   In Antigravity, it happens to a server in its own settings, which a session cannot turn off. If yours is named
   `co-<source>`, the Hub's copy is named `co-<source>-hub` in that chat.
-- **Antigravity in a company workspace** offers no "Allow for this thread". Antigravity would remember it and
+- **Antigravity in a company workspace**, or in a chat whose workspace the Hub cannot tell, offers no "Allow
+  for this thread". Antigravity would remember it and
   stop asking in a turn that answers another agent, which has to ask before it changes anything.
+- **When the Hub cannot check.** If it cannot read which workspace a chat is in, or the company's list of
+  servers, the chat runs with a company's limits and none of your own MCP servers, since any of them could be a
+  copy. Antigravity still loads the servers in its own settings, and the Hub refuses their calls. Codex does not
+  start if one of yours has a dot or `=` in its name. OpenCode 1.x on a server URL you set cannot turn any off.
+  No card is shown. The Hub's log has the error, and the chat's next agent session checks again.
 - **What the card cannot see.** Claude also denies the address for plugins and claude.ai connectors, but the
   card does not name them. Servers that Codex plugins add are not checked. Other providers are outside this guard.
 

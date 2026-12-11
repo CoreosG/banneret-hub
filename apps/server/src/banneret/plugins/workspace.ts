@@ -38,10 +38,8 @@ export function resolveThreadWorkspace(
   return project ? ownerOf(owners, project, environment) : null;
 }
 
-export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
-  E = never,
-  R = never,
->(
+/** The workspace that owns a thread, without its orchestrator role; null when that cannot be told. */
+export const threadOwner = Effect.fn("Banneret.threadOwner")(function* <E = never, R = never>(
   threadId: ThreadId,
   projectId: ProjectId,
   environment: EnvironmentId,
@@ -50,7 +48,6 @@ export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
   const project = yield* (yield* ProjectService).getShell(projectId);
   if (Option.isNone(project)) return null;
   const workspaces = yield* readForMemory;
-  const designations = yield* readDesignations;
   const folders = yield* Effect.serviceOption(ManagedProjectFolders);
   const scratch =
     project.value.legacyScratch ||
@@ -71,17 +68,31 @@ export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
     scratch ? yield* readScratchOwners : {},
     environment,
   );
-  if (claimed === null) return null;
-  const owner = claimed;
+  return claimed === null ? null : { owner: claimed, scratch, project: enriched };
+});
+
+export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
+  E = never,
+  R = never,
+>(
+  threadId: ThreadId,
+  projectId: ProjectId,
+  environment: EnvironmentId,
+  resolveRepositoryIdentity?: (root: string) => Effect.Effect<RepositoryIdentity | null, E, R>,
+) {
+  const found = yield* threadOwner(threadId, projectId, environment, resolveRepositoryIdentity);
+  if (found === null) return null;
+  const { owner, scratch, project } = found;
+  const designations = yield* readDesignations;
   // A thread no workspace owns is in Personal, whose designations sit under their own key.
   const enabled = yield* featureEnabled("orchestrators", owner?.relay?.origin, owner?.id);
   const roles = enabled ? designations[owner?.id ?? PERSONAL_KEY] : undefined;
   return {
     owner,
     scratch,
-    root: project.value.workspaceRoot,
-    projectKey: enriched.repositoryIdentity
-      ? projectKeyFromRemote(enriched.repositoryIdentity.locator.remoteUrl)
+    root: project.workspaceRoot,
+    projectKey: project.repositoryIdentity
+      ? projectKeyFromRemote(project.repositoryIdentity.locator.remoteUrl)
       : null,
     main: roles?.main === threadId,
     orchestrator: roles?.main === threadId || roles?.projects[projectId] === threadId,

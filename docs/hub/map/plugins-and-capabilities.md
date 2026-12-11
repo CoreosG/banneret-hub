@@ -180,7 +180,15 @@ case), when it is a command with that address as an argument, or when it is name
 | OpenCode    | The Hub reads OpenCode's config and the T3 settings, disconnects the copy (1.x) or denies its tools for the session (OpenCode 2). If the config cannot be read, the chat does not start. OpenCode 1.x on a server URL the person set leaves the copy on and says so.                      |
 | Antigravity | The Hub leaves a copy in T3's settings out. One in `mcp_config.json` or a plugin stays on and is reported so; the Hub refuses its calls when `agy` asks. If the config cannot be read, the chat does not start.                                                                           |
 
-Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts:33-38, 149-169].
+**When the lookup fails.** If the Hub cannot read who owns a thread, or the company's saved sources, the new
+agent session gets a company's limits and the error is logged once. No copy can be told apart, so all of the
+person's MCP servers are off in Claude, Codex and OpenCode. Antigravity leaves out the ones in T3's settings and
+refuses calls to the ones in its own, and offers no "Allow for this thread". Cursor runs as in an Enterprise
+workspace. Codex does not start if it has a server it cannot switch off (a dot or `=` in its name). OpenCode 1.x
+on a server URL the person set cannot switch any off. The next agent session looks again
+[apps/server/src/banneret/plugins/session.ts; apps/server/src/banneret/sources/ownCopyGuards.ts].
+
+Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts].
 Other agent providers are not checked [docs/banneret/agents.md:147]. A **Company servers** card shows what the
 latest session did. Card states are in memory only [docs/banneret/agents.md:149-158].
 

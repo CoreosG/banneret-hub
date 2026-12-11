@@ -171,14 +171,19 @@ const location = Effect.fn("BanneretOwnership.location")(function* (relayOrigin:
   );
 });
 
-/** The saved owners for a relay; null when there are none or the file cannot be read. */
+/** The saved owners for a relay; null when there are none. Fails when the file cannot be read. */
+export const loadSavedOwnership = Effect.fn("BanneretOwnership.load")(function* (
+  relayOrigin: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* location(relayOrigin);
+  if (!(yield* fs.exists(file))) return null;
+  return yield* decodeSaved(yield* fs.readFileString(file));
+});
+
+/** The same, with a file that cannot be read logged and counted as none. */
 export const readSavedOwnership = Effect.fn("BanneretOwnership.read")(
-  function* (relayOrigin: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const file = yield* location(relayOrigin);
-    if (!(yield* fs.exists(file))) return null;
-    return yield* decodeSaved(yield* fs.readFileString(file));
-  },
+  loadSavedOwnership,
   Effect.catch((error) =>
     Effect.logWarning("Could not read the saved capability owners", error).pipe(Effect.as(null)),
   ),
