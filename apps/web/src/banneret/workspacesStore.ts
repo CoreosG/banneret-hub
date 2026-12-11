@@ -14,6 +14,7 @@ import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useConnectedEnvironmentIds } from "../state/environments";
 import { useEnrolmentStore } from "./enrolmentStore";
 import {
   resolveJoinedWorkspaces,
@@ -169,6 +170,14 @@ export function currentWorkspaces(state = useWorkspacesStore.getState()): Banner
 export function useWorkspacesLoaded(environmentId: EnvironmentId | null): boolean {
   return useWorkspacesStore((state) =>
     environmentId === null ? false : Object.hasOwn(state.byEnvironment, environmentId),
+  );
+}
+
+/** Whether every connected environment's workspaces have settled, so the active one is known. */
+export function useConnectedWorkspacesLoaded(): boolean {
+  const connected = useConnectedEnvironmentIds();
+  return useWorkspacesStore((state) =>
+    connected.every((id) => Object.hasOwn(state.byEnvironment, id)),
   );
 }
 

@@ -14,6 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useWorkspaceScopedProjects } from "../banneret/useWorkspaceScopedProjects";
+import { useConnectedWorkspacesLoaded } from "../banneret/workspacesStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
@@ -38,7 +39,11 @@ function ChatIndexRouteView() {
 function IndexDraftLanding() {
   const projects = useWorkspaceScopedProjects(useProjects());
   const threads = useVisibleThreadShells();
-  const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const shellsBootstrapped = useAllEnvironmentShellsBootstrapped();
+  // Banneret Hub: until the workspace lists load, the active workspace reads as Default, so a
+  // draft started then lands in the wrong workspace and asks to switch.
+  const workspacesLoaded = useConnectedWorkspacesLoaded();
+  const bootstrapped = shellsBootstrapped && workspacesLoaded;
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -46,12 +51,13 @@ function IndexDraftLanding() {
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
-  const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+  const mostRecentProject = !workspacesLoaded
+    ? null
+    : (sortScopedProjectsForSidebar(
+        projects.filter((project) => project.archivedAt == null),
+        threads,
+        "updated_at",
+      )[0] ?? null);
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
