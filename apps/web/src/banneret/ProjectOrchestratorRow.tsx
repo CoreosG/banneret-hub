@@ -12,7 +12,7 @@ import { useQuietThreadShell } from "../state/entities";
 import { cn } from "../lib/utils";
 import { useEnrolmentView } from "./enrolmentStore";
 import { useFeature } from "./featuresStore";
-import { orchestratorStatus } from "./MainOrchestratorRow";
+import { orchestratorStatus, OrchestratorRowMenu } from "./MainOrchestratorRow";
 import { isInactiveDesignation } from "./OrchestratorMarker";
 import { useOrchestrators } from "./orchestratorStore";
 import { designationOf, SEPARATOR } from "./projectOrchestrators";
@@ -64,7 +64,11 @@ export function ProjectOrchestratorRow({
   );
   return (
     <SidebarMenuItem data-banneret-project-orchestrator-row>
-      <div className="rounded-md bg-primary/6">
+      <OrchestratorRowMenu
+        environmentId={environmentId}
+        threadId={threadId}
+        className="rounded-md bg-primary/6"
+      >
         {shell.title ? (
           <Tooltip>
             <TooltipTrigger render={button} />
@@ -73,7 +77,7 @@ export function ProjectOrchestratorRow({
         ) : (
           button
         )}
-      </div>
+      </OrchestratorRowMenu>
     </SidebarMenuItem>
   );
 }

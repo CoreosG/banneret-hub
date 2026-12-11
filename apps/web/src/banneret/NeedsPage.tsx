@@ -36,6 +36,7 @@ import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
+import { useWorkspaces } from "./workspacesStore";
 
 function NeedsSetup({ target }: { readonly target: RelayTarget | null }) {
   const scope = target && scopeOf(target.environmentId, target.relayOrigin);
@@ -74,12 +75,25 @@ const groups = {
   ],
 };
 const filters = ["All", "Questions", "Mentions", "Reviews", "Approvals"] as const;
+
+function NobodyNeedsYou({ title = "Nobody needs you right now." }: { title?: string | undefined }) {
+  return (
+    <SectionEmpty
+      icon={InboxIcon}
+      title={title}
+      description="Questions, reviews and approvals that wait on you show here."
+    />
+  );
+}
 export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
   const held = useHeldCallCount();
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
+  // Only an Enterprise workspace has a company to join; Default and Solo ones are the person's own.
+  const forCompany =
+    useWorkspaces().find((workspace) => workspace.id === workspaceId)?.kind === "enterprise";
   const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
   const count = needsFigure(enterprise?.feed ?? null, held + workflowQuestions.length);
   const setup =
@@ -126,10 +140,16 @@ export function NeedsPage() {
           <LocalWorktreeNeeds />
           <MovedTaskNeeds />
         </>
-        <QuietLine
-          fact="No company here yet."
-          hint="Choose an Enterprise workspace that this machine has joined to see its company here."
-        />
+        {forCompany ? (
+          <QuietLine
+            fact="No company here yet."
+            hint="Choose an Enterprise workspace that this machine has joined to see its company here."
+          />
+        ) : held === 0 && workflowQuestions.length === 0 ? (
+          <Section title="Needs you" icon={InboxIcon} count={0}>
+            <NobodyNeedsYou />
+          </Section>
+        ) : null}
       </FeedFrame>
     );
   }
@@ -253,14 +273,8 @@ export function NeedsPage() {
           {...(visibleCount === 0 && items.length > 0 ? {} : { count: visibleCount })}
         >
           {items.length === 0 && receipts.length === 0 ? (
-            <SectionEmpty
-              icon={InboxIcon}
-              title={
-                filter === "All"
-                  ? "Nobody needs you right now."
-                  : "No " + filter.toLowerCase() + " in this list."
-              }
-              description="Questions, reviews and approvals that wait on you show here."
+            <NobodyNeedsYou
+              title={filter === "All" ? undefined : "No " + filter.toLowerCase() + " in this list."}
             />
           ) : (
             <ul aria-label="Needs you items">

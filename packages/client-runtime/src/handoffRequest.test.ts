@@ -94,6 +94,21 @@ describe("the projects a hand-off lists", () => {
     expect(handoffProjectCandidates([], known, true)).toEqual([]);
   });
 
+  it.each([
+    ["the other machine listed nothing", undefined, ["app", HANDOFF_NO_PROJECT]],
+    ["it listed repository matches", [project("clone")], ["clone", "app", HANDOFF_NO_PROJECT]],
+  ])(
+    "offers No project once, however many folders of it there are, when %s",
+    (_, listed, offered) => {
+      const known = [
+        { ...project("home"), title: "No project", isScratch: true as const },
+        project("app"),
+        { ...project("old-home"), title: "No project", legacyScratch: true as const },
+      ];
+      expect(ids(handoffProjectCandidates(listed, known))).toEqual(offered);
+    },
+  );
+
   it("filters by name or folder, and always keeps the new project", () => {
     const fresh = { id: handoffNewProjectId("app"), title: "app" };
     const listed = [project("billing"), project("Café"), noProject, fresh];

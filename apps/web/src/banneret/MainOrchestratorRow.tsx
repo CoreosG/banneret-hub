@@ -2,15 +2,20 @@
 // Personal. It reads "Orchestrator" with the thread's title in its tooltip and its status at the end,
 // and the thread list below leaves that thread out. With none set it opens the setup card instead of
 // making a thread; after "Not now" or "I don't want one" it reads "Set up orchestrator" quietly.
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { CirclePlusIcon, WorkflowIcon } from "lucide-react";
 
+import { canShareWithGuestAtom } from "../components/chat/guestShareAvailability";
 import { resolveThreadStatusPill } from "../components/Sidebar.logic";
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import { contextMenuSourceOf } from "../contextMenuSource";
+import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import { cn } from "../lib/utils";
-import { useQuietThreadShell } from "../state/entities";
+import { useProject, useQuietThreadShell } from "../state/entities";
 import { worksRemotely } from "./agentActivity.logic";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { isInactiveDesignation } from "./OrchestratorMarker";
@@ -42,6 +47,40 @@ export function orchestratorStatus(shell: Shell): { label: string; dotClass: str
     status === "queued";
   if (working && pill) return { label: "Working", dotClass: pill.dotClass };
   return { label: "Waiting", dotClass: "bg-sidebar-muted-foreground" };
+}
+
+/**
+ * An orchestrator's row, where a right-click opens its thread's menu, as its header title does.
+ * The thread list leaves that thread out, so the row is the only place in the sidebar to ask.
+ */
+export function OrchestratorRowMenu(props: {
+  readonly environmentId: EnvironmentId;
+  /** Null while the row stands for no thread: there is nothing to open a menu on. */
+  readonly threadId: ThreadId | null;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const { environmentId, threadId } = props;
+  const threadRef = threadId === null ? null : { environmentId, threadId };
+  const thread = useQuietThreadShell(threadRef);
+  const project = useProject(thread ? { environmentId, projectId: thread.projectId } : null);
+  const { openMenu } = useThreadActionMenu({
+    threadRef,
+    projectCwd: project?.workspaceRoot ?? null,
+    canShareWithGuest: useAtomValue(canShareWithGuestAtom(environmentId)),
+  });
+  return (
+    <div
+      className={props.className}
+      onContextMenu={(event) => {
+        if (threadRef === null) return;
+        event.preventDefault();
+        openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+      }}
+    >
+      {props.children}
+    </div>
+  );
 }
 
 export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }) {
@@ -129,7 +168,11 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
   return (
     <SidebarMenuItem data-banneret-orchestrator-row className="mb-1">
       <div className="border-sidebar-border border-b pb-1">
-        <div className={cn("rounded-md", !setUp && "bg-primary/6")}>
+        <OrchestratorRowMenu
+          environmentId={environmentId}
+          threadId={shown}
+          className={cn("rounded-md", !setUp && "bg-primary/6")}
+        >
           {shown !== null && pinned?.title ? (
             <Tooltip>
               <TooltipTrigger render={button} />
@@ -138,7 +181,7 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
           ) : (
             button
           )}
-        </div>
+        </OrchestratorRowMenu>
       </div>
     </SidebarMenuItem>
   );

@@ -111,14 +111,35 @@ export const handoffRequestTarget = <
  * nothing is added: this client's copy may be stale, and holds No project under its own id. A list
  * marked `complete` gets nothing added either: the others would be refused.
  */
-export const handoffProjectCandidates = <Known extends ThreadHandoffProjectChoice>(
+export const handoffProjectCandidates = <Known extends KnownProject>(
   listed: ReadonlyArray<ThreadHandoffProjectChoice> | undefined,
   known: ReadonlyArray<Known>,
   complete = false,
 ): ReadonlyArray<ThreadHandoffProjectChoice> => {
-  if (listed === undefined) return known;
+  if (listed === undefined) return withOneNoProject(known);
   if (complete || listed.some((project) => project.id === HANDOFF_NO_PROJECT)) return listed;
-  return [...listed, ...known.filter((project) => !listed.some(({ id }) => id === project.id))];
+  return [
+    ...listed,
+    ...withOneNoProject(known).filter((project) => !listed.some(({ id }) => id === project.id)),
+  ];
+};
+
+type KnownProject = ThreadHandoffProjectChoice & {
+  readonly isScratch?: true | undefined;
+  readonly legacyScratch?: true | undefined;
+};
+
+/**
+ * A machine can hold several No project folders, such as T3 Code's old one. They are offered as the
+ * one No project: a move naming a folder's own id would unpack the code into its root.
+ */
+const withOneNoProject = (
+  projects: ReadonlyArray<KnownProject>,
+): ReadonlyArray<ThreadHandoffProjectChoice> => {
+  const others = projects.filter((project) => !project.isScratch && !project.legacyScratch);
+  return others.length === projects.length
+    ? projects
+    : [...others, { id: HANDOFF_NO_PROJECT, title: mFallback(msg("No project")) }];
 };
 
 /** The destinations a typed filter leaves, by name or path. A new project is always offered. */

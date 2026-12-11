@@ -14,6 +14,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { isWorkspaceScratch } from "../../banneret/workspaces.logic";
+import { useProjects } from "../../state/entities";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
@@ -90,6 +92,11 @@ export function ArchivedThreadsPanel() {
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
+  const noProjectKeys = new Set(
+    useProjects()
+      .filter(isWorkspaceScratch)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const {
@@ -166,14 +173,18 @@ export function ArchivedThreadsPanel() {
         const logicalGroup = hasMultipleEnvironments
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
           : undefined;
-        const groupKey = logicalGroup?.projectKey ?? physicalProjectKey;
+        // Every No project folder, on any machine, is one section: each row names its machine.
+        const noProject = noProjectKeys.has(physicalProjectKey);
+        const groupKey = noProject
+          ? "no-project"
+          : (logicalGroup?.projectKey ?? physicalProjectKey);
         const group = groups.get(groupKey);
         if (group) {
           group.threads.push(...projectThreads);
         } else {
           groups.set(groupKey, {
             project,
-            title: logicalGroup?.displayName ?? project.title,
+            title: noProject ? gt`No project` : (logicalGroup?.displayName ?? project.title),
             threads: projectThreads,
           });
         }
