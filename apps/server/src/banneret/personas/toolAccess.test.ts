@@ -10,6 +10,7 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
+import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { personaPreapproved, personaToolAllowed, personaToolVisible } from "./toolAccess.ts";
 import { installPersonaTurnGate, personaTurnRefusal } from "./turnGate.ts";
 
@@ -159,7 +160,11 @@ it.effect("issues a persona thread none of the person's MCP servers", () =>
     expect((yield* servers(ordinary))?.servers).toHaveLength(1);
   }).pipe(
     Effect.provide(
-      Layer.merge(NodeServices.layer, Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(BanneretEnrolment)({}),
+      ),
     ),
   ),
 );
