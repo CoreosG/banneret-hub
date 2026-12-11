@@ -357,13 +357,24 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     Effect.gen(function* () {
       const releaseDownload = yield* Deferred.make<void>();
       const sawDownloading = yield* Deferred.make<void>();
-      const accepted = yield* Deferred.make<void>();
-      const { selfUpdate, order } = yield* makeHarness({
+      // Fires once the update has published its marker file: the last write it makes under the
+      // harness's temp directory. Waiting on the launcher accepting is too early, and the scope
+      // would delete the directory while the detached update still writes into it.
+      const handedOff = yield* Deferred.make<void>();
+      const { selfUpdate: detachedSelfUpdate, order } = yield* makeHarness({
         beforeDownload: Deferred.await(releaseDownload),
         requestUpdate: () =>
           Effect.sync(() => {
             order.push("accept");
-          }).pipe(Effect.andThen(Deferred.succeed(accepted, undefined)), Effect.as("launcher-id")),
+            return "launcher-id";
+          }),
+      });
+      const selfUpdate = ServerSelfUpdate.ServerSelfUpdate.of({
+        ...detachedSelfUpdate,
+        update: (input, reportProgress) =>
+          detachedSelfUpdate.update(input, reportProgress, () =>
+            Deferred.succeed(handedOff, undefined),
+          ),
       });
 
       const consumed = yield* ServerSelfUpdate.updateProgressStream(selfUpdate, {
@@ -385,7 +396,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       );
 
       yield* Deferred.succeed(releaseDownload, undefined);
-      yield* Deferred.await(accepted);
+      yield* Deferred.await(handedOff);
       expect(order).toEqual(["download", "extract", "preflight", "accept"]);
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason).toBe(
         "A server update is already in progress.",
