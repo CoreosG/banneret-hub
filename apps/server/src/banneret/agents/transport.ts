@@ -7,6 +7,7 @@ import { groupForwarding } from "../threadGroupWorkspaces.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
 import { peerApprovalHandlers, peerApprovalToolkit } from "../peerApproval.ts";
+import { personaToolVisibility } from "../personas/toolAccess.ts";
 import {
   advertisingServer,
   classifyMcpRegistrations,
@@ -41,6 +42,7 @@ export const withAgentTools =
         ),
         layer(register).pipe(Layer.provide(ToolFailures.layer)),
         outsideToolVisibility,
+        personaToolVisibility,
         sensitiveTools,
         register(peerApprovalToolkit, peerApprovalHandlers),
       ),

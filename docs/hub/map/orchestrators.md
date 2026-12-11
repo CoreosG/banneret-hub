@@ -953,7 +953,8 @@ persona call [apps/server/src/banneret/relay/Personas.ts] [apps/web/src/banneret
   persona, what it covers (a repository, or a pull request and its head commit), the conditions and when a grant
   expires. **Approve** sends a fixed reason, because the relay requires one; **Decline** asks for the reason. The
   first decision wins, and a later one is told so. The relay's own Needs item for the same request is not shown
-  twice. An opened approval shows the whole request.
+  twice. An opened approval shows the whole request. A holder also sees the
+  [duty reports](#the-duty-loop) waiting for them there.
 - Below 440 px wide, the catalog puts each persona's duty status under its name, and a persona's page drops its
   avatar and narrows the gap between its tabs.
 
@@ -981,6 +982,7 @@ machine shows as "You, on another machine" without controls.
 
 Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports,
 approvals and the template list, and every other persona action is refused, including reading a persona's settings
+or its held reports
 [apps/server/src/banneret/personas/PersonaChats.ts].
 
 **Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
@@ -1007,17 +1009,21 @@ findings and hand over to a human approver after 2 review rounds
 yet. With it on, once a minute the Hub reads the queue of each persona this machine holds, and gives one request at a
 time to a new agent run [apps/server/src/banneret/personas/dutyLoop.ts].
 
-| State   | Event                                                              | Next                                            |
-| ------- | ------------------------------------------------------------------ | ----------------------------------------------- |
-| idle    | the queue holds a request the persona must judge                   | judging: a run decides, with a reason           |
-| idle    | the queue holds an accepted request                                | working: a run does it                          |
-| judging | the run answers accept or refuse                                   | idle; the relay records the decision            |
-| working | the run answers with a report                                      | idle; the report is posted and the request done |
-| either  | the run is still going, or waits for the holder                    | the same                                        |
-| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later             |
-| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder       |
-| any     | the duty ends                                                      | idle; the relay queues unfinished work again    |
-| any     | the Hub restarts                                                   | idle; skipped requests are tried again          |
+| State   | Event                                                              | Next                                                       |
+| ------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+| idle    | the queue holds a request the persona must judge                   | judging: a run decides                                     |
+| idle    | the queue holds an accepted request that has no report yet         | working: a run does it                                     |
+| judging | the run answers accept or refuse                                   | idle; the relay records the decision                       |
+| working | the run answers with a report                                      | idle; the report is held for the holder                    |
+| working | the same, with auto-post on                                        | idle; the report is posted and the request done            |
+| held    | the holder chooses **Post report**                                 | posted; the request is done                                |
+| held    | the holder chooses **Discard**                                     | dropped; this duty does not do the request again           |
+| held    | the relay cannot be reached when posting                           | held                                                       |
+| either  | the run is still going, or waits for the holder                    | the same                                                   |
+| either  | the relay cannot be reached with the answer                        | the same; sent again a minute later                        |
+| either  | the run cannot start, ends without an answer, or the relay refuses | idle; that request is left for the holder                  |
+| any     | the duty ends                                                      | idle; the run is stopped and held reports are dropped      |
+| any     | the Hub restarts                                                   | idle; held reports are gone, skipped requests tried again  |
 
 Each run is its own thread, titled after the persona and the request, with the same bundle, privacy, isolation and
 audit as a [personal chat](#personal-persona-sessions), but admitted on the duty session and its model. It runs
@@ -1025,6 +1031,17 @@ supervised, so risky steps wait for the holder's approval. The prompt carries th
 data. Reading the queue and posting go through the Hub, which takes the answer from the run's last message: a
 short JSON verdict when it judges, the report itself when it works. **Share to persona reports** is not offered in a
 run.
+
+- **A run ends with its duty.** Releasing it, another holder taking it, losing it or leaving the company stops the
+  run's thread and its agent process at once. Every verdict and report is sent only on the duty session that
+  started the run, so a later duty cannot send it either, and that thread takes no further turns.
+- **The holder releases each report.** A finished report waits in the holder's **Needs you**, under Persona
+  approvals, with the whole text and **Post report** and **Discard**. Held reports live in the Hub's memory and go
+  when the duty ends or the Hub restarts.
+- **Auto-post** is off. A holder may turn it on for the duty they hold (the `setAutoPost` action; no screen yet),
+  and it is off again at the next duty.
+- **Verdicts** are sent without waiting, because the request cannot move without one. The reason sent is a fixed
+  sentence unless auto-post is on, so no text a run wrote leaves the machine before the holder releases it.
 
 ### Personal persona sessions
 
@@ -1050,12 +1067,31 @@ starts with `persona-chat-`, a namespace only the server creates
 - **Private.** Only the verified person sees the chat: it is left out of other sessions' thread lists, search,
   agents' thread tools and linked machines. It cannot be forked, moved, handed off or shared
   [apps/server/src/banneret/chat/recipeSetupPrivacy.ts].
-- **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. Of the
-  Banneret tools, the agent gets only those the approved bundle names. The provider's own tools run under the
-  chat's permission mode, as in any thread.
+- **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. The
+  agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
+  servers. The provider's own tools run under the chat's permission mode, as in any thread.
 - **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output.
 - **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
   that reply's text from the thread; the client only names it.
+
+### Tools a persona may use
+
+A personal chat and a duty run get the same short list from the Hub's agent tools. The Hub's MCP server itself hides
+and refuses everything else, including a call made through `tool_call`
+[apps/server/src/banneret/personas/toolAccess.ts].
+
+| Tool                                 | Personal chat | Duty run   | Runs without asking on Claude |
+| ------------------------------------ | ------------- | ---------- | ----------------------------- |
+| `send_to_user`, `tool_search`        | yes           | yes        | yes                           |
+| `tool_call`                          | yes           | yes        | no                            |
+| a `banneret_*` tool the bundle names | yes           | reads only | reads only                    |
+| every other tool, resource or prompt | no            | no         | no                            |
+
+So a persona cannot start threads or subagents through the Hub, read or send to other threads, ask for a secret,
+drive the browser or a device, change projects, schedules or MCP servers, or write to issues and pull requests
+through the Hub. A persona thread is also started with no plugin or company-source server and none of the MCP
+servers in the person's settings; on Claude, Codex, OpenCode and Antigravity the ones in the agent's own config
+files are switched off too [apps/server/src/banneret/plugins/session.ts].
 
 ## Interactions
 
@@ -1144,8 +1180,14 @@ Besides "Moving a thread", what ships:
 - The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
   does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
   or sandboxes → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
-- A duty run that ends its turn before the work is done, such as to wait for something in the background, posts what
-  it had written as the report → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- A duty run that ends its turn before the work is done, such as to wait for something in the background, makes
+  what it had written the report → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- Auto-post has no switch on any screen, Needs you shows a newly held report only when it is next opened or the
+  company feed changes, and a held report is lost when its duty ends or the Hub restarts. The switch needs an
+  approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
+  and Grok may still load MCP servers from their own config files
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
   remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.

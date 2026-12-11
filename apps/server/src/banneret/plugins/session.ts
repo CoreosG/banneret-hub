@@ -7,6 +7,7 @@ import type {
   ThreadId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { isPersonaChatThread } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -102,6 +103,9 @@ const requireCompanyPolicy = Effect.fn(function* (relayOrigin: string) {
  * owner cannot be told. Fails when that company's policy or servers cannot be looked up.
  */
 const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: EnvironmentId) {
+  // A persona chat gets T3's own MCP server only, which offers it the persona's tools. Counting it
+  // as unchecked switches off every server of the person's, in settings or in the agent's config.
+  if (isPersonaChatThread(threadId)) return { company: true, plugins: [], unchecked: true };
   const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
   // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
@@ -127,6 +131,11 @@ export type McpSessionRegistry = Registry.McpSessionRegistry;
 export const McpSessionRegistry = Effect.gen(function* () {
   const registry = yield* Registry.McpSessionRegistry;
   const issue = Effect.fnUntraced(function* (request: Registry.McpCredentialRequest) {
+    if (isPersonaChatThread(request.threadId)) {
+      const issued = yield* registry.issue({ ...request, browserToolsAvailable: false });
+      const tools = issued.config.tools ?? EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+      return { config: { ...issued.config, tools: { ...tools, servers: [] } } };
+    }
     if (!isOutsideThread(request.threadId)) return yield* registry.issue(request);
     const issued = yield* registry.issue({ ...request, browserToolsAvailable: false });
     return {
