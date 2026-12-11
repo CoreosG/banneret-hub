@@ -226,18 +226,17 @@ export function makeDutyLoop<E, R>(
     // The next check is due one interval after this one ended, however long it took.
     if (run.phase === "watch") watched.set(session, yield* Clock.currentTimeMillis);
     const text = Option.liftPredicate(reply.trim().slice(0, REPORT_LIMIT), Boolean);
+    // "watch" is asked first: it is the only member without a request, so the rest narrows.
     const send =
-      run.phase === "judge"
-        ? Option.map(decodeVerdict(objectIn(reply)), ({ decision, reason }) =>
-            desk.judge(personaId, session, run.request, decision, reason),
+      run.phase === "watch"
+        ? Option.map(text, (report) =>
+            NOTHING.test(report) ? Effect.void : desk.observed(personaId, session, run.id, report),
           )
-        : run.phase === "work"
-          ? Option.map(text, (report) => desk.report(personaId, session, run.request, report))
-          : Option.map(text, (report) =>
-              NOTHING.test(report)
-                ? Effect.void
-                : desk.observed(personaId, session, run.id, report),
-            );
+        : run.phase === "judge"
+          ? Option.map(decodeVerdict(objectIn(reply)), ({ decision, reason }) =>
+              desk.judge(personaId, session, run.request, decision, reason),
+            )
+          : Option.map(text, (report) => desk.report(personaId, session, run.request, report));
     if (Option.isNone(send)) {
       skip(personaId, session, run);
       running.delete(personaId);
