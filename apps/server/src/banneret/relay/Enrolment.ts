@@ -884,7 +884,8 @@ const plainFailure = (error: RelayCallError, relay: string): BanneretRelayError 
     return new BanneretRelayError({ message: `Cannot reach ${relay}.` });
   if (error.code === "redirect")
     return new BanneretRelayError({ message: `${relay} redirects; Banneret Hub does not follow.` });
-  if (error.retryable)
+  // A wrong clock is worth retrying, but only the relay's own words tell the person what to fix.
+  if (error.retryable && error.code !== "clock_skew")
     return new BanneretRelayError({ message: `${relay} is unavailable. Try again later.` });
   return new BanneretRelayError({ message: error.message });
 };
@@ -1529,7 +1530,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, toNone("not_found"));
       return 0;
     }
-    if (error.retryable || error.status === 0) {
+    // A wrong clock ends the join, so the person reads the relay's words and can fix it.
+    if ((error.retryable && error.code !== "clock_skew") || error.status === 0) {
       return error.retryAfterMs === undefined ? nextBackoff() : clampDelay(error.retryAfterMs);
     }
     yield* whileStill(from, toNone("refused", error.message));

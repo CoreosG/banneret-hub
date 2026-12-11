@@ -78,6 +78,7 @@ and "Personal persona sessions". The persona's own work loop ships off; Known ga
 | Part                                 | Where                                                     | What it does                                                                                                                                                                                                                                                                                                              |
 | ------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Designation store                    | app server, `<stateDir>/banneret/orchestrators.json`      | Holds `{ main, projects, choice? }` per workspace key: a company workspace's id, or `personal`. `choice` is the person's answer to the setup card while `main` is null [apps/server/src/banneret/OrchestratorState.ts:11-60] [apps/server/src/banneret/OrchestratorScope.ts:10]                                           |
+| Refused roles                        | app server, `banneret/orchestrator-refusals.json`         | The roles a relay refused to take from a background publish: key `<relay origin> <slot>`, value `{ threadId, revision }`, where `revision` is the relay record's, or null when it had none [apps/server/src/banneret/OrchestratorState.ts]                                                                                |
 | Workspace scopes                     | app server, `OrchestratorScope.ts`                        | Default, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                                                                                                                                            |
 | Selection service                    | app server, `Orchestrator.ts`                             | `get`, `set`, `create`, `choose` and `configure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                                                                                                                      |
 | Designation cleaner                  | app server, `OrchestratorState.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                                                                                                                    |
@@ -309,6 +310,24 @@ my main orchestrator** on the destination.
   settle, archive, delete or move, it brings the two alike. It removes a record naming a thread it no longer holds,
   and publishes a role the relay lacks. It never replaces a record naming another machine unless the person just
   set the role here.
+- **A role the relay refuses.** A refusal is a 4xx answer to the write that is not retryable, other than a moved
+  revision (412) or a refused sign-in (401). A full list of records (409 `capacity`) is one whatever the answer says.
+  - When a person or an agent has just set the role, the change is undone and they are told "The relay refused this:
+    you have too many orchestrator records.", or "The relay refused this:" and the relay's own message. The slot
+    holds what it held before, a thread that **Create** had just made is deleted, and a replaced thread is not
+    settled. A thread that had moved into No project to take the role stays there, and a project role the move ended
+    stays ended.
+  - When a background sync publishes a role the relay lacks, the role stays on this machine, unpublished. The
+    refusal is logged once and kept in `<stateDir>/banneret/orchestrator-refusals.json`:
+
+    | State   | Event                                                          | Next                     |
+    | ------- | -------------------------------------------------------------- | ------------------------ |
+    | none    | the relay refuses a publish nobody just asked for              | refused, logged once     |
+    | refused | a sync, also after a restart, finds the same thread and record | refused, nothing is sent |
+    | refused | the role names another thread, or the relay's record changed   | the role is sent again   |
+    | refused | a person or an agent sets the slot                             | none: the role is sent   |
+
+    [apps/server/src/banneret/relay/Designations.ts] [apps/server/src/banneret/OrchestratorState.ts]
 - **The request card.** An agent's `t3_thread_handoff` is refused at once when the thread's folder is not a Git
   repository with a commit. Otherwise a card opens in the thread, starts on the machine the agent named when that
   machine can take it, and asks the linked machines again each time it is opened. It lists only linked machines,
