@@ -18,6 +18,10 @@ export interface Target {
   readonly rules?: string;
   /** Files that, with text in them, are read instead of `file`. */
   readonly overrides: ReadonlyArray<string>;
+  /** What a pointer imports: the shared file, as this file reaches it. */
+  readonly source: string;
+  /** Written only when it is already there: a project gets no new provider file. */
+  readonly existingOnly?: boolean;
 }
 
 export interface Unsupported {
@@ -60,6 +64,7 @@ export function targetFor(
       mode: "copy",
       file: NodePath.join(folder, "AGENTS.md"),
       overrides: user.names.slice(0, at).map((file) => NodePath.join(folder, file)),
+      source: "~/AGENTS.md",
     };
   }
   const rules = known(instructions.rules)?.folders.find(({ level }) => level === "user")?.path;
@@ -78,5 +83,38 @@ export function targetFor(
       "banneret-only.md",
     ),
     overrides: [],
+    source: "~/AGENTS.md",
   };
+}
+
+/**
+ * The files of a provider in a project's own folder that should point to its AGENTS.md. None for a
+ * provider that reads that file there itself. A `.local.` file is one person's, so its text never
+ * moves into the file everyone shares.
+ */
+export function projectTargetsFor(driver: string, root: string): Array<Target | Unsupported> {
+  const profile = builtInProfileData.find(({ id }) => id === driver);
+  if (!profile) return [];
+  const { instructions, name } = profile;
+  const agent = name.split(" ")[0]!;
+  const project = "project" in instructions ? instructions.project : undefined;
+  const names = project && "names" in project ? known(project.names)?.names : undefined;
+  if (!names) return [{ agent, reason: "unknown" }];
+  if (names.includes("AGENTS.md")) return [];
+  const imports = known(instructions.imports);
+  const rules = known(instructions.rules)?.folders.find(({ level }) => level === "project")?.path;
+  const homeFolder = known(instructions.homeFolder);
+  if (!imports || !rules || !homeFolder) return [{ agent, reason: "unknown" }];
+  return names
+    .filter((file) => !file.includes(".local."))
+    .map((file) => ({
+      agent,
+      words: [agent, NodePath.basename(homeFolder.path), ...(instructions.ownTerms ?? [])],
+      mode: "pointer",
+      file: NodePath.join(root, file),
+      rules: NodePath.join(root, rules, "banneret-only.md"),
+      overrides: [],
+      source: `${"../".repeat(file.split("/").length - 1)}AGENTS.md`,
+      existingOnly: true,
+    }));
 }

@@ -54,7 +54,11 @@ const SKIPPED: Record<InstructionsPreviewView["skipped"][number]["reason"], stri
   unknown: "is left alone: the Hub doesn't know enough about its files.",
 };
 
-export function previewModel(preview: InstructionsPreviewView): InstructionsPreview {
+/** `project`: the files are one project's own, so a repository may track them. */
+export function previewModel(
+  preview: InstructionsPreviewView,
+  project = false,
+): InstructionsPreview {
   const changed = preview.files.filter((file) => file.before !== null).length;
   const created = preview.files.length - changed;
   const summary = changed
@@ -62,25 +66,52 @@ export function previewModel(preview: InstructionsPreviewView): InstructionsPrev
     : created
       ? `${counted(created, "new file")}.`
       : "No file needs to change.";
+  const handOver = `Git tracks ${named(preview.tracked)}, so the Hub writes none of this. Copy the merged text, or ask an agent to apply it.`;
   const groups = [
     { title: "For every agent", lines: preview.shared },
     ...preview.only.map(({ agent, lines }) => ({ title: `Only for ${agent}`, lines })),
     { title: "Said twice", lines: preview.twice.map((line) => `${line} (already in AGENTS.md)`) },
   ].filter((group) => group.lines.length > 0);
   return {
-    summary: `${summary} Files in your projects are not touched.`,
+    summary: preview.tracked.length
+      ? handOver
+      : `${summary} ${project ? "Nothing is committed." : "Files in your projects are not touched."}`,
     ...(preview.merged.length &&
       groups.length && {
-        sorted: `Your ${named(preview.merged)} ${preview.merged.length === 1 ? "file" : "files"}, sorted`,
+        sorted: `${project ? "This project's" : "Your"} ${named(preview.merged)} ${preview.merged.length === 1 ? "file" : "files"}, sorted`,
       }),
     groups: preview.merged.length ? groups : [],
     files: preview.files.map((file) => {
       const diff = lineDiff(file.before ?? "", file.after);
       return { title: changeTitle(file, diff), diff };
     }),
-    notes: preview.skipped.map(({ label, reason }) => `${label} ${SKIPPED[reason]}`),
+    notes: preview.skipped.map(
+      ({ label, reason }) =>
+        `${label} ${project && reason === "protected" ? "is left alone: it is linked or managed." : SKIPPED[reason]}`,
+    ),
   };
 }
+
+/** Each file of a project merge with its whole new text. */
+export function mergedText(files: ReadonlyArray<InstructionsChange>) {
+  return files
+    .map((file) => {
+      // A fence longer than any run of backticks in the file.
+      const runs = file.after.match(/`+/g) ?? [];
+      const fence = "`".repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
+      const title = `${file.label}${file.before === null ? " (new file)" : ""}`;
+      return `${title}\n\n${fence}markdown\n${file.after.replace(/\n$/, "")}\n${fence}`;
+    })
+    .join("\n\n");
+}
+
+/** What an agent is asked to do with a merge the Hub does not write itself. */
+export const applyPrompt = (files: ReadonlyArray<InstructionsChange>) =>
+  [
+    "Merge this project's instruction files. Give each file below exactly the text shown, creating the ones marked new. Change no other file, and don't commit.",
+    "Read each file before you write it. If it holds a line that isn't in any of the new texts below, stop and ask me.",
+    mergedText(files),
+  ].join("\n\n");
 
 /** "Saved today at 10:42", or the day for an older one. */
 export function savedLabel(savedAt: string, now: Date) {
@@ -127,14 +158,16 @@ export function driftNotice(
   }
 }
 
-export function problemText(reason: InstructionsError["reason"]) {
+export function problemText(reason: InstructionsError["reason"], project = false) {
   switch (reason) {
     case "stale":
       return "Your files changed in the meantime. Preview again.";
     case "refused":
       return "This computer is marked reference only, so nothing can be written to it.";
     case "empty":
-      return "There are no instructions yet. Write some in AGENTS.md in your home folder, then preview.";
+      return `There are no instructions yet. Write some in AGENTS.md in ${project ? "the project" : "your home folder"}, then preview.`;
+    case "tracked":
+      return "Git tracks these files, so the Hub doesn't write them. Preview to copy the merged text or ask an agent.";
     case "failed":
       return "Your instruction files couldn't be read or written.";
   }

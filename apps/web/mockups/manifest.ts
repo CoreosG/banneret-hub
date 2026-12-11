@@ -192,6 +192,9 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
       ["off", "Off"],
       ["preview", "Preview"],
       ["applied", "Applied"],
+      ["inStep", "Kept in step"],
+      ["project", "Project applied"],
+      ["projectTracked", "Project: tracked files"],
       ["undo", "Confirm undo"],
       ["undone", "Undone"],
       ["edited", "File edited"],
@@ -199,7 +202,7 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
       ["failed", "Apply failed"],
     ],
     gaps: "This screen comes from the PRD only.",
-    narrow: ["preview"],
+    narrow: ["preview", "projectTracked"],
   },
   {
     id: "11-machine-policy",
