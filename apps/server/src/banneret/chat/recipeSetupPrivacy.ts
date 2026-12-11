@@ -256,7 +256,8 @@ export function onlySetupOwnerSnapshot<
   if ("resumable" in snapshot) return Effect.succeed(snapshot);
   return Effect.gen(function* () {
     const owner = yield* RecipeSetupOwner;
-    return yield* visibleSnapshot(snapshot, yield* owner);
+    // The narrowing above makes `visibleSnapshot` infer its bound instead of the snapshot's type.
+    return (yield* visibleSnapshot(snapshot, yield* owner)) as T;
   });
 }
 
