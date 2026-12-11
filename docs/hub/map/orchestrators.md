@@ -599,6 +599,12 @@ through MCP, not by a person in the app. A person's menu has no such limit. Agen
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
+These limits apply to a tool call over any transport. An HTTP call carries the server's own unlimited services, so
+the Hub gives its limited ones to every call, not only to the tool when it is registered. Upstream's tools get the
+limited view of threads, search, scheduled tasks, workflow runs, milestones, thread moves arriving from a linked
+machine, and thread groups sent to one. The Hub's own tools get the limited view of threads and search
+[apps/server/src/banneret/callOverrides.ts; apps/server/src/banneret/agents/transport.ts].
+
 With no workspace policy, authenticated local agents can list, read, and act on eligible threads in every
 local workspace on the same machine. Peer links operate within their assigned access level. An authenticated
 Full-access link can reach eligible threads by ID across workspaces, including their transcripts. Read-only links

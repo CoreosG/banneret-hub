@@ -35,6 +35,7 @@ import { FetchHttpClient } from "effect/http";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { overridingCalls } from "../../banneret/callOverrides.ts";
 import { importLayer } from "../../banneret/handoffGuard.ts";
 import { attemptRefusedHandoff, refusalCases } from "../../banneret/handoffRefusal.testkit.ts";
 import * as ServerConfig from "../../config.ts";
@@ -284,7 +285,7 @@ const serveBox = (
       noProject === undefined
         ? registrations
         : registrations.pipe(
-            Layer.provide(importLayer),
+            Layer.provide(overridingCalls(importLayer)),
             Layer.provide(Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, noProject)),
             Layer.provide(
               Layer.succeed(ServerEnvironment.ServerEnvironment, {
