@@ -172,7 +172,8 @@ describe("a persona's folder", () => {
       ];
       for (const file of planted) await NodeFSP.writeFile(NodePath.join(chat, file), "{}");
       // A link out of the folder is removed, and what it points at stays.
-      await NodeFSP.symlink(outside, NodePath.join(chat, ".cursor"));
+      // A junction on Windows, which needs no Developer Mode; elsewhere the type is ignored.
+      await NodeFSP.symlink(outside, NodePath.join(chat, ".cursor"), "junction");
       await NodeFSP.writeFile(NodePath.join(chat, "work.txt"), "mine");
 
       await writeBundleFiles(chat, context, "codex");
