@@ -2291,7 +2291,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           projectChoices: [],
           projectChoicesComplete: true,
           projectSelectionRequired: false,
-          reason: "No project there is in Side work. Add one to that workspace first.",
+          reason: "None of the projects there is in Side work. Add one to that workspace first.",
         });
       }),
     );

@@ -53,7 +53,7 @@ export const offeredDestinations = (
     ...narrowed,
     projectSelectionRequired: false,
     reason: owner
-      ? `No project there is in ${owner.name}. Add one to that workspace first.`
+      ? `None of the projects there is in ${owner.name}. Add one to that workspace first.`
       : "Every project there for this thread belongs to another workspace.",
   };
 };
