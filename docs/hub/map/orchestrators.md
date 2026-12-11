@@ -651,9 +651,10 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
 
   `t3 workflow` follows the same rules for runs, with the same `--workspace` flag. A run is reached through the
   threads it and its child runs name: all of them must pass. A run that names no thread belongs to no workspace and
-  shows with any `--workspace`. With no workspace set up and no `--workspace`, the CLI sees every run, including one whose
-  thread was deleted; otherwise such a run is hidden. Starting a run, hooks, the store and a signal
-  sent to a channel are not limited by workspace.
+  shows with any `--workspace`. Once a workspace is set up, a run naming a thread that is not on this machine
+  (deleted, or on a linked one) is hidden, because it cannot be placed. With none set up and no `--workspace`, every
+  caller but a link sees such a run, and such a scheduled task. Starting a run, hooks, the store and a signal sent to
+  a channel are not limited by workspace.
 
   The CLI binds this access to its short-lived session, renewed each minute while the command runs and revoked at
   the end. `feedback`, other MCP clients and peer links keep their own workspace rules. CLI sessions cannot confirm

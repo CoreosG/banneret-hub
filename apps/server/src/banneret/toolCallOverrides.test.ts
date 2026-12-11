@@ -495,15 +495,29 @@ it.live("refuses the CLI a company run it cannot verify membership for", () =>
   }).pipe(overHttp),
 );
 
-it.live("shows the CLI every run on a machine with no company workspace", () =>
+// A run whose agent's thread is gone, as after a clean-up, or lives on a linked machine.
+it.live.each([
+  ["the person's CLI", true],
+  ["another client", false],
+])("shows %s a run naming a thread not here, with no workspace set up", ([, cli]) =>
   Effect.gen(function* () {
     yield* setUp(false);
     const { layer, ran } = makeServices();
     const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, false);
-    yield* asLocalCli(Option.none());
-    // Its agent's thread is gone, as after a clean-up.
+    if (cli) yield* asLocalCli(Option.none());
     yield* call("t3_workflow", answer("deleted-run"));
     expect(ran).toEqual(["deleted-run"]);
+  }).pipe(overHttp),
+);
+
+it.live("hides from the CLI a run naming a thread not here, once a workspace is set up", () =>
+  Effect.gen(function* () {
+    yield* setUp(true);
+    const { layer, ran } = makeServices();
+    const call = yield* serve(workflowTools(), client, (yield* Layer.build(layer)) as never, true);
+    yield* asLocalCli(Option.none());
+    expect(yield* call("t3_workflow", answer("deleted-run"))).toContain("was not found");
+    expect(ran).toEqual([]);
   }).pipe(overHttp),
 );
 

@@ -411,9 +411,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const owner = yield* ownerLink(caller);
     caller = yield* actingFor(caller);
     const cli = yield* localCliWorkspace(caller);
-    // With no company workspace set up, the local CLI sees what a person sees: deleted threads too.
-    const stockCli = cli === null && (yield* noWorkspaces);
-    if (owner || stockCli || (yield* reachesEveryWorkspace(caller))) {
+    // With no workspace set up there is nothing to limit but a link and an explicit --workspace, so
+    // items naming a deleted or remote thread show, as in stock T3.
+    const unlimited = linkOf(caller) === undefined && !cli && (yield* noWorkspaces);
+    if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
       if (Option.isSome(owners))
         return items.map((ids) =>

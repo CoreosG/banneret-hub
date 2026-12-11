@@ -33,6 +33,7 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
   const project = await t3.project("Local CLI company project");
   const origin = app.baseUrl ?? "";
   const login = "cli-owner";
+  const definition = `${HUB_HOME}/workflows/about-thread.ts`;
   const relay = await joinCompany(
     origin,
     {
@@ -107,9 +108,8 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const folder = (yield* Path.Path).join(HUB_HOME, "workflows");
-        yield* fs.makeDirectory(folder, { recursive: true });
-        yield* fs.writeFileString(`${folder}/about-thread.ts`, ABOUT_THREAD);
+        yield* fs.makeDirectory((yield* Path.Path).dirname(definition), { recursive: true });
+        yield* fs.writeFileString(definition, ABOUT_THREAD);
       }),
     );
     await workflowsOn(origin, true);
@@ -166,6 +166,11 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
     expect(refusedLaunch.stderr).toContain("Could not confirm with Local CLI Company's relay");
   } finally {
     await workflowsOn(origin, false);
+    await runPromise(
+      Effect.gen(function* () {
+        yield* (yield* FileSystem.FileSystem).remove(definition, { force: true });
+      }),
+    );
     await relay.close();
   }
 });
