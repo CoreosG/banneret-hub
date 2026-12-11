@@ -24,6 +24,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Duration from "effect/Duration";
 
+/** What a duty heartbeat reports about this machine's provider usage. */
+export interface DutyUsage {
+  readonly exhausted: boolean;
+  readonly usagePercent?: number;
+}
+
 /** The two signed calls the desk makes; the enrolment supplies them. */
 export interface PersonaRelay {
   readonly get: (path: string) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
@@ -31,6 +37,8 @@ export interface PersonaRelay {
     personaId: string,
     command: PersonaCommand,
   ) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
+  /** This machine's provider usage on a duty's model; without it a heartbeat reports none. */
+  readonly usage?: (model: PersonaHubModel) => Effect.Effect<DutyUsage>;
 }
 export interface PersonaCallError {
   readonly status: number;
@@ -151,6 +159,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
+  // Duties this machine let go because its usage ran out, until someone takes them again.
+  const usedUp = new Set<string>();
   // Personal sessions, by chat. A restart forgets them and the next turn starts another.
   const chats = new Map<string, { readonly personaId: string; readonly proof: Proof }>();
   // One lock per persona: a slow assume of one persona never holds up another persona's renewal.
@@ -198,7 +208,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
     if (session && duty?.operator.id !== session.operatorId) sessions.delete(entry.id);
     const mine = sessions.get(entry.id);
     const base = { id: entry.id, name: entry.name, ready: entry.approvedHash !== null };
-    if (!duty) return { ...base, duty: { kind: "unheld" } };
+    if (!duty)
+      return {
+        ...base,
+        duty: { kind: "unheld" },
+        ...(usedUp.has(entry.id) && { releasedForUsage: true }),
+      };
+    usedUp.delete(entry.id);
     return {
       ...base,
       duty: {
@@ -260,14 +276,37 @@ export function makePersonaDesk(relay: PersonaRelay) {
     return yield* persona(personaId);
   });
 
+  /**
+   * One heartbeat, with this machine's usage. Reporting it exhausted makes the relay release the
+   * duty, and its reply then names no holder.
+   */
+  const beat = Effect.fn("BanneretPersonas.beat")(function* (
+    personaId: string,
+    proof: Proof,
+    note?: PersonaHubNote,
+  ) {
+    const usage = relay.usage ? yield* relay.usage(proof.model) : { exhausted: false };
+    const reply = yield* send(
+      personaId,
+      { op: "heartbeat", proof, ...(note && { note }), ...usage },
+      "duty",
+    );
+    if (usage.exhausted) usedUp.add(personaId);
+    return reply;
+  });
+
   const reload = Effect.fn("BanneretPersonas.reload")(function* (personaId: string) {
     const session = yield* proofOf(personaId);
     const entry = yield* entryOf(personaId);
     if (entry.approvedHash === null) return yield* refused({ kind: "unavailable" });
     yield* send(personaId, { op: "read_bundle", bundleHash: entry.approvedHash }, "bundle_content");
     const proof = { ...session.proof, bundleHash: entry.approvedHash };
-    yield* send(personaId, { op: "heartbeat", proof, exhausted: false }, "duty");
-    if (sessions.get(personaId) === session) sessions.set(personaId, { ...session, proof });
+    const reply = yield* beat(personaId, proof);
+    if (sessions.get(personaId) === session) {
+      if (reply.duty?.operator.id === session.operatorId)
+        sessions.set(personaId, { ...session, proof });
+      else sessions.delete(personaId);
+    }
     wakeLoop();
     return yield* persona(personaId);
   });
@@ -289,11 +328,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
             }),
           ),
         )
-      : yield* send(
-          personaId,
-          { op: "heartbeat", proof: session.proof, note, exhausted: false },
-          "duty",
-        );
+      : yield* beat(personaId, session.proof, note);
     if (release || reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
     else session.note = note;
     return yield* persona(personaId);
@@ -503,11 +538,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
             // A note, release or reload that ran while this waited already settled the session.
             sessions.get(personaId) !== session
               ? Effect.void
-              : send(
-                  personaId,
-                  { op: "heartbeat", proof: session.proof, exhausted: false },
-                  "duty",
-                ).pipe(
+              : beat(personaId, session.proof).pipe(
                   Effect.tap((reply) =>
                     Effect.sync(() => {
                       if (reply.duty?.operator.id !== session.operatorId)
@@ -532,6 +563,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const reset = () => {
     generation += 1;
     sessions.clear();
+    usedUp.clear();
     chats.clear();
   };
 

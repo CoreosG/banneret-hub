@@ -12,6 +12,7 @@ Approved PRD · 2026-12-01. Partly built.
   persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)). It runs no persona
   execution loop and has no company settings screen.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
+- R15 and R21 are built on the Hub side: heartbeats report the usage percentage and release a used-up duty.
 
 ## Agent decisions, pending review
 

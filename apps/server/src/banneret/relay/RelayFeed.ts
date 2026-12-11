@@ -16,6 +16,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { dutyUsage } from "../personas/dutyUsage.ts";
 import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
 import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
@@ -874,6 +875,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const personaDesk = makePersonaDesk({
     get: (path) => enrolment.signedGet(path),
     post: (personaId, command) => enrolment.signedPersona(personaId, command),
+    // Whether the usage ran out is always reported; the percentage only where usage is shared.
+    usage: (model) =>
+      Effect.zipWith(
+        dutyUsage(model),
+        enrolment.sharesUsage ?? Effect.succeed(false),
+        (usage, shared) => (shared ? usage : { exhausted: usage.exhausted }),
+      ),
   });
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;

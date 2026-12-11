@@ -22,7 +22,14 @@ const note = { goal: "Ship the notes.", done: "Checked links.", next: "Confirm t
 const empty = { goal: "", done: "", next: "" };
 
 /** A company on a clock the test moves, with a 60-second hold. */
-const company = (options: { viewOnly?: boolean; empty?: boolean } = {}) => {
+const company = (
+  options: {
+    viewOnly?: boolean;
+    empty?: boolean;
+    /** What ada's machine reports about its provider usage. */
+    usage?: () => Effect.Effect<{ exhausted: boolean; usagePercent?: number }>;
+  } = {},
+) => {
   const clock = { now: 1_800_000_000_000 };
   return Effect.acquireRelease(
     Effect.promise(() =>
@@ -266,6 +273,31 @@ describe("persona desk against the fake relay", () => {
         expect(
           yield* Effect.flip(people.ada.desk.personal.open("persona-chat-1", release, model)),
         ).toMatchObject({ result: { kind: "forbidden" } });
+      }),
+    ),
+  );
+
+  it.live("lets the duty go at the next heartbeat once the holder's usage runs out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let usage = { exhausted: false, usagePercent: 40 };
+        const { people } = yield* company({ usage: () => Effect.succeed(usage) });
+        const { ada, kim } = people;
+        yield* Effect.promise(() => ada.run({ kind: "assume", personaId: release, model }));
+        yield* ada.desk.heartbeat;
+        expect(yield* Effect.promise(() => ada.run({ kind: "catalog" }))).toMatchObject({
+          items: [{ duty: { kind: "you" } }, {}],
+        });
+        usage = { exhausted: true, usagePercent: 100 };
+        yield* ada.desk.heartbeat;
+        expect(yield* Effect.promise(() => ada.run({ kind: "catalog" }))).toMatchObject({
+          items: [{ duty: { kind: "unheld" }, releasedForUsage: true }, {}],
+        });
+        // The next holder takes it, and the reason is gone.
+        yield* Effect.promise(() => kim.run({ kind: "assume", personaId: release, model }));
+        const after = yield* Effect.promise(() => ada.run({ kind: "catalog" }));
+        expect(after).toMatchObject({ items: [{ duty: { kind: "other" } }, {}] });
+        expect(after).not.toHaveProperty("items.0.releasedForUsage");
       }),
     ),
   );

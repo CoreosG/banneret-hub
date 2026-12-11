@@ -656,6 +656,8 @@ export interface RelayEnrolment {
   ) => Effect.Effect<RelayReply, RelayCallError>;
   /** RelayFeed seam: counts the answers that showed the capabilities last read are out of date. */
   readonly staleCapabilities?: Effect.Effect<number>;
+  /** Whether this machine may send its usage percentages: the company policy and the person. */
+  readonly sharesUsage?: Effect.Effect<boolean>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -894,6 +896,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
   let allows: FeatureService["enabled"] = () => Effect.succeed(true);
+  // Usage percentages leave this machine only where the company policy and the person allow it.
+  const sharesUsageFrom = (from: Configured) =>
+    Effect.map(
+      allows("usageDisplay", from.relayOrigin),
+      (allowed) => allowed && from.sharing?.shareUsage !== false,
+    );
   let backoffMs = 0;
   let lastMarkSaveMs = 0;
   // The counter saved by the previous run; signed calls wait until the clock has passed it.
@@ -1886,8 +1894,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return factsRefusals > 0 ? 0 : options.healthIntervalMs;
     }
     const tasks = (yield* allows("tasksAndLeases", from.relayOrigin)) ? boardTasks : [];
-    const shareUsage =
-      (yield* allows("usageDisplay", from.relayOrigin)) && from.sharing?.shareUsage !== false;
+    const shareUsage = yield* sharesUsageFrom(from);
     const collected = yield* facts.collect(
       from.relayOrigin,
       (links) => taskIdForLinks(tasks, links),
@@ -2676,6 +2683,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           decision,
         ),
       ),
+    sharesUsage: configuredNow.pipe(
+      Effect.flatMap(sharesUsageFrom),
+      Effect.orElseSucceed(() => false),
+    ),
     signedPersona: (personaId, command) =>
       Effect.flatMap(configuredNow, (from) =>
         signedCall(
