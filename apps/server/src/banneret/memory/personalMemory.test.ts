@@ -53,8 +53,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* put({ workspaces: [] });
+      // The workspace has memory on; this computer's own switch is what is off, and it says so.
       expect(yield* Effect.flip(memoryAccess(main, environmentId))).toMatchObject({
         code: "feature_unavailable",
+        message:
+          'Memory is off on this computer. Turn on "Use Banneret memory" in Settings → Memory.',
       });
       yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
       expect(yield* memoryAccess(main, environmentId)).toMatchObject({

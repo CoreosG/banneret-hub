@@ -290,7 +290,7 @@ export function MemoryPage(props: {
     MemoryView,
     "notes" | "chat" | "error" | "writable" | "apply" | "add" | "remove" | "undo"
   > &
-    Partial<Pick<MemoryView, "counts" | "toPersonal" | "fromPersonal">>;
+    Partial<Pick<MemoryView, "counts" | "toPersonal" | "fromPersonal" | "off">>;
   readonly layers?: readonly NewNote["scope"][];
   readonly title?: string;
   readonly back?: (() => void) | undefined;
@@ -412,7 +412,7 @@ export function MemoryPage(props: {
           </select>
         )}
       </div>
-      {view.error && <p role="alert">Could not load notes.</p>}
+      {view.error && <p role="alert">{view.off ?? "Could not load notes."}</p>}
       {error && <p role="alert">Could not delete the note. It may have changed.</p>}
       <div
         role="radiogroup"

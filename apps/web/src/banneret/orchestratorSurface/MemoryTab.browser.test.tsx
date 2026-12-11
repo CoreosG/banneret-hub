@@ -1,3 +1,5 @@
+import { TaskLeaseError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -179,6 +181,23 @@ it("shows nothing from another place or after a failed read", async () => {
   await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load memory.");
   expect(screen.getByText("Keep pull requests small.").query()).toBeNull();
+});
+
+it("says which switch is off when memory is off", async () => {
+  const reason =
+    'Memory is off on this computer. Turn on "Use Banneret memory" in Settings → Memory.';
+  respond.mockReset().mockImplementation(async (_registry, { tag }) =>
+    tag === "memory.summary"
+      ? {
+          _tag: "Failure",
+          cause: Cause.fail(new TaskLeaseError({ reason: "feature_unavailable", detail: reason })),
+        }
+      : { _tag: "Success", value: null },
+  );
+  await using screen = await render(
+    <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />,
+  );
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(reason);
 });
 
 forEachViewport("Orchestrator surface Memory tab", async ({ screenshot }) => {

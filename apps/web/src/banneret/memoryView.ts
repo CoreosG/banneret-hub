@@ -3,8 +3,15 @@
 // and a failed read shows nothing. Whether this session is a verified person's comes from the server, never
 // from the session's grants.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { MemoryReviewAction, MemoryReviewNote, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  TaskLeaseError,
+  type MemoryReviewAction,
+  type MemoryReviewNote,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -49,6 +56,17 @@ const undoDelete = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "memory.undoDelete",
 });
 
+const isTaskLeaseError = Schema.is(TaskLeaseError);
+const loadFailed = "Could not load memory.";
+
+/** The server's own words when memory is switched off, so the person knows which switch to turn. */
+function memoryOffReason(cause: Cause.Cause<unknown>) {
+  const error = Cause.squash(cause);
+  return isTaskLeaseError(error) && error.reason === "feature_unavailable" && error.detail
+    ? error.detail
+    : undefined;
+}
+
 export type NewNote = {
   readonly scope: "project" | "workspace" | "personal";
   readonly text: string;
@@ -66,7 +84,8 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
       environmentId,
       input: { threadId },
     });
-    if (result._tag !== "Success") throw new Error("Could not load memory.");
+    if (result._tag !== "Success")
+      throw new Error((result.cause && memoryOffReason(result.cause)) ?? loadFailed);
     return result.value;
   }, key);
   const rows = useChatRead(async () => {
@@ -135,6 +154,8 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     /** This chat's running summary, written by memory; the page shows it and never edits it. */
     chat: chatText,
     error: counts.error ?? rows.error,
+    /** Why memory is off here, in the server's words; undefined for any other failure. */
+    off: counts.error && counts.error !== loadFailed ? counts.error : undefined,
     writable,
     revision,
     refresh,
