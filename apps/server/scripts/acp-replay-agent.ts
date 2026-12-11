@@ -72,6 +72,8 @@ function resumedCursor(): number {
 }
 let cursor = resumedCursor();
 let stopped = false;
+/** Set once this process passes its mid-transcript `runtime_exit`; the rest is another process's. */
+let handedOver = false;
 let nextAgentRequestId = 1;
 // Several requests of one method can be open at once (a prompt steer is a second
 // session/prompt while the first runs), so responses pair first-in-first-out per method.
@@ -92,7 +94,21 @@ function writeStatus(failure?: unknown): void {
     }),
     "utf8",
   );
-  NodeFS.renameSync(temporaryStatusPath, replayStatusPath);
+  replaceStatusFile(temporaryStatusPath);
+}
+
+// Windows refuses to replace a file for as long as another process has it open.
+function replaceStatusFile(temporaryStatusPath: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      NodeFS.renameSync(temporaryStatusPath, replayStatusPath);
+      return;
+    } catch (cause) {
+      const code = (cause as { readonly code?: string }).code;
+      if (attempt === 100 || (code !== "EPERM" && code !== "EACCES")) throw cause;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
 }
 
 function stableStringify(value: unknown): string {
@@ -257,7 +273,10 @@ function flushInbound(): void {
       }
       cursor += 1;
       // Frames after a mid-transcript exit belong to the next process.
-      if (cursor < transcript.entries.length) break;
+      if (cursor < transcript.entries.length) {
+        handedOver = true;
+        break;
+      }
       continue;
     }
     const frame = entry.frame as LogicalFrame;
@@ -281,6 +300,13 @@ function flushInbound(): void {
 
 function handleMessage(message: JsonRpcMessage): void {
   if (stopped) return;
+  // The "ended" process can still be running beside the next one, when T3 holds both sessions
+  // open (a fork), and then T3 closes its session at shutdown. Answer without touching the
+  // transcript or the status file, which are the next process's now.
+  if (handedOver && message.method === "session/close" && message.id != null) {
+    send({ jsonrpc: "2.0", id: message.id, result: {} });
+    return;
+  }
   const actual = logicalIncoming(message);
   if (actual === undefined) {
     stopWithFailure("Could not identify outbound ACP frame", message);

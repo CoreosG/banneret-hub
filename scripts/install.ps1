@@ -208,16 +208,20 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
     if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
     $expected = ($expected -split "\s+")[0].ToLowerInvariant()
-    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
+    # .NET calls here and below, not Get-FileHash or Expand-Archive: Windows PowerShell 5.1
+    # inherits PowerShell 7's module path from any process 7 started, and then neither works.
+    # .NET resolves relative paths against the process directory, not the shell's.
+    $stagingPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($staging)
+    $archivePath = Join-Path $stagingPath $archive
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($archivePath)
+    try { $actual = [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "").ToLowerInvariant() }
+    finally { $stream.Dispose(); $sha256.Dispose() }
     if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
 
     Step "Extracting T3 Code..."
-    # The archive module reads the global preference, not the caller's local scope.
-    $savedProgress = $global:ProgressPreference
-    try {
-      $global:ProgressPreference = "SilentlyContinue"
-      Expand-Archive -Path (Join-Path $staging $archive) -DestinationPath $staging -Force
-    } finally { $global:ProgressPreference = $savedProgress }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $stagingPath)
     Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 

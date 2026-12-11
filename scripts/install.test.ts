@@ -316,6 +316,111 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
   });
 });
 
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 download", () => {
+  // Windows PowerShell 5.1 inherits this from any process PowerShell 7 started, such as a terminal
+  // inside an app that was launched from `pwsh`. Without PowerShell 7 there is nothing to inherit.
+  const pwshModulePath = () =>
+    NodeChildProcess.spawnSync("pwsh.exe", ["-NoProfile", "-Command", "$env:PSModulePath"], {
+      encoding: "utf8",
+    }).stdout?.trim();
+
+  it.each([
+    { shell: "powershell.exe", validChecksum: true },
+    { shell: "powershell.exe", validChecksum: false },
+    { shell: "pwsh.exe", validChecksum: true },
+  ])(
+    "verifies and unpacks in $shell with valid checksum $validChecksum",
+    async ({ shell, validChecksum }) => {
+      const modulePath = pwshModulePath();
+      if (shell === "pwsh.exe" && !modulePath) return;
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-zip-"));
+      const stem = `t3-1.2.3-win32-${HostProcess.Architecture.defaultValue()}`;
+      const system32 = NodePath.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+      const server = NodeHttp.createServer();
+      try {
+        await NodeFSP.mkdir(NodePath.join(root, stem));
+        // Any program that exits 0 for --version stands in for t3.exe.
+        await NodeFSP.copyFile(
+          NodePath.join(system32, "curl.exe"),
+          NodePath.join(root, stem, "t3.exe"),
+        );
+        const archivePath = NodePath.join(root, `${stem}.zip`);
+        NodeChildProcess.execFileSync(NodePath.join(system32, "tar.exe"), [
+          "-a",
+          "-cf",
+          archivePath,
+          "-C",
+          root,
+          stem,
+        ]);
+        const archive = await NodeFSP.readFile(archivePath);
+        const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+        server.on("request", (request, response) => {
+          response.end(
+            request.url?.endsWith("/SHA256SUMS")
+              ? `${validChecksum ? digest : "0".repeat(64)}  ${stem}.zip\n`
+              : archive,
+          );
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        // Windows names are case-insensitive; a second spelling would be ambiguous.
+        const inherited = Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"),
+        );
+        const home = NodePath.join(root, "home");
+        const { code, output } = await new Promise<{ code: number | null; output: string }>(
+          (resolve, reject) => {
+            const child = NodeChildProcess.spawn(
+              shell,
+              [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                NodePath.resolve(import.meta.dirname, "install.ps1"),
+              ],
+              {
+                env: {
+                  ...inherited,
+                  ...(modulePath ? { PSModulePath: modulePath } : {}),
+                  T3CODE_VERSION: "1.2.3",
+                  T3CODE_HOME: home,
+                  T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                  T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code, output }));
+          },
+        );
+        const versions = NodePath.join(home, "runtime", "versions");
+        if (validChecksum) {
+          expect(code, output).toBe(0);
+          expect(await NodeFSP.readdir(NodePath.join(versions, "1.2.3"))).toEqual([
+            ".install-complete",
+            "t3.exe",
+          ]);
+        } else {
+          expect(code).not.toBe(0);
+          expect(output).toContain("checksum mismatch");
+          expect(await NodeFSP.readdir(versions)).toEqual([]);
+        }
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer checksum", () => {
   it.each(
     ["home\\data", "home\ndata"].flatMap((homeName) =>
