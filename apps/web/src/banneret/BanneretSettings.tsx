@@ -617,7 +617,10 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
   const searching = searchable && query.trim() !== "";
   const index = sections.findIndex((candidate) => candidate.id === section);
   return (
-    <div data-banneret-settings className="flex max-h-(--available-height) w-104 flex-col">
+    <div
+      data-banneret-settings
+      className="flex max-h-(--available-height) w-104 max-w-(--available-width) flex-col"
+    >
       <div className="flex h-86.5 min-h-0">
         <div
           role="toolbar"
