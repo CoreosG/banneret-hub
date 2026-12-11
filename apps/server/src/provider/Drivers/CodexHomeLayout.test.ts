@@ -3,9 +3,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
@@ -219,6 +221,57 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         });
         expect(error.message).toBe(
           `Codex shadow home path '${sharedHome}' must be different from the shared home path '${sharedHome}'.`,
+        );
+      }),
+    );
+
+    // What Windows does without Developer Mode: only directory junctions can be created.
+    it.effect("shares folders and copies config where Windows refuses file symlinks", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const shadowHome = path.join(shadowRoot, "shadow");
+        yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "first"\n');
+        yield* writeTextFile(path.join(sharedHome, "history.jsonl"), "shared\n");
+
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        const materialize = materializeCodexShadowHome(layout).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            symlink: (_, link) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "symlink",
+                  pathOrDescriptor: link,
+                  cause: Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
+                }),
+              ),
+          }),
+        );
+
+        yield* materialize;
+        yield* writeTextFile(path.join(sharedHome, "sessions", "one.jsonl"), "rollout");
+        expect(
+          yield* fileSystem.readFileString(path.join(shadowHome, "sessions", "one.jsonl")),
+        ).toBe("rollout");
+        expect(yield* fileSystem.exists(path.join(shadowHome, "history.jsonl"))).toBe(false);
+
+        // The next setup refreshes the copy, and leaves the account's own state file alone.
+        yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "second"\n');
+        yield* writeTextFile(path.join(shadowHome, "history.jsonl"), "own\n");
+        yield* materialize;
+        expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+          'model = "second"\n',
+        );
+        expect(yield* fileSystem.readFileString(path.join(shadowHome, "history.jsonl"))).toBe(
+          "own\n",
         );
       }),
     );
