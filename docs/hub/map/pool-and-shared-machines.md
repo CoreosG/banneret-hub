@@ -43,6 +43,10 @@ It never shows human activity [relay-v1/README.md:1840-1842].
   true [relay internal/hub/enrolment/server.go:315-318].
 - A person sees the section, the Pool page and the agent tools only with permission `hub.pool`
   [relay internal/hub/enrolment/machines.go:230-233, 271-272] [relay internal/hub/enrolment/pool.go:87].
+- The relay serves `GET /pool` only while its Shared machines feature is on; **Offer a machine** is not
+  gated by it. The Pool page says **Shared machines are off for <company>** when the feature is off for
+  the workspace, and **Could not read Pool: <reason>** with the relay's own reason when a read fails. It
+  shows **Waiting for pool resources.** only until the first read answers.
 - With the pool enabled, the relay advertises `pool_manage` to holders of `pool.manage`. The client shows
   **Offer a machine** in the sidebar and opens its page when the environment grants maintain access and
   the relay advertises this section for a holder. On older relays that omit support for `pool.manage`,

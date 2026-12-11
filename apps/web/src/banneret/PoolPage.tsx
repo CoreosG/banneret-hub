@@ -26,7 +26,7 @@ import {
   SeatWarnings,
   bytes,
   sandboxSlotsLabel,
-  usePoolResources,
+  usePoolReading,
   usePoolSeatReading,
   useReadingOutcome,
 } from "./ui/MachineResources";
@@ -309,7 +309,8 @@ function CompanyPoolPage({ taskId }: { taskId?: string | undefined }) {
   const enterprise = useEnterpriseFeed();
 
   const enabled = enterprise?.feed.sections.includes("pool") ?? false;
-  const pool = usePoolResources(enterprise?.target ?? null, enabled);
+  const reading = usePoolReading(enterprise?.target ?? null, enabled);
+  const pool = reading.state === "read" && reading.outcome.ok ? reading.outcome.value : null;
   const environmentId = enterprise?.environmentId ?? null;
   const canRequest = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const hasControlModes = pool?.hosts.some((host) => host.policy?.control !== undefined) ?? false;
@@ -322,7 +323,13 @@ function CompanyPoolPage({ taskId }: { taskId?: string | undefined }) {
       </WorkspacePageHeader>
       <div className="mx-auto w-full max-w-4xl space-y-4 p-6">
         <PageHeader title="Pool" />
-        {!pool ? (
+        {reading.state === "off" ? (
+          <p className="text-sm">Shared machines are off for {enterprise.workspace.name}.</p>
+        ) : reading.state === "read" && !reading.outcome.ok ? (
+          <p role="alert" className="text-sm">
+            Could not read Pool: {reading.outcome.message}
+          </p>
+        ) : !pool ? (
           <p role="status">Waiting for pool resources.</p>
         ) : pool.hosts.length === 0 ? (
           <p className="text-sm">

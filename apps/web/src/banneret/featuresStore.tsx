@@ -154,6 +154,15 @@ export function useRelayFeature(
   origin: string | null | undefined,
   feature: BanneretFeature | readonly BanneretFeature[],
 ) {
+  return useRelayFeatureState(environmentId, origin, feature) === "on";
+}
+
+/** Like {@link useRelayFeature}, but tells a feature that is off from a company policy not read yet. */
+export function useRelayFeatureState(
+  environmentId: string | null | undefined,
+  origin: string | null | undefined,
+  feature: BanneretFeature | readonly BanneretFeature[],
+): "waiting" | "on" | "off" {
   const features = typeof feature === "string" ? [feature] : feature;
   const view = useEnrolmentStore((state) =>
     environmentId
@@ -163,16 +172,18 @@ export function useRelayFeature(
   const policy = useFeaturePolicies((state) =>
     environmentId && view ? state[environmentId]?.[view.workspaceId] : undefined,
   );
-  return useFeatureChoices(
-    (state) =>
-      !waitingForPolicy(view?.featurePolicy, policy) &&
-      features.every((feature) =>
-        enabled(
-          environmentId ? state[environmentId] : undefined,
-          view?.workspaceId ?? null,
-          feature,
-        ),
-      ),
+  return useFeatureChoices((state) =>
+    waitingForPolicy(view?.featurePolicy, policy)
+      ? "waiting"
+      : features.every((feature) =>
+            enabled(
+              environmentId ? state[environmentId] : undefined,
+              view?.workspaceId ?? null,
+              feature,
+            ),
+          )
+        ? "on"
+        : "off",
   );
 }
 
