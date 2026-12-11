@@ -2196,6 +2196,119 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
+  const choice = (id: string, workspaceRoot?: string) => ({
+    id: ProjectId.make(id),
+    title: id,
+    ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+  });
+  /** What a machine lists for a thread with no Git remote. */
+  const listed = [
+    choice("theirs", "/company/remote"),
+    choice("mine", "/me/remote"),
+    choice("solo", "/solo/remote"),
+    choice("banneret:no-project"),
+    choice("banneret:new-project:Shop"),
+  ];
+  const offeredFor = (thread: string, projectChoices = listed) =>
+    Effect.flatMap(ThreadHandoff, (handoff) => handoff.options(id(thread))).pipe(
+      Effect.provide(
+        handoffGuard.pipe(
+          Layer.provide(
+            Layer.succeed(ThreadHandoff, {
+              options: () =>
+                Effect.succeed([
+                  {
+                    environmentId: REMOTE,
+                    label: "Remote",
+                    projectId: null,
+                    reason: "Choose the destination project for this thread.",
+                    projectSelectionRequired: true,
+                    projectChoices,
+                  },
+                ]),
+            } as never),
+          ),
+        ),
+      ),
+      Effect.map(([option]) => ({
+        ...option,
+        projectChoices: option?.projectChoices?.map((entry) => entry.id),
+      })),
+    );
+  const solo = (...projectKeys: ReadonlyArray<string>) =>
+    Effect.flatMap(joinedRemote, () =>
+      Workspaces.put({
+        workspaces: [
+          {
+            id: "solo-side",
+            name: "Side work",
+            kind: "solo",
+            updatedAt: "2026-11-22T00:00:00Z",
+            projectKeys: ["path:local:/me/app", ...projectKeys],
+          },
+        ],
+      }),
+    );
+
+  it.effect("lists only the destinations that keep the thread in its workspace", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        expect(yield* offeredFor("in-company")).toMatchObject({
+          projectChoices: ["theirs", "banneret:no-project"],
+          projectChoicesComplete: true,
+        });
+        // A Default thread: every project but the company's.
+        expect(yield* offeredFor("in-personal")).toMatchObject({
+          projectChoices: ["mine", "solo", "banneret:no-project", "banneret:new-project:Shop"],
+          projectChoicesComplete: true,
+        });
+      }),
+    );
+  });
+
+  it.effect("offers a Solo thread its workspace's projects there, and not No project", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* solo(`path:${REMOTE}:/solo/remote`);
+        expect(yield* offeredFor("in-personal")).toMatchObject({
+          projectChoices: ["solo"],
+          projectChoicesComplete: true,
+          projectSelectionRequired: true,
+        });
+      }),
+    );
+  });
+
+  it.effect("says why when the other machine has nothing the thread may go to", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* solo();
+        expect(yield* offeredFor("in-personal")).toMatchObject({
+          projectChoices: [],
+          projectChoicesComplete: true,
+          projectSelectionRequired: false,
+          reason: "No project there is in Side work. Add one to that workspace first.",
+        });
+      }),
+    );
+  });
+
+  it.effect("leaves a Default thread's list open to what the app knows when nothing is cut", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const option = yield* offeredFor("in-personal", [choice("mine", "/me/remote")]);
+        expect(option.projectChoices).toEqual(["mine"]);
+        expect(option).not.toHaveProperty("projectChoicesComplete");
+      }),
+    );
+  });
+
   const machines = (...environments: ReadonlyArray<string>) =>
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
       ...BanneretEnrolment.BanneretEnrolment.defaultValue(),

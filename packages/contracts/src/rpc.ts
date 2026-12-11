@@ -1042,6 +1042,8 @@ const ThreadHandoffOption = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
+  /** The choices are all the move may go to: the app adds none it knows there itself. */
+  projectChoicesComplete: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 

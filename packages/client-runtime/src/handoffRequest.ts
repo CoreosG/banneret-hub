@@ -108,14 +108,16 @@ export const handoffRequestTarget = <
 /**
  * The projects offered on the machine a thread moves to: the ones that machine listed, then any
  * others this client knows there. A list that holds No project is that machine's whole list, so
- * nothing is added: this client's copy may be stale, and holds No project under its own id.
+ * nothing is added: this client's copy may be stale, and holds No project under its own id. A list
+ * marked `complete` gets nothing added either: the others would be refused.
  */
 export const handoffProjectCandidates = <Known extends ThreadHandoffProjectChoice>(
   listed: ReadonlyArray<ThreadHandoffProjectChoice> | undefined,
   known: ReadonlyArray<Known>,
+  complete = false,
 ): ReadonlyArray<ThreadHandoffProjectChoice> => {
   if (listed === undefined) return known;
-  if (listed.some((project) => project.id === HANDOFF_NO_PROJECT)) return listed;
+  if (complete || listed.some((project) => project.id === HANDOFF_NO_PROJECT)) return listed;
   return [...listed, ...known.filter((project) => !listed.some(({ id }) => id === project.id))];
 };
 
