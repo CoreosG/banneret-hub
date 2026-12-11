@@ -161,7 +161,7 @@ export function ProjectPicker({
   return (
     <SettingsSection
       title={machine ? `Project instructions · ${machine}` : "Project instructions"}
-      description="The files in a project's own folder. The Hub never writes one that git tracks."
+      description="A project's instruction files, folder by folder. The Hub never writes one that git tracks."
     >
       <SettingsRow title="Project" control={picker} />
       {children}
@@ -169,7 +169,7 @@ export function ProjectPicker({
   );
 }
 
-/** The same merge for the files in one project's folder. Never done without the person asking. */
+/** The same merge for the files in one project's folders. Never done without the person asking. */
 export function ProjectInstructionsSection({
   status,
   agents,
@@ -206,12 +206,12 @@ export function ProjectInstructionsSection({
         }
         description={
           applied
-            ? `This project's AGENTS.md is the one place to edit. ${followers(agents)}`
+            ? `Each folder's AGENTS.md is the one place to edit. ${followers(agents)}`
             : nothing
               ? "Nothing to merge: your agents have no separate instructions file in this project."
               : status === "undone"
                 ? "The original files are back."
-                : "Keep this project's instructions in its AGENTS.md and point your other agents' files to it. Preview first: nothing changes until you choose."
+                : "Keep each folder's instructions in its AGENTS.md and point your other agents' files to it. Preview first: nothing changes until you choose."
         }
         status={referenceOnly ? referenceOnlyNote : undefined}
         control={
