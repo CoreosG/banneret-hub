@@ -9,8 +9,11 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -75,7 +78,7 @@ export interface WakeDeps {
   readonly links: Effect.Effect<
     ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly answers: boolean }>
   >;
-  /** Runs a command in a shell; false when it failed or took too long. */
+  /** Runs a command in a shell; false when it failed or took too long. Interrupting it stops it. */
   readonly run: (command: string) => Effect.Effect<boolean>;
 }
 
@@ -110,11 +113,27 @@ export const makeMachineWake = (deps: WakeDeps) => {
         message: "This machine has no wake command.",
       });
     if (yield* answers(environmentId)) return;
-    if (!(yield* deps.run(command))) return;
-    for (let waited = 0; waited < ANSWER_WAIT_MS; waited += POLL_MS) {
-      if (yield* answers(environmentId)) return;
-      yield* Effect.sleep(POLL_MS);
-    }
+    // A command that starts a server can keep running (an ssh session the server holds open), so the
+    // machine is asked while it runs, and the command is stopped once the machine answers.
+    const finished = yield* Deferred.make<boolean>();
+    const running = yield* Effect.forkChild(
+      deps.run(command).pipe(Effect.flatMap((ok) => Deferred.succeed(finished, ok))),
+    );
+    let exited = false;
+    yield* Effect.gen(function* () {
+      for (let waited = 0; waited < ANSWER_WAIT_MS; waited += POLL_MS) {
+        if (yield* answers(environmentId)) return;
+        if (exited) {
+          yield* Effect.sleep(POLL_MS);
+          continue;
+        }
+        const outcome = yield* Deferred.await(finished).pipe(Effect.timeoutOption(POLL_MS));
+        if (Option.isSome(outcome)) {
+          if (!outcome.value) return;
+          exited = true;
+        }
+      }
+    }).pipe(Effect.ensuring(Fiber.interrupt(running)));
   });
 
   /** Wakes one machine, then says which machines answer. */

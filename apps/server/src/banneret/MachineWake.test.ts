@@ -19,6 +19,9 @@ const world = () => {
     /** How many reads of the links after the command before the machine answers. */
     bootsAfter: 2,
     succeeds: true,
+    /** The command keeps running, like an ssh session a started server holds open. */
+    hangs: false,
+    stopped: false,
     ran: [] as string[],
     asked: 0,
   };
@@ -36,7 +39,10 @@ const world = () => {
       Effect.sync(() => {
         state.ran.push(command);
         return state.succeeds;
-      }),
+      }).pipe(
+        Effect.tap(() => (state.hangs ? Effect.never : Effect.void)),
+        Effect.onInterrupt(() => Effect.sync(() => (state.stopped = true))),
+      ),
   });
   return { state, wake };
 };
@@ -62,6 +68,19 @@ describe("waking a linked machine", () => {
       yield* TestClock.adjust("1 minute");
       expect((yield* Fiber.join(woken)).machines[0]?.answers).toBe(true);
       expect(state.ran).toEqual(["wake studio-pc"]);
+    }),
+  );
+
+  it.effect("does not wait for a command that keeps running once the machine answers", () =>
+    Effect.gen(function* () {
+      const { state, wake } = world();
+      state.hangs = true;
+      const woken = yield* Effect.forkChild(wake.wake(studio));
+      yield* TestClock.adjust("20 seconds");
+      const exit = woken.pollUnsafe();
+      expect(exit?._tag).toBe("Success");
+      expect((yield* Fiber.join(woken)).machines[0]?.answers).toBe(true);
+      expect(state.stopped).toBe(true);
     }),
   );
 
