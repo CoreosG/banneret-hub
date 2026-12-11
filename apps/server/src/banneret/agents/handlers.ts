@@ -1025,10 +1025,12 @@ const make = Effect.gen(function* () {
           ? "head_moved"
           : capReached(receipt, reviewCaps ?? (yield* client.policy));
         if (review) yield* requireReviewFeatures;
-        const answer = reason
+        const masked = reason ? undefined : yield* client.maskAnswer(text, choice);
+        const answer = !masked
           ? { none: true, reason, receipt }
           : {
-              ...(yield* client.maskAnswer(text, choice)),
+              text: masked.text,
+              choice: masked.choice,
               ...(review && {
                 verdict,
                 headSha: review.pr?.headSha,
@@ -1043,7 +1045,7 @@ const make = Effect.gen(function* () {
               ? "The head moved. Request another review."
               : "The answer reached its usage limit.",
           );
-        return { askId: result.id };
+        return { askId: result.id, ...(masked?.notice && { notice: masked.notice }) };
       }),
     ),
     banneret_handoff_offer: McpToolAccess.actsAsCaller((offer) =>

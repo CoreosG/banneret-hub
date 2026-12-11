@@ -1,5 +1,6 @@
 import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
 import { builtInSecrets } from "../safety/secretScan.ts";
+import { noteMaskedText, WITHHELD_NOTICE } from "../safety/localSecretPolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - stable synchronous SHA-256 identifiers shared with delivery receipt validation.
 import * as NodeCrypto from "node:crypto";
 import {
@@ -480,13 +481,24 @@ export function chatClient(
       );
     }),
     ensure,
-    maskAnswer: (text: string, choice?: string) =>
-      Effect.flatMap(secrets, (scanner) => {
-        const masked = scanner.redactAll(choice === undefined ? [text] : [text, choice]);
-        return masked
-          ? Effect.succeed({ text: masked[0]!, choice: masked[1] })
-          : Effect.fail(secretFailure());
-      }),
+    /** The answer to post, and the `notice` for the agent when part of it was masked. */
+    maskAnswer: Effect.fn(function* (text: string, choice?: string) {
+      const scanner = yield* secrets;
+      const [safeText, safeChoice] =
+        scanner
+          .redactAll(choice === undefined ? [text] : [text, choice])
+          ?.map((value) => scanner.redactEncoded(value)) ?? [];
+      if (safeText === undefined || (choice !== undefined && safeChoice === undefined))
+        return yield* secretFailure();
+      const masked = safeText !== text || safeChoice !== choice;
+      const posted = masked ? noteMaskedText(safeText) : text;
+      const notice = !masked
+        ? undefined
+        : posted === WITHHELD_NOTICE
+          ? `${WITHHELD_NOTICE} The posted answer says so instead of your text.`
+          : "Part of your answer looked like a secret and was masked before it was posted.";
+      return { text: posted, choice: safeChoice, notice };
+    }),
     checkSecrets: (body: object) =>
       Effect.flatMap(secrets, (scanner) =>
         scanner.has(body) ? Effect.fail(secretFailure()) : Effect.void,
