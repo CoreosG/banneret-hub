@@ -14,19 +14,28 @@ interface LineageThread {
 /** Subagents and forks of persona chats seen since the server started. */
 const descendants = new Set<string>();
 
+/** The same, asked of the thread's own record: true before anything has noted it. */
+export const isPersonaThread = ({ id, lineage }: LineageThread) =>
+  isPersonaChatThread(id) || isPersonaChatThread(lineage.rootThreadId);
+
 /** Tells such a thread apart: its id has no persona prefix, but its root's does. */
-export function notePersonaLineage({ id, lineage }: LineageThread) {
-  if (isPersonaChatThread(lineage.rootThreadId)) descendants.add(id);
+export function notePersonaLineage(thread: LineageThread) {
+  if (isPersonaThread(thread)) descendants.add(thread.id);
 }
 
 /** A persona chat, or a thread that came out of one. It carries the conversation, so it is held alike. */
 export const isPersonaSession = (threadId: string) =>
   isPersonaChatThread(threadId) || descendants.has(threadId);
 
-/** Every persona turn is supervised, whatever mode the chat shows. */
+/**
+ * Every persona turn is supervised, whatever mode the chat shows, and asks for a session without
+ * the person's own provider settings.
+ */
 export function personaRuntimePolicy(thread: LineageThread) {
   notePersonaLineage(thread);
-  return isPersonaSession(thread.id) ? ({ runtimeMode: "approval-required" } as const) : {};
+  return isPersonaSession(thread.id)
+    ? ({ runtimeMode: "approval-required", ownSettings: true } as const)
+    : {};
 }
 
 interface Limit {
@@ -74,9 +83,7 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
     ),
     rules: open("Command rules the person saved in Codex still apply."),
     mcp: held("No MCP server from the person's settings or Codex config is connected."),
-    memory: open(
-      "The Hub asks Codex to turn its memory off, but cannot check that it did, and Codex still reads the person's own AGENTS.md.",
-    ),
+    memory: open("Codex's memory is off, but Codex still reads the person's own AGENTS.md."),
   },
   // The driver behind both Cursor and Grok Build.
   cursor: {
@@ -91,12 +98,11 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
     ),
     memory: open("The Hub cannot turn off anything Cursor or Grok Build remembers."),
   },
+  // As on an OpenCode server the person runs, whose settings the Hub cannot change.
   opencode: {
     actions: held("OpenCode asks before it runs a command, changes a file or leaves this folder."),
-    rules: open("The person's OpenCode config and plugins still apply."),
-    mcp: open(
-      "MCP servers in the person's OpenCode config are switched off, except on an OpenCode server they run themselves.",
-    ),
+    rules: open("The config and plugins of the OpenCode server this chat runs on still apply."),
+    mcp: open("MCP servers set up on that OpenCode server may be connected."),
     memory: open("OpenCode still reads the person's own instruction files."),
   },
   antigravity: {
@@ -109,12 +115,49 @@ const PROVIDERS: Readonly<Record<string, ProviderLimits>> = {
   },
 };
 
-export const providerLimits = (driver: string): ProviderLimits =>
-  (Object.hasOwn(PROVIDERS, driver) ? PROVIDERS[driver] : undefined) ?? OTHER;
+/**
+ * What changes when the agent runs from a settings folder of the Hub's own instead of the person's.
+ * `hasOwnSettings` says which instances can.
+ */
+const WITH_OWN_SETTINGS: Readonly<Record<string, Partial<ProviderLimits>>> = {
+  opencode: {
+    rules: open(
+      "None of the person's OpenCode config or plugins is loaded, but something they chose to always allow earlier may still be allowed.",
+    ),
+    mcp: held("No MCP server from the person's settings or OpenCode config is connected."),
+    memory: held(
+      "No instruction file outside this folder is read. An older OpenCode (1.x) can still see skills in the person's .agents and .claude folders.",
+    ),
+  },
+  codex: {
+    rules: held(
+      "Codex runs from an empty settings folder of the Hub's, so none of the person's saved command rules, hooks or plugins apply. A company's managed Codex settings still do.",
+    ),
+    memory: held(
+      "Codex's memory is off, and no AGENTS.md outside this folder is read. Skills in the person's .agents folder can still be seen.",
+    ),
+  },
+};
+
+/**
+ * Whether an instance's agent still signs in from an empty settings folder. Codex does when the Hub
+ * holds the sign-in and hands it over at start; a `codex login` is kept in the person's own folder.
+ * OpenCode keeps its sign-in apart from its settings, so only a server the person runs cannot.
+ */
+export const hasOwnSettings = (driver: string, config: unknown) => {
+  const { setupMode, serverUrl } = record(config);
+  if (driver === "codex") return setupMode === "managed";
+  return driver === "opencode" && !(typeof serverUrl === "string" && serverUrl.trim().length > 0);
+};
+
+export const providerLimits = (driver: string, ownSettings = false): ProviderLimits => ({
+  ...((Object.hasOwn(PROVIDERS, driver) ? PROVIDERS[driver] : undefined) ?? OTHER),
+  ...(ownSettings ? WITH_OWN_SETTINGS[driver] : undefined),
+});
 
 /** The section of a persona's instructions that says what is and is not limited. */
-export function limitsSection(driver: string): ReadonlyArray<string> {
-  const limits = Object.values(providerLimits(driver));
+export function limitsSection(driver: string, ownSettings = false): ReadonlyArray<string> {
+  const limits = Object.values(providerLimits(driver, ownSettings));
   const list = (heading: string, wanted: boolean) => {
     const rows = limits.filter((limit) => limit.held === wanted);
     return rows.length === 0 ? [] : ["", heading, ...rows.map((limit) => `- ${limit.says}`)];
@@ -232,8 +275,10 @@ export function narrowClaude(
 }
 
 /**
- * A persona's Codex thread. Codex does not say whether one app-server honours these per thread, so
- * nothing here is claimed as held.
+ * A persona's Codex: sent with every thread, and given to its own app-server at start, where
+ * codex-cli 0.175.0 was seen to apply them. `project_root_markers` empty stops it reading AGENTS.md
+ * above the chat's folder. Supervision is not here: Codex refuses `approval_policy = "untrusted"`
+ * in config, so each turn carries it.
  */
 export const personaCodexConfig = {
   "features.apps": false,
@@ -242,4 +287,21 @@ export const personaCodexConfig = {
   "features.plugins": false,
   "memories.generate_memories": false,
   "memories.use_memories": false,
-} as const;
+  project_root_markers: [] as Array<string>,
+  sandbox_mode: "read-only",
+};
+
+/**
+ * The same settings as launch arguments, after any the instance already has. A feature is also
+ * named with `--disable`: an `--enable` among the instance's arguments beats a `-c` setting.
+ */
+export const personaCodexLaunchArgs = (launchArgs: string) =>
+  [
+    launchArgs,
+    ...Object.entries(personaCodexConfig).flatMap(([key, value]) => [
+      `-c ${JSON.stringify(`${key}=${JSON.stringify(value)}`)}`,
+      ...(key.startsWith("features.") ? [`--disable ${key.slice("features.".length)}`] : []),
+    ]),
+  ]
+    .filter(Boolean)
+    .join(" ");

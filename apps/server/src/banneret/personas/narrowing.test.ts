@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -10,9 +11,12 @@ import { sentInstructions } from "../memory/sentInstructions.ts";
 import type { PersonaChatContext } from "../relay/Personas.ts";
 import { writeBundleFiles } from "./bundleFiles.ts";
 import {
+  hasOwnSettings,
   isPersonaSession,
+  isPersonaThread,
   limitsSection,
   narrowClaude,
+  personaCodexLaunchArgs,
   personaRuntimePolicy,
   providerLimits,
 } from "./narrowing.ts";
@@ -40,21 +44,23 @@ const temporary = async (body: (folder: string) => Promise<void>) => {
 
 describe("what each provider is held to", () => {
   it.each([
-    ["claudeAgent", { actions: true, rules: true, mcp: true, memory: true }],
-    ["codex", { actions: false, rules: false, mcp: true, memory: false }],
-    ["cursor", { actions: true, rules: false, mcp: true, memory: false }],
-    ["opencode", { actions: true, rules: false, mcp: false, memory: false }],
-    ["antigravity", { actions: false, rules: false, mcp: true, memory: false }],
-    ["kiro", { actions: false, rules: false, mcp: false, memory: false }],
-    ["toString", { actions: false, rules: false, mcp: false, memory: false }],
-  ])("%s", (driver, expected) => {
-    const limits = providerLimits(driver);
+    ["claudeAgent", false, { actions: true, rules: true, mcp: true, memory: true }],
+    ["codex", false, { actions: false, rules: false, mcp: true, memory: false }],
+    ["codex", true, { actions: false, rules: true, mcp: true, memory: true }],
+    ["cursor", false, { actions: true, rules: false, mcp: true, memory: false }],
+    ["opencode", false, { actions: true, rules: false, mcp: false, memory: false }],
+    ["opencode", true, { actions: true, rules: false, mcp: true, memory: true }],
+    ["antigravity", false, { actions: false, rules: false, mcp: true, memory: false }],
+    ["kiro", false, { actions: false, rules: false, mcp: false, memory: false }],
+    ["toString", true, { actions: false, rules: false, mcp: false, memory: false }],
+  ])("%s, own settings %s", (driver, ownSettings, expected) => {
+    const limits = providerLimits(driver, ownSettings);
     expect(
       Object.fromEntries(Object.entries(limits).map(([area, limit]) => [area, limit.held])),
     ).toEqual(expected);
 
     // Every area is said, and an open one only under "Not limited".
-    const text = limitsSection(driver).join("\n");
+    const text = limitsSection(driver, ownSettings).join("\n");
     const [held = "", open = ""] = text.split("Not limited.");
     for (const limit of Object.values(limits)) {
       expect(limit.held ? held : open).toContain(limit.says);
@@ -62,9 +68,39 @@ describe("what each provider is held to", () => {
     }
   });
 
+  it("gives Codex its own settings only when the Hub holds the sign-in", () => {
+    expect(hasOwnSettings("codex", { setupMode: "managed" })).toBe(true);
+    expect(hasOwnSettings("codex", { setupMode: "existing" })).toBe(false);
+    expect(hasOwnSettings("codex", undefined)).toBe(false);
+    expect(hasOwnSettings("claudeAgent", { setupMode: "managed" })).toBe(false);
+  });
+
+  it("gives OpenCode its own settings unless the person runs the server", () => {
+    expect(hasOwnSettings("opencode", undefined)).toBe(true);
+    expect(hasOwnSettings("opencode", { serverUrl: " " })).toBe(true);
+    expect(hasOwnSettings("opencode", { serverUrl: "http://127.0.0.1:4096" })).toBe(false);
+  });
+
+  it("starts a persona's Codex with its settings after the instance's own", () => {
+    const args = tokenizeCliArgs(personaCodexLaunchArgs('-c "model_provider=\\"mine\\""'));
+    expect(args.slice(0, 2)).toEqual(["-c", 'model_provider="mine"']);
+    expect(args).toContain('sandbox_mode="read-only"');
+    expect(args).toContain("project_root_markers=[]");
+    expect(args).toContain("features.memories=false");
+    // An `--enable` among the instance's arguments beats a `-c` setting, but not this.
+    expect(args.join(" ")).toContain("--disable memories");
+  });
+
+  it("knows a persona's subagent from its record, before anything has noted it", () => {
+    const child = { id: "never-noted", lineage: { rootThreadId: persona } };
+    expect(isPersonaSession(child.id)).toBe(false);
+    expect(isPersonaThread(child)).toBe(true);
+    expect(isPersonaThread({ id: "other", lineage: { rootThreadId: "other" } })).toBe(false);
+  });
+
   it("supervises persona turns and leaves other threads alone", () => {
     const thread = (id: string, rootThreadId = id) => ({ id, lineage: { rootThreadId } });
-    const supervised = { runtimeMode: "approval-required" };
+    const supervised = { runtimeMode: "approval-required", ownSettings: true };
     expect(personaRuntimePolicy(thread(persona))).toEqual(supervised);
     expect(personaRuntimePolicy(thread("a-thread"))).toEqual({});
     expect(personaRuntimePolicy(thread("a-fork", "a-thread"))).toEqual({});
@@ -175,7 +211,7 @@ describe("a persona's folder", () => {
       await NodeFSP.symlink(outside, NodePath.join(chat, ".cursor"));
       await NodeFSP.writeFile(NodePath.join(chat, "work.txt"), "mine");
 
-      await writeBundleFiles(chat, context, "codex");
+      await writeBundleFiles(chat, context, { driver: "codex", ownSettings: false });
 
       expect((await NodeFSP.readdir(chat)).sort()).toEqual([
         ".agents",

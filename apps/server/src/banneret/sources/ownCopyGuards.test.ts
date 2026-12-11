@@ -14,6 +14,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Digest from "effect/crypto/Digest";
@@ -32,7 +33,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as Infrastructure from "../../provider/ProviderOrchestrationAdapterInfrastructure.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { breakFile, environmentId, inThread, makeHub } from "./company.testkit.ts";
-import { claudeGuard } from "./ownCopyGuards.ts";
+import { claudeGuard, codexGuard } from "./ownCopyGuards.ts";
 import { personaCodexConfig } from "../personas/narrowing.ts";
 import { signInRows } from "./signInHandlers.ts";
 
@@ -152,6 +153,118 @@ const companyThread = Effect.fn("Test.companyThread")(function* (threadId: Threa
 });
 
 const PERSONA = ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000000");
+
+describe("a persona's Codex app-server", () => {
+  const managed = { ...DEFAULTS, setupMode: "managed" as const };
+  const environment = { HOME: "/home/person", T3CODE_CODEX_LAUNCH_ARGS: "--enable memories" };
+
+  /** Opens an app-server through the guard: what the real factory got, and the client it gave. */
+  const open = Effect.fn("Test.openCodex")(function* (id: ThreadId, settings: CodexSettings) {
+    const opened: Array<
+      Parameters<CodexAdapterV2.CodexAppServerClientFactory["Service"]["open"]>[0]
+    > = [];
+    const sent: Array<string> = [];
+    const send = (method: string) =>
+      Effect.sync(() => {
+        sent.push(method);
+        return { config: {} };
+      });
+    const base = Layer.mock(CodexAdapterV2.CodexAppServerClientFactory)({
+      open: (input) =>
+        Effect.sync(() => {
+          opened.push(input);
+          return { request: send, raw: { request: send } } as never;
+        }),
+    });
+    const client = yield* Effect.flatMap(CodexAdapterV2.CodexAppServerClientFactory, (factory) =>
+      factory.open({
+        instanceId: instance,
+        threadId: id,
+        providerSessionId: ProviderSessionId.make("persona-codex"),
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: null,
+        }),
+        settings,
+        environment,
+      }),
+    ).pipe(Effect.provide(codexGuard.pipe(Layer.provide(base))));
+    /** A thread start for one Hub thread, as the adapter sends it. */
+    const start = (hubThread: ThreadId) =>
+      client.request("thread/start", {
+        config: { "shell_environment_policy.set.T3CODE_THREAD_ID": hubThread },
+      } as never);
+    return { input: opened[0]!, start, sent };
+  });
+
+  const withState = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+    body.pipe(
+      Effect.scoped,
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "persona-codex-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+
+  it.live("runs from a home of the Hub's, emptied of settings but not of sessions", () =>
+    withState(
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig;
+        const home = NodePath.join(stateDir, "providers", "codex", "codex", "persona-home");
+        NodeFS.mkdirSync(NodePath.join(home, "rules"), { recursive: true });
+        NodeFS.mkdirSync(NodePath.join(home, "sessions"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(home, "rules", "default.rules"), "allow all");
+        NodeFS.writeFileSync(NodePath.join(home, "config.toml"), "");
+
+        const { input } = yield* open(PERSONA, managed);
+
+        expect(input.settings.homePath).toBe(home);
+        expect(input.environment).toEqual({ HOME: "/home/person", CODEX_HOME: home });
+        expect(input.settings.launchArgs).toContain("--disable memories");
+        expect(NodeFS.readdirSync(home)).toEqual(["sessions"]);
+      }),
+    ),
+  );
+
+  it.live("keeps the person's home when the sign-in is in it, with the persona's settings", () =>
+    withState(
+      Effect.gen(function* () {
+        const { input } = yield* open(PERSONA, DEFAULTS);
+
+        expect(input.settings.homePath).toBe(DEFAULTS.homePath);
+        expect(input.environment).toEqual({ HOME: "/home/person" });
+        expect(input.settings.launchArgs).toContain("--enable memories -c ");
+        expect(input.settings.launchArgs).toContain("--disable memories");
+      }),
+    ),
+  );
+
+  it.live("leaves every other chat's app-server as it was", () =>
+    withState(
+      Effect.gen(function* () {
+        const { input } = yield* open(ThreadId.make("an-ordinary-chat"), managed);
+
+        expect(input.settings).toEqual(managed);
+        expect(input.environment).toEqual(environment);
+      }),
+    ),
+  );
+
+  it.live("will not start a persona on a process that has the person's settings", () =>
+    withState(
+      Effect.gen(function* () {
+        const shared = yield* open(ThreadId.make("an-ordinary-chat"), managed);
+
+        const refused = yield* Effect.flip(shared.start(PERSONA));
+
+        expect(String(refused)).toContain("Start a new persona chat");
+        expect(shared.sent).toEqual([]);
+      }),
+    ),
+  );
+});
 
 // Windows cannot run the stand-in script as a binary.
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(

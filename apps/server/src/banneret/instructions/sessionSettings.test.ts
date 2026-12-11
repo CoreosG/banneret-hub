@@ -24,7 +24,11 @@ it.effect("adds the AGENTS.md setting to a session, under the session's own sett
     yield* Effect.gen(function* () {
       const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
       for (const settings of [undefined, own, "/home/me/settings.json"])
-        yield* runner.open({ options: { settings } } as never);
+        yield* runner.open({ threadId: "thread-1", options: { settings } } as never);
+      yield* runner.open({
+        threadId: "persona-chat-00000000-0000-4000-8000-000000000000",
+        options: {},
+      } as never);
     }).pipe(Effect.provide(claudeLayer.pipe(Layer.provide(standIn))));
     expect(sent).toEqual([
       { pluginConfigs: { "cc-plugin-agents-md@builtin": asked, "agents-md@builtin": asked } },
@@ -38,6 +42,8 @@ it.effect("adds the AGENTS.md setting to a session, under the session's own sett
       },
       // A settings file is passed on as it is.
       "/home/me/settings.json",
+      // A persona's session gets nothing added.
+      undefined,
     ]);
   }),
 );

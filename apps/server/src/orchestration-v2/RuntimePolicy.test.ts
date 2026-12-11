@@ -202,6 +202,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.equal(resolved.runtimeMode, "approval-required");
+      assert.isTrue(resolved.ownSettings);
     }),
   );
 });

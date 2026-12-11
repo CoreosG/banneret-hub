@@ -163,6 +163,8 @@ A chat's agent is brought to the project's `AGENTS.md` without writing a file, a
   repository, only the folder's own) and asks the agent to read them. It holds no file text. It is added to the
   person's message, once for each provider session and again when the list changes. A slash command and a chat run
   outside the workspace sandbox get none [apps/server/src/banneret/instructions/pointerNote.ts].
+- A persona's session gets neither: it follows only the files the Hub wrote in its own folder
+  ([what a persona is held to](orchestrators.md#what-a-persona-is-held-to)).
 
 ### What this chat follows
 

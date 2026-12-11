@@ -67,6 +67,7 @@ import {
   type ProbedOpenCode,
 } from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import { withOwnSettings } from "./ownSettings.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
@@ -401,13 +402,19 @@ export const OpenCodeDriver: ProviderDriver<
         yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
       ),
     );
-    const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
-      probe: runtimeProbe,
+    const orchestrationAdapter = yield* withOwnSettings({
+      adapter: selectOpenCodeRuntimeAdapter({
+        probe: runtimeProbe,
+        resolve: resolveRuntime,
+        v1: openCodeV1Adapter,
+        v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
+          Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
+        ),
+      }),
+      instanceId,
+      settings: effectiveConfig,
+      environment: processEnv,
       resolve: resolveRuntime,
-      v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-      ),
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.

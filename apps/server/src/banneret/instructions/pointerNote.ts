@@ -9,6 +9,7 @@ import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/P
 import * as Effect from "effect/Effect";
 // By path, and only the data: the server executable cannot load zod.
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 import { isOutsideThread } from "../sandbox/OutsideThread.ts";
 
 export const needsPointer = (driver: string) => !builtInProfileData.some(({ id }) => id === driver);
@@ -63,8 +64,10 @@ export const withPointerNote = Effect.fnUntraced(function* (
   if (
     !needsPointer(providerThread.driver) ||
     !folder ||
-    // A chat run outside the workspace sandbox is told nothing about this machine's files.
+    // A chat run outside the workspace sandbox is told nothing about this machine's files, and a
+    // persona follows only the files the Hub wrote for it.
     isOutsideThread(turn.run.threadId) ||
+    isPersonaSession(turn.run.threadId) ||
     // A slash command runs only when it opens the message.
     message.text.trimStart().startsWith("/")
   )
