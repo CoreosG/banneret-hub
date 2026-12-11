@@ -142,8 +142,8 @@ Source: [apps/server/src/banneret/sources/ThreadSources.ts].
 `banneret_memory_search`, `_read`, `_use`, `_propose`, `_flag`; search `search_query`; changes
 `changes_list_for_task`, `changes_read`, `changes_checks`, `changes_approval`, `changes_approvers`,
 `changes_request_review`; identity `identity_list_members`, `identity_is_member`, `identity_second_factor`;
-repoAccess `repoaccess_list`, `repoaccess_can_read`; chat and health none. `repoaccess_grant` and
-`repoaccess_revoke` are optional. These are the names the relay's source check looks for
+repoAccess `repoaccess_list`, `repoaccess_can_read`; chat and health none. `repoaccess_is_private`,
+`repoaccess_grant` and `repoaccess_revoke` are optional. These are the names the relay's source check looks for
 [apps/server/src/banneret/sources/filters.ts; docs/banneret/relay-v1/README.md:2052-2057].
 
 **Tool filtering.** A tool is named `<prefix><capability>_<verb>`. The capability part is read without regard
@@ -361,7 +361,7 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 | `skills_get`                                       | `{name}`                                                   | `{name,description,text}`; also resource `skill://<name>/` as `text/markdown` |
 | `banneret_memory_search/_read/_use/_propose/_flag` | see plugins.md                                             | `{data: string}` (serialized JSON)                                            |
 | `search_query`                                     | `{query}`, at most 256 characters                          | `{data: string}`                                                              |
-| `changes_*`, `identity_*`, `repoaccess_*` (13)     | see plugins.md, "Changes, identity and repository access"  | plain data with opaque ids; approvals are the relay's `PrApprovals` or null   |
+| `changes_*`, `identity_*`, `repoaccess_*` (14)     | see plugins.md, "Changes, identity and repository access"  | plain data with opaque ids; approvals are the relay's `PrApprovals` or null   |
 
 Rules:
 
@@ -424,6 +424,8 @@ deprecated contract version. A manifest without `contractVersion`, or outside th
 skills, memory, changes, identity and repoAccess have behaviour cases; `tools/list` must have their required
 names, and optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least
 one tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
+A repository access plugin that lists `repoaccess_is_private` must answer `null` for an address on a host that
+cannot be its own.
 A task plugin that lists `tasks_release_delegated` also gets cases for refusal, a claim made again, and a
 repeated key after a newer claim.
 
