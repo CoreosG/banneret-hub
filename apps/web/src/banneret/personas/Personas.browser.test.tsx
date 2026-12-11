@@ -199,8 +199,11 @@ it("shows another holder without the note or the queue, and refuses a second ass
   await expect
     .element(main().getByRole("region", { name: "Hand-off note" }))
     .not.toBeInTheDocument();
+  // This person manages personas, so the menu leads to settings and offers nothing about the duty.
+  await main().getByRole("button", { name: "More actions" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Open company settings" })).toBeVisible();
   await expect
-    .element(main().getByRole("button", { name: "More actions" }))
+    .element(page.getByRole("menuitem", { name: "Release duty" }))
     .not.toBeInTheDocument();
 });
 

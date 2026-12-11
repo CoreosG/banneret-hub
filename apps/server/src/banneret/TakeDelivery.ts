@@ -15,6 +15,7 @@ import {
   type TaskLeaseResult,
   type TaskLeaseTakeInput,
 } from "@t3tools/contracts";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -83,27 +84,54 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     if (!shell) return yield* refuse("invalid", "That project is not on this machine.");
     return yield* belongsHere(shell);
   });
+  const ours = (key: string) =>
+    !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key;
+  // A claimed folder as the disk would have it, also while its last parts are not there.
+  const onDisk = Effect.fn("TakeDelivery.onDisk")(function* (folder: string) {
+    const missing: string[] = [];
+    for (let there = folder; ; there = path.dirname(there)) {
+      const real = yield* fs.realPath(there).pipe(Effect.option);
+      if (Option.isSome(real)) return path.join(real.value, ...missing);
+      if (path.dirname(there) === there) return folder;
+      missing.unshift(path.basename(there));
+    }
+  });
+  // Every folder claimed on this machine. A claim keeps the path its project was added by, which may
+  // reach the folder through a link, so each one is also given as the disk has it.
+  const claimedHere = Effect.fn("TakeDelivery.claimedHere")(function* () {
+    const prefix = `path:${environmentId}:`;
+    return yield* Effect.forEach(
+      [...owners.keys()].filter((key) => key.startsWith(prefix)),
+      (key) => onDisk(key.slice(prefix.length)).pipe(Effect.map((folder) => ({ key, folder }))),
+    );
+  });
   // A folder may join this workspace, also as a new checkout of its own repository, unless another
   // workspace claims the folder or the repository.
   const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
     const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
     const folder = projectPathKey(environmentId, root);
-    // A claim keeps the path its project was added by, which may reach this folder through a link.
-    const prefix = `path:${environmentId}:`;
-    const aliases = yield* Effect.filter(
-      [...owners.keys()].filter((key) => key.startsWith(prefix)),
-      (key) =>
-        fs.realPath(key.slice(prefix.length)).pipe(
-          Effect.map((there) => projectPathKey(environmentId, there) === folder),
-          Effect.orElseSucceed(() => false),
-        ),
+    const aliases = (yield* claimedHere()).filter(
+      (claim) => projectPathKey(environmentId, claim.folder) === folder,
     );
     return [
       folder,
-      ...aliases,
+      ...aliases.map(({ key }) => key),
       ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
-    ].every(
-      (key) => !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key,
+    ].every(ours);
+  });
+  // A folder not there yet is judged by the folder it is made in, by every claim on it or inside it,
+  // and by the nearest claimed folder above it, however the claim spells the way there.
+  const freeToMake = Effect.fn("TakeDelivery.freeToMake")(function* (root: string, parent: string) {
+    const claims = yield* claimedHere();
+    const above = claims.filter(({ folder }) => isSameOrInsideProjectPath(folder, root));
+    // All of them lead to the same place, so the longest is the nearest.
+    const nearest = Math.max(...above.map(({ folder }) => folder.length));
+    return (
+      (yield* freeToClaim(parent)) &&
+      [
+        ...above.filter(({ folder }) => folder.length === nearest),
+        ...claims.filter(({ folder }) => isSameOrInsideProjectPath(root, folder)),
+      ].every(({ key }) => ours(key))
     );
   });
   // The folder as the disk has it: ownership is judged on this path, never on an alias of it, and the
@@ -155,6 +183,8 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     if (existing) return yield* belongsHere(existing);
     return yield* refuse("invalid", "A folder with that name already exists there.");
   }
+  if (!(yield* freeToMake(root, parent)))
+    return yield* refuse("refused", "That folder belongs to another workspace.");
   return { kind: "create", root, title: place.name, named: false, fresh: true } as const;
 });
 

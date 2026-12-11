@@ -962,8 +962,27 @@ as used up [apps/server/src/banneret/personas/dutyUsage.ts]. A used-up report re
 page says **Usage exhausted · Duty released**. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
 machine shows as "You, on another machine" without controls.
 
-Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports and
-approvals, and every other persona action is refused [apps/server/src/banneret/personas/PersonaChats.ts].
+Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports,
+approvals and the template list, and every other persona action is refused, including reading a persona's settings
+[apps/server/src/banneret/personas/PersonaChats.ts].
+
+**Company settings** need `persona.manage`. **Open company settings** in a persona's ⋯ menu shows:
+
+- **Bundle**: the newest version's instructions, skills, tools and settings, which version is approved, and
+  **Approve version N** while a newer one waits.
+- **Access and request rules**: the minimum model tier (a model's place in the persona's list), the repositories it
+  may work in (**Edit scope**), one rule per request type and role (**Edit rules**: Human approval, Persona judges
+  or Accept automatically), buffering requests while on duty, and showing the holder's usage percentage. Each save
+  changes only what was edited.
+- **Memory proposals**: **Add to shared memory** or **Keep private**.
+- **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
+
+**Manage personas** in the catalog (**Browse templates** while there are none) lists the built-in templates:
+Release guide, Code reviewer, Knowledge steward, Operations reviewer and Dispatch guide. **Use template** adds a
+persona under an unused id with empty rules and no repositories, and its first version waits for approval, so
+nobody can use it before a manager has read it. The Code reviewer template's settings block only on blocking
+findings and hand over to a human approver after 2 review rounds
+[apps/server/src/banneret/personas/templates.ts].
 
 ### Personal persona sessions
 
@@ -1082,9 +1101,9 @@ Besides "Moving a thread", what ships:
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
   posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- Not built: the company settings screen with templates, bundle approval and memory proposals (R2, R23, R29),
-  and proposing memory from a personal chat (R22)
-  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
+  remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
   search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,

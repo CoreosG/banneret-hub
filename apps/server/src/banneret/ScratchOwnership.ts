@@ -30,6 +30,7 @@ import {
   type ScratchRepairListing,
 } from "./scratchRepairListing.ts";
 import { readForMemory, workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const json = Schema.fromJsonString(ScratchOwners);
 class ScratchOwnerConflict extends Schema.TaggedError<ScratchOwnerConflict>()(
@@ -55,7 +56,7 @@ const write = Effect.fn(function* (owners: ScratchOwners) {
   const temp = `${file}.${NodeCrypto.randomUUID()}.new`;
   const text = yield* Schema.encodeEffect(json)(owners);
   yield* fs.writeFileString(temp, text).pipe(
-    Effect.andThen(fs.rename(temp, file)),
+    Effect.andThen(retryLockedRename(fs.rename(temp, file))),
     Effect.tapError(() => Effect.ignore(fs.remove(temp))),
   );
   cache.set(file, owners);

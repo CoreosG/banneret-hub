@@ -117,7 +117,10 @@ it.effect("keeps asking about a listed server added again under another name", (
     [join("ent-a", asking)],
     Effect.gen(function* () {
       const asks = (server: string) =>
-        toolAsksFirst({ server, tool: "create_issue" }, { workspaceId: "ent-a" });
+        toolAsksFirst(
+          { server, tool: "create_issue", surface: "upstream" },
+          { workspaceId: "ent-a" },
+        );
       expect(yield* asks("linear")).toBe(true);
       expect(yield* asks("tracker")).toBe(true);
       expect(yield* asks("other")).toBe(false);

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as EffectFileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { LocalSecretPolicy, redactSecretText } from "./localSecretPolicy.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const removeOrphanedSidecar = Effect.fnUntraced(function* (
   fs: EffectFileSystem.FileSystem,
@@ -41,7 +42,7 @@ const makeSidecarAccess = Effect.fnUntraced(function* (fs: EffectFileSystem.File
         yield* Effect.gen(function* () {
           const pending = yield* fs.makeTempFileScoped({ directory: NodePath.dirname(sidecar) });
           yield* fs.writeFileString(pending, safe);
-          yield* fs.rename(pending, sidecar);
+          yield* retryLockedRename(fs.rename(pending, sidecar));
         }).pipe(Effect.scoped, Effect.uninterruptible);
       }
       return (
@@ -62,7 +63,7 @@ export const FileSystem = Effect.gen(function* () {
     stat: fs.stat,
     writeFileString: fs.writeFileString,
     redactForWrite,
-    rename: fs.rename,
+    rename: (from: string, to: string) => retryLockedRename(fs.rename(from, to)),
     remove: fs.remove,
     removeOrphan: (source: string, sidecar: string) => removeOrphanedSidecar(fs, source, sidecar),
   };

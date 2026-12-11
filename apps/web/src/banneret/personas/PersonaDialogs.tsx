@@ -5,6 +5,7 @@ import type {
   PersonaHubModel,
   PersonaHubNote,
   PersonaHubResult,
+  PersonaHubRule,
 } from "@t3tools/contracts";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
@@ -18,6 +19,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../../components/ui/select";
 import { Textarea } from "../../components/ui/textarea";
@@ -25,10 +27,13 @@ import { useEnvironmentProviders } from "../../state/environments";
 import type { RelayTarget } from "../enrolmentStore";
 import {
   EMPTY_NOTE,
+  handlingLabel,
   machineModels,
   modelKey,
   NOTE_FIELDS,
   refusalMessage,
+  repositoryLines,
+  requestTypeId,
   type ModelChoice,
 } from "./personas.logic";
 import { runPersonaAction } from "./personasStore";
@@ -232,6 +237,147 @@ export function NoteDialog(props: {
           </Button>
           <Button type="submit" disabled={pending}>
             {props.release ? "Release duty" : "Save note"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+/** Which repositories the persona may work in, one per line. */
+export function ScopeDialog(props: {
+  readonly repositories: ReadonlyArray<string>;
+  readonly onClose: () => void;
+  readonly onSave: (repositories: ReadonlyArray<string>) => Promise<PersonaHubResult>;
+}) {
+  const [text, setText] = useState(props.repositories.join("\n"));
+  const id = useId();
+  const { pending, problem, submit } = useSubmit(() => props.onSave(repositoryLines(text)));
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Repository access</DialogTitle>
+          <DialogDescription>
+            One repository per line, for example github.com/example-org/app.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-repositories`}>Repositories</Label>
+              <Textarea
+                id={`${id}-repositories`}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </div>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending}>
+            Save scope
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+export interface RoleChoice {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** One rule: what happens to a request of one type from one role. */
+export function RulesDialog(props: {
+  readonly roles: ReadonlyArray<RoleChoice>;
+  readonly onClose: () => void;
+  readonly onSave: (rule: PersonaHubRule) => Promise<PersonaHubResult>;
+}) {
+  const [requestType, setRequestType] = useState("");
+  const [role, setRole] = useState("");
+  const [handling, setHandling] = useState<PersonaHubRule["handling"]>("approval");
+  const id = useId();
+  const chosenRole = role || (props.roles[0]?.id ?? "");
+  const type = requestTypeId(requestType);
+  const { pending, problem, submit } = useSubmit(() =>
+    props.onSave({ requestType: type, role: chosenRole.trim(), handling }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Request rules</DialogTitle>
+          <DialogDescription>
+            A rule replaces human approval for one type of request from one role.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-type`}>Request type</Label>
+              <Input
+                id={`${id}-type`}
+                value={requestType}
+                placeholder="release-review"
+                onChange={(event) => setRequestType(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-role`}>Requester role</Label>
+              {props.roles.length === 0 ? (
+                <Input
+                  id={`${id}-role`}
+                  value={role}
+                  onChange={(event) => setRole(event.target.value)}
+                />
+              ) : (
+                <Select value={chosenRole} onValueChange={(value) => setRole(value ?? "")}>
+                  <SelectTrigger id={`${id}-role`} aria-label="Requester role">
+                    {props.roles.find((entry) => entry.id === chosenRole)?.name}
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {props.roles.map((entry) => (
+                      <SelectItem key={entry.id} value={entry.id}>
+                        {entry.name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              )}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${id}-handling`}>Handling</Label>
+              <Select
+                value={handling}
+                onValueChange={(value) => value && setHandling(value as PersonaHubRule["handling"])}
+              >
+                <SelectTrigger id={`${id}-handling`} aria-label="Handling">
+                  {handlingLabel[handling]}
+                </SelectTrigger>
+                <SelectPopup>
+                  {(["approval", "judge", "auto"] as const).map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {handlingLabel[value]}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || !type || !chosenRole.trim()}>
+            Save rules
           </Button>
         </DialogFooter>
       </form>

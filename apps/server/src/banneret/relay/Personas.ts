@@ -15,6 +15,7 @@ import {
   type PersonaHubNote,
   type PersonaHubRequest,
   PersonaHubResult,
+  type PersonaHubSettingsChange,
   type PersonaPermission,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -63,6 +64,13 @@ export interface PersonaChatContext {
   readonly notes: ReadonlyArray<{ readonly text: string; readonly shared: boolean }>;
 }
 
+/** A built-in starting point: a persona's name and its first bundle. */
+export interface PersonaTemplate {
+  readonly id: string;
+  readonly name: string;
+  readonly bundle: typeof PersonaBundle.Type;
+}
+
 /** The canonical JSON (RFC 8785, for the values a bundle holds) whose SHA-256 is a bundle's hash. */
 const canonicalJson = (value: unknown): string => {
   if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
@@ -84,6 +92,10 @@ const sha256 = (text: string) =>
       "",
     );
   });
+
+/** A bundle's settings as the manager reads them; empty when it has none. */
+const settingsText = (settings: object) =>
+  Object.keys(settings).length > 0 ? JSON.stringify(settings, null, 2) : "";
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
 const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
@@ -152,6 +164,9 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   result: PersonaHubResult,
 }) {}
 const refused = (result: PersonaHubResult) => new Refused({ result });
+/** For what a manager typed: the relay refusing it as such is worth saying. */
+const typed = (error: PersonaCallError): PersonaHubResult =>
+  error.status === 400 ? { kind: "invalid" } : refusal(error);
 
 export function makePersonaDesk(relay: PersonaRelay) {
   let feature: PersonaFeature | null = null;
@@ -176,9 +191,14 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const wake = Effect.runSync(Queue.sliding<void>(1));
   const wakeLoop = () => void Queue.offerUnsafe(wake, undefined);
 
-  const send = <K extends Result["op"]>(personaId: string, command: PersonaCommand, op: K) =>
+  const send = <K extends Result["op"]>(
+    personaId: string,
+    command: PersonaCommand,
+    op: K,
+    why: (error: PersonaCallError) => PersonaHubResult = refusal,
+  ) =>
     relay.post(personaId, command).pipe(
-      Effect.mapError((error) => refused(refusal(error))),
+      Effect.mapError((error) => refused(why(error))),
       Effect.flatMap(({ body }) => {
         const decoded = decodeResult(body);
         return Option.isSome(decoded) && decoded.value.op === op
@@ -410,6 +430,135 @@ export function makePersonaDesk(relay: PersonaRelay) {
     } satisfies PersonaChatContext;
   });
 
+  /** Everything the settings screen shows. The relay refuses all of it without `persona.manage`. */
+  const settings = Effect.fn("BanneretPersonas.settings")(function* (personaId: string) {
+    const entry = yield* entryOf(personaId);
+    const [{ config }, versions, memory, log] = yield* Effect.all(
+      [
+        send(personaId, { op: "settings" }, "settings"),
+        send(personaId, { op: "bundles" }, "bundles"),
+        send(personaId, { op: "memory_proposals" }, "memory_proposals"),
+        send(personaId, { op: "audit" }, "audit"),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const newest = versions.items.at(-1);
+    const approved = versions.items.find(({ bundleHash }) => bundleHash === entry.approvedHash);
+    const content = newest
+      ? yield* send(
+          personaId,
+          { op: "read_bundle", bundleHash: newest.bundleHash },
+          "bundle_content",
+        )
+      : null;
+    return {
+      kind: "settings",
+      settings: {
+        personaId,
+        name: config.name,
+        modelCount: config.models.length,
+        minimumTier: config.minimumTier ?? null,
+        repositories: config.repositories,
+        rules: config.requestPolicies,
+        bufferWhileHeld: config.bufferWhileHeld,
+        showUsage: config.showUsage,
+        approvedVersion: approved?.version ?? null,
+        pending:
+          newest && newest.version > (approved?.version ?? 0)
+            ? { bundleHash: newest.bundleHash, version: newest.version }
+            : null,
+        bundle: content && {
+          instructions: content.bundle.instructions,
+          skills: content.bundle.skills,
+          tools: content.bundle.tools.map(({ name }) => name),
+          settings: settingsText(content.bundle.settings),
+        },
+        proposals: memory.items.map(({ id, text, operator }) => ({
+          id,
+          text,
+          proposedBy: person(operator),
+        })),
+        // The newest fifty entries, newest first.
+        activity: log.items
+          .slice(-50)
+          .toReversed()
+          .map(({ id, action, target, operator, requester, at }) => ({
+            id,
+            action,
+            ...(target?.kind === "tool" && { tool: target.name }),
+            operator: person(operator),
+            requester: person(requester),
+            at,
+          })),
+      },
+    } satisfies PersonaHubResult;
+  });
+
+  /** Reads the stored settings and writes them back with one change, keeping every other field. */
+  const saveSettings = Effect.fn("BanneretPersonas.saveSettings")(function* (
+    personaId: string,
+    change: PersonaHubSettingsChange,
+  ) {
+    const { config } = yield* send(personaId, { op: "settings" }, "settings");
+    const { minimumTier: storedTier, ...rest } = config;
+    const tier = change.minimumTier === undefined ? storedTier : change.minimumTier;
+    const { rule } = change;
+    yield* send(
+      personaId,
+      {
+        op: "configure",
+        config: {
+          ...rest,
+          ...(tier !== undefined && tier !== null && { minimumTier: tier }),
+          repositories: change.repositories ?? config.repositories,
+          requestPolicies: rule
+            ? [
+                ...config.requestPolicies.filter(
+                  (other) => other.requestType !== rule.requestType || other.role !== rule.role,
+                ),
+                rule,
+              ]
+            : config.requestPolicies,
+          bufferWhileHeld: change.bufferWhileHeld ?? config.bufferWhileHeld,
+          showUsage: change.showUsage ?? config.showUsage,
+        },
+      },
+      "configured",
+      typed,
+    );
+    return yield* settings(personaId);
+  });
+
+  /**
+   * A new persona from a template, under the first unused id. Its bundle is stored and left
+   * unapproved, so nobody can use it before a manager has read it.
+   */
+  const createFrom = Effect.fn("BanneretPersonas.create")(function* (template: PersonaTemplate) {
+    const taken = new Set((yield* catalog).map(({ id }) => id));
+    let count = 1;
+    let personaId = template.id;
+    while (taken.has(personaId)) personaId = `${template.id}-${++count}`;
+    yield* send(
+      personaId,
+      {
+        op: "configure",
+        config: {
+          name: count === 1 ? template.name : `${template.name} ${count}`,
+          models: [],
+          repositories: [],
+          requestPolicies: [],
+          bufferWhileHeld: false,
+          showUsage: false,
+          delegatePermissions: {},
+        },
+      },
+      "configured",
+      typed,
+    );
+    yield* send(personaId, { op: "put_bundle", bundle: template.bundle }, "bundle", typed);
+    return { kind: "created", personaId } satisfies PersonaHubResult;
+  });
+
   const approvals = Effect.gen(function* () {
     if (!feature?.permissions.includes("approve")) return { kind: "approvals", items: [] } as const;
     const items = yield* catalog;
@@ -509,11 +658,37 @@ export function makePersonaDesk(relay: PersonaRelay) {
           },
           "request",
         ).pipe(Effect.as({ kind: "decided" }));
-      // Personal chats need a thread, so the server handles them before the desk.
+      // Personal chats need a thread, and the templates live on the server, so the server
+      // handles these before the desk.
       case "startChat":
       case "chat":
       case "shareReply":
+      case "templates":
+      case "useTemplate":
         return Effect.succeed({ kind: "unavailable" });
+      case "settings":
+        return settings(action.personaId);
+      case "saveSettings":
+        return lockFor("config:" + action.personaId).withPermits(1)(
+          saveSettings(action.personaId, action.change),
+        );
+      case "approveBundle":
+        return send(
+          action.personaId,
+          { op: "approve_bundle", bundleHash: action.bundleHash },
+          "bundle",
+        ).pipe(Effect.andThen(settings(action.personaId)));
+      case "decideMemory":
+        return send(
+          action.personaId,
+          {
+            op: "decide_memory",
+            memoryId: action.memoryId,
+            decision: action.decision,
+            reason: "Reviewed in the Hub.",
+          },
+          "memory",
+        ).pipe(Effect.andThen(settings(action.personaId)));
       case "decideGrant":
         return send(
           action.personaId,
@@ -617,6 +792,13 @@ export function makePersonaDesk(relay: PersonaRelay) {
       if (changed) wakeLoop();
     },
     feature: () => feature,
+    /** Adds a persona from a template (`persona.manage`). */
+    create: (template: PersonaTemplate): Effect.Effect<PersonaHubResult> =>
+      feature === null
+        ? Effect.succeed({ kind: "off" })
+        : lockFor("create")
+            .withPermits(1)(createFrom(template))
+            .pipe(Effect.catch((refused) => Effect.succeed(refused.result))),
     heartbeat,
     personal,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
