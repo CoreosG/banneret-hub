@@ -247,6 +247,47 @@ it("loads the approved bundle when a new version makes the duty stale", async ()
   await expect.element(main().getByRole("button", { name: "Queue" })).toBeVisible();
 });
 
+it("saves delegated permissions as a version to approve, and warns what approving does", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources);
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await assume();
+  await hub.open(`/personas?persona=${RELEASE}&tab=settings`);
+  await main().getByRole("button", { name: "Edit permissions" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delegated permissions" });
+  await expect
+    .element(dialog)
+    .toHaveTextContent(
+      "Saving makes a new version. Once a manager approves it, the person on duty has to reload the persona, and grants already given are refused.",
+    );
+  await dialog.getByRole("button", { name: "Add permission" }).click();
+  await dialog.getByRole("textbox", { name: "Permission 1", exact: true }).fill("board.signOff");
+  await dialog.getByRole("checkbox", { name: "Permission 1: Checks pass" }).click();
+  await dialog.getByRole("button", { name: "Save permissions" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  // Saved, but waiting: the list says it is not in force, and approving says what it will do.
+  const delegated = main().getByText("board.signOff · only while checks pass");
+  const waiting = main().getByText("Not in force until version 2 is approved.");
+  const warning = main().getByText(
+    "Version 2 changes what the persona may delegate. Approving it makes the person on duty reload the persona, and grants already given are refused.",
+  );
+  await expect.element(delegated).toBeVisible();
+  await expect.element(waiting).toBeVisible();
+  await expect.element(warning).toBeVisible();
+
+  await main().getByRole("button", { name: "Approve version 2" }).click();
+  await expect.element(main().getByText("Version 2 approved", { exact: true })).toBeVisible();
+  await expect.element(delegated).toBeVisible();
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(warning).not.toBeInTheDocument();
+
+  // What the warning promised: the person on duty has to load the new version.
+  await hub.open(`/personas?persona=${RELEASE}`);
+  await expect.element(duty()).toHaveTextContent("Bundle out of date · You");
+});
+
 it("keeps a view-only person to the duty status", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
