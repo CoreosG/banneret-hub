@@ -2,6 +2,7 @@
 // note while on duty and at release, the reason for a decline, and a manager's edits.
 import type {
   PersonaHubAction,
+  PersonaHubDelegation,
   PersonaHubItem,
   PersonaHubModel,
   PersonaHubNote,
@@ -30,6 +31,9 @@ import { useEnvironmentProviders } from "../../state/environments";
 import type { RelayTarget } from "../enrolmentStore";
 import {
   bundleTools,
+  CHANGE_CONDITIONS,
+  delegationDraft,
+  delegationsFrom,
   EMPTY_NOTE,
   handlingLabel,
   isBundleSettings,
@@ -41,6 +45,7 @@ import {
   refusalMessage,
   repositoryLines,
   requestTypeId,
+  type DelegationDraft,
   type ModelChoice,
   type ToolDraft,
 } from "./personas.logic";
@@ -719,6 +724,139 @@ export function RulesDialog(props: {
           </Button>
           <Button type="submit" disabled={pending || !type || !chosenRole.trim()}>
             Save rules
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+/** No role condition; not a possible role id. */
+const ANY_ROLE = "*";
+
+/** What the persona may grant to a requester's agent, and when. */
+export function DelegationDialog(props: {
+  readonly delegations: ReadonlyArray<PersonaHubDelegation>;
+  readonly roles: ReadonlyArray<RoleChoice>;
+  readonly onClose: () => void;
+  readonly onSave: (delegations: ReadonlyArray<PersonaHubDelegation>) => Promise<PersonaHubResult>;
+}) {
+  const [drafts, setDrafts] = useState(() =>
+    props.delegations.map((delegation, key) => ({ ...delegationDraft(delegation), key })),
+  );
+  const id = useId();
+  const delegations = delegationsFrom(drafts);
+  const change = (key: number, edit: Partial<DelegationDraft>) =>
+    setDrafts(drafts.map((draft) => (draft.key === key ? { ...draft, ...edit } : draft)));
+  const roleName = (role: string) => props.roles.find((entry) => entry.id === role)?.name ?? role;
+  const { pending, problem, submit } = useSubmit(() =>
+    delegations ? props.onSave(delegations) : Promise.resolve({ kind: "invalid" }),
+  );
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Delegated permissions</DialogTitle>
+          <DialogDescription>
+            The persona may grant these to a requester's agent, if the person on duty holds them
+            too. Saving applies at once, also to grants already given.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-4">
+            {drafts.map((draft, index) => (
+              <div key={draft.key} className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-${draft.key}`}>Permission {index + 1}</Label>
+                <Input
+                  id={`${id}-${draft.key}`}
+                  value={draft.permission}
+                  maxLength={100}
+                  placeholder="merge.approve"
+                  onChange={(event) => change(draft.key, { permission: event.target.value })}
+                />
+                <span className="text-muted-foreground text-xs">
+                  Only while all of these hold. The first three can hold only for a pull request.
+                </span>
+                {CHANGE_CONDITIONS.map(([kind, label]) => (
+                  <label key={kind} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      aria-label={`Permission ${index + 1}: ${label}`}
+                      checked={draft.changes.includes(kind)}
+                      onCheckedChange={(checked) =>
+                        change(draft.key, {
+                          changes:
+                            checked === true
+                              ? [...draft.changes, kind]
+                              : draft.changes.filter((other) => other !== kind),
+                        })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+                {props.roles.length === 0 ? (
+                  <Input
+                    aria-label={`Permission ${index + 1} requester role`}
+                    value={draft.roles[0] ?? ""}
+                    placeholder="Requester role (optional)"
+                    onChange={(event) => {
+                      const role = event.target.value.trim();
+                      change(draft.key, { roles: role ? [role] : [] });
+                    }}
+                  />
+                ) : (
+                  <Select
+                    value={draft.roles[0] ?? ANY_ROLE}
+                    onValueChange={(role) =>
+                      change(draft.key, { roles: role && role !== ANY_ROLE ? [role] : [] })
+                    }
+                  >
+                    <SelectTrigger aria-label={`Permission ${index + 1} requester role`}>
+                      {draft.roles.map(roleName).join(" and ") || "Any requester role"}
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value={ANY_ROLE}>Any requester role</SelectItem>
+                      {props.roles.map((entry) => (
+                        <SelectItem key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                )}
+                <Button
+                  className="self-start"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDrafts(drafts.filter((other) => other.key !== draft.key))}
+                >
+                  Remove permission {index + 1}
+                </Button>
+              </div>
+            ))}
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              disabled={drafts.length >= 50}
+              onClick={() =>
+                setDrafts([
+                  ...drafts,
+                  { key: nextKey(drafts), permission: "", changes: [], roles: [] },
+                ])
+              }
+            >
+              Add permission
+            </Button>
+            <Problem text={problem} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending || delegations === null}>
+            Save permissions
           </Button>
         </DialogFooter>
       </form>

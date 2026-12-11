@@ -183,6 +183,18 @@ export const PersonaHubBundleSettings = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Json),
 );
 
+/** A condition that must hold when the persona grants a permission, and again when it is used. */
+const delegationCondition = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
+  Schema.Struct({ kind: Schema.Literal("requester_role"), role: id }),
+]);
+/** One permission the persona may grant to a requester's agent, with all its conditions. */
+export const PersonaHubDelegation = Schema.Struct({
+  permission: Schema.String.check(Schema.isPattern(/\S/)),
+  conditions: Schema.Array(delegationCondition),
+});
+export type PersonaHubDelegation = typeof PersonaHubDelegation.Type;
+
 const bundleRef = Schema.Struct({ bundleHash: Schema.String, version: Schema.Int });
 const proposal = Schema.Struct({ id, text: Schema.String, proposedBy: person });
 const activity = Schema.Struct({
@@ -203,6 +215,8 @@ export const PersonaHubSettings = Schema.Struct({
   minimumTier: Schema.NullOr(Schema.Int),
   repositories: Schema.Array(Schema.String),
   rules: Schema.Array(PersonaHubRule),
+  /** What the persona may delegate; nothing listed means it grants nothing. */
+  delegations: Schema.Array(PersonaHubDelegation),
   bufferWhileHeld: Schema.Boolean,
   showUsage: Schema.Boolean,
   approvedVersion: Schema.NullOr(Schema.Int),
@@ -220,6 +234,8 @@ export const PersonaHubSettings = Schema.Struct({
       settings: Schema.String,
     }),
   ),
+  /** Every version before the newest one, newest first. */
+  earlierVersions: Schema.Array(Schema.Struct({ ...bundleRef.fields, createdAt: Schema.String })),
   proposals: Schema.Array(proposal),
   activity: Schema.Array(activity),
 });
@@ -240,6 +256,8 @@ export const PersonaHubSettingsChange = Schema.Struct({
   removeRule: Schema.optionalKey(
     Schema.Struct({ requestType: PersonaHubRule.fields.requestType, role: id }),
   ),
+  /** Replaces everything the persona may delegate. */
+  delegations: Schema.optionalKey(Schema.Array(PersonaHubDelegation).check(Schema.isMaxLength(50))),
   bufferWhileHeld: Schema.optionalKey(Schema.Boolean),
   showUsage: Schema.optionalKey(Schema.Boolean),
 });
@@ -316,6 +334,8 @@ export const PersonaHubAction = Schema.Union([
     tools: Schema.Array(PersonaHubTool).check(Schema.isMaxLength(200)),
     settings: Schema.String.check(Schema.isMaxLength(100_000)),
   }),
+  /** Copies an earlier version into a new one, which waits for approval. History stays. */
+  Schema.Struct({ kind: Schema.Literal("restoreBundle"), ...on, bundleHash: id }),
   Schema.Struct({ kind: Schema.Literal("decideMemory"), ...on, memoryId: id, decision }),
   Schema.Struct({ kind: Schema.Literal("templates") }),
   /** Creates a persona from a built-in template, with its first version waiting for review. */

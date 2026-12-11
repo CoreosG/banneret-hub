@@ -1106,13 +1106,19 @@ or its held reports
   (each with a name, whether it works on a repository, and an optional permission the person running the persona
   must hold) and the settings, typed as one JSON object. Saving makes a new version that waits for approval. An edit
   that started from an older version than the newest is refused, and so is putting back the exact content of an
-  earlier version, which the relay would not store again.
+  earlier version, which the relay would not store again. **Restore this version**, under **Earlier versions**,
+  copies that version into a new one that waits for approval; every earlier version stays. Because the relay stores
+  nothing new for content it already has, the copy's settings also record `restoredFromVersion` and
+  `restoredOverVersion`.
 - **Access and request rules**: the persona's name (**Edit name**), its allowed models (**Edit models**, one
   `provider/model` per line, lowest tier first; none listed allows any) and the minimum model tier (a model's place
   in that list), the repositories it may work in (**Edit scope**), one rule per request type and role (**Edit
   rules**: Human approval, Persona judges or Accept automatically; **Remove** takes a rule away, so those requests
-  need approval again), buffering requests while on duty, and showing the holder's usage percentage. Each save
-  changes only what was edited. A model list shorter than the minimum tier is refused.
+  need approval again), what the persona may delegate (**Edit permissions**: each permission it may grant to a
+  requester's agent, with the conditions that must all hold, chosen from checks pass, the review is clear, the branch
+  is up to date and the requester has a role), buffering requests while on duty, and showing the holder's usage
+  percentage. Each save changes only what was edited and applies at once, including delegated permissions, which also
+  bind grants already given. A model list shorter than the minimum tier is refused.
 - **Memory proposals**: **Add to shared memory** or **Keep private**. The same notes wait in
   [Needs you](#proposed-memory).
 - **Activity**: the persona's last 50 audit entries, with who asked and who ran each.
@@ -1360,9 +1366,12 @@ Besides "Moving a thread", what ships:
 - A proposed memory note raises no notification or Needs you badge, so a manager sees it when they open Needs
   you or the persona's settings; its proposer is not told the decision, and the agent cannot propose one itself
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R22.
-- Company settings cannot edit a persona's delegated permissions or go back to an earlier version, and a tool's
-  name and permission are typed, with no list to pick from → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1,
-  R2, R26.
+- A tool's name and a permission are typed, with no list to pick from → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md)
+  R1, R26.
+- A change to delegated permissions needs no second approval, because the relay keeps them in the persona's
+  settings, not in a bundle version → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R26, R27.
+- An earlier version cannot be read before it is restored; the copy shows in full before anyone approves it
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R2.
 - A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
   machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A persona tool call is missing from the audit log when the relay cannot be reached at that moment, or when the
