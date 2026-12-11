@@ -4,11 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import type { PoolConfig } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { RelayClient } from "./client.ts";
 import { type FakeRelay, parsePublicOrigin, startFakeRelay } from "./fake.ts";
 import { generateMachineKey } from "./signing.ts";
+import { readExample } from "./spec.ts";
 
 const relays: FakeRelay[] = [];
 afterEach(async () => {
@@ -83,6 +85,25 @@ describe("relay configuration", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Error: Invalid fake secret scan fixture.");
     expect(result.stderr).not.toContain(pattern);
+  });
+
+  it.each([
+    ["the Pool off", false, undefined],
+    ["no sandbox images", true, []],
+  ])("does not start from a config that requires sandboxes with %s", (_, enabled, images) => {
+    const pool = readExample("pool-config.json") as PoolConfig;
+    using directory = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "relay-config-"));
+    const config = NodePath.join(directory.path, "config.json");
+    const sandboxes = { ...pool.sandboxes, required: "on", ...(images && { images }) };
+    NodeFS.writeFileSync(config, JSON.stringify({ pool: { ...pool, enabled, sandboxes } }));
+    const bin = NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url));
+    const result = NodeChildProcess.spawnSync("node", [bin, "--config", config], {
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "pool.sandboxes.required: on needs an enabled Pool and sandbox images.",
+    );
   });
 
   it("rejects non-HTTPS dashboards and lease expiry at or before stale", async () => {
