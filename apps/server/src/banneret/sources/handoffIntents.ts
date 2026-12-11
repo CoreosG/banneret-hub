@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const intentJson = Schema.fromJsonString(
   Schema.Struct({
@@ -36,7 +37,7 @@ export const saveIntent = Effect.fn("PluginHandoff.save")(function* (intent: Han
   const target = file(intent.claim);
   yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
   yield* fs.writeFileString(target + ".new", yield* encode(intent), { mode: 0o600 });
-  yield* fs.rename(target + ".new", target);
+  yield* retryLockedRename(fs.rename(target + ".new", target));
 }, Effect.uninterruptible);
 
 export const hasIntent = Effect.fn("PluginHandoff.has")(function* (claim: string) {

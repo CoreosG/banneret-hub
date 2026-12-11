@@ -17,6 +17,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { workspacesFilePath } from "../Workspaces.ts";
 import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { levelFor, toolkitSource } from "../plugins/levels.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 export type TurnEndRun = (
   caller: ThreadId,
@@ -69,7 +70,7 @@ export const layer = Layer.effect(
     const write = Effect.fn("TurnEndMoves.write")(function* (kept: Kept) {
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       yield* fs.writeFileString(file + ".new", yield* encodeFile(kept));
-      yield* fs.rename(file + ".new", file);
+      yield* retryLockedRename(fs.rename(file + ".new", file));
     });
     /** Removes the kept move when it belongs to `turn`, and returns it. */
     const take = (thread: string, turn: string) =>
