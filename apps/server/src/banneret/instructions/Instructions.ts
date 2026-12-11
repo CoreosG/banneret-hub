@@ -37,15 +37,23 @@ import { foldersBelow } from "./folders.ts";
 import { makeInstructions } from "./shim.ts";
 import { projectTargetsFor, type Target, targetFor, type Unsupported } from "./targets.ts";
 
-class Instructions extends Context.Reference<{
+export class Instructions extends Context.Reference<{
   readonly run: (input: InstructionsInput) => Effect.Effect<InstructionsView, InstructionsError>;
 }>("t3/banneret/instructions/Instructions", {
   defaultValue: () => ({
-    run: () => Effect.fail(new InstructionsError({ reason: "failed" })),
+    run: () =>
+      Effect.logWarning("Banneret instruction files are not served in this context").pipe(
+        Effect.andThen(Effect.fail(new InstructionsError({ reason: "failed" }))),
+      ),
   }),
 }) {}
 
 const isInstructionsError = Schema.is(InstructionsError);
+/** A failure the engine did not expect: logged with its cause, then answered as `failed`. */
+class InstructionsUnexpected extends Schema.TaggedError<InstructionsUnexpected>()(
+  "InstructionsUnexpected",
+  { cause: Schema.Defect() },
+) {}
 const ended = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 const failed = () => new InstructionsError({ reason: "failed" });
 
@@ -107,11 +115,27 @@ export const layer = Layer.effect(
     /** The folder comes from the project record, never from the request. */
     const projectEngine = Effect.fn("Instructions.project")(function* (projectId: ProjectId) {
       const project = Option.getOrNull(
-        yield* projects.getShell(projectId).pipe(Effect.mapError(failed)),
+        yield* projects.getShell(projectId).pipe(
+          Effect.tapCause((cause) =>
+            Effect.logWarning("Banneret instruction files: the project could not be read", cause),
+          ),
+          Effect.mapError(failed),
+        ),
       );
       if (!project || project.archivedAt != null) return yield* failed();
       const resolve = (path: string) =>
-        Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: failed });
+        Effect.tryPromise({
+          try: () => NodeFSP.realpath(path),
+          catch: (cause) => new InstructionsUnexpected({ cause }),
+        }).pipe(
+          Effect.tapError(({ cause }) =>
+            Effect.logWarning("Banneret instruction files: a folder could not be found", {
+              path,
+              cause,
+            }),
+          ),
+          Effect.mapError(failed),
+        );
       const root = yield* resolve(project.workspaceRoot);
       const cached = projectEngines.get(root);
       if (cached) return cached;
@@ -198,12 +222,27 @@ export const layer = Layer.effect(
           "projectId" in input && input.projectId !== undefined
             ? yield* projectEngine(input.projectId)
             : engine;
-        return yield* lock.withPermits(1)(
-          Effect.tryPromise({
-            try: () => act(on, input, now),
-            catch: (cause) => (isInstructionsError(cause) ? cause : failed()),
-          }),
-        );
+        return yield* lock
+          .withPermits(1)(
+            Effect.tryPromise({
+              try: () => act(on, input, now),
+              catch: (cause) =>
+                isInstructionsError(cause) ? cause : new InstructionsUnexpected({ cause }),
+            }),
+          )
+          .pipe(
+            Effect.tapError((error) =>
+              error._tag === "InstructionsUnexpected"
+                ? Effect.logWarning("Banneret instruction files could not be read or written", {
+                    kind: input.kind,
+                    cause: error.cause,
+                  })
+                : Effect.void,
+            ),
+            Effect.mapError((error) =>
+              error._tag === "InstructionsUnexpected" ? failed() : error,
+            ),
+          );
       }),
     };
   }),

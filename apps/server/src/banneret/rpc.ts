@@ -189,6 +189,7 @@ export const sessionServices = Effect.gen(function* () {
   const usageGuard = yield* UsageGuard;
   const setupSync = yield* SetupSync;
   const servedSkills = yield* ServedSkills.ServedSkills;
+  const instructions = yield* Instructions.Instructions;
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
   const linkedAgentActivity = yield* makeLinkedAgentActivity;
@@ -211,6 +212,7 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(RestartImpact, restartImpact),
     Layer.succeed(SetupSync, setupSync),
     Layer.succeed(ServedSkills.ServedSkills, servedSkills),
+    Layer.succeed(Instructions.Instructions, instructions),
     Layer.succeed(ThreadSettings.OfferedBuiltins, offeredBuiltins),
     Option.isSome(gossip) ? Layer.succeed(OwnerGossip, gossip.value) : Layer.empty,
   );
