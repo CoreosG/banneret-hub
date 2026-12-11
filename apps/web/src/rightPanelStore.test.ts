@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { resolveMarkdownFileLinkMeta } from "./markdown-links";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -42,6 +43,26 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  // The thread's provider may run its model on another machine; the worktree stays on the owner.
+  it("opens a linked file under the environment that owns the thread", () => {
+    const threadId = ThreadId.make("thread-A");
+    const owner = scopeThreadRef("env-windows" as EnvironmentId, threadId);
+    const modelHost = scopeThreadRef("env-mac" as EnvironmentId, threadId);
+    const link = resolveMarkdownFileLinkMeta(
+      "/abs/C:/Users/me/scratch/task/probe/report.md",
+      "C:\\Users\\me\\scratch\\task",
+    );
+
+    useRightPanelStore.getState().openFile(owner, link!.workspaceRelativePath!);
+
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, owner)).toMatchObject({
+      kind: "file",
+      relativePath: "probe/report.md",
+    });
+    expect(selectActiveRightPanelSurface(byThreadKey, modelHost)).toBeNull();
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

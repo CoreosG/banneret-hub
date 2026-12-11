@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
+import { workspaceRelativeFilePath } from "./path.ts";
 import {
+  classifyMarkdownImageSource,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
@@ -246,6 +248,32 @@ describe("resolveMarkdownFileLinkTarget", () => {
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
+  });
+
+  // regression: a model copied `/abs` from the instructions' example link onto a Windows path,
+  // and the viewer could not read `/abs/C:/…`.
+  it.each([
+    ["/abs/C:/Users/me/scratch/task/probe/report.md", "probe/report.md"],
+    ["/abs/c:/users/me/SCRATCH/task/probe/report.md", "probe/report.md"],
+    ["file:///abs/C:/Users/me/scratch/task/probe/report.md", "probe/report.md"],
+    ["/abs/C:/Users/me/scratch/task-2/report.md", null],
+    ["/abs/C:/Users/me/scratch/task/../other/report.md", null],
+    ["/abs/D:/Users/me/scratch/task/report.md", null],
+  ])("reads the windows path in %s and keeps it contained", (href, inWorkspace) => {
+    const cwd = "C:\\Users\\me\\scratch\\task";
+    const target = resolveMarkdownFileLinkTarget(href, cwd);
+    expect(target).toMatch(/^[A-Za-z]:\//);
+    expect(workspaceRelativeFilePath(target!, cwd)).toBe(inWorkspace);
+  });
+
+  it("drops the copied /abs only in front of a windows drive", () => {
+    expect(resolveMarkdownFileLinkTarget("/abs/notes/report.md", "/repo")).toBe(
+      "/abs/notes/report.md",
+    );
+    expect(classifyMarkdownImageSource("/abs/C:/Users/me/shot.png")).toEqual({
+      _tag: "WorkspaceFile",
+      path: "C:/Users/me/shot.png",
+    });
   });
 });
 
