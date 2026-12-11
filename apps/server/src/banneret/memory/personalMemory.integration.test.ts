@@ -1159,6 +1159,7 @@ it.effect("imports another project's files from a main orchestrator under No pro
     const alpha = ProjectId.make("alpha");
     const claimed = ProjectId.make("claimed");
     const oldScratch = ProjectId.make("old-scratch");
+    const archived = ProjectId.make("archived");
     const project = (id: ProjectId, title: string) =>
       ({
         id,
@@ -1166,12 +1167,14 @@ it.effect("imports another project's files from a main orchestrator under No pro
         workspaceRoot: path.join(root, id),
         repositoryIdentity: null,
         legacyScratch: id === oldScratch,
+        archivedAt: id === archived ? "1970-01-01T00:00:00.000Z" : null,
       }) as OrchestrationProjectShell;
     const shells = [
       project(shell.projectId, "No project"),
       project(alpha, "Alpha"),
       project(claimed, "Claimed"),
       project(oldScratch, "Old scratch"),
+      project(archived, "Archived"),
     ];
     const content = "- Use a numbered release checklist.\n";
     const file = path.join(root, alpha, "CLAUDE.md");
@@ -1194,12 +1197,12 @@ it.effect("imports another project's files from a main orchestrator under No pro
         ],
       });
 
-      // Only the projects of this workspace are offered, and No project is not one.
+      // Only the open projects of this workspace are offered, and No project is not one.
       expect(yield* files({ kind: "read", threadId })).toMatchObject({
         sources: [],
         projects: [{ id: alpha, title: "Alpha", current: false }],
       });
-      for (const projectId of [claimed, oldScratch])
+      for (const projectId of [claimed, oldScratch, archived])
         expect(yield* Effect.flip(files({ kind: "read", threadId, projectId }))).toMatchObject({
           detail: "That project is not in this workspace.",
         });

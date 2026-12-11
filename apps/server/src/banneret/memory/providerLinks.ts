@@ -66,7 +66,7 @@ const linkedKey = (file: ProviderFile, text: string) => {
   return `linked-${stem || "file"}-${digestOf(file.path + "\n" + text).slice(0, 16)}`;
 };
 
-/** The project, when it belongs to the workspace `owner`. No project belongs to none. */
+/** The project, when it belongs to the workspace `owner` and is not archived. No project belongs to none. */
 const workspaceProject = Effect.fn("BanneretMemory.files.project")(function* (
   threadId: ThreadId,
   projectId: ProjectId,
@@ -75,7 +75,9 @@ const workspaceProject = Effect.fn("BanneretMemory.files.project")(function* (
 ) {
   const { readRepositoryIdentity } = yield* ProjectEnrichmentService;
   const found = yield* threadOwner(threadId, projectId, environment, readRepositoryIdentity);
-  return found && !found.scratch && found.owner?.id === owner ? found.project : null;
+  return found && !found.scratch && !found.project.archivedAt && found.owner?.id === owner
+    ? found.project
+    : null;
 });
 
 /** A file's text, refused whole when the secret list matches anything in it. */

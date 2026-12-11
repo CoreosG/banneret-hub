@@ -271,8 +271,8 @@ first. The call returns, for each matched note, where it also is (file and line)
 lines to take. Each becomes a proposal that remembers its file and line. A project file's rules are proposed to
 Project; a home file's rules to Personal.
 
-The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project and another
-workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
+The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project, archived
+projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
 file is proposed to that project and waits in the main orchestrator's review. A project orchestrator reads only
 its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
 
