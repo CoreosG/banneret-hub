@@ -63,6 +63,7 @@ For custom workspace generation (e.g., per-thread build dirs or submodule setup)
 
 Requirements for layout scripts:
 
+- On Windows, a command does not run for a branch or base name containing `"`, `&`, `|`, `<`, `>`, `^`, `%`, `!`, a backtick or a newline, because `cmd` would read them as part of the command.
 - Create linked worktrees on `T3_WORKTREE_BRANCH` via `git worktree add` (clones or other branches are rejected).
 - `create` must be idempotent (if re-run when a folder is missing, check out the existing branch). Failed `create` runs roll back created checkouts.
 - `remove` (optional) runs before T3 Code cleans up and should handle partially missing folders and delete generated files.
