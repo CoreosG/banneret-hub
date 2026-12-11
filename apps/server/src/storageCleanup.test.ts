@@ -926,12 +926,15 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
-        const folder = `${repo}/dist/${name}`;
+        // Native separators, as the server stores tracked folders.
+        const folder = NodePath.join(repo, "dist", name);
         yield* fs.makeDirectory(folder, { recursive: true });
         yield* command(folder, ["init", "-b", "main"]);
         yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
         yield* command(folder, ["config", "user.name", "Cleanup test"]);
         yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+        // Big enough to take disk blocks: NTFS keeps a tiny file inside its index, at zero.
+        yield* fs.writeFileString(`${folder}/asset.txt`, "x".repeat(64 * 1024));
         yield* command(folder, ["add", "."]);
         yield* command(folder, ["commit", "-m", "initial"]);
         return { name, path: folder };
@@ -961,7 +964,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         shell({
           id: ThreadId.make("thread-recent-checkout"),
           branch: "task",
-          worktreePath: `${root}/dist/api`,
+          worktreePath: NodePath.join(root, "dist", "api"),
           lineage: {
             rootThreadId: ThreadId.make("thread-recent-checkout"),
             parentThreadId: null,
@@ -993,23 +996,29 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ).toEqual([
         { path: root, outcome: "kept", reason: "Holds a repository that was kept" },
         {
-          path: `${root}/dist/api`,
+          path: NodePath.join(root, "dist", "api"),
           outcome: "kept",
           reason: "Has uncommitted changes (1 file)",
         },
-        { path: `${root}/dist/web`, outcome: "removed", reason: expect.any(String) },
+        {
+          path: NodePath.join(root, "dist", "web"),
+          outcome: "removed",
+          reason: expect.any(String),
+        },
       ]);
       expect(
-        report.entries.find((entry) => entry.path === `${root}/dist/web`)?.bytes,
+        report.entries.find((entry) => entry.path === NodePath.join(root, "dist", "web"))?.bytes,
       ).toBeGreaterThan(0);
       expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
-      expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      expect(yield* fs.exists(NodePath.join(root, "dist", "web"))).toBe(false);
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
-      yield* command(`${root}/dist/api`, ["checkout", "--", "tracked.txt"]);
+      yield* command(NodePath.join(root, "dist", "api"), ["checkout", "--", "tracked.txt"]);
+      // Windows: chmod cannot make Git's metadata undeletable, which the rest of this needs.
+      if (HostProcess.Platform.defaultValue() === "win32") return;
       // Git deletes the checkout, then fails on metadata it cannot delete.
-      const adminDir = (yield* command(`${root}/dist/api`, [
+      const adminDir = (yield* command(NodePath.join(root, "dist", "api"), [
         "rev-parse",
         "--absolute-git-dir",
       ])).stdout.trim();
@@ -1021,24 +1030,24 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       const second = yield* service.runNow;
 
       expect(second.entries.filter((entry) => entry.path?.startsWith(root))).toEqual(
-        [`${root}/dist/api`, root].map((path) =>
+        [NodePath.join(root, "dist", "api"), root].map((path) =>
           expect.objectContaining({ path, outcome: "kept" }),
         ),
       );
-      expect(yield* fs.exists(`${root}/dist/api`)).toBe(false);
+      expect(yield* fs.exists(NodePath.join(root, "dist", "api"))).toBe(false);
       // The checkout is gone, so the folder goes and only the record keeps the metadata in view.
       expect(
         (yield* service.runNow).entries.filter((entry) => entry.path?.startsWith(root)),
       ).toEqual(
         [
-          { path: `${root}/dist/api`, outcome: "failed" },
+          { path: NodePath.join(root, "dist", "api"), outcome: "failed" },
           { path: root, outcome: "removed" },
         ].map((entry) => expect.objectContaining(entry)),
       );
       expect(yield* fs.exists(root)).toBe(false);
       yield* fs.chmod(stuck, 0o755);
       expect((yield* service.runNow).entries).toEqual([
-        expect.objectContaining({ path: `${root}/dist/api`, outcome: "removed" }),
+        expect.objectContaining({ path: NodePath.join(root, "dist", "api"), outcome: "removed" }),
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
@@ -1078,7 +1087,7 @@ it.live.each([
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
       yield* command(repo, ["push", "origin", "main"]);
-      const folder = `${repo}/dist/api`;
+      const folder = NodePath.join(repo, "dist", "api");
       yield* fs.makeDirectory(folder, { recursive: true });
       yield* command(folder, ["init", "-b", "main"]);
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
@@ -1186,7 +1195,7 @@ const mergedTaskFolderWithNestedCheckout = (
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
-      const folder = `${repo}/nested`;
+      const folder = NodePath.join(repo, "nested");
       yield* fs.makeDirectory(folder, { recursive: true });
       yield* command(folder, ["init", "-b", "main"]);
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
