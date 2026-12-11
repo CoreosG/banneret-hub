@@ -30,12 +30,13 @@ export function designationOf(
 }
 
 /**
- * Whether the sidebar keeps an empty folder. A project whose orchestrator is its only thread has
- * no thread left once the row shows it, and its folder must stay for the row to stay.
+ * Whether the sidebar keeps a folder with no active thread. A project always stays, with every
+ * thread settled or none at all; only No project hides. An archived project stays while the sidebar
+ * is filtered to it, or while its orchestrator is its only thread and the row needs the folder.
  */
 export function keepEmptyFolder(group: SidebarProjectSnapshot, scoped: boolean) {
   if (group.isScratch) return false;
-  if (scoped || (group.pinned && !group.archived)) return true;
+  if (scoped || !group.archived) return true;
   const [machine, , thread] =
     designationOf(useOrchestrators.getState().byRelay, group)?.split(SEPARATOR) ?? [];
   const member = group.memberProjects.find((project) => project.environmentId === machine);
