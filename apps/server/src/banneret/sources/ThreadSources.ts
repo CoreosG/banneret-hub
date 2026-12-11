@@ -5,7 +5,13 @@
 import type { RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { companySources, readSavedOwnership, type CompanySource } from "./ownership.ts";
+import {
+  companySources,
+  loadSavedOwnership,
+  readSavedOwnership,
+  type CompanySource,
+  type SavedOwnership,
+} from "./ownership.ts";
 
 export type SourceState =
   | { readonly state: "configured" }
@@ -100,8 +106,17 @@ const threadSource = (source: CompanySource, relayOrigin: string) => ({
 });
 export type ThreadSource = ReturnType<typeof threadSource>;
 
+const sourcesIn = (relayOrigin: string, saved: SavedOwnership | null) =>
+  saved ? companySources(saved).map((source) => threadSource(source, relayOrigin)) : [];
+
 /** The company sources of a relay's workspace, from the owners last read from that relay. */
 export const sourcesFor = Effect.fn("BanneretSources.forRelay")(function* (relayOrigin: string) {
-  const saved = yield* readSavedOwnership(relayOrigin);
-  return saved ? companySources(saved).map((source) => threadSource(source, relayOrigin)) : [];
+  return sourcesIn(relayOrigin, yield* readSavedOwnership(relayOrigin));
+});
+
+/** The same for a new agent session, which must not read a broken file as "no company servers". */
+export const loadSourcesFor = Effect.fn("BanneretSources.loadForRelay")(function* (
+  relayOrigin: string,
+) {
+  return sourcesIn(relayOrigin, yield* loadSavedOwnership(relayOrigin));
 });

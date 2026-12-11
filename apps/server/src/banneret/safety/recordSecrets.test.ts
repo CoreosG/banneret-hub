@@ -1,0 +1,451 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  ContextHandoffId,
+  ContextTransferId,
+  EventId,
+  MessageId,
+  NodeId,
+  OrchestrationV2DomainEvent,
+  PlanId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import {
+  LocalSecretPolicy,
+  MASKED_NOTE,
+  UNCHECKED_NOTICE,
+  WITHHELD_NOTICE,
+} from "./localSecretPolicy.ts";
+import { redactRecordEvent } from "./recordSecrets.ts";
+import { builtInSecrets, compileSecretPatterns } from "./secretScan.ts";
+import { makeToolActivityRedactor } from "./toolActivitySecrets.ts";
+
+// Built from parts, so a patch of this file matches no pattern. It is not a real secret.
+const token = ["gh", "p_", "Z".repeat(36)].join("");
+const secret = `Use ${token} to push.`;
+const masked = "Use [redacted] to push.";
+const noted = `${masked}\n\n${MASKED_NOTE}`;
+
+const now = DateTime.makeUnsafe(0);
+const threadId = ThreadId.make("thread");
+const runId = RunId.make("run");
+const nodeId = NodeId.make("node");
+const instance = ProviderInstanceId.make("codex");
+const driver = ProviderDriverKind.make("codex");
+const modelSelection = { instanceId: instance, model: "model" };
+
+const event = <T extends OrchestrationV2DomainEvent["type"]>(type: T, payload: unknown) =>
+  ({
+    id: EventId.make("event"),
+    threadId,
+    occurredAt: now,
+    type,
+    payload,
+  }) as unknown as OrchestrationV2DomainEvent;
+
+const thread = (text: string): OrchestrationV2AppThread => ({
+  createdBy: "user",
+  creationSource: "web",
+  id: threadId,
+  projectId: ProjectId.make("project"),
+  title: text,
+  providerInstanceId: instance,
+  modelSelection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+  forkedFrom: null,
+  rollbackFailure: { requestId: CommandId.make("command"), message: text },
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+});
+
+const run = (text: string): OrchestrationV2Run => ({
+  id: runId,
+  threadId,
+  ordinal: 1,
+  providerInstanceId: instance,
+  modelSelection,
+  providerThreadId: null,
+  userMessageId: MessageId.make("message"),
+  rootNodeId: null,
+  activeAttemptId: null,
+  status: "completed",
+  requestedAt: now,
+  startedAt: null,
+  completedAt: null,
+  checkpointId: null,
+  contextHandoffId: null,
+  restartCancelledBackgroundWork: [{ kind: "shell", label: text, id: "task" }],
+});
+
+const message = (role: "user" | "assistant" | "system", text: string, streaming = false) => ({
+  createdBy: "agent",
+  creationSource: "provider",
+  id: MessageId.make("message"),
+  threadId,
+  runId,
+  nodeId,
+  role,
+  text,
+  attachments: [],
+  streaming,
+  createdAt: now,
+  updatedAt: now,
+});
+
+const session = (text: string) => ({
+  id: ProviderSessionId.make("session"),
+  driver,
+  providerInstanceId: instance,
+  status: "error",
+  cwd: "/work",
+  model: null,
+  capabilities: CodexProviderCapabilitiesV2,
+  extensionStatuses: [{ key: "status", text }],
+  createdAt: now,
+  updatedAt: now,
+  lastError: text,
+});
+
+const providerThread = (text: string) => ({
+  id: ProviderThreadId.make("provider-thread"),
+  driver,
+  providerInstanceId: instance,
+  providerSessionId: null,
+  appThreadId: threadId,
+  ownerNodeId: null,
+  nativeThreadRef: null,
+  nativeConversationHeadRef: null,
+  status: "idle",
+  firstRunOrdinal: null,
+  lastRunOrdinal: null,
+  handoffIds: [],
+  forkedFrom: null,
+  pendingBackgroundTasks: [{ kind: "command", taskId: "task", description: text }],
+  contextUsage: null,
+  nativeMetadata: { title: text },
+  goal: null,
+  createdAt: now,
+  updatedAt: now,
+});
+
+const transfer = (text: string) => ({
+  id: ContextTransferId.make("transfer"),
+  type: "fork",
+  sourceThreadId: threadId,
+  targetThreadId: ThreadId.make("target"),
+  sourcePoint: { threadId },
+  basePoint: null,
+  sourceProviderInstanceId: null,
+  targetProviderInstanceId: null,
+  targetRunId: null,
+  status: "failed",
+  resolution: null,
+  createdBy: "user",
+  error: text,
+  createdAt: now,
+  updatedAt: now,
+  consumedAt: null,
+});
+
+const plan = {
+  id: PlanId.make("plan"),
+  threadId,
+  runId,
+  nodeId,
+  status: "active",
+};
+
+// Each covered event with `text` in every field that is masked. `line` is what the one field that
+// gets the explaining line holds, where there is one.
+const covered: ReadonlyArray<
+  readonly [name: string, make: (text: string, line?: string) => OrchestrationV2DomainEvent]
+> = [
+  [
+    "message.updated from an agent",
+    (text, line = text) => event("message.updated", message("assistant", line)),
+  ],
+  [
+    "the notice beside a sent message",
+    (text) =>
+      event("message.updated", {
+        ...message("user", "Typed."),
+        notification: {
+          source: { kind: "delegated_task", taskIds: [nodeId] },
+          outcome: "completed",
+          summary: text,
+          detail: text,
+        },
+      }),
+  ],
+  [
+    "message.updated from the system",
+    (text, line = text) => event("message.updated", message("system", line)),
+  ],
+  [
+    "subagent.updated",
+    (text, line = text) =>
+      event("subagent.updated", {
+        id: NodeId.make("task"),
+        threadId,
+        runId,
+        parentNodeId: nodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId: instance,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: text,
+        title: text,
+        model: null,
+        status: "completed",
+        progress: text,
+        workflow: {
+          name: text,
+          phases: [{ index: 0, title: text }],
+          agents: [
+            {
+              index: 0,
+              label: text,
+              state: "completed",
+              phaseTitle: text,
+              prompt: text,
+              result: text,
+            },
+          ],
+        },
+        result: line,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: now,
+      }),
+  ],
+  [
+    "plan.updated with a proposed plan",
+    (text, line = text) =>
+      event("plan.updated", { ...plan, kind: "proposed_plan", markdown: line }),
+  ],
+  [
+    "plan.updated with a task list",
+    (text, line = text) =>
+      event("plan.updated", {
+        ...plan,
+        kind: "todo_list",
+        steps: [{ id: "step", text, status: "pending" }],
+        explanation: line,
+      }),
+  ],
+  [
+    "runtime-request.updated",
+    (text, line = text) =>
+      event("runtime-request.updated", {
+        id: RuntimeRequestId.make("request"),
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "resolved",
+        responseCapability: { type: "not_resumable", reason: text },
+        createdAt: now,
+        resolvedAt: now,
+        feedback: line,
+        answers: { question: text },
+      }),
+  ],
+  ["thread.created", (text) => event("thread.created", thread(text))],
+  ["thread.metadata-updated", (text) => event("thread.metadata-updated", thread(text))],
+  ["run.created", (text) => event("run.created", run(text))],
+  ["run.updated", (text) => event("run.updated", run(text))],
+  [
+    "run.background-work-cancelled",
+    (text) =>
+      event("run.background-work-cancelled", {
+        runId,
+        restartCancelledBackgroundWork: run(text).restartCancelledBackgroundWork,
+      }),
+  ],
+  ["provider-session.attached", (text) => event("provider-session.attached", session(text))],
+  ["provider-session.updated", (text) => event("provider-session.updated", session(text))],
+  [
+    "provider-session.detached",
+    (text) =>
+      event("provider-session.detached", {
+        providerSessionId: ProviderSessionId.make("session"),
+        detachedAt: now,
+        reason: text,
+      }),
+  ],
+  ["provider-thread.updated", (text) => event("provider-thread.updated", providerThread(text))],
+  ["context-transfer.created", (text) => event("context-transfer.created", transfer(text))],
+  ["context-transfer.updated", (text) => event("context-transfer.updated", transfer(text))],
+];
+
+const isEvent = Schema.is(OrchestrationV2DomainEvent);
+const scanners = [builtInSecrets];
+
+describe("stored events with something that looks like a secret", () => {
+  it.each(covered)("masks %s, and nothing but its text", (_name, make) => {
+    assert.isTrue(isEvent(make(secret)), "the fixture is a valid event");
+    assert.deepEqual(redactRecordEvent(make(secret), scanners), make(masked, noted));
+  });
+
+  it.each(covered)("withholds unchecked text in %s, and keeps what was stored", (_name, make) => {
+    assert.deepEqual(redactRecordEvent(make(secret), undefined), make(UNCHECKED_NOTICE));
+    const stored = make("Stored earlier.").payload;
+    assert.deepEqual(redactRecordEvent(make(secret), undefined, stored), make("Stored earlier."));
+  });
+
+  it.each(covered)("leaves %s alone when nothing matches", (_name, make) => {
+    const clean = make("Run the tests.");
+    assert.strictEqual(redactRecordEvent(clean, scanners), clean);
+  });
+
+  it("leaves what the server sends back to a provider, or returns as data, as written", () => {
+    const events = [
+      event("message.updated", message("user", secret)),
+      event("thread.metadata-updated", {
+        ...thread("Fix the test."),
+        rollbackFailure: null,
+        guestShare: { messages: [{ text: secret }] },
+      }),
+      event("run.updated", {
+        ...run("Run the tests."),
+        output: { value: { answer: secret }, submittedAt: "2026-01-01T00:00:00.000Z" },
+      }),
+      event("run.output-submitted", {
+        runId,
+        output: { value: { answer: secret }, submittedAt: "2026-01-01T00:00:00.000Z" },
+      }),
+      event("provider-thread.updated", {
+        ...providerThread("Run the tests."),
+        goal: { objective: secret, status: "active" },
+      }),
+      event("context-handoff.updated", {
+        id: ContextHandoffId.make("handoff"),
+        summaryText: secret,
+      }),
+      event("checkpoint.captured", {
+        id: CheckpointId.make("checkpoint"),
+        scopeId: CheckpointScopeId.make("scope"),
+      }),
+    ];
+    for (const written of events) {
+      assert.strictEqual(redactRecordEvent(written, scanners), written, written.type);
+      // Also while nothing can be checked, though a thread's title or a task label is withheld.
+      if (JSON.stringify(written).includes(token))
+        assert.include(JSON.stringify(redactRecordEvent(written, undefined)), token, written.type);
+    }
+  });
+
+  it("gives a list entry the stored text of that entry only", () => {
+    const steps = (...entries: ReadonlyArray<readonly [id: string, text: string]>) =>
+      event("plan.updated", {
+        ...plan,
+        kind: "todo_list",
+        steps: entries.map(([id, text]) => ({ id, text, status: "pending" })),
+      });
+    assert.deepEqual(
+      redactRecordEvent(
+        steps(["new", secret], ["kept", secret]),
+        undefined,
+        steps(["kept", "Stored earlier."]).payload,
+      ),
+      steps(["new", UNCHECKED_NOTICE], ["kept", "Stored earlier."]),
+    );
+  });
+
+  it("adds no line while an agent's reply is still streaming", () => {
+    assert.deepEqual(
+      redactRecordEvent(event("message.updated", message("assistant", secret, true)), scanners),
+      event("message.updated", message("assistant", masked, true)),
+    );
+  });
+
+  it("keeps the id of a question and masks an answer that matches only beside it", () => {
+    const answered = (password: string) =>
+      event("runtime-request.updated", {
+        id: RuntimeRequestId.make("request"),
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "resolved",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: now,
+        answers: { user: "fixture", password },
+      });
+    assert.deepEqual(
+      redactRecordEvent(answered(["fixture", "value", "only"].join("-")), scanners),
+      answered("[redacted]"),
+    );
+  });
+
+  it("withholds a text whose masked form no longer fits its field", () => {
+    const grows = compileSecretPatterns([{ id: "short", pattern: "x1", ignoreCase: false }]);
+    const status = (text: string) =>
+      event("provider-session.updated", { ...session(text), lastError: null });
+    assert.deepEqual(
+      redactRecordEvent(status("x1 ".repeat(1000).trim()), [grows]),
+      status(WITHHELD_NOTICE),
+    );
+  });
+
+  it.effect("reads what is stored only while nothing can be checked", () =>
+    Effect.gen(function* () {
+      const policy = yield* LocalSecretPolicy;
+      let reads = 0;
+      let available = true;
+      policy.register(() => (available ? null : undefined));
+      const redact = yield* makeToolActivityRedactor;
+      const projection = {
+        getThreadRecords: () =>
+          Effect.sync(() => {
+            reads++;
+            return { thread: thread("Stored earlier.") } as never;
+          }),
+      };
+      const write = (text: string) =>
+        redact.normalizeEvents(
+          [event("thread.metadata-updated", thread(text))],
+          Effect.succeed,
+          { concurrency: 1 },
+          projection,
+        );
+      assert.deepEqual(yield* write(secret), [event("thread.metadata-updated", thread(masked))]);
+      assert.strictEqual(reads, 0);
+      available = false;
+      assert.deepEqual(yield* write(secret), [
+        event("thread.metadata-updated", thread("Stored earlier.")),
+      ]);
+      assert.strictEqual(reads, 1);
+    }).pipe(Effect.provide(LocalSecretPolicy.layer)),
+  );
+});

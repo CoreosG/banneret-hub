@@ -16,7 +16,9 @@ import {
   UNCHECKED_NOTICE,
   WITHHELD_NOTICE,
 } from "./localSecretPolicy.ts";
+import { redactRecordEvent, storedRecords } from "./recordSecrets.ts";
 import type { SecretScanner } from "./secretScan.ts";
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 
 const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 
@@ -166,9 +168,18 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
       return withheldItem(input);
     }
   };
-  const events = (incoming: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  /** `stored` is what the records already hold, read only while nothing can be checked. */
+  const events = (
+    incoming: ReadonlyArray<OrchestrationV2DomainEvent>,
+    checked: {
+      readonly scanners: readonly SecretScanner[] | undefined;
+      readonly stored?: ReadonlyMap<OrchestrationV2DomainEvent, unknown>;
+    } = { scanners: secrets.scanners() },
+  ) =>
     incoming.map<OrchestrationV2DomainEvent>((event) =>
-      event.type === "turn-item.updated" ? { ...event, payload: item(event.payload) } : event,
+      event.type === "turn-item.updated"
+        ? { ...event, payload: item(event.payload) }
+        : redactRecordEvent(event, checked.scanners, checked.stored?.get(event)),
     );
   return {
     item,
@@ -177,9 +188,19 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
       incoming: ReadonlyArray<OrchestrationV2DomainEvent>,
       normalize: (event: OrchestrationV2DomainEvent) => Effect.Effect<A, E, R>,
       options: { readonly concurrency: 1 },
+      projection?: Pick<ProjectionStoreV2["Service"], "getThreadRecords">,
     ) =>
       beforeCreation(incoming).pipe(
-        Effect.andThen(Effect.forEach(events(incoming), normalize, options)),
+        Effect.andThen(
+          Effect.suspend(() => {
+            // Read once: a list that goes away midway must not skip reading what is stored.
+            const scanners = secrets.scanners();
+            return scanners || !projection
+              ? Effect.succeed({ scanners })
+              : Effect.map(storedRecords(incoming, projection), (stored) => ({ scanners, stored }));
+          }),
+        ),
+        Effect.flatMap((checked) => Effect.forEach(events(incoming, checked), normalize, options)),
       ),
   };
 });

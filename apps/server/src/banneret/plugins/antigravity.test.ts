@@ -8,11 +8,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { McpServer } from "effect/ai";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type { AntigravityAdapterV2RuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { antigravityPermissionDisposition } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { answerPolicy } from "../chat/turnPolicy.ts";
+import { breakFile, inThread, makeHub } from "../sources/company.testkit.ts";
 import { markCompanyEntry, ownAntigravityCopies } from "../sources/ownCopies.ts";
 import { make } from "./antigravity.ts";
 
@@ -156,3 +158,38 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeServices.layer))("Antigravit
     }).pipe(Effect.scoped),
   );
 });
+
+it.live.each(["workspaces", "company servers"] as const)(
+  "gets a company's limits when the Hub's %s file cannot be read",
+  (file) =>
+    inThread(
+      threadId,
+      Effect.gen(function* () {
+        const { issue } = yield* makeHub(McpServer.McpServer)({ threadId, url: COMPANY });
+        yield* breakFile(file);
+        const { runtime, input, opened, ask } = yield* open(
+          (yield* issue)!,
+          `{"mcpServers":{"mine":{"serverUrl":"${COMPANY}"},"other":{"command":"x"}}}`,
+        );
+        yield* runtime.resumeSession("session", input);
+        // The server from T3's settings is left out too.
+        expect(opened).toEqual([["t3-code"], ["t3-code"]]);
+
+        const asked: Array<ReadonlyArray<string>> = [];
+        yield* runtime.handleRequestPermission((permission) =>
+          Effect.sync(() => {
+            asked.push(permission.options.map((option) => option.optionId));
+            return { outcome: { outcome: "cancelled" as const } };
+          }),
+        );
+        const refused = { outcome: { outcome: "selected", optionId: "no" } };
+        for (const name of ["mine", "other"])
+          expect(
+            yield* ask()(request("MCP Tool search", { ServerName: name }), {} as never),
+          ).toEqual(refused);
+        yield* ask()(request("rm x", {}), {} as never);
+        // No "Allow for this thread".
+        expect(asked).toEqual([["once", "no"]]);
+      }).pipe(Effect.provide(McpProviderSessions.layer)),
+    ),
+);

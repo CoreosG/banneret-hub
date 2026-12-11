@@ -78,6 +78,40 @@ const found = (sourceId: string, states: ReadonlyArray<boolean>): ReadonlyArray<
 
 const SERVER_KEY = /^mcp_servers\.([^.]+)$/;
 
+/** T3's own MCP servers, whose names no company source can take. */
+export const isT3Server = (name: string) => name === "t3-code" || name === "t3-code-direct";
+
+/** The name of every server in a list that is the person's, for a launch that turns them all off. */
+export const everyOwnName = (servers: ReadonlyArray<OwnServer>) => [
+  ...new Set(servers.flatMap(([name]) => (isT3Server(name) ? [] : [name]))),
+];
+
+/**
+ * Codex's per-thread config with only T3's own MCP servers on. `own` is what Codex itself read for
+ * this launch. `stillOn` names the servers an override key cannot reach.
+ */
+export function switchOffAllInCodex(
+  config: Readonly<Record<string, Schema.Json>>,
+  own: unknown,
+): { config: Record<string, Schema.Json>; stillOn: ReadonlyArray<string> } {
+  // Drops what the Hub itself sets for the person's servers: those from T3's settings, and the
+  // thread id each of their stdio servers gets.
+  const next = Object.fromEntries(
+    Object.entries(config).filter(([key]) => {
+      const [table, name = ""] = key.split(".");
+      return table !== "mcp_servers" || isT3Server(name);
+    }),
+  );
+  const stillOn: string[] = [];
+  for (const [name, server] of Object.entries(record(own))) {
+    if (isT3Server(name) || record(server).enabled === false) continue;
+    // Codex splits an override key on every dot and at the first "=".
+    if (/[.=]/.test(name)) stillOn.push(name);
+    else next[`mcp_servers.${name}.enabled`] = false;
+  }
+  return { config: next, stillOn };
+}
+
 /**
  * Codex's per-thread config with the person's copies switched off. `own` must be what Codex itself read
  * for this launch: Codex refuses to start a thread over a setting for a server it does not have.
@@ -281,8 +315,22 @@ export const recordLaunch = (
   replace(threadId, new Map(copies.map(({ sourceId, off }) => [sourceId, { settings, off }])));
 };
 
+/**
+ * Threads whose company servers could not be looked up when their agent session was issued. Any of
+ * the person's servers may then be a copy, so the launch turns all of them off.
+ */
+const unchecked = new Set<string>();
+
+export const markUnchecked = (threadId: ThreadId) => {
+  unchecked.add(threadId);
+};
+
+export const isUnchecked = (threadId: unknown) =>
+  typeof threadId === "string" && unchecked.has(threadId);
+
 /** A new agent session is coming, perhaps another provider's: nothing is known until it launches. */
 export const forgetLaunch = (threadId: ThreadId) => {
+  unchecked.delete(threadId);
   serverNames.delete(threadId);
   replace(threadId, new Map());
 };

@@ -1,0 +1,288 @@
+// Banneret Hub: thread items' masking (toolActivitySecrets.ts) for every other stored event with
+// free text. Only the fields named here are read, so ids stay. Text the server sends back to a
+// provider or returns as data stays as written: a person's message, a guest's waiting one, a
+// context handoff, a provider's goal and a run's structured output.
+import {
+  OrchestrationV2DomainEvent,
+  type MessageId,
+  type OrchestrationV2AppThread,
+  type ProviderThreadId,
+  type RunId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { redactLaneBriefFields, redactLaneBriefText } from "../chat/LaneText.ts";
+import {
+  maskSecretValues,
+  noteMaskedText,
+  UNCHECKED_NOTICE,
+  WITHHELD_NOTICE,
+} from "./localSecretPolicy.ts";
+import type { SecretScanner } from "./secretScan.ts";
+
+const isEvent = Schema.is(OrchestrationV2DomainEvent);
+
+/** `true`: text a reader sees. `"values"`: free-form data, each value of which is. */
+type Shape = true | "values" | { readonly [field: string]: Shape };
+
+type Table =
+  | "thread"
+  | "messages"
+  | "subagents"
+  | "plans"
+  | "runtimeRequests"
+  | "providerSessions"
+  | "providerThreads"
+  | "runs"
+  | "contextTransfers";
+
+interface Text {
+  readonly fields: { readonly [field: string]: Shape };
+  /** Where the record is stored, for what it already holds. */
+  readonly table?: Table;
+  /** The first of these that was masked gets the line that says so. */
+  readonly noted?: ReadonlyArray<string>;
+}
+
+const notification = { summary: true, detail: true } as const;
+// A sent message is the agent's input. Only the notice clients show beside it is masked.
+const sent: Text = { fields: { notification }, table: "messages" };
+const thread: Text = {
+  fields: { title: true, rollbackFailure: { message: true } },
+  table: "thread",
+};
+const run: Text = { fields: { restartCancelledBackgroundWork: { label: true } }, table: "runs" };
+const session: Text = {
+  fields: { lastError: true, extensionStatuses: { text: true } },
+  table: "providerSessions",
+};
+const transfer: Text = { fields: { error: true }, table: "contextTransfers" };
+
+type EventType = OrchestrationV2DomainEvent["type"];
+type ThreadEventType = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly payload: OrchestrationV2AppThread }
+>["type"];
+
+// Every event type but those that carry the thread itself, so a new one has to be placed here.
+// `null`: no text, or text that stays as written (see above).
+const RECORDS: Record<Exclude<EventType, ThreadEventType>, Text | null> = {
+  "message.updated": {
+    fields: { text: true, notification },
+    table: "messages",
+    noted: ["text"],
+  },
+  "subagent.updated": {
+    fields: {
+      prompt: true,
+      title: true,
+      progress: true,
+      result: true,
+      remoteChild: { title: true },
+      workflow: {
+        name: true,
+        phases: { title: true },
+        agents: { label: true, phaseTitle: true, prompt: true, result: true },
+      },
+    },
+    table: "subagents",
+    noted: ["result", "prompt"],
+  },
+  "plan.updated": {
+    fields: { markdown: true, explanation: true, steps: { text: true } },
+    table: "plans",
+    noted: ["markdown", "explanation"],
+  },
+  "runtime-request.updated": {
+    fields: { feedback: true, answers: "values", responseCapability: { reason: true } },
+    table: "runtimeRequests",
+    noted: ["feedback"],
+  },
+  "run.created": run,
+  "run.updated": run,
+  "run.background-work-cancelled": run,
+  "provider-session.attached": session,
+  "provider-session.updated": session,
+  "provider-session.detached": { fields: { reason: true } },
+  "provider-thread.updated": {
+    fields: { pendingBackgroundTasks: { description: true }, nativeMetadata: { title: true } },
+    table: "providerThreads",
+  },
+  "context-transfer.created": transfer,
+  "context-transfer.updated": transfer,
+  // Masked by toolActivitySecrets.ts.
+  "turn-item.updated": null,
+  "context-handoff.updated": null,
+  "run.output-submitted": null,
+  "run-attempt.created": null,
+  "run-attempt.updated": null,
+  "node.updated": null,
+  "provider-turn.updated": null,
+  "checkpoint-scope.created": null,
+  "checkpoint.captured": null,
+  "checkpoint.rollback-requested": null,
+  "thread.pull-request-link-updated": null,
+  "thread.visit-recorded": null,
+};
+
+function textOf(event: OrchestrationV2DomainEvent): Text | null {
+  if (event.type === "message.updated" && event.payload.role === "user") return sent;
+  return event.type in RECORDS ? RECORDS[event.type as keyof typeof RECORDS] : thread;
+}
+
+type Leaf = (value: unknown, stored: unknown) => unknown;
+
+const fieldsOf = (value: unknown) =>
+  (value !== null && typeof value === "object" ? value : {}) as Record<string, unknown>;
+
+// What tells the entries of a list apart.
+const entryKey = (entry: unknown) => {
+  const { id, taskId, key, index } = fieldsOf(entry);
+  return id ?? taskId ?? key ?? index;
+};
+
+// Applies `leaf` to each text the shape names, with what is stored in the same place. Untouched
+// values stay shared with the input.
+function mapText(value: unknown, stored: unknown, shape: Shape, leaf: Leaf): unknown {
+  if (value === null || value === undefined) return value;
+  if (shape === "values") return leaf(value, stored);
+  if (Array.isArray(value)) {
+    const held: ReadonlyArray<unknown> = Array.isArray(stored) ? stored : [];
+    const next = value.map((item) => {
+      const key = entryKey(item);
+      const same = key === undefined ? undefined : held.find((other) => entryKey(other) === key);
+      return mapText(item, same, shape, leaf);
+    });
+    return next.some((item, index) => item !== value[index]) ? next : value;
+  }
+  if (shape === true)
+    return typeof value === "string" && value !== "" ? leaf(value, stored) : value;
+  if (typeof value !== "object") return value;
+  let next: Record<string, unknown> | undefined;
+  for (const [field, nested] of Object.entries(shape)) {
+    const before = fieldsOf(value)[field];
+    const after = mapText(before, fieldsOf(stored)[field], nested, leaf);
+    if (after !== before) (next ??= { ...fieldsOf(value) })[field] = after;
+  }
+  return next ?? value;
+}
+
+/** The notice in place of a text, or of each value of free-form data under its own name. */
+const replaced = (value: unknown, notice: string): unknown =>
+  typeof value === "string"
+    ? notice
+    : Object.fromEntries(Object.keys(fieldsOf(value)).map((name) => [name, notice]));
+
+const withoutLaneBriefs = (value: unknown) =>
+  typeof value === "string" ? redactLaneBriefText(value) : redactLaneBriefFields(value);
+
+function masked(value: unknown, scanners: readonly SecretScanner[]): unknown {
+  const record = withoutLaneBriefs(value);
+  if (typeof record === "string") return maskSecretValues(record, scanners);
+  // The names are ids of what was asked, so they stay. A pattern can span a name and its value.
+  let changed = false;
+  const entries = Object.entries(fieldsOf(record)).map(([name, nested]) => {
+    const [safe] = Object.values(fieldsOf(maskSecretValues({ [name]: nested }, scanners)));
+    changed ||= safe !== nested;
+    return [name, safe] as const;
+  });
+  const safe = changed ? Object.fromEntries(entries) : record;
+  // It can also span entries. Booleans and nulls hold nothing, yet a name before one can match.
+  const json = JSON.stringify(safe, (_name, nested: unknown) =>
+    typeof nested === "boolean" || nested === null ? "" : nested,
+  );
+  return scanners.some((scanner) => scanner.has(json)) ? replaced(record, WITHHELD_NOTICE) : safe;
+}
+
+function withText(
+  event: OrchestrationV2DomainEvent,
+  text: Text,
+  stored: unknown,
+  leaf: Leaf,
+): OrchestrationV2DomainEvent {
+  const payload = mapText(event.payload, stored, text.fields, leaf);
+  return payload === event.payload ? event : ({ ...event, payload } as OrchestrationV2DomainEvent);
+}
+
+function noteMasked(
+  safe: OrchestrationV2DomainEvent,
+  original: OrchestrationV2DomainEvent,
+  noted: ReadonlyArray<string>,
+): OrchestrationV2DomainEvent {
+  const after = fieldsOf(safe.payload);
+  // A streaming text is still being written, so the line waits for its last update.
+  if (safe === original || after.streaming === true) return safe;
+  const field = noted.find(
+    (name) =>
+      typeof after[name] === "string" &&
+      after[name] !== withoutLaneBriefs(fieldsOf(original.payload)[name]),
+  );
+  if (field === undefined) return safe;
+  const payload = { ...after, [field]: noteMaskedText(after[field] as string) };
+  return { ...safe, payload } as unknown as OrchestrationV2DomainEvent;
+}
+
+/**
+ * The event as it may be stored. Never drops or renames one. Without scanners, a record keeps the
+ * text already stored for it, and text that was never stored becomes a notice.
+ */
+export function redactRecordEvent(
+  event: OrchestrationV2DomainEvent,
+  scanners: readonly SecretScanner[] | undefined,
+  stored?: unknown,
+): OrchestrationV2DomainEvent {
+  const text = textOf(event);
+  if (text === null) return event;
+  if (!scanners)
+    return withText(event, text, stored, (value, held) =>
+      held === null || held === undefined || held === "" ? replaced(value, UNCHECKED_NOTICE) : held,
+    );
+  const withheld = () =>
+    withText(event, text, undefined, (value) => replaced(value, WITHHELD_NOTICE));
+  try {
+    const safe = withText(event, text, undefined, (value) => masked(value, scanners));
+    if (safe === event) return event;
+    const noted = noteMasked(safe, event, text.noted ?? []);
+    return isEvent(noted) ? noted : withheld();
+  } catch {
+    // An unreadable payload is withheld.
+    return withheld();
+  }
+}
+
+/** What is already stored for each record these events write, by event. */
+export const storedRecords = (
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  projection: Pick<ProjectionStoreV2["Service"], "getThreadRecords">,
+) =>
+  Effect.forEach(events, (event) => {
+    const table = textOf(event)?.table;
+    if (table === undefined) return Effect.succeed([event, undefined] as const);
+    const payload = fieldsOf(event.payload);
+    const id = event.type === "run.background-work-cancelled" ? payload.runId : payload.id;
+    const only =
+      table === "messages"
+        ? { messageIds: [id as MessageId] }
+        : table === "runs"
+          ? { runIds: [id as RunId] }
+          : table === "providerThreads"
+            ? { providerThreadIds: [id as ProviderThreadId] }
+            : undefined;
+    return projection
+      .getThreadRecords(event.threadId, table === "thread" ? [] : [table], only)
+      .pipe(
+        Effect.map((records) => {
+          const found =
+            table === "thread"
+              ? records.thread
+              : (fieldsOf(records)[table] as ReadonlyArray<{ readonly id: unknown }>).find(
+                  (record) => record.id === id,
+                );
+          return [event, found as unknown] as const;
+        }),
+        // A thread being created has nothing stored.
+        Effect.orElseSucceed(() => [event, undefined] as const),
+      );
+  }).pipe(Effect.map((found) => new Map(found)));
