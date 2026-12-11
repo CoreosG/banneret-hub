@@ -166,6 +166,12 @@ Content equality ignores use counts and timestamps. Relay conflicts share the Gi
 under review syncs to neither. Sync runs 1,200 ms after a note change, on **Sync now**, and after setup, restore
 or turning on. Syncs of one store are serialised.
 
+**A full copy.** The relay caps each person's copy
+([contract](../../banneret/relay-v1/memory-copies.md#capacity)). When it refuses a note with 409 `capacity`, that
+sync sends no further note, and the row reads "Your private memory copy is full. Remove notes or ask an admin,
+then sync again." A note change starts no sync while it reads so; **Sync now** tries again, deletes first
+[apps/server/src/banneret/memory/relayCopyService.ts].
+
 ### Knowledge search (local)
 
 - An orchestrator's Memory preferences hold a list of absolute folder paths. Clearing the list turns search

@@ -10,6 +10,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { deriveCopyKey, generateRecoveryPhrase, newCopySalt } from "./copyCrypto.ts";
 import type { MemoryScan } from "./files.ts";
 import {
+  COPY_FULL,
   CopyCallError,
   listRelayCopy,
   relayCopySalt,
@@ -167,8 +168,8 @@ export function relayCopyCommands(deps: RelayCopyDeps) {
       else if (!copyKey)
         status = "Restore the copy with your recovery phrase to sync it on this machine.";
       else {
-        const { issues } = await syncRelayCopy(ctx, copyKey);
-        status = issues.join(" ") || "Up to date.";
+        const { issues, full } = await syncRelayCopy(ctx, copyKey);
+        status = full ? COPY_FULL : issues.join(" ") || "Up to date.";
       }
     } catch (error) {
       status = isCopyRefusal(error) ? error.message : "Relay copy failed. Sync again to retry.";
@@ -179,7 +180,9 @@ export function relayCopyCommands(deps: RelayCopyDeps) {
   const sync = () => serialize(deps.file, runSync);
 
   const schedule = () => {
-    if (setting()?.state !== "active") return;
+    const current = setting();
+    // A full copy waits for the person: only a sync they start tries again.
+    if (current?.state !== "active" || current.status === COPY_FULL) return;
     timers.get(deps.file)?.abort();
     const timer = new AbortController();
     timers.set(deps.file, timer);

@@ -1271,6 +1271,43 @@ describe("capabilities", () => {
 });
 
 // quarantine: #205 the memory-copy routes are staged in the fake first.
+it.skipIf(external)("refuses a memory copy write past the person's note or byte cap", () =>
+  onOwnFake({ memory: { relayCopy: true }, memoryCopyCap: { notes: 2, bytes: 600 } }, async () => {
+    const person = await enrol();
+    const other = await enrol();
+    const ids = ["AAAAAAAAAAAAAAAAAAAAAA", "BAAAAAAAAAAAAAAAAAAAAA", "CAAAAAAAAAAAAAAAAAAAAA"];
+    const path = (index: number, revision: string) =>
+      `/relay/v1/memory/notes/${ids[index]}?revision=${revision}`;
+    const envelope = {
+      version: 1,
+      salt: "AAAAAAAAAAAAAAAAAAAAAA",
+      nonce: "AAAAAAAAAAAAAAAA",
+      ciphertext: "AAAAAAAAAAAAAAAAAAAAAA",
+    };
+    const large = { ...envelope, ciphertext: "A".repeat(600) };
+    const expectFull = (reply: Awaited<ReturnType<typeof call>>) => {
+      expectError(reply, 409, "capacity");
+      expect(reply.body).toMatchObject({ error: { retryable: false } });
+    };
+    const first = await call(person, "PUT", path(0, "absent"), envelope);
+    const second = await call(person, "PUT", path(1, "absent"), envelope);
+    const { revision } = first.body as { revision: string };
+
+    // One note too many, then one byte too many. A replacement of the same size still fits.
+    expectFull(await call(person, "PUT", path(2, "absent"), envelope));
+    expectFull(await call(person, "PUT", path(0, revision), large));
+    expect((await call(person, "PUT", path(0, revision), envelope)).status).toBe(200);
+    // The cap is each person's own.
+    expect((await call(other, "PUT", path(2, "absent"), envelope)).status).toBe(201);
+
+    // A delete is never refused, and makes room.
+    const removed = (second.body as { revision: string }).revision;
+    expect((await call(person, "DELETE", path(1, removed))).status).toBe(204);
+    expect((await call(person, "PUT", path(2, "absent"), envelope)).status).toBe(201);
+  }),
+);
+
+// quarantine: #205 the memory-copy routes are staged in the fake first.
 it.skipIf(external)(
   "keeps encrypted memory copies private and applies revision checks atomically",
   () =>

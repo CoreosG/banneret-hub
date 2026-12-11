@@ -306,6 +306,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     locked: boolean;
   }>;
   readonly memory?: Pick<MemoryCopyCapability, "personalRepo" | "relayCopy">;
+  /** Each person's private memory copy is capped at 5,000 notes and 64 MiB unless set here. */
+  readonly memoryCopyCap?: { readonly notes?: number; readonly bytes?: number };
   /** `templatePack: false` creates no role templates, only one `admin` role for the first person. */
   readonly roles?: { default?: string; outsideDefault?: string; templatePack?: boolean };
   /** The workflow review's address, served to enrolled callers. Omit to publish none. */
@@ -1288,6 +1290,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     "typeTitle" | "handling" | "persona" | "nextStep" | "canDecide"
   >;
   const memoryNotes = new Map<string, Map<string, MemoryCopyNote>>();
+  const memoryCopyCap = { notes: 5_000, bytes: 64 * 1024 * 1024, ...options.memoryCopyCap };
+  const envelopeBytes = (envelope: MemoryCopyEnvelope) =>
+    Buffer.byteLength(JSON.stringify(envelope));
   // Per person, per slot: who holds the role, and who held it before the last change.
   const designations = new Map<string, Map<string, OrchestratorDesignationRecord>>();
   const memoryCapability = options.memory && {
@@ -5415,6 +5420,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       // The comparison and update share a synchronous turn.
       if (creating ? current !== undefined : current?.revision !== revision)
         throw new RelayError("revision_mismatch", "The memory note revision does not match.");
+      if (envelope !== undefined) {
+        const growth = envelopeBytes(envelope) - (current ? envelopeBytes(current.envelope) : 0);
+        const stored = [...(notes?.values() ?? [])].reduce(
+          (total, note) => total + envelopeBytes(note.envelope),
+          0,
+        );
+        if (
+          (creating && (notes?.size ?? 0) >= memoryCopyCap.notes) ||
+          (growth > 0 && stored + growth > memoryCopyCap.bytes)
+        )
+          throw new RelayError("capacity", "Your private memory copy is full.");
+      }
       if (envelope === undefined) {
         notes!.delete(id);
         if (notes!.size === 0) memoryNotes.delete(personId);

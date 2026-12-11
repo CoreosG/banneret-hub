@@ -13,6 +13,7 @@ export function memoryRelay() {
   const notes = new Map<string, { revision: string; envelope: MemoryCopyEnvelope }>();
   const requests: MemoryCopyCall[] = [];
   let loseAnswer = false;
+  let mostNotes = Number.POSITIVE_INFINITY;
   const fail = (status: number, code: string) => new CopyCallError({ status, code });
   const call: RelayCopyCall = async (request) => {
     requests.push(structuredClone(request));
@@ -38,6 +39,7 @@ export function memoryRelay() {
     }
     if (request.revision === "absent" ? current : current?.revision !== request.revision)
       throw fail(412, "revision_mismatch");
+    if (!current && notes.size >= mostNotes) throw fail(409, "capacity");
     const record = {
       revision: NodeCrypto.randomBytes(16).toString("base64url"),
       envelope: request.envelope,
@@ -53,6 +55,10 @@ export function memoryRelay() {
     notes,
     requests,
     call,
+    /** From now on a new note past this many is refused as over capacity. */
+    holdAtMost: (count: number) => {
+      mostNotes = count;
+    },
     /** The next write is applied but its answer is lost. */
     loseNextAnswer: () => {
       loseAnswer = true;
