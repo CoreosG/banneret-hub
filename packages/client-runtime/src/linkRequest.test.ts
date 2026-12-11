@@ -183,6 +183,38 @@ describe("linkableMachines", () => {
     ]);
   });
 
+  it("offers only addresses the linking server sends a pairing code to", () => {
+    const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
+    // A machine added by its Tailscale IPv4 address over plain http: the server refuses it, as a
+    // shared 100.64.0.0/10 address alone is not Tailscale, so it is no address to link at.
+    const box = presentation("environment-box", "Box", {
+      saved: ["http://100.110.76.50:3982/", "http://192.168.1.5:3982/"],
+      reported: ["http://100.110.76.50:3982/", "http://192.168.1.5:3982/"],
+    });
+    const named = presentation("environment-named", "Named", {
+      saved: ["http://box.tail1234.ts.net:3982/", "http://[fd7a:115c:a1e0::1]:3982/"],
+      reported: ["https://box.example.com/"],
+    });
+    expect(
+      linkableMachines({
+        environments: [here, box, named],
+        threadEnvironmentId: here.environmentId,
+        links: [],
+        connect: new Map(),
+      }).map((machine) => [machine.label, machine.urls]),
+    ).toEqual([
+      ["Box", []],
+      [
+        "Named",
+        [
+          "https://box.example.com/",
+          "http://box.tail1234.ts.net:3982/",
+          "http://[fd7a:115c:a1e0::1]:3982/",
+        ],
+      ],
+    ]);
+  });
+
   it("reaches a machine saved only over T3 Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");
