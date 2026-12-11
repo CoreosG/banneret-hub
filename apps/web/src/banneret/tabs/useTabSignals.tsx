@@ -12,6 +12,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useUiStateStore } from "../../uiStateStore";
+import { useHeldCallThreadKeys } from "../CallApprovals";
 import { relayKey, useEnrolmentViews } from "../enrolmentStore";
 import { featureEnabled, useFeatureChoices, useRelayFeature } from "../featuresStore";
 import { useRelayFeedStore, watchFeed } from "../relayFeedStore";
@@ -54,7 +55,11 @@ export function useChatTabMark(shell: EnvironmentThreadShell | null, active: boo
     key === null ? undefined : state.threadLastVisitedAtById[key],
   );
   const now = useNowMinute();
-  return shell === null ? null : shownMark(threadMark(visited(shell, localVisit), now), active);
+  // A held tool call sets nothing on the thread, so it is read from the held calls.
+  const held = useHeldCallThreadKeys();
+  if (shell === null) return null;
+  const mark = held.has(keyOf(shell)) ? "needs" : threadMark(visited(shell, localVisit), now);
+  return shownMark(mark, active);
 }
 
 /** Each company workspace this machine has joined, with its relay. */
@@ -92,6 +97,8 @@ export function useWorkspaceTabSignals() {
   const activeId = useWorkspacesStore((state) => state.activeId);
   const onScreen = effectiveWorkspaceId(activeId, workspaces);
   const follows = followsCompanies();
+  // Held calls are read for the workspace on screen, whose tab they mark.
+  const held = useHeldCallThreadKeys();
 
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
@@ -110,7 +117,7 @@ export function useWorkspaceTabSignals() {
     // A thread shown under its parent raises its asks on the parent.
     const ref = { environmentId: thread.environmentId, threadId: thread.id };
     if (isShownUnderParent(ref, thread.lineage, underParent)) continue;
-    const mark = threadMark(visited(thread, localVisits[key]), now);
+    const mark = held.has(key) ? "needs" : threadMark(visited(thread, localVisits[key]), now);
     if (mark !== null) entries.push({ tab, source: key, mark });
   }
   for (const { environmentId, relayOrigin, workspaceId } of relays) {
