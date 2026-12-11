@@ -69,7 +69,7 @@ it("Home in a saved Solo workspace waits for the workspace list before it opens 
   listed.resolve();
 
   // Solo has no project of its own, so Home offers to add one, and nothing asks to switch.
-  await expect.element(page.getByText("What should we work on?")).toBeVisible({ timeout: 5_000 });
+  await expect.element(page.getByText("What should we work on?"), { timeout: 5_000 }).toBeVisible();
   expect(router.state.location.pathname).toBe("/");
   await expect.element(page.getByText(/Switch workspace\?/)).not.toBeInTheDocument();
 });
