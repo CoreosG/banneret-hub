@@ -1288,21 +1288,32 @@ Every persona turn runs in **Supervised**, whatever mode the chat shows. Beyond 
 what it has a switch for, and the persona's `AGENTS.md` lists both halves so it never claims a limit it does not
 have [apps/server/src/banneret/personas/narrowing.ts].
 
-| Provider           | Asks before it acts          | Person's permission rules and hooks          | MCP servers in config files           | Provider memory and own instructions       |
-| ------------------ | ---------------------------- | -------------------------------------------- | ------------------------------------- | ------------------------------------------ |
-| Claude             | yes                          | not loaded                                   | off                                   | off                                        |
-| Codex              | for changes, not for reading | saved command rules apply                    | off                                   | asked off, unchecked; own `AGENTS.md` read |
-| Cursor, Grok Build | it only reads                | settings files not loaded; account unchecked | off (team and device management stay) | unchecked                                  |
-| OpenCode           | yes                          | apply                                        | off, except on a server they run      | own instruction files read                 |
-| Antigravity        | unchecked                    | apply                                        | off                                   | own instruction files read                 |
-| any other          | unchecked                    | apply                                        | may be on                             | apply                                      |
+| Provider                         | Asks before it acts          | Person's permission rules and hooks             | MCP servers in config files           | Provider memory and own instructions  |
+| -------------------------------- | ---------------------------- | ----------------------------------------------- | ------------------------------------- | ------------------------------------- |
+| Claude                           | yes                          | not loaded                                      | off                                   | off                                   |
+| Codex, signed in through the Hub | for changes, not for reading | not loaded                                      | off                                   | off; skills in `~/.agents` still seen |
+| Codex, with `codex login`        | for changes, not for reading | saved command rules apply                       | off                                   | memory off; own `AGENTS.md` read      |
+| Cursor, Grok Build               | it only reads                | settings files not loaded; account unchecked    | off (team and device management stay) | unchecked                             |
+| OpenCode                         | yes                          | not loaded; an earlier "always allow" may apply | off                                   | off; 1.x still sees own skills        |
+| OpenCode, on a server they run   | yes                          | apply                                           | may be on                             | own instruction files read            |
+| Antigravity                      | unchecked                    | apply                                           | off                                   | own instruction files read            |
+| any other                        | unchecked                    | apply                                           | may be on                             | apply                                 |
 
 - **Claude** loads only the settings in the chat's folder. The sign-in entries of the person's settings file are
   carried over (the helper commands, and the `env` names for the model's address and credentials). `CLAUDE.md` files
   above the folder are excluded, auto memory is off, and the tools that reach other sessions or schedule work are
   removed. A company's managed Claude settings still apply.
-- **Codex** gets memory, hooks, plugins and apps switched off in the thread's config. Codex does not say whether one
-  app-server honours that per thread.
+- **Codex** runs one app-server for each persona session, never the one other threads share, started with memory,
+  hooks, plugins and apps off and a read-only sandbox. When the Hub holds the sign-in, that app-server's home is an
+  empty folder in the Hub's state, so none of the person's config, command rules or `AGENTS.md` is read. A
+  `codex login` is kept in the person's own folder, so there Codex runs from it
+  [apps/server/src/banneret/sources/ownCopyGuards.ts].
+- **OpenCode** starts one server for each persona session, with its home and config folders in the Hub's state. It
+  keeps the person's data folder, which holds the sign-in, and is given the instructions and skills of the chat's
+  folder only. A server the person runs keeps its own settings
+  [packages/provider-opencode/src/server/ownSettings.ts].
+- The Hub never writes to the person's own provider settings. A model or provider they defined only there is not
+  available to a persona that runs without them.
 - **Cursor and Grok Build** run on one SDK, which reads `mcp.json` only with its project or user settings source. A
   persona gets neither, and is sent the instruction file from its own folder only. The SDK cannot ask the person
   before it acts, so a persona there gets the reading tools and no command or file change.

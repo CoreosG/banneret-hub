@@ -54,6 +54,15 @@ Approved PRD · 2026-12-01. Partly built.
   none of its bundle's tools. Its turns are not admitted by the relay one by one.
 - Agent decision, pending review (FABLE): on Claude a persona loads none of the person's settings except what sign-in
   needs, and loses the tools that reach other sessions or schedule work.
+- Agent decision, pending review (FABLE): each persona session on Codex and OpenCode gets a provider process of its
+  own. Where sign-in allows, its settings folder is one in the Hub's state, and nothing is written to the person's.
+- Agent decision, pending review (FABLE): a persona on Codex with the person's own `codex login` runs from their
+  settings folder, with the gaps stated, instead of the Hub linking or copying their sign-in file.
+- Agent decision, pending review (FABLE): a persona on OpenCode shares the person's data folder, where the sign-in
+  is kept. A model or provider defined only in their config is not available to it.
+- Agent decision, pending review (FABLE): Antigravity keeps its stated gaps, because a second profile would need the
+  person's sign-in token; Cursor and Grok Build keep theirs, because their SDK has no switch for memory or account
+  rules.
 - Agent decision, pending review: a subagent thread's tool calls are recorded under its persona chat's relay
   session, and starting a subagent is recorded as a call named `subagent`.
 - Agent decision, pending review: each audit call carries an id, a hash of the Hub's own id for the call, and the
