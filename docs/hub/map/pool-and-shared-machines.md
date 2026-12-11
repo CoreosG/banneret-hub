@@ -518,8 +518,8 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
 
   Each answers with the reason `company_locked` [apps/server/src/banneret/files/pullRequestTextAccess.ts].
 
-  MCP tools refuse whole in the same way. The error's message starts with `company_locked:`, because a failed
-  MCP call carries no code to the caller [apps/server/src/banneret/files/mcpTextAccess.ts]:
+  MCP tools refuse whole in the same way. The error's message starts with `company_locked:`, because not every
+  tool's failed reply carries the code [apps/server/src/banneret/files/mcpTextAccess.ts]:
 
   | MCP tool                          | Refused when a file is locked in                   |
   | --------------------------------- | -------------------------------------------------- |

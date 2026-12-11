@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { isCompanyMachine } from "../relay/Enrolment.ts";
 import { hostTextAllowed, repositoryTextAllowed } from "./assetFileAccess.ts";
 
-// A failed MCP call keeps its message and drops its code, so the message leads with the code.
+// Not every tool's failed reply carries the code, so the message leads with it.
 const LOCKED_PREFIX = "company_locked: ";
 
 const lockedMcpResult = (
