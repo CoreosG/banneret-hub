@@ -1,7 +1,7 @@
 // Banneret Hub: thread items' masking (toolActivitySecrets.ts) for every other stored event with
-// free text. Only the fields named here are read, so ids stay. Text the server sends back to a
-// provider or returns as data stays as written: a person's message, a guest's waiting one, a
-// context handoff, a provider's goal and a run's structured output.
+// free text. Only the fields named here are read, so ids stay. A sent message is masked too, and
+// delivered from sentMessages.ts. Left as written: a guest's waiting message, a context handoff,
+// a provider's goal and a run's structured output.
 import {
   OrchestrationV2DomainEvent,
   type MessageId,
@@ -44,11 +44,39 @@ interface Text {
   readonly table?: Table;
   /** The first of these that was masked gets the line that says so. */
   readonly noted?: ReadonlyArray<string>;
+  /** An agent's lane brief stays: it is part of what the agent was asked. */
+  readonly keepsBrief?: true;
 }
 
-const notification = { summary: true, detail: true } as const;
-// A sent message is the agent's input. Only the notice clients show beside it is masked.
-const sent: Text = { fields: { notification }, table: "messages" };
+const element = {
+  pageUrl: true,
+  pageTitle: true,
+  selector: true,
+  htmlPreview: true,
+  styles: true,
+} as const;
+// The free text of what is attached to a message.
+const context: Shape = {
+  guest: { text: true },
+  records: {
+    ...element,
+    label: true,
+    text: true,
+    diff: true,
+    comment: true,
+    targetSummary: true,
+    styleChanges: true,
+    elements: element,
+    styleChangeDetails: { previousValue: true, value: true },
+  },
+};
+const message: Text = {
+  fields: { text: true, context, notification: { summary: true, detail: true } },
+  table: "messages",
+  noted: ["text"],
+};
+// What was sent to a thread, which the agent still has to get.
+const sentMessage: Text = { ...message, keepsBrief: true };
 const thread: Text = {
   fields: { title: true, rollbackFailure: { message: true } },
   table: "thread",
@@ -69,11 +97,7 @@ type ThreadEventType = Extract<
 // Every event type but those that carry the thread itself, so a new one has to be placed here.
 // `null`: no text, or text that stays as written (see above).
 const RECORDS: Record<Exclude<EventType, ThreadEventType>, Text | null> = {
-  "message.updated": {
-    fields: { text: true, notification },
-    table: "messages",
-    noted: ["text"],
-  },
+  "message.updated": message,
   "subagent.updated": {
     fields: {
       prompt: true,
@@ -128,7 +152,7 @@ const RECORDS: Record<Exclude<EventType, ThreadEventType>, Text | null> = {
 };
 
 function textOf(event: OrchestrationV2DomainEvent): Text | null {
-  if (event.type === "message.updated" && event.payload.role === "user") return sent;
+  if (event.type === "message.updated" && event.payload.role === "user") return sentMessage;
   return event.type in RECORDS ? RECORDS[event.type as keyof typeof RECORDS] : thread;
 }
 
@@ -139,8 +163,8 @@ const fieldsOf = (value: unknown) =>
 
 // What tells the entries of a list apart.
 const entryKey = (entry: unknown) => {
-  const { id, taskId, key, index } = fieldsOf(entry);
-  return id ?? taskId ?? key ?? index;
+  const { id, taskId, contextId, key, index } = fieldsOf(entry);
+  return id ?? taskId ?? contextId ?? key ?? index;
 };
 
 // Applies `leaf` to each text the shape names, with what is stored in the same place. Untouched
@@ -178,8 +202,11 @@ const replaced = (value: unknown, notice: string): unknown =>
 const withoutLaneBriefs = (value: unknown) =>
   typeof value === "string" ? redactLaneBriefText(value) : redactLaneBriefFields(value);
 
-function masked(value: unknown, scanners: readonly SecretScanner[]): unknown {
-  const record = withoutLaneBriefs(value);
+const recordable = (value: unknown, text: Text) =>
+  text.keepsBrief ? value : withoutLaneBriefs(value);
+
+function masked(value: unknown, text: Text, scanners: readonly SecretScanner[]): unknown {
+  const record = recordable(value, text);
   if (typeof record === "string") return maskSecretValues(record, scanners);
   // The names are ids of what was asked, so they stay. A pattern can span a name and its value.
   let changed = false;
@@ -209,15 +236,15 @@ function withText(
 function noteMasked(
   safe: OrchestrationV2DomainEvent,
   original: OrchestrationV2DomainEvent,
-  noted: ReadonlyArray<string>,
+  text: Text,
 ): OrchestrationV2DomainEvent {
   const after = fieldsOf(safe.payload);
   // A streaming text is still being written, so the line waits for its last update.
   if (safe === original || after.streaming === true) return safe;
-  const field = noted.find(
+  const field = text.noted?.find(
     (name) =>
       typeof after[name] === "string" &&
-      after[name] !== withoutLaneBriefs(fieldsOf(original.payload)[name]),
+      after[name] !== recordable(fieldsOf(original.payload)[name], text),
   );
   if (field === undefined) return safe;
   const payload = { ...after, [field]: noteMaskedText(after[field] as string) };
@@ -242,9 +269,9 @@ export function redactRecordEvent(
   const withheld = () =>
     withText(event, text, undefined, (value) => replaced(value, WITHHELD_NOTICE));
   try {
-    const safe = withText(event, text, undefined, (value) => masked(value, scanners));
+    const safe = withText(event, text, undefined, (value) => masked(value, text, scanners));
     if (safe === event) return event;
-    const noted = noteMasked(safe, event, text.noted ?? []);
+    const noted = noteMasked(safe, event, text);
     return isEvent(noted) ? noted : withheld();
   } catch {
     // An unreadable payload is withheld.
