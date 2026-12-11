@@ -1,0 +1,173 @@
+// Banneret Hub: what happens around a move to another machine. The orchestrator role goes along, a
+// sleeping machine can be woken from its row, the old copy is hidden, and scheduled tasks that sent to
+// the moved thread pause. Not wired yet: waking and recreating tasks have no server calls.
+import { CalendarClockIcon, CopyIcon, CrownIcon, MonitorUpIcon, PowerIcon } from "lucide-react";
+
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
+import { Section } from "./ui/Section";
+
+export function RoleMovesAlert({ machine }: { readonly machine: string }) {
+  return (
+    <Alert variant="info">
+      <CrownIcon />
+      <AlertTitle>Your orchestrator role moves too</AlertTitle>
+      <AlertDescription>
+        {machine} becomes the home of your Personal orchestrator. Scheduled tasks that send here
+        will pause.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** At the end of the move picker's footer, for the orchestrator thread. */
+export function RoleStaysNote() {
+  return <span className="font-normal text-xs">This thread stays your main orchestrator.</span>;
+}
+
+/** Under a sleeping machine in the machine list. */
+export function WakeMachine({
+  state,
+  command,
+  onWake,
+  onCopy,
+}: {
+  readonly state: "asleep" | "waking" | "failed";
+  /** The command that wakes the machine, offered when the button did not work. */
+  readonly command: string;
+  readonly onWake: () => void;
+  readonly onCopy: () => void;
+}) {
+  return (
+    <div className="flex flex-col items-start gap-2 ps-6.5">
+      <Button size="xs" variant="outline" disabled={state === "waking"} onClick={onWake}>
+        {state === "waking" ? <Spinner size="sm" /> : <PowerIcon />}
+        {state === "waking" ? "Waking" : state === "failed" ? "Try again" : "Wake"}
+      </Button>
+      {state === "failed" ? (
+        <>
+          <span className="text-muted-foreground text-xs">Or run the wake command yourself:</span>
+          <span className="flex w-full items-center justify-between gap-2 rounded-md border bg-muted/40 py-1 ps-3 pe-1">
+            <code className="truncate font-mono text-xs">{command}</code>
+            <Button size="xs" variant="ghost" onClick={onCopy}>
+              <CopyIcon />
+              Copy
+            </Button>
+          </span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** The toast after a move: what went along, with the way to the paused tasks and the old copy. */
+export function movedToast({
+  machine,
+  pausedTasks,
+  onReviewTasks,
+  onShowOldCopy,
+}: {
+  readonly machine: string;
+  readonly pausedTasks: number;
+  readonly onReviewTasks: () => void;
+  readonly onShowOldCopy: () => void;
+}) {
+  return {
+    type: "success" as const,
+    title: `Moved to ${machine}`,
+    description: `Your main orchestrator role went with it. ${pausedTasks} scheduled tasks paused.`,
+    timeout: 0,
+    actionProps: { children: "Review tasks", onClick: onReviewTasks },
+    data: {
+      actionLayout: "stacked-end" as const,
+      secondaryActionProps: { children: "Show old copy", onClick: onShowOldCopy },
+      secondaryActionVariant: "ghost" as const,
+    },
+  };
+}
+
+/** Takes the composer's place in the hidden copy a move left behind. */
+export function OldCopyNotice({
+  machine,
+  onHide,
+  onOpen,
+}: {
+  readonly machine: string;
+  readonly onHide: () => void;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <Alert variant="info" className="mb-3">
+      <MonitorUpIcon />
+      <AlertTitle>This thread moved to {machine}</AlertTitle>
+      <AlertDescription>
+        This copy is hidden from your sidebar and can't take new messages.
+      </AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={onHide}>
+          Hide again
+        </Button>
+        <Button size="xs" onClick={onOpen}>
+          Open on {machine}
+        </Button>
+      </AlertAction>
+    </Alert>
+  );
+}
+
+export interface PausedTask {
+  readonly id: string;
+  readonly name: string;
+  readonly schedule: string;
+  /** Recreating it on the new machine did not work; it stays paused here. */
+  readonly failed?: boolean;
+}
+
+/** Needs you: the scheduled tasks a move paused, recreated or deleted one at a time. */
+export function PausedAfterMove({
+  thread,
+  machine,
+  tasks,
+  onRecreate,
+  onDelete,
+}: {
+  readonly thread: string;
+  readonly machine: string;
+  readonly tasks: ReadonlyArray<PausedTask>;
+  readonly onRecreate: (id: string) => void;
+  readonly onDelete: (id: string) => void;
+}) {
+  return (
+    <Section title="Paused after a move" icon={CalendarClockIcon} count={tasks.length}>
+      <p className="px-3 py-2 text-muted-foreground text-sm">
+        {thread} moved to {machine}. These tasks are paused so they don't run against the old copy.
+      </p>
+      <ul className="divide-y border-t">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-medium text-sm">{task.name}</span>
+              <span className="text-muted-foreground text-xs">
+                {task.schedule} · sends to {thread}
+              </span>
+              {task.failed ? (
+                <span role="alert" className="text-destructive text-xs">
+                  Couldn't create it on {machine}. The task is still paused here.
+                </span>
+              ) : null}
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              <Button size="xs" variant="outline" onClick={() => onRecreate(task.id)}>
+                Recreate on {machine}
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => onDelete(task.id)}>
+                Delete task
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}

@@ -30,6 +30,7 @@
   },
   "include": [
     "src",
+    "mockups",
     "vite",
     "vite.config.ts",
     "vercel.ts",

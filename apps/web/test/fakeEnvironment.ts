@@ -59,19 +59,21 @@ const AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
 // After the last visit, so the wake is unseen.
 const WOKE_AT = DateTime.makeUnsafe("2026-03-17T20:12:28.000Z");
 
+const DEFAULT_LABEL = "Render scenarios";
+const DEFAULT_CAPABILITIES = {
+  repositoryIdentity: true,
+  sideChats: true,
+  freshContext: true,
+  fileAttachments: { maxUploadBytes: 10_000_000 },
+};
 const descriptor = {
   environmentId: ENVIRONMENT_ID,
-  label: "Render scenarios",
+  label: DEFAULT_LABEL,
   platform: { os: "linux", arch: "x64" },
   // A matching version, since a mismatch adds an update banner a typical user never sees.
   serverVersion: APP_VERSION,
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-  capabilities: {
-    repositoryIdentity: true,
-    sideChats: true,
-    freshContext: true,
-    fileAttachments: { maxUploadBytes: 10_000_000 },
-  },
+  capabilities: DEFAULT_CAPABILITIES as Record<string, unknown>,
 };
 const auth = {
   policy: "loopback-browser",
@@ -601,9 +603,9 @@ globalThis.fetch = (input, init) =>
   "/.well-known/t3/environment"
     ? firstInstall.then(() => globalThis.fetch(input, init))
     : realFetch(input, init);
-const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
-  Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
-);
+const encodeDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor);
+const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
+const encodedDescriptor = () => encodeDescriptor(decodeDescriptor(descriptor));
 
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
@@ -612,6 +614,10 @@ export function installFakeEnvironment(
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    /** The machine's name and the default project's, where a screenshot shows them. */
+    readonly names?: { readonly machine: string; readonly project: string };
+    /** Capabilities the environment offers beyond the usual ones. */
+    readonly capabilities?: Record<string, unknown>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -621,6 +627,8 @@ export function installFakeEnvironment(
   },
 ): Disposable {
   threads = fixtures;
+  descriptor.label = options?.names?.machine ?? DEFAULT_LABEL;
+  descriptor.capabilities = { ...DEFAULT_CAPABILITIES, ...options?.capabilities };
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -634,7 +642,7 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    options?.names ? { ...project, title: options.names.project } : project,
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       workspaceRoot: `/workspace/${extra.title}`,
@@ -646,7 +654,7 @@ export function installFakeEnvironment(
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
-    if (url.pathname === "/.well-known/t3/environment") return json(encodedDescriptor);
+    if (url.pathname === "/.well-known/t3/environment") return json(encodedDescriptor());
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,

@@ -482,6 +482,17 @@ The mobile app has its own layered layout rule (router, workspace shell, feature
 a feature screen never asks its width or platform). It is T3's and covers no Banneret page
 [docs/internals/11_mobile-layout.md:1-44] [docs/internals/12_mobile-navigation.md:1-20].
 
+### Design mockups (development only)
+
+A mockup of a new screen is drawn by the app itself, so it looks like the app. `T3CODE_MOCKUPS=1 vp dev` in
+`apps/web` serves `/__mockups/<screen>?state=<state>&theme=light|dark`: the real shell and pages boot against an
+in-memory environment with sample data, and no server runs. A build never includes it
+[apps/web/src/banneret/mockupsEntry.ts:17]. The screens and their states are listed in [apps/web/mockups/manifest.ts:17], and
+`node mockups/capture.ts <folder>` screenshots them and writes a review page.
+
+The new pieces a mockup shows live in `apps/web/src/banneret/`, where the feature will use them. No product route
+renders them until their screen is approved.
+
 ## Interactions
 
 | Store (this device) | Key                              | Holds                                                                                     | Source                                                          |
