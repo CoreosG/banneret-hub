@@ -13,6 +13,7 @@ import claude from "../../../../../packages/banneret-plugin-kit/src/providerProf
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as SessionSettings from "../instructions/sessionSettings.ts";
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   hasCompanyEntry,
@@ -202,6 +203,10 @@ const codexGuard = Layer.effect(
 );
 
 export const layer = Layer.merge(
-  claudeGuard.pipe(Layer.provide(ClaudeAdapterV2.layerQueryRunner)),
+  claudeGuard.pipe(
+    Layer.provide(
+      SessionSettings.claudeLayer.pipe(Layer.provide(ClaudeAdapterV2.layerQueryRunner)),
+    ),
+  ),
   codexGuard.pipe(Layer.provide(CodexAdapterV2.layerAppServerClientFactory)),
 );

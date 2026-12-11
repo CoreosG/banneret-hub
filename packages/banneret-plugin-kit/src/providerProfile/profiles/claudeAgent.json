@@ -66,6 +66,20 @@
       "from": ["memory-page"],
       "note": "Ignored in project and local settings. Before 2.1.285 the plugin id was agents-md@builtin."
     },
+    "hubSessionSettings": {
+      "value": {
+        "pluginConfigs": {
+          "cc-plugin-agents-md@builtin": {
+            "options": { "instructionFiles": "claude-md-and-agents-md" }
+          },
+          "agents-md@builtin": {
+            "options": { "instructionFiles": "claude-md-and-agents-md" }
+          }
+        }
+      },
+      "from": ["memory-page"],
+      "note": "Both plugin ids, because the id changed in 2.1.285. Measured with 2.1.337: AGENTS.md and .claude/AGENTS.md are read after the CLAUDE.md files, in folders below too. Before 2.1.277 the setting does nothing."
+    },
     "homeFolder": {
       "value": {
         "path": "~/.claude",

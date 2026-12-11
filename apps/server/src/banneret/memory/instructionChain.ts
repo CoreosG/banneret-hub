@@ -12,6 +12,7 @@ import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/
 import { instructionLevels } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/levels.ts";
 import { resolveInstructions } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/resolve.ts";
 import type { ProviderProfile } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/schema.ts";
+import { sharedFiles } from "../instructions/pointerNote.ts";
 
 /** The open standard's file name. It belongs to no provider. */
 const standard = "AGENTS.md";
@@ -168,15 +169,52 @@ export interface ChainInput {
   readonly find?: string;
 }
 
+/**
+ * The profile as a session the Hub starts behaves: where the Hub passes a setting for it, the
+ * fallback names are read as well, after the provider's own.
+ */
+function inHubSession(profile: ProviderProfile): ProviderProfile {
+  const { instructions } = profile;
+  const { project, hubSessionSettings } = instructions;
+  const names = known(project.names);
+  const fallback = known(project.fallback);
+  if (!hubSessionSettings || !known(hubSessionSettings) || !names) return profile;
+  if (!fallback || fallback.when === "never") return profile;
+  return {
+    ...profile,
+    instructions: {
+      ...instructions,
+      project: {
+        ...project,
+        names: {
+          ...project.names,
+          value: { ...names, names: [...names.names, ...fallback.names] },
+        },
+        fallback: { ...project.fallback, value: { when: "never" } },
+      },
+    },
+  };
+}
+
 export async function instructionChain(input: ChainInput) {
-  const profile = builtInProfileData.find(({ id }) => id === input.driver);
-  if (!profile)
+  const shipped = builtInProfileData.find(({ id }) => id === input.driver);
+  if (!shipped) {
+    // Nothing is known about what it reads. These are the files the Hub's note names.
+    const pointed = input.startFolder ? await sharedFiles(input.startFolder) : [];
     return {
-      files: [] as Entry[],
+      files: pointed.map(({ path, bytes }): Entry => ({
+        path,
+        level: "project",
+        state: "onDemand",
+        bytes,
+        detail: "The Hub asks the agent to read this file.",
+      })),
       unknownLevels: [...instructionLevels],
       checks: [] as ChatInstructionCheck[],
       found: false,
     };
+  }
+  const profile = inHubSession(shipped);
   const { instructions } = profile;
   const seen = new Map<string, ReturnType<typeof look>>();
   const read = (path: string) => {

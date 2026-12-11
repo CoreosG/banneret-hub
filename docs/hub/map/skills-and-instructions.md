@@ -143,6 +143,27 @@ default, or when the catalog cannot be read, the page states its rules as before
 - The fork's own repository uses `AGENTS.md` as the source, and its `CLAUDE.md` holds only `@AGENTS.md`
   [CLAUDE.md:1].
 
+### Reaching a provider that does not read AGENTS.md
+
+A chat's agent is brought to the project's `AGENTS.md` without writing a file, as the provider's
+[profile](../../banneret/provider-profiles.md) allows.
+
+| The provider's profile                             | What the app server does                    |
+| -------------------------------------------------- | ------------------------------------------- |
+| Reads `AGENTS.md` itself (Codex, Cursor, OpenCode) | Nothing                                     |
+| Has a setting that makes it (Claude Code)          | Gives the setting to each session it starts |
+| There is no profile (any other provider)           | Adds a note that names the files            |
+
+- The setting is the profile's `hubSessionSettings`. It goes with the session, not into a settings file, so
+  sessions the person starts elsewhere do not change. Claude Code 2.1.277 or newer then reads `AGENTS.md` after its
+  `CLAUDE.md` files, in folders below too; an older one ignores the setting. A value the session already has wins,
+  and nothing is added when the launch arguments name a settings file
+  [apps/server/src/banneret/instructions/sessionSettings.ts].
+- The note lists each `AGENTS.md` with text from the repository's root down to the chat's folder (outside a
+  repository, only the folder's own) and asks the agent to read them. It holds no file text. It is added to the
+  person's message, once for each provider session and again when the list changes. A slash command and a chat run
+  outside the workspace sandbox get none [apps/server/src/banneret/instructions/pointerNote.ts].
+
 ### What this chat follows
 
 One read, `memory.chatFollows {threadId}`, answers what a chat's agent is told to follow, in order. Only the person
@@ -153,7 +174,8 @@ shows it yet.
 1. **Instruction files** the chat's provider reads for the chat's folder, from its
    [profile](../../banneret/provider-profiles.md): the organization's file, the personal files, then project files
    in the provider's order (outermost or nearest folder first). Imported files follow the file that imports them;
-   rule folders follow their level.
+   rule folders follow their level. The list counts the
+   [setting each session gets](#reaching-a-provider-that-does-not-read-agentsmd).
 2. **Memory rules**: the confirmed rules of the note boxes the chat reads, in the order the index sends them, then
    path rules. It also says whether the Hub asked the provider's own memory to stay off.
 3. **Company rules**, in a company workspace: the relay's tool and memory policy, and whether a loaded file sends
@@ -165,7 +187,7 @@ shows it yet.
 | `cut`       | Over the provider's size limit: only its start is read     |
 | `skipped`   | Over the limit: not read                                   |
 | `empty`     | Picked, but holds nothing                                  |
-| `onDemand`  | A rule file that is not read at the start                  |
+| `onDemand`  | Not read at the start: a rule file, or one a note names    |
 | `notLoaded` | On disk, but this provider does not read it from here      |
 | `unknown`   | The profile cannot say. The level is also named as unknown |
 
@@ -180,7 +202,7 @@ Read-only checks on any machine:
 | `remote`           | A project setting names a web address, which the Hub does not fetch               |
 
 - A provider whose profile lacks a fact gets less: its files show as `unknown`. A provider with no profile shows
-  none.
+  only the `AGENTS.md` files the added note names.
 - Cursor in a personal workspace reads instruction files only in a chat with full access, as upstream T3 does;
   otherwise each one shows as `notLoaded`.
 - Cursor in a company workspace reads none itself, with full access or without: the Hub gives its SDK no `project`
@@ -344,8 +366,8 @@ untracked files only is applied and undone like the personal one. The rules are 
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
-- A provider that neither reads `AGENTS.md` nor imports files gets no help with a
-  [project's instructions](#a-projects-files). See
+- The app server does not write the [`AGENTS.md` setting](#reaching-a-provider-that-does-not-read-agentsmd) into a
+  provider's own settings, and sends no instructions through a hook. See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
 - **What this chat follows** has no screen, and nothing compares it with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
