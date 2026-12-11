@@ -479,9 +479,9 @@ it.live("the actual routes preserve their authorization after HTTP dispatch", ()
       ),
     );
     const routes = Layer.merge(apiRoutes, DeviceHubProxy.layer);
-    const handler = yield* HttpRouter.toHttpEffect(routes.pipe(Layer.provide(httpRoutes))).pipe(
-      Effect.provide(auth),
-    );
+    const handler = yield* HttpRouter.toHttpEffect(
+      routes.pipe(Layer.provide(httpRoutes.pipe(Layer.provide(layerMemory)))),
+    ).pipe(Effect.provide(auth));
     const request = (path: string, init?: RequestInit) =>
       handler.pipe(
         Effect.catch((error) =>

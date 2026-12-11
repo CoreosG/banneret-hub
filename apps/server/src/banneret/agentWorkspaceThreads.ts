@@ -1,5 +1,10 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-import { isPrivateThread, publicThread, relocatingCommands } from "./chat/recipeSetupPrivacy.ts";
+import {
+  isPrivateThread,
+  makePersonaDelegates,
+  publicThread,
+  relocatingCommands,
+} from "./chat/recipeSetupPrivacy.ts";
 import {
   DEFAULT_WORKSPACE_LABEL,
   linkOriginIsFenced,
@@ -116,6 +121,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     );
   const { reach: peerReach, grantedSender } = yield* makePeerReach;
   const sql = yield* SqlClient;
+  const delegatesOf = yield* makePersonaDelegates;
   const config = yield* ServerConfig;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
@@ -416,10 +422,17 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const unlimited = linkOf(caller) === undefined && !cli && (yield* noWorkspaces);
     if (owner || unlimited || (yield* reachesEveryWorkspace(caller))) {
       const owners = yield* scratchOwners;
-      if (Option.isSome(owners))
+      if (Option.isSome(owners)) {
+        const delegates = yield* delegatesOf([...new Set(items.flat())]);
         return items.map((ids) =>
-          ids.every((id) => owners.value[id] !== UNASSIGNED_SCRATCH_OWNER && !isPrivateThread(id)),
+          ids.every(
+            (id) =>
+              owners.value[id] !== UNASSIGNED_SCRATCH_OWNER &&
+              !isPrivateThread(id) &&
+              !delegates.has(id),
+          ),
         );
+      }
       const shells = yield* loadThreadShells([...new Set(items.flat())]);
       const known = new Set((yield* assigned(shells)).map((shell) => shell.id));
       return items.map((ids) => ids.every((id) => known.has(id)));

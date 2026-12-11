@@ -25,7 +25,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
-import { isPrivateThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import { makePeerReach } from "./crossWorkspacePeers.ts";
 import { UnconfirmedCaller, withheldFromDevice } from "./deviceGate.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "./deviceConfirmationRefusal.ts";
@@ -101,7 +101,8 @@ const admitLink = Effect.gen(function* () {
   const allowed = Effect.fnUntraced(
     function* (access: McpClientSession["access"], release: boolean) {
       const shell = yield* threads.getThreadShell(threadId);
-      if (!shell || shell.deletedAt !== null || (yield* unassigned).has(threadId)) return false;
+      if (!shell || !publicThread(shell) || shell.deletedAt !== null) return false;
+      if ((yield* unassigned).has(threadId)) return false;
       return yield* reach(
         { ...authenticated, access },
         shell,

@@ -9,13 +9,17 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../../config.ts";
 import { isUnconfirmedDevice, isVerifiedPersonSession } from "../personSession.ts";
 import { deviceAccessChanges, reachableByDevice, withheldFromDevice } from "../deviceGate.ts";
 import { withDeviceHttpGate } from "../deviceGateHttp.ts";
+import { personaChatsPath } from "../personas/chatsPath.ts";
 
 export class RecipeSetupOwner extends Context.Reference<Effect.Effect<boolean>>(
   "banneret/RecipeSetupOwner",
@@ -45,6 +49,75 @@ export const publicThread = (thread: {
   readonly id: string;
   readonly lineage?: { readonly rootThreadId: string } | undefined;
 }) => !isPrivateThread(thread.id) && !isPersonaChatThread(thread.lineage?.rootThreadId ?? "");
+
+/** Which of `ids` are threads a persona chat delegated to, however deep. */
+export type PersonaDelegates = (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>;
+
+/** Whether a persona chat was ever made on this Hub. True when that cannot be told. */
+const makeAnyPersonaChat = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path))
+    return Effect.succeed(true);
+  return personaChatsPath.pipe(
+    Effect.flatMap((file) => fs.value.exists(file)),
+    Effect.provideService(ServerConfig, config.value),
+    Effect.provideService(Path.Path, path.value),
+    Effect.orElseSucceed(() => true),
+  );
+});
+
+// The ids a delegated thread can have: a provider's subagent, in either form, or a delegated task.
+const delegatedThreadId = /^thread:(?:subagent|provider|delegated-task):/;
+
+/**
+ * For a caller that holds only an id: a delegated thread's lineage says whose rule covers it. A Hub
+ * with no persona chat is never asked. A lookup that fails refuses only ids a delegated thread can have.
+ */
+export const makePersonaDelegates = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const anyPersonaChat = yield* makeAnyPersonaChat;
+  // A thread's lineage never changes, so what its row said is kept. A missing row is asked again.
+  const known = new Map<string, boolean>();
+  const lookUp = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
+    const found = new Set(ids.filter((id) => known.get(id)));
+    const unknown = ids.filter((id) => !known.has(id));
+    // In batches: SQLite limits the parameters of one statement.
+    for (let start = 0; start < unknown.length; start += 500) {
+      const rows = yield* sql<{ readonly id: string; readonly delegated: number }>`
+        SELECT thread_id AS id,
+          coalesce(json_extract(payload_json, '$.lineage.rootThreadId') GLOB 'persona-chat-*', 0)
+            AS delegated
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id IN ${sql.in(unknown.slice(start, start + 500))}
+      `;
+      for (const row of rows) {
+        known.set(row.id, row.delegated === 1);
+        if (row.delegated === 1) found.add(row.id);
+      }
+    }
+    while (known.size > 5000) known.delete(known.keys().next().value!);
+    return found;
+  });
+  const delegates: PersonaDelegates = (ids) =>
+    Effect.flatMap(anyPersonaChat, (personas) =>
+      personas
+        ? lookUp(ids).pipe(
+            Effect.orElseSucceed(
+              () => new Set(ids.filter((id) => known.get(id) ?? delegatedThreadId.test(id))),
+            ),
+          )
+        : Effect.succeed(new Set<string>()),
+    );
+  return delegates;
+});
+
+/** Whether only the person may follow the thread with this id. */
+const personOnlyThread = (threadId: string, delegatesOf: PersonaDelegates) =>
+  isPrivateThread(threadId)
+    ? Effect.succeed(true)
+    : Effect.map(delegatesOf([threadId]), (delegates) => delegates.has(threadId));
 
 const methods = ORCHESTRATION_V2_WS_METHODS;
 const ownerMethods: ReadonlySet<string> = new Set([
@@ -77,16 +150,37 @@ const ownerCommands: ReadonlySet<string> = new Set([
   "queued-run.start",
 ]);
 
+const threadKey = /(?:^thread$|threadIds?$)/i;
+
 // Named RPC arguments can embed a thread reference in a command, a scope or a batch.
-function namesThread(payload: unknown, matches: (id: string) => boolean, exact: RegExp): boolean {
+function namesThread(
+  payload: unknown,
+  matches: (id: string) => boolean,
+  exact: (value: string) => boolean,
+): boolean {
   if (typeof payload === "string") return matches(payload);
   if (Array.isArray(payload)) return payload.some((entry) => namesThread(entry, matches, exact));
   if (payload === null || typeof payload !== "object") return false;
   return Object.entries(payload).some(([key, value]) => {
     if (typeof value !== "string") return namesThread(value, matches, exact);
-    return exact.test(value) || (/(?:^thread$|threadIds?$)/i.test(key) && matches(value));
+    return exact(value) || (threadKey.test(key) && matches(value));
   });
 }
+
+/** Every value in the arguments that could name a delegated thread. */
+function threadRefs(payload: unknown, named = false, refs = new Set<string>()): Set<string> {
+  if (typeof payload === "string") {
+    if (named || payload.startsWith("thread:")) refs.add(payload);
+  } else if (Array.isArray(payload)) {
+    for (const entry of payload) threadRefs(entry, named, refs);
+  } else if (payload !== null && typeof payload === "object") {
+    for (const [key, value] of Object.entries(payload))
+      threadRefs(value, threadKey.test(key), refs);
+  }
+  return refs;
+}
+
+const noDelegates: ReadonlySet<string> = new Set();
 
 // A persona chat works like any chat for its person, but it never leaves its folder or this machine.
 const relocating = /move|handoff|transfer|fork|guest|share(?!Reply)|continue|createFromThread/i;
@@ -108,9 +202,22 @@ function commandType(payload: unknown): string | undefined {
     : undefined;
 }
 
-export function setupRpcAccess(method: string, payload: unknown): "public" | "owner" | "deny" {
-  if (!namesThread(payload, isRecipeSetupThread, /^recipe-setup-[a-f0-9-]{36}$/)) {
-    if (!namesThread(payload, isPersonaChatThread, /^persona-chat-[a-f0-9-]{36}$/)) return "public";
+/** `delegates`: the persona chats' delegated threads among those the payload names. */
+export function setupRpcAccess(
+  method: string,
+  payload: unknown,
+  delegates = noDelegates,
+): "public" | "owner" | "deny" {
+  const isRecipeSetup = namesThread(payload, isRecipeSetupThread, (value) =>
+    /^recipe-setup-[a-f0-9-]{36}$/.test(value),
+  );
+  if (!isRecipeSetup) {
+    const isPersona = namesThread(
+      payload,
+      (id) => isPersonaChatThread(id) || delegates.has(id),
+      (value) => /^persona-chat-[a-f0-9-]{36}$/.test(value) || delegates.has(value),
+    );
+    if (!isPersona) return "public";
     if (method === methods.dispatchCommand)
       return relocatingCommands.has(commandType(payload) ?? "") ? "deny" : "owner";
     return relocating.test(method) ? "deny" : "owner";
@@ -179,6 +286,7 @@ export const visibleSnapshot = <
 
 function filterSetupShell(
   owner: Effect.Effect<boolean>,
+  delegatesOf: PersonaDelegates,
   item: OrchestrationV2ShellStreamItem,
 ): Effect.Effect<ReadonlyArray<OrchestrationV2ShellStreamItem>> {
   const keep = Effect.fnUntraced(function* (
@@ -197,42 +305,49 @@ function filterSetupShell(
     case "thread.updated":
       return keep(!publicThread(item.thread), threadPlace(item.thread));
     case "thread.patched":
-      return keep(isPrivateThread(item.threadId), { threadId: item.threadId });
+      return Effect.flatMap(personOnlyThread(item.threadId, delegatesOf), (personOnly) =>
+        keep(personOnly, { threadId: item.threadId }),
+      );
     case "project.updated":
       return keep(false, { projectId: item.project.id });
     // A removal carries only an id, and a removed thread can no longer be placed.
     case "thread.removed":
-      return keep(isPrivateThread(item.threadId));
+      return Effect.flatMap(personOnlyThread(item.threadId, delegatesOf), (personOnly) =>
+        keep(personOnly),
+      );
     default:
       return Effect.succeed([item]);
   }
 }
 
-export function guardSetupRpc<A, E, R>(
+// Untraced: it runs before every RPC, which has its own span.
+export const guardSetupRpc = Effect.fnUntraced(function* <A, E, R>(
   method: string,
   payload: unknown,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | EnvironmentAuthorizationError, R> {
-  const access = setupRpcAccess(method, payload);
-  if (access === "public") return effect;
-  return Effect.gen(function* () {
-    const owner = yield* RecipeSetupOwner;
-    if (access !== "owner" || !(yield* owner)) {
-      return yield* new EnvironmentAuthorizationError({
-        message: "This chat is private.",
-        requiredScope: AuthOrchestrationReadScope,
-      });
-    }
-    return yield* effect;
-  });
-}
+  delegatesOf: PersonaDelegates,
+) {
+  const refs = [...threadRefs(payload)];
+  const delegates = refs.length > 0 ? yield* delegatesOf(refs) : noDelegates;
+  const access = setupRpcAccess(method, payload, delegates);
+  if (access === "public") return yield* effect;
+  const owner = yield* RecipeSetupOwner;
+  if (access !== "owner" || !(yield* owner)) {
+    return yield* new EnvironmentAuthorizationError({
+      message: "This chat is private.",
+      requiredScope: AuthOrchestrationReadScope,
+    });
+  }
+  return yield* effect;
+});
 
 export function onlySetupOwnerShell<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
   owner: Effect.Effect<boolean>,
+  delegatesOf: PersonaDelegates,
 ) {
   const filtered = stream.pipe(
-    Stream.mapEffect((item) => filterSetupShell(owner, item)),
+    Stream.mapEffect((item) => filterSetupShell(owner, delegatesOf, item)),
     Stream.flatMap(Stream.fromIterable),
   );
   // The app reloads its list when told to: company work appears after the code, and leaves a
@@ -258,7 +373,7 @@ export function onlySetupOwnerSnapshot<
 const setupRequestUrl = (url: string) =>
   new URL(url.startsWith("/") ? "http://localhost" + url : url, "http://localhost");
 
-function setupHttpAccess(requestUrl: string): "public" | "owner" | "deny" {
+function setupRequestNames(requestUrl: string) {
   const { pathname, searchParams } = setupRequestUrl(requestUrl);
   const parts = pathname.split("/").map((part) => {
     try {
@@ -267,8 +382,19 @@ function setupHttpAccess(requestUrl: string): "public" | "owner" | "deny" {
       return part;
     }
   });
-  const named = [...parts, ...searchParams.values()];
-  if (!named.some(isRecipeSetupThread)) return named.some(isPersonaChatThread) ? "owner" : "public";
+  const refs = threadRefs(Object.fromEntries(searchParams));
+  parts.forEach((part, index) => {
+    if (parts[index - 1] === "threads" || part.startsWith("thread:")) refs.add(part);
+  });
+  return { parts, named: [...parts, ...searchParams.values()], refs: [...refs] };
+}
+
+function setupHttpAccess(
+  { parts, named }: ReturnType<typeof setupRequestNames>,
+  delegates: ReadonlySet<string>,
+): "public" | "owner" | "deny" {
+  if (!named.some(isRecipeSetupThread))
+    return named.some((id) => isPersonaChatThread(id) || delegates.has(id)) ? "owner" : "public";
   if (
     parts[1] === "api" &&
     parts[2] === "orchestration" &&
@@ -284,23 +410,23 @@ export function withSetupHttpPrivacy<E, R>(
   request: { readonly url: string },
   owner: Effect.Effect<boolean>,
   effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+  delegatesOf: PersonaDelegates,
 ) {
-  const access = setupHttpAccess(request.url);
   const withOwner = effect.pipe(Effect.provideService(RecipeSetupOwner, owner));
-  if (access === "public") return withOwner;
-  return Effect.flatMap(access === "owner" ? owner : Effect.succeed(false), (verified) =>
-    verified
-      ? withOwner
-      : Effect.succeed(
-          HttpServerResponse.jsonUnsafe({ reason: "thread_not_found" }, { status: 404 }),
-        ),
-  );
+  return Effect.gen(function* () {
+    const names = setupRequestNames(request.url);
+    const delegates = names.refs.length > 0 ? yield* delegatesOf(names.refs) : noDelegates;
+    const access = setupHttpAccess(names, delegates);
+    if (access === "public" || (access === "owner" && (yield* owner))) return yield* withOwner;
+    return HttpServerResponse.jsonUnsafe({ reason: "thread_not_found" }, { status: 404 });
+  });
 }
 
 export const protectSetupHttp = Effect.fnUntraced(function* (
   auth: Parameters<typeof isVerifiedPersonSession>[1],
 ) {
   const config = yield* Effect.serviceOption(ServerConfig);
+  const delegatesOf = yield* makePersonaDelegates;
   return (
     request: { readonly url: string },
     session: Parameters<typeof isVerifiedPersonSession>[0],
@@ -315,11 +441,16 @@ export const protectSetupHttp = Effect.fnUntraced(function* (
         request,
         ask(isVerifiedPersonSession, false),
         withDeviceHttpGate(request, ask(isUnconfirmedDevice, true), effect),
+        delegatesOf,
       );
   };
 });
 
 export const onlySetupOwnerThread =
-  (threadId: string, owner: Effect.Effect<boolean>) =>
+  (threadId: string, owner: Effect.Effect<boolean>, delegatesOf: PersonaDelegates) =>
   <A, E, R>(stream: Stream.Stream<A, E, R>) =>
-    isPrivateThread(threadId) ? stream.pipe(Stream.takeWhileEffect(() => owner)) : stream;
+    Stream.unwrap(
+      Effect.map(personOnlyThread(threadId, delegatesOf), (personOnly) =>
+        personOnly ? stream.pipe(Stream.takeWhileEffect(() => owner)) : stream,
+      ),
+    );

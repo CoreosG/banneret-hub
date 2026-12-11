@@ -16,7 +16,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { SENDER_THREAD_HEADER } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
-import { isPrivateThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import { PeerSenderKeys, peerSenderCredential } from "./peerSenderIdentity.ts";
 
 // Only the verified-person RPC wrapper below can supply the viewer's protected credential.
@@ -56,7 +56,7 @@ const viewerSenderHeaders = Effect.fn("PeerTranscriptViewer.senderHeaders")(func
   const shell = yield* getThreadShell(ThreadId.make(binding.threadId)).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (!shell || shell.deletedAt !== null) return {};
+  if (!shell || !publicThread(shell) || shell.deletedAt !== null) return {};
   const proof = credentialFor(target, {
     environmentId: environment,
     threadId: shell.id,

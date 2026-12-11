@@ -478,7 +478,7 @@ export const makeDeliveries = Effect.gen(function* () {
     const company = yield* resolve(id);
     if (company?.relayOrigin !== relay.origin) return null;
     const t = yield* threads.getThreadShell(id);
-    return t && !t.archivedAt && !t.deletedAt ? t : null;
+    return t && publicThread(t) && !t.archivedAt && !t.deletedAt ? t : null;
   });
   const startReview = Effect.fn("Chat.startReview")(function* (relay: RelayEnrolment, id: string) {
     if (!(yield* featureEnabled("reviewRequests", relay.origin)))
