@@ -65,6 +65,9 @@ you offers the scheduled tasks left behind to be recreated or deleted, and the o
   workspace's may not, because No project there would drop its workspace.
 - Agent decision, pending review: a destination that is not an existing folder is a reserved project id with no
   folder path: No project, and a new project, whose id carries the name asked for.
+- Agent decision, pending review: the other machine's list leaves out a project that is an earlier No project
+  folder there (T3 Code's or an earlier Hub's), so No project appears once. It is hidden, not renamed: the list
+  already showed its path and it still read as a second No project.
 - Agent decision, pending review: only a Default thread is offered a new project on another machine, because the
   new project would belong to no company or Solo workspace.
 - Agent decision, pending review: a new project is offered where the person picks from the other machine's whole

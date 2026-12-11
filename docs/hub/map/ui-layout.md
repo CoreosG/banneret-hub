@@ -237,8 +237,9 @@ reconciliation loop per relay when the switch is on.
 - **No project chat titles** are generated without a project name, in an empty folder named
   `workspace`. If a generated title echoes the `No project:` picker label or that folder's name as a
   `workspace:` label, at the start or after the person's own short label, the server removes it.
-  Real project names and labels the person wrote are preserved
-  [apps/server/src/banneret/scratchTitleGeneration.ts].
+  The `workspace:` label is removed from a project thread's title too, because Claude writes every title in a
+  folder of that name. Real project names and labels the person wrote are preserved
+  [apps/server/src/banneret/scratchTitleGeneration.ts] [apps/server/src/textGeneration/ClaudeTextGeneration.ts].
 
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is

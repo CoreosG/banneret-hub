@@ -31,7 +31,8 @@ A thread in a repository with a remote goes to the project there with that repos
 repository with no remote asks you where: any project on the other machine, its **No project**, or **New project on
 `<machine>`**. Type in the list to filter it by name or folder. A new project starts with your project's name, which
 you can change, and is made in the other machine's folder for new projects. It needs a full-access link, and company
-and Solo threads are not offered it.
+and Solo threads are not offered it. If that machine also has T3 Code's old No project folder, only the real **No
+project** is listed.
 
 A thread in Default or a Solo workspace is yours: it moves to any project on your other machine that is not a
 company's, or into its **No project**, even when one of the machines has joined a company.
@@ -50,9 +51,9 @@ usual.
 A No project thread's folder is named after its first message, so its title is written in an empty, plainly named
 folder instead. Every generated title, in or out of a project, then drops words the title model copied from where it
 ran: the folder's name, a No project folder's date and id, the names of the folders the Hub and its providers run
-title models in, and hex ids. A word from the conversation is always kept, except a leading "workspace:" or
-"No project:" on a No project thread's title that you did not write that way. If nothing is left, the thread keeps
-the title it has.
+title models in, and hex ids. A word from the conversation is always kept, except a leading "workspace:", or a
+leading "No project:" on a No project thread's title, that you did not write that way. If nothing is left, the
+thread keeps the title it has.
 
 ## Delete a No project thread, or move it out
 
