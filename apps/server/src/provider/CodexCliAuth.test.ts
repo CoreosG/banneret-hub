@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,6 +14,7 @@ import { makeCodexCliAuth } from "./CodexCliAuth.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const apiKey = "sk-test-secret-value";
+const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const isAlive = (pid: number) => {
   try {
@@ -29,13 +31,17 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-login-" });
+  // The space covers quoting a `.cmd` path on Windows.
+  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3 codex-login-" });
   const log = path.join(dir, "requests.jsonl");
-  const binaryPath = path.join(dir, "codex");
+  // npm installs Codex on Windows as a `.cmd` shim, which cannot be a shell script.
+  const binaryPath = path.join(dir, windowsHost ? "codex.cmd" : "codex");
   const peer = path.join(import.meta.dirname, "testFixtures", "codexLoginMockPeer.mjs");
   yield* fileSystem.writeFileString(
     binaryPath,
-    `#!/bin/sh\nexec "${process.execPath}" "${peer}" "$@"\n`,
+    windowsHost
+      ? `@echo off\r\n"${process.execPath}" "${peer}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${peer}" "$@"\n`,
   );
   yield* fileSystem.chmod(binaryPath, 0o755);
   let changed = 0;

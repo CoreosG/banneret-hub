@@ -10,6 +10,8 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem.symlink cannot create a Windows junction.
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -514,7 +516,8 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-real-" });
       const linkParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-link-" });
       const linkedTemp = path.join(linkParent, "tmp");
-      yield* fs.symlink(realTemp, linkedTemp);
+      // A junction on Windows, which needs no symlink permission; ignored elsewhere.
+      yield* Effect.sync(() => NodeFS.symlinkSync(realTemp, linkedTemp, "junction"));
       const restoreTempDirectory = setTempDirectory(linkedTemp);
       yield* Effect.addFinalizer(() => Effect.sync(restoreTempDirectory));
       yield* withFakeCodexEnv(

@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem.symlink cannot create a Windows junction.
+import * as NodeFSP from "node:fs/promises";
+
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -45,6 +48,14 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "mcp-oauth-locks",
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
+]);
+// Windows refuses file symlinks without Developer Mode. These user-written files are copied
+// instead; Codex's own state files then stay separate for each account.
+const WINDOWS_COPIED_FILES = new Set([
+  "config.toml",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "hooks.json",
 ]);
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
@@ -160,6 +171,11 @@ export const CodexShadowHomeError = Schema.Union([
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
 
+function isSymlinkNotPermitted(error: PlatformError.PlatformError): boolean {
+  const cause = error.reason.cause;
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EPERM";
+}
+
 type LinkState =
   | {
       readonly _tag: "Missing";
@@ -256,23 +272,56 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
+  const isWindows = (yield* HostProcess.Platform) === "win32";
+  // Directory junctions need no permission, unlike every other Windows link.
+  const junction =
+    isWindows &&
+    (yield* input.fileSystem.stat(target).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    ));
+  const copied = isWindows && !junction && WINDOWS_COPIED_FILES.has(input.entryName);
+  // Marks a file as our copy, so a later setup may replace it.
+  const copyMarker = path.join(input.effectiveHomePath, `.t3-copy-${input.entryName}`);
+
+  const linkError = (cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation: "symlink",
+      path: link,
+      targetPath: target,
+      entryName: input.entryName,
+      cause,
+    });
+  const symlink = input.fileSystem.symlink(target, link);
+  const createLink = junction
+    ? Effect.tryPromise({
+        try: () => NodeFSP.symlink(target, link, "junction"),
+        catch: linkError,
+      })
+    : !isWindows
+      ? symlink.pipe(Effect.mapError(linkError))
+      : symlink.pipe(
+          Effect.andThen(input.fileSystem.remove(copyMarker, { force: true })),
+          Effect.catchIf(isSymlinkNotPermitted, () =>
+            copied
+              ? input.fileSystem
+                  .writeFileString(copyMarker, "")
+                  .pipe(Effect.andThen(input.fileSystem.copyFile(target, link)))
+              : Effect.void,
+          ),
+          Effect.mapError(linkError),
+        );
 
   if (state._tag === "NotSymlink") {
-    if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
+    const replaceable = REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName);
+    // Without file symlinks, Codex keeps its own state file here.
+    if (isWindows && !junction && !copied && !replaceable) return;
+    const ownCopy =
+      copied &&
+      (yield* input.fileSystem.exists(copyMarker).pipe(Effect.orElseSucceed(() => false)));
+    if (!replaceable && !ownCopy) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
         effectiveHomePath: input.effectiveHomePath,
@@ -306,7 +355,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       }
     }
 
-    yield* input.fileSystem.remove(link, { recursive: true }).pipe(
+    yield* input.fileSystem.remove(link, { recursive: true, force: true }).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
           new CodexShadowHomeFileSystemError({
