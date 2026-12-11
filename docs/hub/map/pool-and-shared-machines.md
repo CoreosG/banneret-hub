@@ -210,7 +210,7 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
 
 **Settings scope.** Environments uses the active workspace and selected machine. Company host controls wait for that company's Pool data. The local registration can only be removed in Default. The saved control mode is displayed as text for unverified sessions.
 
-**Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. On the rootless personal runner, unavailable sign-in mounts show a message before submission and the form offers **From this machine** when the host allows it. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
+**Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
 **Status:** Approved · 2026-12-01
 
 The host kit's `pool agent --personal HOST_FILE` and `pool cleanup --personal HOST_FILE` use a local,
@@ -221,13 +221,18 @@ The personal runner checks that Podman is rootless and its store is inside the o
 booking a separate user namespace and bridge, and verifies the bridge policy before it starts the container.
 New connections to the host, private or tailnet ranges, and non-default host routes are blocked. The owner can
 allow named routed ranges with `runner.network_allow`. If the host's routes or the policy change, the runner
-ends the booking. It opens
-configured sign-in directories without following symlinks, binds them in Podman's rootless namespace under
-the user's runtime directory, and mounts them read-only with `idmap` into the container. A runtime that
-refuses this mount fails the start. It checks the ID, image, mount
-destination, read-only flag and source device and inode before launch, on recovery and while running.
-A mismatch ends the booking and starts verified cleanup. Cleanup leaves the owner's existing account and
-approved image in place. The person controls the machine that enforces the limits.
+ends the booking.
+
+A personal sandbox gets a copy of each configured sign-in, because rootless Podman cannot mount the owner's
+folder into the sandbox's separate user namespace. From each folder in `runner.sign_ins`, opened without
+following symlinks, the runner copies only the provider's sign-in file (`.credentials.json` for Claude,
+`auth.json` for Codex; Cursor's is not copied yet) into an owner-only folder under the user's runtime
+directory, and mounts that copy read-only. The sandbox never runs under the owner's user ID. A missing sign-in is reported on the
+booking card. The copy is taken at start, so a sign-in refreshed later reaches the next booking. The runner
+checks the ID, image, mount destination, read-only flag, and the identity of the source folder and the copy
+before launch, on recovery and while running. A mismatch ends the booking and starts verified cleanup.
+Cleanup deletes the copy and leaves the owner's existing account and approved image in place. The person
+controls the machine that enforces the limits. [sandbox.py](../../../scripts/banneret/pool/sandbox.py)
 
 ### Seats
 
@@ -567,7 +572,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [apps/web/src/banneret/PoolPage.tsx:101-104] [apps/web/src/banneret/PoolFounderPage.tsx:27] → no PRD.
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- A sandbox on a personal host gets no sign-ins → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
+- Sign-ins in a sandbox on a personal host have not run on a real host, and Cursor's is not copied →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3.
 - In a narrow window the outside chat's header cuts its second line short, which can cut the connection sentence →
   [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) O12.
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.

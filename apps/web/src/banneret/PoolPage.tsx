@@ -250,8 +250,6 @@ function PersonalHostCard({
         enabled={enabled && host.reporting && (local !== undefined || (person && reading !== null))}
         canChooseMode={person}
         personalLabel={label}
-        signInsUnavailable={(local ?? reading)?.signInsUnavailable ?? false}
-        checkingSignIns={!local && !reading}
         hideBookingForm={removed}
         request={
           local ? (action) => enrolmentRpc.personalBooking(target.environmentId, action) : undefined
