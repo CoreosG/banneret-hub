@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
+import { installMachinePolicyGate } from "../machinePolicyGate.ts";
 import { readCaptureSettings } from "./captureSettings.ts";
 import { defaultNoteFade, noteFadeFor } from "./noteFade.ts";
 import {
@@ -362,6 +363,52 @@ it.effect("a held entry stops the work before anything is asked or recorded", ()
     expect(result).toBeUndefined();
     expect(state.calls).toEqual([]);
     expect((yield* memoryModelsView(thread)).warning).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("no chat text goes to a provider the company's signed policy refuses", () =>
+  Effect.gen(function* () {
+    const state: FakeState = {
+      down: new Set(),
+      own: "claude",
+      ownModel: "haiku",
+      calls: [],
+      answer: [0],
+    };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "claude", b: "claude", own: "claude" }));
+    const refused = new Set(["a"]);
+    const refusal = (id: string) => (refused.has(id) ? "Acme refuses it." : null);
+    yield* installMachinePolicyGate({
+      turn: ({ modelSelection }) => Effect.succeed(refusal(modelSelection.instanceId)),
+      text: () => Effect.succeed(refusal),
+      layoutCommands: () => Effect.succeed(null),
+    });
+    const askFor = (chat: ThreadId | undefined) =>
+      withMemoryModel(chat, (ask, e) =>
+        ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+      );
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "small")],
+      sameProviderOnly: false,
+    });
+    yield* askFor(thread);
+    expect(state.calls).toEqual(["b"]);
+    const view = yield* memoryModelsView(thread);
+    expect(view.entries.map((e) => [e.status, e.reason])).toEqual([
+      ["skipped", "Acme refuses it."],
+      ["active", null],
+    ]);
+    expect(view.lastFallback).toBeNull();
+
+    refused.add("b");
+    expect(yield* askFor(thread)).toBeUndefined();
+    // Work that names no chat is held to it too.
+    expect(yield* askFor(undefined)).toBeUndefined();
+    // With no list, so is the small model of the chat's own provider.
+    refused.add("own");
+    yield* setMemoryModels({ entries: [], sameProviderOnly: true });
+    expect(yield* askFor(thread)).toBeUndefined();
+    expect(state.calls).toEqual(["b"]);
   }).pipe(Effect.scoped, Effect.provide(layers)),
 );
 

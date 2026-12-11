@@ -748,6 +748,9 @@ finding repeats when candidates are raised, [model capture](#model-capture) and 
 - With no entry listed, the shipped entry runs: the small text model of the provider whose chat is read. It
   sends no chat text to a provider that has not seen it.
 - Same provider only is judged against the provider whose turns are read.
+- An entry whose provider a company's [signed machine policy](safety.md) refuses in the chat's workspace is
+  skipped for that chat and shows the policy's message. The shipped entry is held to the same limit. With no
+  allowed entry, the work is skipped.
 - An entry is a provider instance or a model API from Settings → Providers
   [apps/server/src/banneret/memory/memoryModelAccess.ts]. A model API counts as remote.
 - The [workflow review](#workflow-review) does not use the list.
