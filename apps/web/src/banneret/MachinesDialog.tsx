@@ -211,8 +211,8 @@ function CompanyMachines(props: {
   const stopped = machineListBlock(view?.health);
   // An unreachable relay has its own words, in the rows and in place of the list.
   const block = unreachable ? null : stopped;
-  // Where the relay may still list them, only a list that failed says why.
-  const refusal = block?.mayStillList && (items !== null || error === null) ? null : block;
+  // Where the relay may still list them, only a read that failed says why.
+  const refusal = block?.mayStillList && error === null ? null : block;
 
   const showFirstPage = (result: Awaited<ReturnType<typeof enrolmentRpc.machines>>) => {
     if (result.ok) {

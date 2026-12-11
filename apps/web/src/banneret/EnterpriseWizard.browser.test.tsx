@@ -827,6 +827,14 @@ describe("EnterpriseWizard", () => {
     await expect
       .element(page.getByText(/Company machines can't be listed/))
       .not.toBeInTheDocument();
+
+    // A new state reads the list again. When that read fails, the old rows stay and the panel says why.
+    server.spies.machines.mockResolvedValue({ ok: false, message: "Forbidden." });
+    await server.setView({ ...refused, health: "forbidden" });
+    await expect
+      .element(page.getByText("This list can't be updated: the relay does not allow this machine."))
+      .toBeVisible();
+    await expect.element(page.getByText("ada-example · laptop · ada · Connected")).toBeVisible();
   });
 
   it("lets a stuck setup be cancelled or forgotten, and shows why it is stuck", async () => {
