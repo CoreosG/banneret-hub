@@ -1,4 +1,4 @@
-import type { ChatFollows, ChatInstructionFile } from "@t3tools/contracts";
+import { type ChatFollows, type ChatInstructionFile, ProviderDriverKind } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import {
   companyToolLine,
@@ -16,7 +16,7 @@ const file = (patch: Partial<ChatInstructionFile>): ChatInstructionFile => ({
 });
 
 const follows = (patch: Partial<ChatFollows> = {}): ChatFollows => ({
-  provider: { driver: "someDriver", name: "Some Agent", profile: true },
+  provider: { driver: ProviderDriverKind.make("someDriver"), name: "Some Agent", profile: true },
   startFolder: "/repo",
   files: [],
   unknownLevels: [],
