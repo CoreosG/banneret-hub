@@ -32,6 +32,7 @@ import {
   differingRelayLabel,
   forgetNotice,
   machineEnrolment,
+  machineListBlock,
   machineStatus,
   peerUpdateMessage,
 } from "./enterprise.logic";
@@ -207,6 +208,11 @@ function CompanyMachines(props: {
   // True from the moment the relay drops until a list read after it came back has landed.
   const [outdated, setOutdated] = useState(false);
   if (unreachable && !outdated) setOutdated(true);
+  const stopped = machineListBlock(view?.health);
+  // An unreachable relay has its own words, in the rows and in place of the list.
+  const block = unreachable ? null : stopped;
+  // Where the relay may still list them, only a read that failed says why.
+  const refusal = block?.mayStillList && error === null ? null : block;
 
   const showFirstPage = (result: Awaited<ReturnType<typeof enrolmentRpc.machines>>) => {
     if (result.ok) {
@@ -217,9 +223,9 @@ function CompanyMachines(props: {
     } else setError(result.message);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens, and again when the relay comes back
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's machine list through the server when the panel opens, and again when what stops the list changes or clears
   useEffect(() => {
-    if (unreachable) return;
+    if (stopped === machineListBlock("unreachable")) return;
     let current = true;
     void enrolmentRpc.machines({ environmentId, relayOrigin: props.origin }).then((result) => {
       if (!current) return;
@@ -233,7 +239,7 @@ function CompanyMachines(props: {
     return () => {
       current = false;
     };
-  }, [environmentId, props.origin, unreachable]);
+  }, [environmentId, props.origin, stopped]);
 
   const loadMore = async () => {
     if (nextCursor === null) return;
@@ -261,12 +267,20 @@ function CompanyMachines(props: {
           {error}
         </p>
       ) : null}
-      {items === null ? (
-        <p className="text-muted-foreground text-sm">
-          {unreachable
-            ? "The relay is unreachable. The list loads when it answers again."
-            : "Loading…"}
+      {refusal ? (
+        <p role="status" className="mb-2 text-muted-foreground text-sm">
+          {items === null ? "Company machines can't be listed" : "This list can't be updated"}:{" "}
+          {refusal.reason}.
         </p>
+      ) : null}
+      {items === null ? (
+        refusal ? null : (
+          <p className="text-muted-foreground text-sm">
+            {unreachable
+              ? "The relay is unreachable. The list loads when it answers again."
+              : "Loading…"}
+          </p>
+        )
       ) : (
         <ul aria-label="Machines" className="flex flex-col rounded-md border">
           {items

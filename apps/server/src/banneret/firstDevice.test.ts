@@ -264,8 +264,8 @@ it.effect("publishes an update to a different session already listening", () =>
     expect(yield* submitFirstDevice(sessions, challenge.id, code)).toBe("confirmed");
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(listening)).toEqual([
-      { firstDeviceAvailable: true, confirmedAt: null, challenge: null },
-      { firstDeviceAvailable: false, confirmedAt: 0, challenge: null },
+      { firstDeviceAvailable: true, confirmedAt: null, challenge: null, unconfirmed: true },
+      { firstDeviceAvailable: false, confirmedAt: 0, challenge: null, unconfirmed: true },
     ]);
   }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
@@ -306,8 +306,8 @@ it.effect("reopens after the last confirmation expires and appends the next audi
     yield* Deferred.await(subscribed);
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(listening)).toEqual([
-      { firstDeviceAvailable: false, confirmedAt: 0, challenge: null },
-      { firstDeviceAvailable: true, confirmedAt: null, challenge: null },
+      { firstDeviceAvailable: false, confirmedAt: 0, challenge: null, unconfirmed: true },
+      { firstDeviceAvailable: true, confirmedAt: null, challenge: null, unconfirmed: true },
     ]);
     expect(
       (yield* personDevicesHandler(caller, auth)({ action: "list" })).firstDeviceAvailable,

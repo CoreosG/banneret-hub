@@ -185,6 +185,25 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
   );
+
+  it.effect("runs a persona chat in Supervised, whatever mode it shows", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({
+        now: yield* DateTime.now,
+        worktreePath: "/work",
+        runtimeMode: "full-access",
+      });
+      const resolved = yield* policy.resolve({
+        thread: {
+          ...thread,
+          id: ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000000"),
+        },
+        modelSelection,
+      });
+      assert.equal(resolved.runtimeMode, "approval-required");
+    }),
+  );
 });
 
 it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {

@@ -23,6 +23,7 @@ import {
   toRecipeRun,
   type RunRow,
 } from "./RecipeRuns.ts";
+import { OUTPUT_NOT_KEPT } from "../safety/heldOriginals.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
 import { makeRecipes, type RecipeRow } from "./Recipes.ts";
@@ -838,6 +839,46 @@ it.effect("a run that ends with no result says so, and its ask ends unanswered",
         state: "failed",
         reason: "no_result",
       });
+    }),
+  );
+});
+
+// The stored result is masked and a restart dropped the original, so there is nothing true to post.
+it.effect("posts no result that held a secret once a restart lost it, and says why", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* (yield* makeRecipes).put(recipe(), {
+        memoryBoxes: [],
+        skills: [],
+        files: [],
+        reportTo: { kind: "main" },
+      });
+      const reports: string[] = [];
+      const runs = yield* makeRecipeRuns(
+        () => Effect.succeed(origin),
+        () => Effect.undefined,
+        {
+          load: () => Effect.succeed({ files: [] }),
+          report: (input) => Effect.sync(() => void reports.push(input.text)),
+        },
+      );
+      yield* invokeWith(runs, relayOf([]), delivery({}, true));
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "The key is [masked].", keep: false }, masked: true },
+      });
+      const calls: Array<{ method: string; path: string; body: any }> = [];
+      yield* runs.reconcile(relayOf(calls));
+      yield* runs.reconcile(relayOf(calls));
+      expect(calls.map((call) => [call.path, call.body.reason])).toEqual([
+        ["asks/a1/answer", "no_result"],
+      ]);
+      expect(reports).toEqual([OUTPUT_NOT_KEPT]);
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({ state: "failed" });
     }),
   );
 });

@@ -15,6 +15,8 @@ Approved PRD · 2026-12-01. Partly built.
   the holder turns on **Auto-post reports** for that duty, survives a restart and is posted once; a run stops when
   its duty ends. R25 is partly built: a run may use its provider's subagents on the holder's machine.
 - A persona uses only a [short list of the Hub's tools](../map/orchestrators.md#tools-a-persona-may-use).
+- R8 is built as far as each provider allows: [what a persona is held to](../map/orchestrators.md#what-a-persona-is-held-to).
+  Claude holds all of it; the others have named gaps, which the persona is told to state.
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
   personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
@@ -42,6 +44,17 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: a personal chat receives the bundle as `AGENTS.md`, `CLAUDE.md` and skill files in
   its own folder, plus one pointer line, so it works with every provider without changing a system prompt.
 - Agent decision, pending review: the audit log (R13) gets the tool's name only, never its input or output.
+- Agent decision, pending review (FABLE): every persona turn is supervised, whatever mode the chat shows. The
+  provider's own tools are not removed, because a bundle's tool list has no names for them; the list still limits the
+  Banneret tools and what the relay accepts as the persona.
+- Agent decision, pending review (FABLE): where a provider has no way to narrow something, the persona runs there
+  anyway and its instructions say what is not limited, instead of the Hub refusing that provider.
+- Agent decision, pending review (FABLE): on Cursor and Grok Build a persona only reads, because their SDK cannot
+  ask the person before a command or a file change.
+- Agent decision, pending review (FABLE): a subagent or fork of a persona chat is held like the chat itself, and gets
+  none of its bundle's tools. Its turns are not admitted by the relay one by one.
+- Agent decision, pending review (FABLE): on Claude a persona loads none of the person's settings except what sign-in
+  needs, and loses the tools that reach other sessions or schedule work.
 - Agent decision, pending review: a subagent thread's tool calls are recorded under its persona chat's relay
   session, and starting a subagent is recorded as a call named `subagent`.
 - Agent decision, pending review: each audit call carries an id, a hash of the Hub's own id for the call, and the
@@ -53,8 +66,6 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: the Hub keeps at most 1,000 unsent audit calls for each company and drops the
   oldest beyond that.
 - Agent decision, pending review: search shows a persona chat to exactly the sessions whose thread list shows it.
-- Agent decision, pending review: the provider's own tools run under the chat's permission mode; the bundle's tool
-  list limits the Banneret tools and what the relay accepts as the persona.
 - Agent decision, pending review: a personal chat gets no Hub memory at all, and cannot be forked, moved, handed off
   or shared.
 - Agent decision, pending review: every persona action that changes something needs a verified person, including

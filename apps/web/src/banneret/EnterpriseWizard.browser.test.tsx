@@ -795,6 +795,48 @@ describe("EnterpriseWizard", () => {
     await expect.element(row("Not heard from")).toBeVisible();
   });
 
+  it("says why a refusing relay lists no machines, and lists them once it stops", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    const list = server.spies.machines.getMockImplementation()!;
+    server.spies.machines.mockResolvedValue({ ok: false, message: "Refused." });
+    await using _screen = await render(<Harness />);
+    server.serverWritesWorkspace();
+    const refused: BanneretEnrolmentView = {
+      state: "configured",
+      workspaceId: WORKSPACE_ID,
+      relayOrigin: ORIGIN,
+      displayName: "Example Company",
+      machineId: "m_1",
+      label: "Ada laptop",
+      health: "refused",
+    };
+    await server.setView(refused);
+    await act(() => openWorkspaceDialog({ kind: "machines", origin: ORIGIN }));
+    await expect
+      .element(page.getByText("Company machines can't be listed: the relay refused this machine."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("dialog").getByText("Loading…", { exact: true }))
+      .not.toBeInTheDocument();
+
+    server.spies.machines.mockImplementation(list);
+    await server.setView({ ...refused, health: "healthy" });
+    await expect.element(page.getByText("ada-example · laptop · ada · Connected")).toBeVisible();
+    await expect
+      .element(page.getByText(/Company machines can't be listed/))
+      .not.toBeInTheDocument();
+
+    // A new state reads the list again. When that read fails, the old rows stay and the panel says why.
+    server.spies.machines.mockResolvedValue({ ok: false, message: "Forbidden." });
+    await server.setView({ ...refused, health: "forbidden" });
+    await expect
+      .element(page.getByText("This list can't be updated: the relay does not allow this machine."))
+      .toBeVisible();
+    await expect.element(page.getByText("ada-example · laptop · ada · Connected")).toBeVisible();
+  });
+
   it("lets a stuck setup be cancelled or forgotten, and shows why it is stuck", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

@@ -89,14 +89,22 @@ export function measureRestingComposerControls(
   const separatorAndGapWidth = separatorWidth > 0 ? separatorWidth + gap : 0;
   const blocks = Array.from(controls.querySelectorAll<HTMLElement>("[data-resting-block]"));
   const widths = blocks.map(controlBlockWidths);
+  // Banneret Hub: the fork's chips never move to the overflow menu, so they count as fixed, at the
+  // width of their icons. Their labels are added only when there is room.
+  const chips = controls.querySelector<HTMLElement>("[data-composer-fixed-controls]");
+  const chipWidths = chips && elementOuterWidth(chips) > 0 ? controlBlockWidths(chips) : null;
+  const chipsAndGapWidth = chipWidths ? chipWidths.iconOnly + gap : 0;
   return {
     gap,
+    fixedLabelsWidth: chipWidths ? chipWidths.natural - chipWidths.iconOnly : 0,
     naturalFixedWidth:
       (picker ? providerModelPickerNaturalWidth(picker) : elementOuterWidth(leadingControl)) +
-      separatorAndGapWidth,
+      separatorAndGapWidth +
+      chipsAndGapWidth,
     minimumFixedWidth:
       (picker ? providerModelPickerMinimumWidth(picker) : elementOuterWidth(leadingControl)) +
-      separatorAndGapWidth,
+      separatorAndGapWidth +
+      chipsAndGapWidth,
     blockWidths: widths.map((width) => width.natural),
     iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
     overflowWidth: overflow ? elementOuterWidth(overflow) : 0,

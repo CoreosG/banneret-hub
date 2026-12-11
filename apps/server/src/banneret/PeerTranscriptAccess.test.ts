@@ -39,6 +39,8 @@ import * as LinkThreadHttp from "./peerTranscriptHttp.ts";
 import { installPeerTranscriptViewer } from "./peerTranscriptViewer.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { updatePersonDevices } from "./personDeviceStore.ts";
+import { ServerConfig } from "../config.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   crossWorkspaceGrants: true,
@@ -136,8 +138,16 @@ const fixture = Effect.fnUntraced(function* (access: "full-access" | "read-only"
   ).pipe(Effect.map((value) => Buffer.from(value).toString("base64url")));
   incoming.push({ sessionId, threadId: sender, digest });
   const { token } = yield* links.resolve(box.environmentId);
+  // The person confirmed the linked machine on the box; `unconfirm` takes that back.
+  const setConfirmed = (confirmed: ReadonlyArray<string>) =>
+    updatePersonDevices((state) =>
+      Effect.succeed({ next: { ...state, confirmed }, value: undefined }),
+    ).pipe(Effect.provideService(ServerConfig, peer.config));
+  yield* setConfirmed([sessionId]);
 
-  return { peer, linking, token, sessionId, grants, owner, served, disableNextRead };
+  const unconfirm = setConfirmed([]);
+
+  return { peer, linking, token, sessionId, grants, owner, served, disableNextRead, unconfirm };
 });
 
 const paths = [
@@ -225,6 +235,20 @@ it.effect(
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
       withCompanyPolicy,
     ),
+);
+
+it.effect("serves a linked machine nobody confirmed no company transcript", () =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, owner, served, unconfirm } = yield* fixture();
+    yield* Ref.set(owner, sessionId);
+    yield* unconfirm;
+    expect(yield* codes(peer.url, token, {})).toEqual([403, 403, 403]);
+    expect(yield* Ref.get(served)).toBe(0);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+    withCompanyPolicy,
+  ),
 );
 
 it.effect("a Read only link can read transcripts only for threads it started", () =>

@@ -4,6 +4,7 @@ import {
   BANNERET_MACHINE_LABEL_PATTERN,
   type BanneretEnrolmentMachine,
   type BanneretEnrolmentView,
+  type BanneretRelayHealth,
   type BanneretRelayMachine,
   type BanneretWorkspace,
 } from "@t3tools/contracts";
@@ -252,6 +253,53 @@ export function joinLine(view: BanneretEnrolmentView): EnrolmentLine {
       }
       return healthLine(view);
   }
+}
+
+// `mayStillList`: the state can come from one call, so the relay may still answer with the machines.
+const MACHINE_LIST_BLOCKS = {
+  unreachable: { summary: "Relay unreachable", reason: "relay unreachable", mayStillList: false },
+  refused: {
+    summary: "Machine refused",
+    reason: "the relay refused this machine",
+    mayStillList: false,
+  },
+  forbidden: {
+    summary: "Not allowed",
+    reason: "the relay does not allow this machine",
+    mayStillList: true,
+  },
+  clock_wrong: {
+    summary: "Clock is off",
+    reason: "this machine's clock is off",
+    mayStillList: false,
+  },
+  unknown_machine: {
+    summary: "Machine unknown",
+    reason: "the relay no longer knows this machine",
+    mayStillList: false,
+  },
+  invalid_reply: {
+    summary: "Versions differ",
+    reason: "the relay's answers don't match this version of Banneret Hub",
+    mayStillList: true,
+  },
+  invalid_capabilities: {
+    summary: "Settings unverified",
+    reason: "the relay's settings could not be verified",
+    mayStillList: true,
+  },
+} as const;
+
+export type MachineListBlock = (typeof MACHINE_LIST_BLOCKS)[keyof typeof MACHINE_LIST_BLOCKS];
+
+/**
+ * Why the relay may list no company machines, for the health states that stop it; null for the rest.
+ * `summary` is for a folded section's header. The same state answers with the same object.
+ */
+export function machineListBlock(health: BanneretRelayHealth | undefined): MachineListBlock | null {
+  return health !== undefined && health in MACHINE_LIST_BLOCKS
+    ? MACHINE_LIST_BLOCKS[health as keyof typeof MACHINE_LIST_BLOCKS]
+    : null;
 }
 
 /** The line for the run-time health of an approved or configured enrolment. */

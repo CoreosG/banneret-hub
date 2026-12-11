@@ -74,6 +74,7 @@ function ThreadHandoffDialog({
     false,
     chosen?.projectChoices,
     chosen?.label,
+    chosen?.projectChoicesComplete,
   );
 
   // The move outlasts the dialog: the thread's own notice shows how it goes.

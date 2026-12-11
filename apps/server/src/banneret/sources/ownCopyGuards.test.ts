@@ -33,6 +33,7 @@ import * as Infrastructure from "../../provider/ProviderOrchestrationAdapterInfr
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { breakFile, environmentId, inThread, makeHub } from "./company.testkit.ts";
 import { claudeGuard } from "./ownCopyGuards.ts";
+import { personaCodexConfig } from "../personas/narrowing.ts";
 import { signInRows } from "./signInHandlers.ts";
 
 const COMPANY = "https://mcp.fixture.test/mcp";
@@ -150,14 +151,16 @@ const companyThread = Effect.fn("Test.companyThread")(function* (threadId: Threa
   return { hub, issueConfig, ownCopy };
 });
 
+const PERSONA = ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000000");
+
 // Windows cannot run the stand-in script as a binary.
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "a Codex launch in a company chat",
   () => {
     const threadId = ThreadId.make("own-copy-codex");
 
-    const codexChat = Effect.fn("Test.codexChat")(function* () {
-      const { issueConfig, ownCopy } = yield* companyThread(threadId);
+    const codexChat = Effect.fn("Test.codexChat")(function* (id = threadId) {
+      const { issueConfig, ownCopy } = yield* companyThread(id);
       const codex = fakeCodex(
         yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "fake-codex-" }),
       );
@@ -180,7 +183,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         serverConfig: yield* ServerConfig,
       });
       const runtime = yield* adapter.openSession({
-        threadId,
+        threadId: id,
         providerSessionId: ProviderSessionId.make("session-own-copy"),
         modelSelection: MODEL,
         runtimePolicy,
@@ -191,12 +194,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         hubEntry,
         issueConfig,
         ownCopy,
-        start: runtime.ensureThread({ threadId, modelSelection: MODEL, runtimePolicy }),
+        start: runtime.ensureThread({ threadId: id, modelSelection: MODEL, runtimePolicy }),
         resume: (providerThread: Parameters<typeof runtime.resumeThread>[0]["providerThread"]) =>
-          runtime.resumeThread({ providerThread, threadId, runtimePolicy }),
+          runtime.resumeThread({ providerThread, threadId: id, runtimePolicy }),
         resumeWithoutFolder: (
           providerThread: Parameters<typeof runtime.resumeThread>[0]["providerThread"],
-        ) => runtime.resumeThread({ providerThread, threadId }),
+        ) => runtime.resumeThread({ providerThread, threadId: id }),
       };
     });
 
@@ -335,6 +338,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       ),
     );
 
+    it.live("starts a persona's thread without their servers, memory, hooks or plugins", () =>
+      inThread(
+        PERSONA,
+        Effect.gen(function* () {
+          const chat = yield* codexChat(PERSONA);
+          chat.codex.own({ mine: { command: "x" } });
+
+          const providerThread = yield* chat.start;
+          yield* chat.resume(providerThread);
+
+          for (const method of ["thread/start", "thread/resume"]) {
+            const [config] = chat.codex.configs(method);
+            expect(config).toMatchObject({
+              "mcp_servers.mine.enabled": false,
+              ...personaCodexConfig,
+            });
+          }
+        }).pipe(Effect.provide(providers)),
+      ),
+    );
+
     it.live("does not start such a thread over a server it cannot switch off", () =>
       run(
         Effect.gen(function* () {
@@ -442,6 +466,7 @@ describe("a Claude launch in a company chat", () => {
   const launch = Effect.fn("Test.claudeLaunch")(function* (
     config: McpProviderSessionConfig,
     options: { cwd: string; env: Record<string, string>; settings?: string | object },
+    id = threadId,
   ) {
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const base = Layer.mock(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner)({
@@ -457,7 +482,7 @@ describe("a Claude launch in a company chat", () => {
     });
     yield* Effect.flatMap(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, (runner) =>
       runner.open({
-        threadId,
+        threadId: id,
         providerSessionId: ProviderSessionId.make("claude-own-copy"),
         options: {
           ...options,
@@ -543,6 +568,36 @@ describe("a Claude launch in a company chat", () => {
         expect(Object.keys(options.mcpServers!)).toEqual(["t3-code"]);
         expect(options.strictMcpConfig).toBe(true);
         expect(options.env).toEqual({ ...settings.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
+      }),
+    ),
+  );
+
+  it.live("starts a persona with only its folder's settings, and other chats as before", () =>
+    inThread(
+      threadId,
+      Effect.gen(function* () {
+        const { issueConfig } = yield* companyThread(threadId);
+        const settings = yield* readOnlySettings(false);
+        const config = yield* issueConfig;
+        const asked = { cwd: settings.cwd, env: settings.env };
+
+        const persona = yield* launch(config, asked, PERSONA);
+        expect(persona.settingSources).toEqual(["project"]);
+        expect(persona.permissionMode).toBe("default");
+        expect(persona.strictMcpConfig).toBe(true);
+        expect(Object.keys(persona.mcpServers!)).toEqual(["t3-code"]);
+        expect(persona.env).toMatchObject({
+          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+        });
+        expect(persona.settings).toMatchObject({
+          claudeMdExcludes: expect.arrayContaining([NodePath.dirname(settings.cwd) + "/CLAUDE.md"]),
+        });
+
+        const other = yield* launch(config, asked);
+        expect(other.settingSources).toBeUndefined();
+        expect(other.permissionMode).toBeUndefined();
+        expect(other.env).toEqual(settings.env);
       }),
     ),
   );

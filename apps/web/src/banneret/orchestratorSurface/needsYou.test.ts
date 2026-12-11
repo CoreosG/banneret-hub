@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { feedRows, heldCallRows, needsSource, type Knows } from "./needsYou";
+import { feedRows, heldCallRows, needsSource, waitingThreadRows, type Knows } from "./needsYou";
 
 const knows = (threads: string[] = ["t1"], other: string[] = []): Knows => ({
   environment: (id) => id === "desk",
@@ -85,5 +85,22 @@ describe("rows", () => {
       label: "Approval",
       source: { kind: "thread", environmentId: "desk", threadId: "t1", callId: "a" },
     });
+  });
+});
+
+describe("waitingThreadRows", () => {
+  it("calls a background wait waiting, not a question with a card to open at", () => {
+    const thread = { threadId: "t1", title: "Sign in", updatedAt: "2026-12-06T09:00:00.000Z" };
+    expect(
+      waitingThreadRows("desk", [
+        { ...thread, kind: "question" },
+        { ...thread, kind: "approval" },
+        { ...thread, kind: "wait" },
+      ]).map(({ label, meta }) => [label, meta]),
+    ).toEqual([
+      ["Question", "Opens at the question"],
+      ["Approval", "Opens at the question"],
+      ["Waiting", "Opens the thread"],
+    ]);
   });
 });

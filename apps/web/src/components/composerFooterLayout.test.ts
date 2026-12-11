@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveRestingComposerControlsLayout } from "./composerFooterLayout";
+import {
+  resolveRestingComposerControlsLayout,
+  restingComposerControlsHaveRoomForLabels,
+} from "./composerFooterLayout";
 
 describe("progressive composer controls", () => {
   const measurement = {
@@ -26,4 +29,18 @@ describe("progressive composer controls", () => {
       }
     }
   });
+});
+
+it("gives the fork's chips their labels only when every other control keeps its own", () => {
+  // 140 fixed + 80 + 140 + two gaps = 368, and the chips' labels need 200 more.
+  const input = {
+    gap: 4,
+    naturalFixedWidth: 140,
+    minimumFixedWidth: 80,
+    blockWidths: [80, 140],
+    overflowWidth: 24,
+    fixedLabelsWidth: 200,
+  };
+  expect(restingComposerControlsHaveRoomForLabels({ ...input, hostWidth: 568 })).toBe(true);
+  expect(restingComposerControlsHaveRoomForLabels({ ...input, hostWidth: 567 })).toBe(false);
 });

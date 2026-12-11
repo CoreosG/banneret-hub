@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 
 import { AnswerTurnScope } from "../chat/turnPolicy.ts";
 import { sentInstructions } from "../memory/sentInstructions.ts";
+import { isPersonaSession } from "../personas/narrowing.ts";
 import { hasCompanyEntry, recordLaunch } from "../sources/ownCopies.ts";
 import { cursorOwnCopies } from "../sources/cursorOwnCopies.ts";
 
@@ -18,8 +19,8 @@ function modeFor(session: McpProviderSessionConfig | undefined, answering: boole
   return session?.soloPlugins?.companyWorkspace === false ? "normal" : "company";
 }
 
-function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
-  if (mode === "normal") return options;
+function guardedOptions(options: OpenOptions, mode: SessionMode, persona: boolean): OpenOptions {
+  if (mode === "normal" && !persona) return options;
   return {
     ...options,
     local: {
@@ -31,7 +32,8 @@ function guardedOptions(options: OpenOptions, mode: SessionMode): OpenOptions {
         options.local?.settingSources?.filter((source) => source === "team" || source === "mdm") ??
         [],
     },
-    ...(mode === "answer" ? { tools: ["read", "grep", "glob", "ls", "mcp"] } : {}),
+    // Cursor cannot ask the person before it acts, so a persona only reads, as an answer turn does.
+    ...(mode === "answer" || persona ? { tools: ["read", "grep", "glob", "ls", "mcp"] } : {}),
   };
 }
 
@@ -83,6 +85,7 @@ export const layer = Layer.effect(
               mcpServers: servers(input.options.mcpServers, session, next),
             },
             next,
+            isPersonaSession(input.threadId),
           ),
         });
       let agent = yield* openWith(initial, mode);
@@ -128,9 +131,13 @@ export const layer = Layer.effect(
         if (!startFolder || session?.soloPlugins?.companyWorkspace !== true) return undefined;
         // A file that cannot be read must not stop the turn.
         return yield* Effect.promise(() =>
-          sentInstructions({ driver: "cursor", startFolder, home, platform }).catch(
-            () => undefined,
-          ),
+          sentInstructions({
+            driver: "cursor",
+            startFolder,
+            home,
+            platform,
+            startFolderOnly: isPersonaSession(input.threadId),
+          }).catch(() => undefined),
         );
       });
       const wrapped: CursorAgentSdk.CursorAgentSdkSession = { ...agent, instructions, send };

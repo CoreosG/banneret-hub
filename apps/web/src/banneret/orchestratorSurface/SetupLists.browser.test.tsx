@@ -253,13 +253,13 @@ it("draws no guessed sections when the machine cannot be read", async () => {
   await expect.element(screen.getByRole("button", { name: /^Machines/ })).not.toBeInTheDocument();
 });
 
-it("says the company's machines can't be listed while its relay is unreachable", async () => {
+it("says why the company's machines can't be listed while its relay cannot give them", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   using stack = new DisposableStack();
   const enrolments = useEnrolmentStore.getState();
   stack.defer(() => useEnrolmentStore.setState(enrolments));
-  const relay = (health: "healthy" | "unreachable") =>
+  const relay = (health: "healthy" | "unreachable" | "refused" | "clock_wrong" | "forbidden") =>
     act(() =>
       storeEnrolmentView(thread.environmentId, {
         state: "configured",
@@ -286,6 +286,18 @@ it("says the company's machines can't be listed while its relay is unreachable",
   setup.release();
   await expect.element(screen.getByText("Build machine 1")).toBeVisible();
   await expect.element(notice).not.toBeInTheDocument();
+
+  await relay("refused");
+  await expect
+    .element(screen.getByText("Company machines can't be listed: the relay refused this machine."))
+    .toBeVisible();
+  await relay("clock_wrong");
+  await expect
+    .element(screen.getByText("Company machines can't be listed: this machine's clock is off."))
+    .toBeVisible();
+  // A relay that forbids something else still lists the machines, and they are shown.
+  await relay("forbidden");
+  await expect.element(screen.getByText("Build machine 1")).toBeVisible();
 });
 
 it("folds a section through the panel's own memory", async () => {

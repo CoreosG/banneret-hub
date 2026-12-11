@@ -266,8 +266,10 @@ offer, and a project declined with Not now until it grows heavier. The web app s
 the main orchestrator's chat, read again every 20 seconds: **Create one**, **Use an existing chat** (only when the
 project has one), **Not now** and **Never for this project**. Only the person's session answers, and that click is
 the only designation; an agent's `set` of a project slot is refused. An answered card shrinks to one line for a
-day, while the answer still holds. After Never, the project's menu in the sidebar has **Offer a project
-orchestrator again**. The server's list also gives each project orchestrator's status,
+day, while the answer still holds. After Never, the menu of each of that project's threads has **Offer a project
+orchestrator again**, and so does the project's menu in the grouped sidebar. The app keeps the list read for each
+workspace with a main orchestrator, so the item is there on the first click
+[apps/web/src/banneret/threadMenu.ts]. The server's list also gives each project orchestrator's status,
 running agents and last report (the newest open item it raised, tagged with its project) and suggests demoting
 one after 14 days with no agents and no report. The main orchestrator's chat shows each suggestion as a card with
 the reasons, **Demote** and **Keep**. Demote leaves the thread an ordinary thread; Keep asks again after another
@@ -358,6 +360,12 @@ my main orchestrator** on the destination.
   filters by name or folder as the person types. No project is in it once: a project that is an earlier No
   project folder on that machine, such as T3 Code's `~/.t3/scratch`, is left out (what counts as one is in
   [ui-layout.md](ui-layout.md)).
+  - In a list read from a linked machine, a project that another workspace claims is left out, by the same rule
+    that would refuse the move, and so is No project for a Solo workspace's thread. The app then adds no project it
+    merely knows there to a company's or Solo workspace's list, or to one that was cut. When nothing is left, the
+    machine cannot be picked and says why [apps/server/src/banneret/handoffChoices.ts]. Before the machines are
+    linked, or when the other machine's list cannot be read, the app still offers the projects it knows there. So
+    does the mobile app for a list without No project.
 - **A new project.** Over a full-access link, a Default thread with no remote may also choose **New project on `<machine>`**, under a name
   that starts as its own project's. The other machine makes a folder for it in its folder for new projects, puts
   the repository there with its uncommitted changes, and the thread works in that folder. Nothing is made until the
@@ -902,8 +910,10 @@ The current tab and folded sections are remembered on the device. Empty sections
   checks for changes without a model call and sends a note when something changes. The first check sets the
   baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
   Machines, Rules and skills, and Access in Default. Company Machines lists the person’s machines enrolled
-  there. While the company's relay is unreachable it says the machines can't be listed, until the tab has been
-  read again. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
+  there. While something stops the company's relay giving them (it is unreachable, refuses, does not allow or no
+  longer knows the machine, the machine's clock is off, or its answers or settings can't be read), it says the
+  machines can't be listed and why, until the tab has been read again. Where the relay may still list them, they
+  are shown. Default lists this machine and its links. Rules and skills follow the thread’s scope. In the main
   orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. The server
   accepts changes to these settings from a verified person. **Save changes** sends the changed values and
   preserves the chat name. The section shows the machine memory setting with a link to Settings and offers
@@ -1209,15 +1219,17 @@ starts with `persona-chat-`, a namespace only the server creates
 
 - **Bundle.** The Hub accepts a bundle only if the SHA-256 of its canonical JSON is the approved hash. It writes
   `AGENTS.md` and `CLAUDE.md` (instructions, tool list, settings, shared memory and the person's own notes) and one
-  `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. A turn
+  `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. Before
+  each turn it also deletes any provider settings, rules or server files the chat wrote into that folder. A turn
   from any other folder is refused [apps/server/src/banneret/personas/bundleFiles.ts].
 - **Private.** Only the verified person sees the chat, in their thread list and in search. It is left out of other
   sessions' thread lists and search, agents' thread tools and linked machines. It cannot be forked, moved, handed
   off or shared [apps/server/src/banneret/chat/recipeSetupPrivacy.ts]
   [apps/server/src/banneret/chat/recipeSetupSearch.ts].
 - **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. The
-  agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the person's other MCP
-  servers. The provider's own tools run under the chat's permission mode, as in any thread.
+  agent gets only the [tools a persona may use](#tools-a-persona-may-use), and none of the MCP servers in the
+  person's settings. What else is held back depends on the provider:
+  [what a persona is held to](#what-a-persona-is-held-to).
 - **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output. That
   covers the chat and every subagent thread under it, however deep, and starting a subagent is recorded too. The
   Hub saves each call before sending it, so an outage or a restart does not lose it
@@ -1268,13 +1280,39 @@ and refuses everything else, including a call made through `tool_call`
 | a `banneret_*` tool the bundle names | yes           | reads only | reads only             |
 | every other tool, resource or prompt | no            | no         | no                     |
 
-A tool that is not pre-approved follows the thread's permission mode, so a chat in full access runs it without asking.
+A tool that is not pre-approved is asked for, because a persona chat is always supervised.
 
 So a persona cannot start threads or subagents through the Hub, read or send to other threads, ask for a secret,
 drive the browser or a device, change projects, schedules or MCP servers, or write to issues and pull requests
 through the Hub. A persona thread is also started with no plugin or company-source server and none of the MCP
-servers in the person's settings; on Claude, Codex, OpenCode and Antigravity the ones in the agent's own config
-files are switched off too [apps/server/src/banneret/plugins/session.ts].
+servers in the person's settings [apps/server/src/banneret/plugins/session.ts].
+
+### What a persona is held to
+
+Every persona turn runs in **Supervised**, whatever mode the chat shows. Beyond that, the Hub holds each provider to
+what it has a switch for, and the persona's `AGENTS.md` lists both halves so it never claims a limit it does not
+have [apps/server/src/banneret/personas/narrowing.ts].
+
+| Provider           | Asks before it acts          | Person's permission rules and hooks          | MCP servers in config files           | Provider memory and own instructions       |
+| ------------------ | ---------------------------- | -------------------------------------------- | ------------------------------------- | ------------------------------------------ |
+| Claude             | yes                          | not loaded                                   | off                                   | off                                        |
+| Codex              | for changes, not for reading | saved command rules apply                    | off                                   | asked off, unchecked; own `AGENTS.md` read |
+| Cursor, Grok Build | it only reads                | settings files not loaded; account unchecked | off (team and device management stay) | unchecked                                  |
+| OpenCode           | yes                          | apply                                        | off, except on a server they run      | own instruction files read                 |
+| Antigravity        | unchecked                    | apply                                        | off                                   | own instruction files read                 |
+| any other          | unchecked                    | apply                                        | may be on                             | apply                                      |
+
+- **Claude** loads only the settings in the chat's folder. The sign-in entries of the person's settings file are
+  carried over (the helper commands, and the `env` names for the model's address and credentials). `CLAUDE.md` files
+  above the folder are excluded, auto memory is off, and the tools that reach other sessions or schedule work are
+  removed. A company's managed Claude settings still apply.
+- **Codex** gets memory, hooks, plugins and apps switched off in the thread's config. Codex does not say whether one
+  app-server honours that per thread.
+- **Cursor and Grok Build** run on one SDK, which reads `mcp.json` only with its project or user settings source. A
+  persona gets neither, and is sent the instruction file from its own folder only. The SDK cannot ask the person
+  before it acts, so a persona there gets the reading tools and no command or file change.
+- A subagent or fork of a persona chat is held the same way. Its id does not say so; its thread's root does
+  [apps/server/src/banneret/plugins/session.ts].
 
 ## Interactions
 
@@ -1394,16 +1432,14 @@ Besides "Moving a thread", what ships:
 - Needs you shows a newly held report only when it is next opened or the company feed changes, and a held report is
   lost when its duty ends → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - **Auto-post reports** has no approved mockup → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- A persona thread's own provider tools, and the person's own permission rules for them, are not narrowed. Cursor
-  and Grok may still load MCP servers from their own config files
+- Only Claude holds a persona to all of [what it should be held to](#what-a-persona-is-held-to). The other
+  providers have no switch for part of it, and only the persona's own instructions say so: no screen does
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A proposed memory note raises no notification or Needs you badge, so a manager sees it when they open Needs
   you or the persona's settings; its proposer is not told the decision, and the agent cannot propose one itself
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R22.
 - A tool's name and a permission are typed, with no list to pick from → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md)
   R1, R26.
-- A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
-  machine-wide instructions file → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8.
 - A persona tool call is still missing from the audit log if the Hub stops before saving it, if the relay refuses
   it, or if more than 1,000 are waiting. With a relay that does not take late calls, one is also missing when its
   session ends first. **Activity** shows when the relay received a call; the time it ran is stored on the relay

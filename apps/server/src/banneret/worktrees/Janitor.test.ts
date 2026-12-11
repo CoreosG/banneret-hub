@@ -291,6 +291,31 @@ describe("automatic cleanup never removes unsaved work", () => {
     ),
   );
 
+  it.live.skipIf(isWindows)("puts tracked files back when Delete stops half way", () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* janitorWorld();
+        yield* world.fs.writeFileString(`${world.worktree}/notes.txt`, "irreplaceable\n");
+        yield* world.fs.makeDirectory(`${world.worktree}/dist/sealed`, { recursive: true });
+        yield* world.fs.writeFileString(`${world.worktree}/dist/sealed/app.js`, "built\n");
+        // Delete works on the worktree moved aside, so the folder may be at either path.
+        const seal = (mode: number) =>
+          Effect.forEach([world.worktree, aside(world)], (root) =>
+            world.fs.chmod(`${root}/dist/sealed`, mode).pipe(Effect.ignore),
+          );
+        yield* Effect.addFinalizer(() => seal(0o700));
+        yield* seal(0o500);
+        const error = yield* act(world, "delete").pipe(Effect.flip);
+        expect((error as Error).message).toMatch(/could not be removed.*patch is saved/s);
+        expect(yield* world.fs.readFileString(`${world.worktree}/tracked.txt`)).toBe("original\n");
+        // Only the saved untracked file is gone.
+        expect(yield* world.command(world.worktree, ["status", "--porcelain"])).toBe("");
+        yield* seal(0o700);
+        expect(yield* world.sweep).toMatchObject({ outcome: "removed" });
+      }),
+    ),
+  );
+
   // Windows: the process check is opt-in (BANNERET_WINDOWS_PROCESS_CHECK); processes.test.ts covers it.
   it.live.skipIf(isWindows)(
     "keeps a worktree with a running process inside it, then removes it once gone",

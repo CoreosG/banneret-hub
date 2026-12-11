@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import type { SetupAccessRef, SetupTab } from "@t3tools/contracts";
 
+import type { MachineListBlock } from "../enterprise.logic";
 import { setupProblemWord } from "./setupModel";
 import { rpcSetupClient, type SetupClient, type SetupTarget } from "./setupRpc";
 
@@ -80,24 +81,25 @@ async function remove(target: SetupTarget, access: SetupAccessRef) {
 
 /**
  * `enabled` is a verified person's session that may operate: any other session reads nothing.
- * `relayOutdated` holds from when the company's relay drops until a read begun after it came back has
- * landed: until then the company's machines are old, or missing because the relay did not answer.
+ * `block` is why the company's relay cannot list machines now. The answered `relayBlock` holds from
+ * then until a read begun after the relay recovered has landed: until then the company's machines are
+ * old, or missing because the relay did not give them.
  */
-export function useSetupTab(target: SetupTarget, enabled: boolean, relayUnreachable: boolean) {
+export function useSetupTab(target: SetupTarget, enabled: boolean, block: MachineListBlock | null) {
   const key = keyOf(target);
   const slot = useSlots((state) => state.slots[key] ?? EMPTY);
   const { environmentId, scope, threadId } = target;
-  const [relayOutdated, setRelayOutdated] = useState(false);
-  if (relayUnreachable && !relayOutdated) setRelayOutdated(true);
+  const [relayBlock, setRelayBlock] = useState<MachineListBlock | null>(null);
+  if (block !== null && block !== relayBlock) setRelayBlock(block);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the tab and keep it fresh while it is open
   useEffect(() => {
     if (!enabled) return;
     const here = { environmentId, scope, threadId };
     let current = true;
     const refresh = async () => {
-      if ((await read(here)) && current && !relayUnreachable) setRelayOutdated(false);
+      if ((await read(here)) && current && block === null) setRelayBlock(null);
     };
-    // A read begun before the relay dropped or came back must not replace what this one finds.
+    // A read begun before the relay's state changed must not replace what this one finds.
     bump(keyOf(here));
     void refresh();
     const timer = setInterval(() => {
@@ -107,9 +109,9 @@ export function useSetupTab(target: SetupTarget, enabled: boolean, relayUnreacha
       current = false;
       clearInterval(timer);
     };
-  }, [enabled, environmentId, scope, threadId, relayUnreachable]);
+  }, [enabled, environmentId, scope, threadId, block]);
   return {
-    relayOutdated,
+    relayBlock,
     tab: enabled ? slot.tab : undefined,
     busy: slot.busy,
     error: enabled ? slot.error : undefined,
