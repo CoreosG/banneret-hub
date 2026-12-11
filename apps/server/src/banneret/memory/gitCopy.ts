@@ -149,17 +149,32 @@ function remoteHost(url: string) {
   return match?.[1]!.toLowerCase().replace(/\.+$/, "");
 }
 
+/** Whether a provider plugin says a remote is private; null when none can say. */
+type PrivacyCheck = (url: string) => Promise<boolean | null>;
+
 /**
- * A GitHub remote must pass GitHub's own check. No other host has one yet, so the person has to say
- * the repository is private before anything is copied to it.
+ * A GitHub remote must pass GitHub's own check. Elsewhere a provider plugin answers, and when none
+ * can, the person has to say the repository is private before anything is copied to it.
  */
-export async function verifyRemote(url: string, confirmed: boolean, lookup = repositoryVisibility) {
+export async function verifyRemote(
+  url: string,
+  confirmed: boolean,
+  lookup = repositoryVisibility,
+  plugin: PrivacyCheck = async () => null,
+) {
   const host = remoteHost(url);
   if (!host) throw new Error("Enter the HTTPS or SSH address of a private Git repository.");
   if (host === "github.com" || host.endsWith(".github.com")) return verifyRepo(url, lookup);
-  if (!confirmed) throw new Error(MEMORY_REMOTE_UNCONFIRMED);
+  const isPrivate = await plugin(url);
+  if (isPrivate === false) throw new Error("Git copy requires a private repository.");
+  if (!isPrivate && !confirmed) throw new Error(MEMORY_REMOTE_UNCONFIRMED);
 }
 export type VerifyRemote = (url: string, confirmed: boolean) => Promise<void>;
+/** `verifyRemote` with the copy's provider plugins. */
+export const remoteVerifier =
+  (ctx: Pick<CopyContext, "privacyCheck">): VerifyRemote =>
+  (url, confirmed) =>
+    verifyRemote(url, confirmed, undefined, ctx.privacyCheck);
 
 /** Where this note store keeps encrypted copy keys, by salt. The recovery phrase is never kept. */
 export interface CopyKeys {
@@ -181,10 +196,12 @@ export interface CopyContext {
   allowed: () => Promise<boolean>;
   /** Without it this Hub cannot read or write an encrypted copy. */
   keys?: CopyKeys | undefined;
+  /** A company workspace's provider plugins, asked about a remote outside GitHub. */
+  privacyCheck?: PrivacyCheck | undefined;
 }
 
 /** The saved destination, and a check that it is still saved, allowed and private. */
-export function copyGate(ctx: CopyContext, verify: VerifyRemote = verifyRemote) {
+export function copyGate(ctx: CopyContext, verify: VerifyRemote = remoteVerifier(ctx)) {
   const open = <T>(f: (s: NoteStore) => T) => withNotes(ctx.file, ctx.project, ctx.now(), f);
   const { url, projects } = open((s) => s.repo.setting());
   const check = async () => {

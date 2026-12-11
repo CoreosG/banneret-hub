@@ -43,9 +43,11 @@ Setting it up [docs/banneret/agents.md:547-556], [apps/server/src/banneret/memor
    Git transports, local paths and addresses with a password are refused [apps/server/src/banneret/memory/gitCopy.ts:134-155].
 2. A `github.com` repository must use the HTTPS form, be private and be owned by the signed-in login, checked
    through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:125-132]. A confirmation never skips this check.
-3. Any other host has no check, so a dialog asks "Is this repository private?", naming the address, before it is
-   saved. The confirmation is kept for that exact address and asked again for another one. Without it nothing is
-   cloned or pushed [apps/server/src/banneret/memory/gitCopy.ts:150-155],
+3. For any other host, a company's repository access plugin that offers `repoaccess_is_private` is asked on
+   every save and sync [apps/server/src/banneret/sources/repoPrivacy.ts]. "Private" needs no confirmation, and
+   "not private" refuses the address. With no answer, a dialog asks "Is this repository private?", naming the
+   address, before it is saved. The confirmation is kept for that exact address and asked again for another one.
+   Without either nothing is cloned or pushed [apps/server/src/banneret/memory/gitCopy.ts:152-171],
    [apps/web/src/banneret/MemoryGitCopy.tsx:125].
 4. In a company workspace, the relay must allow it: the copy is allowed when the signed capabilities read
    succeeds and either has no `memory` key or has `memory.personalRepo` absent or `true`. Any read failure refuses
@@ -221,7 +223,7 @@ then sync again." A note change starts no sync while it reads so; **Sync now** t
 | Relay copy is encrypted; phrase never kept     | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/copyCrypto.ts]                                           |
 | Git copy                                       | mechanism      | off (no URL)                                                  | orchestrator memory settings | [apps/server/src/banneret/memory/gitCopy.ts:358]                                          |
 | A GitHub repository must be private and theirs | safety         | on                                                            | code                         | [apps/server/src/banneret/memory/gitCopy.ts:125-132]                                      |
-| Other hosts need the person's confirmation     | safety         | on                                                            | confirm step on save         | [apps/server/src/banneret/memory/gitCopy.ts:150-155]                                      |
+| Other hosts: a plugin check or a confirmation  | safety         | on                                                            | plugin, or confirm on save   | [apps/server/src/banneret/memory/gitCopy.ts:152-171]                                      |
 | Company copy permission `memory.personalRepo`  | mechanism      | allowed when absent; refused when the capabilities read fails | relay capabilities           | [apps/server/src/banneret/memory/gitCopy.ts:71-80]                                        |
 | Project notes in a company copy                | mechanism      | off                                                           | person's tick                | [apps/server/src/banneret/memory/gitCopy.ts:384]                                          |
 | Git copy encryption                            | mechanism      | off; the unencrypted state is disclosed                       | `memory.gitCopyKey`          | [apps/server/src/banneret/memory/gitCopyCrypto.ts]                                        |
@@ -230,8 +232,6 @@ then sync again." A note change starts no sync while it reads so; **Sync now** t
 
 ## Known gaps
 
-- No provider plugin offers a "repository is private" check yet, so every host but GitHub relies on the
-  person's confirmation. See [PRD-MEM-memory-copies](../prd/PRD-MEM-memory-copies.md).
 - Encrypting a Git copy does not rewrite its plaintext history, and a Hub older than this feature can still add
   plaintext in a folder the repository did not have. Changing the relay copy's key or phrase is not built. See
   [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).

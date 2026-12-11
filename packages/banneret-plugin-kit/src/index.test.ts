@@ -98,7 +98,11 @@ describe("external plugin contract", () => {
       ...names.optional,
     ]);
     expect(listed.toSorted()).toEqual(Object.keys(tools).toSorted());
-    expect(capabilityTools.repoAccess.optional).toEqual(["repoaccess_grant", "repoaccess_revoke"]);
+    expect(capabilityTools.repoAccess.optional).toEqual([
+      "repoaccess_is_private",
+      "repoaccess_grant",
+      "repoaccess_revoke",
+    ]);
     expect(capabilityTools.search).toEqual({ required: ["search_query"], optional: [] });
   });
   it.each([
