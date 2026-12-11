@@ -955,6 +955,9 @@ it.effect.each([
           expect(yield* sessions.isLive(session)).toBe(false);
         }
         expect((yield* run).status).toBe("interrupted");
+        // The result is what takes the notice down on web and mobile.
+        const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+        expect(turnItems.some((item) => item.type === "run_interrupt_result")).toBe(true);
         return;
       }
       if (provider.onStop === "ends the turn") {
