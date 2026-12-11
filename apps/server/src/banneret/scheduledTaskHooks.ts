@@ -20,11 +20,14 @@ export const provenanceScheduleService = (
   service: ScheduledTaskService["Service"],
 ): ScheduledTaskService["Service"] => ({
   ...service,
-  upsert: saveScheduleAsCaller(sql)(
+  upsert: saveScheduleAsCaller(
+    sql,
+    notifyChanged,
+  )(
     Effect.fnUntraced(function* (input: Parameters<typeof service.upsert>[0]) {
       return yield* service.upsert({ ...input, createdBy: yield* VerifiedInputAuthor });
     }),
   ),
-  setEnabled: enableScheduleAsCaller(sql)(service.setEnabled),
+  setEnabled: enableScheduleAsCaller(sql, notifyChanged)(service.setEnabled),
   moveThreadTasks: moveSchedulesAsCaller(sql, notifyChanged)(service.moveThreadTasks),
 });

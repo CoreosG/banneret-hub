@@ -2,6 +2,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ProjectId,
@@ -14,6 +15,8 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -474,6 +477,83 @@ it.effect(
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 2);
     }),
+);
+
+// The list stream reads on the reader worker, which sees only committed rows.
+it.live("a created or enabled task reaches list subscribers on a file database", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-scheduled-list-" });
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+      Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite"))),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:listed-after-create");
+      const seen = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
+      const created = yield* Deferred.make<void>();
+      const enabled = yield* Deferred.make<void>();
+      const first = yield* Deferred.make<void>();
+      yield* service.subscribeList().pipe(
+        Stream.runForEach(({ tasks }) => {
+          const current = tasks.find((task) => task.id === id);
+          return Ref.update(seen, (all) => [...all, current?.enabled]).pipe(
+            Effect.andThen(Deferred.succeed(first, undefined)),
+            Effect.andThen(
+              current === undefined
+                ? Effect.void
+                : current.enabled
+                  ? Deferred.succeed(enabled, undefined)
+                  : Deferred.succeed(created, undefined),
+            ),
+          );
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(first);
+      yield* service.upsert({
+        id,
+        title: "Listed after create",
+        prompt: "Check progress",
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId: ThreadId.make("thread:listed-after-create"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const listed = yield* Deferred.await(created).pipe(Effect.timeoutOption("5 seconds"));
+      assert.isTrue(
+        Option.isSome(listed),
+        `created task never listed: ${JSON.stringify(yield* Ref.get(seen))}`,
+      );
+      yield* service.setEnabled({ id, enabled: true });
+      const turnedOn = yield* Deferred.await(enabled).pipe(Effect.timeoutOption("5 seconds"));
+      assert.isTrue(
+        Option.isSome(turnedOn),
+        `enabled task never listed: ${JSON.stringify(yield* Ref.get(seen))}`,
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>
