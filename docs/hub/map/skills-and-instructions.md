@@ -290,7 +290,7 @@ A local edit is found at the next check or status read, not as it is typed.
 - The live relay has no `/skills` route and does not publish `skills.registry`, so the company layer is empty
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- No instructions are served from the relay, and no view shows each machine's setup state. A relay whose
+- No instructions are served from the relay. A relay whose
   `GET /skills` carries no `bundleSha` shows **Not available yet**, and nothing installs against it.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
 - A company cannot remove a default or edit the shipped texts from the relay. See

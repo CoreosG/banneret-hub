@@ -144,6 +144,9 @@ it.live("installs on opt-in, then takes an admin's edit only once the running tu
           expect(offer).toMatchObject({ relayOrigin: null, state: null });
           const preview = yield* person({ kind: "preview", relayOrigin: relay.origin });
           expect(preview.offeredSha).toBe(offer.offeredSha);
+          expect(yield* agent({ kind: "offer", relayOrigin: relay.origin })).toMatchObject({
+            offeredSha: offer.offeredSha,
+          });
           const enable = {
             kind: "enable",
             relayOrigin: relay.origin,
@@ -191,6 +194,10 @@ it.live("installs on opt-in, then takes an admin's edit only once the running tu
             if (reported) break;
             yield* changed;
           }
+          // And the company's machine list shows it back, for the Team page.
+          expect((yield* enrolment.machines(relay.origin, undefined)).items).toMatchObject([
+            { setup: { state: "up_to_date", bundleSha: sha } },
+          ]);
         }).pipe(Effect.provide(hub));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     { skills: [alpha("One.")] },
