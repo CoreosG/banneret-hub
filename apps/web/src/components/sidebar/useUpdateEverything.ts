@@ -6,6 +6,7 @@ import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 
+import { restartTargets } from "~/banneret/restartImpact.logic";
 import * as UpdateSelection from "~/banneret/selectedUpdateRun";
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -106,6 +107,7 @@ export function useUpdateEverything(
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
+  const countTargets = restartTargets(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
   const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
@@ -137,6 +139,7 @@ export function useUpdateEverything(
     machines,
     ...view,
     restarts,
+    restartTargets: countTargets,
     run: async ({
       downloadLocal,
       installLocal,

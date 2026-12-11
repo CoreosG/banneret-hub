@@ -1,13 +1,24 @@
 // Banneret Hub: what a restart will stop, shown in the update dialog under each machine row
-// (PRD-MACH-restart-keeps-background-jobs R6). Not wired: `server.banneretRestartImpact` answers the
-// counts, and no dialog reads them until the mockup is approved.
+// (PRD-MACH-restart-keeps-background-jobs R6).
 import type { BanneretRestartImpact } from "@t3tools/contracts";
 import { CircleCheckIcon } from "lucide-react";
 
 import { totalRestartImpact } from "../components/sidebar/updateEverything.logic";
+import { toastManager } from "../components/ui/toast";
+import { mayStopWork, type RestartReading, type RestartReadings } from "./restartImpact.logic";
 
-/** What is known about one machine: still counting, null for no answer, or its counts. */
-export type RestartReading = "checking" | BanneretRestartImpact | null;
+export const STOP_AND_UPDATE = "Stop work and update";
+export const COUNTING_WORK = "Counting running work…";
+
+/** Cancelling a restart that had work to stop says that nothing happened. */
+export function noteRestartCancelled(readings: RestartReadings | undefined) {
+  if (!mayStopWork(readings)) return;
+  toastManager.add({
+    type: "info",
+    title: "Nothing changed",
+    description: "No machine was updated or restarted.",
+  });
+}
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -67,9 +78,14 @@ export function RestartImpactSummary({
   if (!total.defaultToCancel) return null;
   return (
     <p className="self-center text-sm text-warning max-sm:order-1 max-sm:text-center sm:flex-1">
-      {count(total.stops, "thing", "things")} in {count(total.threads, "thread", "threads")} will
-      stop.
-      {total.uncounted.map((label) => ` ${label} couldn't be counted.`)}
+      {[
+        ...(total.stops > 0
+          ? [
+              `${count(total.stops, "thing", "things")} in ${count(total.threads, "thread", "threads")} will stop.`,
+            ]
+          : []),
+        ...total.uncounted.map((label) => `${label} couldn't be counted.`),
+      ].join(" ")}
     </p>
   );
 }

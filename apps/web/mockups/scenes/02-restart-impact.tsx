@@ -2,14 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 
 import { UpdateEverythingDialog } from "~/components/sidebar/UpdateEverythingDialog";
 import type { UpdateEverythingRow } from "~/components/sidebar/updateEverything.logic";
-import {
-  type RestartReading,
-  RestartImpactLine,
-  RestartImpactSummary,
-  RestartKeptJobs,
-} from "~/banneret/RestartImpact";
-import { Button } from "~/components/ui/button";
-import { byText, Inject } from "../Inject";
+import type { RestartReading } from "~/banneret/restartImpact.logic";
 import { ShowToast } from "../ShowToast";
 import { noop } from "../noop";
 import type { Scene } from "../scene";
@@ -54,12 +47,6 @@ function readings(state: string): ReadonlyArray<RestartReading> {
   return [work(2, 1, 3, 3, 2), work(1, 0, 0, 1), state === "unreachable" ? null : idle];
 }
 
-const rowElement = (label: string) =>
-  [...document.querySelectorAll('[role="row"]')].find(
-    (element) => element.querySelector(".sr-only")?.textContent === label,
-  );
-const footer = () => document.querySelector('[data-slot="alert-dialog-footer"]');
-
 const CANCELLED = {
   type: "info",
   title: "Nothing changed",
@@ -71,62 +58,29 @@ function Layer({ state }: { readonly state: string }) {
   if (state === "cancelled") return <ShowToast toast={CANCELLED} />;
   const reinstall = state === "reinstall";
   const rows = reinstall ? REINSTALL_ROWS : UPDATE_ROWS;
-  const machines = readings(state).map((reading, index) => ({
-    label: rows[index]!.label,
-    reading,
-  }));
-  const stops = state === "running" || state === "unreachable" || reinstall;
-  const counted = machines.flatMap(({ label, reading }) =>
-    reading === "checking" ? [] : [{ label, impact: reading }],
+  const restartImpact = new Map(
+    readings(state).map((reading, index) => [rows[index]!.environmentId!, reading]),
   );
-  const keptJobs = counted.reduce((sum, machine) => sum + (machine.impact?.keptJobs ?? 0), 0);
   return (
-    <>
-      <UpdateEverythingDialog
-        open
-        onOpenChange={noop}
-        version={reinstall ? null : "0.1.1500"}
-        providerCount={reinstall ? 0 : 2}
-        rows={rows}
-        restarts={[]}
-        selectable={!reinstall}
-        {...(reinstall
-          ? {
-              title: "Reinstall Banneret Hub?",
-              confirmLabel: "Stop work and reinstall",
-              notes: ["This restarts every server this app runs."],
-            }
-          : {})}
-        {...(state === "checking" ? { disabledReason: "Counting running work…" } : {})}
-        onConfirm={noop}
-      />
-      {machines.map((machine) => (
-        <Inject key={machine.label} anchor={() => rowElement(machine.label)} place="last">
-          <RestartImpactLine reading={machine.reading} />
-        </Inject>
-      ))}
-      {keptJobs > 0 ? (
-        <Inject anchor={() => document.querySelector('[role="table"]')} place="after">
-          <RestartKeptJobs jobs={keptJobs} />
-        </Inject>
-      ) : null}
-      {stops ? (
-        <Inject anchor={footer} place="first">
-          <RestartImpactSummary machines={counted} />
-        </Inject>
-      ) : null}
-      {stops && !reinstall ? (
-        <Inject
-          anchor={() => {
-            const root = footer();
-            return root && byText("button", "Update 3 machines", root);
-          }}
-          place="replace"
-        >
-          <Button>Stop work and update</Button>
-        </Inject>
-      ) : null}
-    </>
+    <UpdateEverythingDialog
+      open
+      onOpenChange={noop}
+      version={reinstall ? null : "0.1.1500"}
+      providerCount={reinstall ? 0 : 2}
+      rows={rows}
+      restarts={[]}
+      restartImpact={restartImpact}
+      selectable={!reinstall}
+      {...(reinstall
+        ? {
+            title: "Reinstall Banneret Hub?",
+            confirmLabel: "Reinstall",
+            stopLabel: "Stop work and reinstall",
+            notes: ["This restarts every server this app runs."],
+          }
+        : {})}
+      onConfirm={noop}
+    />
   );
 }
 

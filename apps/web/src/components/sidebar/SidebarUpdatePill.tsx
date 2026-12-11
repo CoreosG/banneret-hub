@@ -44,6 +44,8 @@ import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import type { SkippedMachines } from "~/banneret/updateSelection";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
+import { useReinstallConfirm } from "~/banneret/useReinstallConfirm";
+import { useRestartImpact } from "~/banneret/restartImpactRead";
 import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
@@ -241,6 +243,8 @@ function SidebarUpdateControl() {
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
+  const restartImpact = useRestartImpact(everything.restartTargets, isConfirmingEverything);
+  const reinstall = useReinstallConfirm();
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
   // A local update alone still confirms through the dialog when it would leave servers behind.
@@ -329,9 +333,10 @@ function SidebarUpdateControl() {
     if (action === "install") {
       let confirmed = false;
       try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
-          { initialFocus: "confirm" },
+        confirmed = await reinstall.confirm(() =>
+          ensureLocalApi().dialogs.confirm(getDesktopUpdateInstallConfirmationMessage(state), {
+            initialFocus: "confirm",
+          }),
         );
       } catch (error) {
         setIsActionPending(false);
@@ -435,6 +440,7 @@ function SidebarUpdateControl() {
       providerCount={everything.providerCount}
       rows={everything.rows}
       restarts={everything.restarts}
+      restartImpact={restartImpact}
       checking={providerCheck === "dialog"}
       selectable
       onConfirm={(skipped) => void runEverything(skipped)}
@@ -619,6 +625,7 @@ function SidebarUpdateControl() {
     <>
       {control}
       {confirmDialog}
+      {reinstall.dialog}
     </>
   );
 }
