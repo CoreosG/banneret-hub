@@ -1,5 +1,4 @@
 import {
-  CHAT_ANSWER_MODE_FLAG,
   MEMORY_COPY_VERSION,
   type MemoryCopyCapability,
   type MemoryCopyEnvelope,
@@ -7,7 +6,6 @@ import {
   CHAT_LIMITS_FLAG,
   CHAT_POLICY_FLAG,
   decodeConfigurableChatLimits,
-  type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
   type PermissionKey,
@@ -342,7 +340,6 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
         readonly defaultChannels?: readonly string[];
         readonly agentAsks?: {
           enabled?: boolean;
-          answerMode?: ChatAnswerMode;
           pairOpen?: number;
           pairPerDay?: number;
           maxDepth?: number;
@@ -1339,12 +1336,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   })();
   const postsPerMinute = limits?.rate.postsPerMinute ?? 10;
   const postsPerHour = limits?.rate.postsPerHour ?? 120;
-  const answerMode = agentAsksEnabled ? cfg?.answerMode : undefined;
   const reviewPolicy = chatConfig?.reviewPolicy;
   const chatPolicyEnabled = reviewPolicy !== undefined;
   const maxText = limits?.maxTextBytes ?? 16384;
   const askLimits = {
-    ...(answerMode && { answerMode }),
     pairOpen: cfg?.pairOpen ?? 3,
     pairPerDay: cfg?.pairPerDay ?? 20,
     maxDepth: cfg?.maxDepth ?? 2,
@@ -5049,7 +5044,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       ...(secretScan?.publishPatterns ? [CHAT_SECRET_SCAN_FLAG] : []),
                       ...(limits ? [CHAT_LIMITS_FLAG] : []),
                       ...(reviewPolicy ? [CHAT_POLICY_FLAG] : []),
-                      ...(answerMode ? [CHAT_ANSWER_MODE_FLAG] : []),
                       ...(options.search === false ? [] : ["search"]),
                       ...(options.promote === false ? [] : ["promote"]),
                       ...(taskLinksEnabled ? ["task_links"] : []),
@@ -6797,6 +6791,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             d.row = { ...d.row, state: "pending" };
         }
         holdQueued();
+        // An ask carries how its owner chose to have it answered.
+        const answerModeOf = (row: ChatDelivery) =>
+          agentAsksEnabled && row.reason === "ask"
+            ? {
+                answerMode: {
+                  mode: policyFor(person.id).answerMode ?? ("read_only" as const),
+                  source: "owner" as const,
+                },
+              }
+            : {};
         if (resource === "inbox") {
           if (method !== "POST" || id) throw new RelayError("not_found", "Unknown inbox call.");
           const { asHandle } = parseJson(body, "ChatAct") as ChatAct;
@@ -6812,7 +6816,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             .slice(0, 100)
             .map((d) => {
               d.row = { ...d.row, message: messages.get(d.row.messageId)!, state: "consumed" };
-              return { ...d.row, message: redact(d.row.message, person.id) };
+              return {
+                ...answerModeOf(d.row),
+                ...d.row,
+                message: redact(d.row.message, person.id),
+              };
             });
           if (items.length)
             emit(
@@ -6824,16 +6832,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           return send("ChatDeliveries", { items, nextCursor: null });
         }
         const current = (row: ChatDelivery) => ({
-          ...(answerMode &&
-            row.reason === "ask" && {
-              answerMode: {
-                mode:
-                  answerMode === "read_only"
-                    ? "read_only"
-                    : (policyFor(person.id).answerMode ?? "read_only"),
-                source: answerMode === "read_only" ? "company" : "owner",
-              },
-            }),
+          ...answerModeOf(row),
           ...row,
           message: redact(messages.get(row.messageId)!, person.id),
         });
@@ -7479,7 +7478,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           });
         };
         const currentSettings = (): ChatSettings => ({
-          agentAsks: policyFor(person.id),
+          agentAsks: {
+            ...(agentAsksEnabled && { answerMode: "read_only" as const }),
+            ...policyFor(person.id),
+          },
           agentsPaused: paused.has(person.id),
           agentWakeDefault: wakeDefaults.get(person.id) ?? (reviewPolicy ? "owner" : "everyone"),
           agentsReadMyDms: ownersAllowingDmReads.has(person.id),
@@ -7524,7 +7526,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (edit?.kind === "default") {
             policies.set(person.id, { ...policy, default: edit.value });
           } else if (edit?.kind === "limits") {
-            if (edit.answerMode !== undefined && !answerMode)
+            if (edit.answerMode !== undefined && !agentAsksEnabled)
               throw new RelayError(
                 "malformed",
                 "This relay does not support changing answer permissions.",
@@ -7588,7 +7590,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           const stored = new Set(policyFor(person.id).auto.map(sourceOf));
           for (const rule of settings.agentAsks.auto)
             if (!stored.has(sourceOf(rule))) checkSource(rule);
-          policies.set(person.id, settings.agentAsks);
+          const { answerMode } = policyFor(person.id);
+          // A save that leaves the answer mode out keeps the owner's choice.
+          policies.set(person.id, { ...(answerMode && { answerMode }), ...settings.agentAsks });
           setPersonalPause(settings.agentsPaused);
           wakeDefaults.set(person.id, settings.agentWakeDefault);
           setDmReads(settings.agentsReadMyDms);

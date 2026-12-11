@@ -86,7 +86,7 @@ without it. The routing conformance cases skip a relay that does not advertise t
 Set `chat.configurableLimits` when starting the fake to advertise configurable limits. Invalid values stop
 startup and name the offending key. The fake enforces the posting defaults without an override. Set
 `chat.reviewPolicy` to advertise `chat_policy` and use its wake rules, role templates and deletion details.
-The conformance cases for these extensions and answer mode use their own fake and skip external relays.
+The conformance cases for these extensions use their own fake and skip external relays.
 
 ## Run the conformance suite
 
@@ -325,9 +325,8 @@ For `POST /conformance/v1/board/seed`, set a board's `mode` to `dev` or `status`
 issue. Repository grants use the same project keys as the rest of the fake. A draft belongs to its
 project, and the conversion repository is visible only to viewers with its repository grant.
 
-Use `chat.configurableLimits` to advertise `configurable_limits` with an effective values fixture. Use
-`chat.agentAsks.answerMode` with agent asks enabled to exercise the answer-mode flag and owner settings.
-These extension fields appear only in the enrolled capabilities response.
+Use `chat.configurableLimits` to advertise `configurable_limits` with an effective values fixture. It
+appears only in the enrolled capabilities response.
 
 With chat on, the fake advertises `agent_lane` and `recipes` (README, "Agent lane and recipes"). Set
 `chat: { agentLane: false }` to exercise a relay without either: no flags, and `lane`, `laneView`, a lane subscription

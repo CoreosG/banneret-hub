@@ -229,6 +229,8 @@ relay contract `relay-v1/README.md` (Workflow document, Roles).
 - Agent decision, pending review: no separate feature flag; nothing changes until a company role turns a
   safeguard on.
 - Agent decision, pending review: a call holding a masked secret asks only where the role lists something.
+- Agent decision, pending review: a role-forced 'ask' safeguard still shows its approval card in Full access (the
+  mode covers the agent's own permission prompts; safeguards are company approval cards for named tools).
 
 ## Open points
 

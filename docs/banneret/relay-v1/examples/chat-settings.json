@@ -2,6 +2,7 @@
   "agentsReadMyDms": false,
   "agentWakeDefault": "everyone",
   "agentAsks": {
+    "answerMode": "read_only",
     "default": "approve",
     "auto": [],
     "maxTokens": 200000,

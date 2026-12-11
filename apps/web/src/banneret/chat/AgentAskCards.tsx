@@ -796,7 +796,7 @@ function WaitingAsksContent({
             )}
           </p>
           <small>
-            {answerModeSentence(data.value!.policy.effectiveAnswerMode)} Stops at{" "}
+            {answerModeSentence(data.value!.policy.answerMode)} Stops at{" "}
             {data.value!.policy.maxTokens.toLocaleString()} tokens or{" "}
             {data.value!.policy.maxSeconds} seconds.
           </small>

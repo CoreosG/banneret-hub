@@ -198,10 +198,10 @@ The relay names one auth kind per source. Each person signs in on their own mach
 
 Sources: [docs/banneret/plugins.md; docs/banneret/agents.md; docs/banneret/relay-v1/README.md, "Relay-issued source tokens"].
 
-An agent's shell is on the company network too, so a `none` server can be called around the Hub. The relay may
-mark such a source `supervisedShell`, which keeps that company's threads out of Full access (see
-[safety](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). A per-person sign-in needs no
-mark: the Hub never gives an agent the token.
+An agent's shell is on the company network too, so a `none` server can be called around the Hub. The company
+cannot limit the thread's permission mode to prevent it
+([SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md)). With a per-person sign-in the server
+refuses a bare call: the Hub never gives an agent the token.
 
 **Relay-issued tokens** (`auth.issuer: relay`, only with `bearer_per_person`, absent by default). The Hub asks
 the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body `{}`) when it has no token,

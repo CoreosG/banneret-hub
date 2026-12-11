@@ -1,12 +1,9 @@
 import {
   AGENT_ASK_ROUTING_FLAG,
-  CHAT_ANSWER_MODE_FLAG,
   CHAT_LIMITS_FLAG,
   CHAT_POLICY_FLAG,
-  ChatAnswerMode,
   ChatReviewPolicy,
   ConfigurableChatLimits,
-  type EffectiveChatAnswerMode,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -63,7 +60,6 @@ const chatSection = Schema.decodeUnknownOption(
         "secret_scan",
         CHAT_LIMITS_FLAG,
         CHAT_POLICY_FLAG,
-        CHAT_ANSWER_MODE_FLAG,
       ]),
     ).check(Schema.isUnique()),
   }),
@@ -72,11 +68,6 @@ const decodeLimits = Schema.decodeUnknownOption(ConfigurableChatLimits);
 const decodePolicy = Schema.decodeUnknownOption(
   Schema.Struct({
     reviewPolicy: Schema.optionalKey(ChatReviewPolicy),
-  }),
-);
-const decodeCompanyMode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    rate: Schema.Struct({ agentAsks: Schema.Struct({ answerMode: ChatAnswerMode }) }),
   }),
 );
 
@@ -91,7 +82,6 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 interface ChatPolicy {
   limits?: ConfigurableChatLimits;
   review?: ChatReviewPolicy;
-  companyMode?: ChatAnswerMode;
 }
 
 function readPolicy(
@@ -118,10 +108,7 @@ function readPolicy(
     ({ id, kind, flags }) =>
       kind === "chat" ||
       id === "chat" ||
-      flags.some(
-        (flag) =>
-          flag === CHAT_LIMITS_FLAG || flag === CHAT_POLICY_FLAG || flag === CHAT_ANSWER_MODE_FLAG,
-      ),
+      flags.some((flag) => flag === CHAT_LIMITS_FLAG || flag === CHAT_POLICY_FLAG),
   );
   if (chatSections.length > 1 || (chatSections.length === 0 && chat !== undefined)) return;
   const section = chatSections[0] === undefined ? undefined : chatSection(chatSections[0]);
@@ -137,11 +124,6 @@ function readPolicy(
     const review = decodePolicy(chat);
     if (review._tag === "None" || (flags.includes("reviews") && !review.value.reviewPolicy)) return;
     if (review.value.reviewPolicy) policy.review = review.value.reviewPolicy;
-  }
-  if (flags.includes(CHAT_ANSWER_MODE_FLAG)) {
-    const mode = decodeCompanyMode(chat);
-    if (mode._tag === "None") return;
-    policy.companyMode = mode.value.rate.agentAsks.answerMode;
   }
   return policy;
 }
@@ -166,11 +148,6 @@ export function makeChatPolicy() {
       saved = undefined;
     },
   };
-}
-
-function effectiveAnswerMode(company: ChatAnswerMode, owner: unknown): EffectiveChatAnswerMode {
-  if (company === "read_only") return { mode: "read_only", source: "company" };
-  return { mode: owner === "owner_policy" ? "owner_policy" : "read_only", source: "owner" };
 }
 
 const refuse = (status: number, code: string, message: string) =>
@@ -236,16 +213,6 @@ export function checkChatWrite(
       return refuse(413, "too_large", `Shorten the hand-off note to ${maxText} bytes or less.`);
   } else if (/^(handoffs|deliveries)\/[^/]+\/(refuse|cancel|decline)$/.test(path)) {
     prose = [input.reason];
-  } else if (
-    path === "me/settings" &&
-    fields(input.agentAskPolicyEdit).answerMode !== undefined &&
-    !policy?.companyMode
-  ) {
-    return refuse(
-      400,
-      "answer_mode_unsupported",
-      "This relay does not support changing how answers run.",
-    );
   }
   if (prose.some((value) => bytes(value) > maxText))
     return refuse(413, "too_large", `Shorten the chat text to ${maxText} bytes or less per field.`);
@@ -255,18 +222,4 @@ export function checkChatWrite(
       "too_large",
       "Shorten this chat write to fit within 1 MiB, including its attachments.",
     );
-}
-
-export function chatSettingsAnswerMode(policy: ChatPolicy | undefined, body: unknown) {
-  const { effectiveAnswerMode: _untrusted, ...agentAsks } = fields(fields(body).agentAsks);
-  const company = policy?.companyMode;
-  return {
-    ...fields(body),
-    agentAsks: {
-      ...agentAsks,
-      ...(company !== undefined && {
-        effectiveAnswerMode: effectiveAnswerMode(company, agentAsks.answerMode),
-      }),
-    },
-  };
 }

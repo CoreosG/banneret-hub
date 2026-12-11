@@ -6122,7 +6122,7 @@ components:
           required: [mode, source]
           properties:
             mode: { $ref: '#/components/schemas/ChatAnswerMode' }
-            source: { enum: [company, owner] }
+            source: { enum: [owner] }
         threadRef:
           description: >-
             The handle's thread. Absent for a recipe, which has no thread, since a run starts one.
@@ -6999,7 +6999,6 @@ components:
               - defaultTimeoutSeconds
               - maxTimeoutSeconds
               properties:
-                answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
                 declineCooloff: { type: string, minLength: 1 }
                 pairOpen:
                   type: integer
@@ -7247,18 +7246,11 @@ components:
           description: >-
             Only with kind bearer_per_person. The relay issues each person's token
             (POST /sources/{sourceId}/token). Absent: the person pastes one.
-        supervisedShell:
-          type: boolean
-          description: >-
-            Only with kind none. True: threads of this company's workspace may not run in Full access
-            or Auto, so an agent's shell cannot call the server around the Hub's tool levels.
       allOf:
         - if: {required: [help]}
           then: {properties: {kind: {const: bearer_per_person}}}
         - if: {required: [issuer]}
           then: {properties: {kind: {const: bearer_per_person}}}
-        - if: {required: [supervisedShell]}
-          then: {properties: {kind: {const: none}}}
     SourceTokenRequest:
       type: object
       additionalProperties: false
@@ -7692,7 +7684,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode, agent_ask_routing, agent_lane, recipes] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_routing, agent_lane, recipes] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:

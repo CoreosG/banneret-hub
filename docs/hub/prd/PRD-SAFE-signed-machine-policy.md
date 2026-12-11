@@ -6,8 +6,11 @@ Approved PRD · 2026-12-01. Partly built. The Hub and the pool host verify a sig
 sandbox image pins (R2, R5), and the Hub carries `policy outdated` as data
 [docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side, managed-policy keys (R1, R3,
 R6, acceptance 2), the label in the Machines list (R4) and rotation of the admin key (designed below). Rotation of
-the relay's own capabilities key is built; this policy does not use that key. One narrow company limit on permission
-modes is also built, and so is the Hub's side of relay-issued tokens for company servers (both below).
+the relay's own capabilities key is built; this policy does not use that key. The Hub's side of relay-issued tokens
+for company servers is also built (below).
+
+Every permission mode limit here is superseded by [SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md):
+a company never limits a person's permission mode.
 
 ## Built: Hub side of relay-issued tokens for company servers
 
@@ -58,26 +61,11 @@ relay refuses it.
 - Agent decision, pending review: the owed servers are listed in the secret store, so a dropped server is retried
   too. Where the Hub no longer knows when the token expires, it retries for 30 days.
 
-## Built: supervised shell for network-trusting sources
+## Superseded: supervised shell for network-trusting sources
 
-A company source with auth `none` accepts any process on a member's machine, so a Full access shell reaches it
-around the Hub's tool levels and approvals. A relay may set `auth.supervisedShell: true` on that source; the Hub
-then refuses to run that company's threads above Auto-accept edits
-([safety](../map/safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). It only ever restricts,
-so it needs no admin signature. Not built: the reference relay does not publish the field yet, and the composer
-does not grey out the refused modes (needs a mockup).
-
-- Agent decision, pending review: the Hub-side fix is a permission-mode limit, because the Hub cannot stop a
-  Full access shell from reaching a server on its own network any other way.
-- Agent decision, pending review: the switch is per source (`auth.supervisedShell`, only with `none`), off when
-  absent, so it lifts by itself once the server asks each person to sign in.
-- Agent decision, pending review: the limit is Auto-accept edits, not Auto, because Auto lets the provider
-  approve a command without the person.
-- Agent decision, pending review: it limits only that company's threads, so Personal work stays like T3 Code even
-  though it shares the machine's network.
-- Agent decision, pending review: a thread whose workspace cannot be told takes the limit.
-- Agent decision, pending review: a turn above the limit is refused with the managed-policy message; the Hub does
-  not lower the thread's mode on its own.
+Superseded by [SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md). A relay cannot limit the
+permission mode of a company's threads. A company server that trusts the machine's network accepts any process on a
+member's machine; a per-person sign-in on the server is what refuses it.
 
 ## Current behaviour
 
@@ -88,8 +76,10 @@ does not grey out the refused modes (needs a mockup).
 
 ## Requirements
 
-1. **R1. A company policy document.** The relay can serve one machine policy: managed-policy keys (for example
-   `limits.maxRuntimeMode`) and sandbox image pins (image references by digest). It is empty by default.
+1. **R1. A company policy document.** The relay can serve one machine policy: managed-policy keys and sandbox
+   image pins (image references by digest). It is empty by default. No key limits the permission mode; the
+   `limits.maxRuntimeMode` once named here is superseded by
+   [SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md).
 2. **R2. Signed by a company admin key.** The policy is signed with a key held by a company admin, never with the
    relay's own key. The public half is stored in each machine's join record at join time. A compromised relay
    therefore cannot forge a policy.
@@ -105,8 +95,8 @@ does not grey out the refused modes (needs a mockup).
 ## Acceptance criteria
 
 1. A relay with no policy changes nothing on any machine.
-2. A signed policy setting `maxRuntimeMode: auto-accept-edits` stops a Full access thread from running in that
-   company's workspace until it is lowered.
+2. Superseded by [SAFE-05](../decisions/SAFE-05-companies-dont-control-permission-mode.md): no signed policy limits
+   the permission mode.
 3. A policy signed with the relay's own key, or altered after signing, is refused by every machine.
 4. After the admin publishes a new policy, a machine that has not fetched it shows `policy outdated`.
 5. A sandbox request for an image that is not pinned is refused when pins are set.

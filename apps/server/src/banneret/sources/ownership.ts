@@ -60,8 +60,6 @@ const SavedSource = Schema.Struct({
   help: Schema.optionalKey(Schema.String),
   /** For `bearer_per_person`: the company relay issues the token (relayTokens in tokens.ts). */
   issuer: Schema.optionalKey(Schema.Literal("relay")),
-  /** For `none`: the company's threads may not give their shell full access (shellReach.ts). */
-  supervisedShell: Schema.optionalKey(Schema.Boolean),
   /** Absent when the relay sent a check this Hub cannot read. */
   check: Schema.optionalKey(SavedCheck),
 });
@@ -141,9 +139,6 @@ const savedSource = (value: unknown): SavedSource | undefined => {
     ...(auth === "bearer_per_person" && oneLine(help, 300) ? { help: oneLine(help, 300) } : {}),
     ...(auth === "bearer_per_person" && record(source?.auth)?.issuer === "relay"
       ? { issuer: "relay" as const }
-      : {}),
-    ...(auth === "none" && record(source?.auth)?.supervisedShell === true
-      ? { supervisedShell: true }
       : {}),
     ...(check ? { check } : {}),
   };

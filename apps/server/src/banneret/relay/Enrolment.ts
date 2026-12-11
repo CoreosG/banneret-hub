@@ -2,7 +2,7 @@ import { connectOutsideSandbox } from "../sandbox/OutsideConnection.ts";
 import { personalPoolHandlers as localPoolHandlers } from "../sandbox/PersonalPool.ts";
 import { bookingControl, companyControl, isSandboxRuntime } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
-import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
+import { checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
 import type { ApprovalDecisionInput, PersonaCommand } from "@t3tools/contracts";
@@ -665,7 +665,6 @@ export interface RelayEnrolment {
   >;
   /** An effect that completes at the next change of this relay's view or files, or driver step. */
   readonly nextChange: Effect.Effect<Effect.Effect<void>>;
-  readonly answerPolicyAllowsOwner?: Effect.Effect<boolean>;
   readonly secretScanner: Effect.Effect<SecretScanner, RelayCallError>;
   /** RelayFeed seam: a signed GET, only while configured. */
   readonly pauseSupport: Effect.Effect<boolean, RelayCallError>;
@@ -2514,9 +2513,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     revokeMachine,
     matchProjects: matchRepositories,
     nextChange: Effect.sync(() => Deferred.await(changeSignal)),
-    answerPolicyAllowsOwner: Effect.sync(
-      () => current.state === "configured" && policyFor(current)?.companyMode === "owner_policy",
-    ),
     secretScanner: configuredNow.pipe(
       Effect.flatMap(scannerFor),
       Effect.map(({ scanner }) => scanner),
@@ -2546,20 +2542,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
               });
             target = path.replace(/\/members\/@me$/, "/members/" + encodeURIComponent(from.me.id));
           }
-          const isSettingsRead =
-            namespace !== "roles" && path === "me/settings" && method === "GET";
-          if (isSettingsRead && !policyFor(from)) yield* readCapabilities(from).pipe(Effect.ignore);
-          const reply = yield* signedCall(
+          return yield* signedCall(
             from,
             method,
             (namespace === "roles" ? "/relay/v1/" : "/relay/v1/chat/") + target,
             undefined,
             body,
           );
-          if (isSettingsRead) {
-            return { ...reply, body: chatSettingsAnswerMode(policyFor(from), reply.body) };
-          }
-          return reply;
         }),
       ),
     officeHeard: Effect.fn("BanneretEnrolment.officeHeard")(function* (ids) {
