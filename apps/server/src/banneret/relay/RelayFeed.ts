@@ -16,6 +16,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { dutyLoopEnabled } from "../personas/dutyLoop.ts";
 import { dutyUsage } from "../personas/dutyUsage.ts";
 import { savedDutyReports } from "../personas/savedReports.ts";
 import { makePersonaDesk, runPersonaHeartbeats, type PersonaDesk } from "./Personas.ts";
@@ -876,6 +877,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let approvalRequestsOffered = false;
   const personaDesk = makePersonaDesk({
     saved: yield* savedDutyReports(enrolment.origin),
+    dutyLoop: yield* dutyLoopEnabled,
     get: (path) => enrolment.signedGet(path),
     post: (personaId, command) => enrolment.signedPersona(personaId, command),
     // Whether the usage ran out is always reported; the percentage only where usage is shared.

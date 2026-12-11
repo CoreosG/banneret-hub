@@ -66,12 +66,14 @@ async function company(
     feature?: PersonaFeature | null;
     viewOnly?: boolean;
     empty?: boolean;
+    dutyLoop?: boolean;
     answer?: (action: PersonaHubAction) => PersonaHubResult | undefined;
     feed?: Partial<BanneretFeedState>;
   } = {},
 ) {
   resetPersonaCatalogs();
-  await commands.personas("start", { viewOnly: options.viewOnly, empty: options.empty });
+  const { viewOnly, empty, dutyLoop } = options;
+  await commands.personas("start", { viewOnly, empty, dutyLoop });
   resources.defer(async () => {
     await commands.personas("stop");
   });
@@ -207,10 +209,10 @@ it("shows another holder without the note or the queue, and refuses a second ass
     .not.toBeInTheDocument();
 });
 
-it("offers the holder auto-post, off until they turn it on", async () => {
+it("offers the holder auto-post where the duty loop runs, off until they turn it on", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
-  const hub = await company(resources);
+  const hub = await company(resources, { dutyLoop: true });
   await hub.open(`/personas?persona=${RELEASE}`);
   const autoPost = () => main().getByRole("switch", { name: "Auto-post reports" });
   await expect.element(main().getByRole("button", { name: "Assume duty" })).toBeVisible();
