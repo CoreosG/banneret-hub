@@ -207,7 +207,8 @@ describe("the duty loop", () => {
     Effect.gen(function* () {
       const { loop, tasks, stopped, end, accepted, release, reports, held, people } = yield* onDuty;
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* people.ada.desk.duty.ended;
       yield* loop.reconcile;
@@ -232,7 +233,8 @@ describe("the duty loop", () => {
       // Even with auto-post on, which the next duty does not inherit.
       yield* act({ kind: "setAutoPost", personaId: PERSONA_ID, autoPost: true });
       yield* accepted;
-      const { session, request } = tasks[1]!;
+      const { session } = tasks[1]!;
+      const request = tasks[1]!.request!;
       yield* release;
       yield* act({ kind: "assume", personaId: PERSONA_ID, model });
       end("Written for the earlier duty.");
@@ -280,7 +282,7 @@ describe("the duty loop", () => {
       // The next request still gets its turn.
       yield* Effect.promise(() => request("Check the second note."));
       yield* loop.tick;
-      expect(tasks.map(({ request }) => request.text)).toEqual([
+      expect(tasks.map(({ request }) => request!.text)).toEqual([
         "Check the first note.",
         "Check the second note.",
       ]);
