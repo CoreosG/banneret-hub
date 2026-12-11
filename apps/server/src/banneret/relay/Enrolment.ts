@@ -559,6 +559,30 @@ export const configuredPoolHostId = () => {
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
 };
 
+/**
+ * Whether a company provides this machine. Any value counts, even a malformed one, so a typo never
+ * turns a company's rules off.
+ */
+export const isCompanyMachine = () => (process.env.BANNERET_POOL_HOST_ID ?? "") !== "";
+
+export class PoolHostIdError extends Schema.TaggedError<PoolHostIdError>()(
+  "BanneretPoolHostIdError",
+  {},
+) {
+  override get message() {
+    return "BANNERET_POOL_HOST_ID is malformed: use 1 to 64 letters, digits, '-' or '_'. Fix it, or unset it on a person's own machine.";
+  }
+}
+
+/** Stops the server on a malformed ID: such a machine must not run as the person's own. */
+export const layerPoolHostIdCheck = Layer.effectDiscard(
+  Effect.suspend(() =>
+    isCompanyMachine() && configuredPoolHostId() === undefined
+      ? Effect.die(new PoolHostIdError())
+      : Effect.void,
+  ),
+);
+
 /** The hostname and Hub version this machine reports, as the relay's `pairings list` shows them. */
 const hostFacts = () => ({
   ...(configuredPoolHostId() === undefined ? {} : { poolHostId: configuredPoolHostId() }),

@@ -47,7 +47,7 @@ A joined machine reports these facts on every heartbeat [relay-v1/README.md:166-
 | `hubVersion`        | Banneret Hub version                                                         | up to 64 chars [Enrolment.ts:285-291]                                                      |
 | `policyFingerprint` | always `null` today                                                          | [Enrolment.ts:307]                                                                         |
 | `sandbox`           | always `{enabled: false, image: null}` from a personal server                | [Enrolment.ts:308]                                                                         |
-| `poolHostId`        | only when `BANNERET_POOL_HOST_ID` is set and matches `^[A-Za-z0-9_-]{1,64}$` | [Enrolment.ts:275-277]                                                                     |
+| `poolHostId`        | only when `BANNERET_POOL_HOST_ID` is set and matches `^[A-Za-z0-9_-]{1,64}$` | any other non-empty value stops the server at startup [Enrolment.ts]                       |
 
 The relay sets the machine's owner (from the token) and the last-heard time (from receipt). A machine cannot report either
 [relay-v1/README.md:167-168]. The heartbeat runs every 30 seconds while the machine is joined
