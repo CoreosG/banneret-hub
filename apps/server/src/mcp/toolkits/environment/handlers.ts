@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type SecretRef,
   type ServerSettings,
+  type ServerSettingsError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -105,6 +106,10 @@ interface McpServerInput {
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+// Banneret Hub: a reserved name is the caller's to change, so the refusal keeps its words.
+const saveFailure = (error: ServerSettingsError) =>
+  error.operation === "use-reserved-server-name" ? invalid(error.message) : unavailable();
 
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
@@ -343,7 +348,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 );
           const saved = yield* settings
             .updateProjectMcpServer(projectId, name, entry)
-            .pipe(Effect.mapError(unavailable));
+            .pipe(Effect.mapError(saveFailure));
           return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }
         const config =
@@ -356,7 +361,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             Effect.mapError((error) =>
               error._tag === "ProviderMcpSignInError"
                 ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
-                : unavailable(),
+                : saveFailure(error),
             ),
           );
         return mcpServersView(saved.mcpServers);

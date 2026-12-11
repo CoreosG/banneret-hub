@@ -60,6 +60,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionConfig,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -72,6 +73,7 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../banneret/plugins/session.ts";
+import { withoutHubNames } from "../banneret/companyServerNames.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -725,9 +727,12 @@ export const layerWithOptions = (
             readonly providerSessionId: string;
             readonly endpoint: string;
             readonly authorizationHeader: string;
+            readonly soloPlugins?: McpProviderSessionConfig["soloPlugins"];
           },
-          tools: McpProviderSessionTools,
+          resolved: McpProviderSessionTools,
         ) {
+          // Banneret Hub: a company's server is never replaced by the person's one of the same name.
+          const tools = withoutHubNames(resolved, credential.soloPlugins);
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
             enabled: yield* mcpGatewayEnabled,
