@@ -16,6 +16,7 @@ import { useEnvironments } from "~/state/environments";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
+import { useRestartImpact } from "~/banneret/restartImpactRead";
 import {
   channelSwitchLabel,
   localSwitchBlockReason,
@@ -99,6 +100,7 @@ function SwitchPlan({
   const switchesLocal = crossesLocal && !updatesOff;
   const [checking, setChecking] = useState(false);
   const everything = useUpdateEverything(switchesLocal ? release.version : null, release);
+  const restartImpact = useRestartImpact(everything.restartTargets, true);
   const label = channelSwitchLabel(release.channel, m);
   const idle = nothingToMove(
     {
@@ -207,6 +209,7 @@ function SwitchPlan({
           : []),
       ]}
       restarts={everything.restarts}
+      restartImpact={restartImpact}
       confirmLabel={checking ? gt`Checking…` : gt`Switch to ${{ label }}`}
       busy={checking}
       disabledReason={switchesLocal && localBlocked !== null ? localBlocked : idle.disabledReason}

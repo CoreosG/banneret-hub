@@ -52,8 +52,10 @@ vi.mock("./useUpdateEverything", async () => {
         rows: mocks.rows,
         machines: [],
         restarts: [],
+        restartTargets: [],
       };
     },
+    isHostedByThisApp: () => false,
   };
 });
 

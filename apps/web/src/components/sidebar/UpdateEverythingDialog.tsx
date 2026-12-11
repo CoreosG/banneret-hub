@@ -20,6 +20,15 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import * as Selection from "~/banneret/MachineSelection";
+import {
+  COUNTING_WORK,
+  noteRestartCancelled,
+  RestartImpactLine,
+  RestartImpactSummary,
+  RestartKeptJobs,
+  STOP_AND_UPDATE,
+} from "~/banneret/RestartImpact";
+import { restartConfirmation, type RestartReadings } from "~/banneret/restartImpact.logic";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
@@ -60,6 +69,10 @@ interface UpdateEverythingDialogProps extends Selection.Props {
   readonly busy?: boolean;
   /** Machines are still looking for provider updates, so more rows can appear. */
   readonly checking?: boolean;
+  /** What each machine that restarts would stop; replaces the running-thread counts. */
+  readonly restartImpact?: RestartReadings;
+  /** The confirm button's label when that would stop work. */
+  readonly stopLabel?: string;
 }
 
 type UpdateEverythingDialogContentProps = Omit<
@@ -76,7 +89,13 @@ export function UpdateEverythingDialog({
 }: UpdateEverythingDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !content.busy) noteRestartCancelled(content.restartImpact);
+        onOpenChange(next);
+      }}
+    >
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <AlertDialogPopup
         className="sm:max-w-xl"
@@ -110,6 +129,8 @@ function UpdateEverythingDialogContent({
   disabledReason = null,
   busy = false,
   checking = false,
+  restartImpact,
+  stopLabel = STOP_AND_UPDATE,
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
@@ -129,10 +150,11 @@ function UpdateEverythingDialogContent({
         .join("\n"),
     ),
   );
-  const running = stopped + continuing;
+  const running = restartImpact === undefined ? stopped + continuing : 0;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const selection = Selection.useSelection(updating, selectable, onConfirm, confirmLabel);
+  const restart = restartConfirmation(updating, restartImpact, selection.skipped);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
@@ -247,14 +269,20 @@ function UpdateEverythingDialogContent({
                       ))}
                     </span>
                     <span role="cell" className="text-right">
-                      {row.environmentId !== null && restarting.has(row.environmentId) ? (
+                      {restartImpact === undefined &&
+                      row.environmentId !== null &&
+                      restarting.has(row.environmentId) ? (
                         <RunningThreads environmentId={row.environmentId} />
                       ) : null}
                     </span>
+                    {row.environmentId !== null && restart.lines.has(row.environmentId) ? (
+                      <RestartImpactLine reading={restart.lines.get(row.environmentId)!} />
+                    ) : null}
                   </div>
                 ))}
               </div>
             ) : null}
+            {restart.keptJobs > 0 ? <RestartKeptJobs jobs={restart.keptJobs} /> : null}
             {skipped.length > 0 ? (
               <Collapsible>
                 <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
@@ -285,10 +313,12 @@ function UpdateEverythingDialogContent({
         </ScrollArea>
       ) : null}
       <AlertDialogFooter>
-        {disabledReason !== null ? (
+        {disabledReason !== null || restart.counting ? (
           <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
-            {disabledReason}
+            {disabledReason ?? COUNTING_WORK}
           </p>
+        ) : restart.stopsWork ? (
+          <RestartImpactSummary machines={restart.counted} />
         ) : running > 0 ? (
           <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {stopped === 0
@@ -325,8 +355,14 @@ function UpdateEverythingDialogContent({
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
-        <Button {...selection.confirmButton(disabledReason !== null || busy || hasNothingToUpdate)}>
-          {selection.label ?? gt({ context: "verb, confirms the update" })`Update`}
+        <Button
+          {...selection.confirmButton(
+            disabledReason !== null || restart.counting || busy || hasNothingToUpdate,
+          )}
+        >
+          {restart.stopsWork && !busy && disabledReason === null
+            ? stopLabel
+            : (selection.label ?? gt({ context: "verb, confirms the update" })`Update`)}
         </Button>
       </AlertDialogFooter>
     </>
