@@ -1,4 +1,5 @@
 import { OrchestratorMarker } from "../../banneret/OrchestratorMarker";
+import { stuckSubagentBadge, useStuckSubagentCount } from "../../banneret/stuckSubagents";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -918,6 +919,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const stuckSubagents = stuckSubagentBadge(status, useStuckSubagentCount(threadRef));
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -1004,7 +1006,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : runStatus;
+      : stuckSubagents > 0
+        ? {
+            label: gt`${stuckSubagents} stuck`,
+            icon: "failed" as const,
+            className: "text-error-foreground",
+          }
+        : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
