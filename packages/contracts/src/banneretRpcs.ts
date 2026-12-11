@@ -35,12 +35,14 @@ import { firstDeviceChangesRpc, personDeviceRpc } from "./banneretPersonDevices.
 import { orchestratorSetupRpc } from "./banneretOrchestratorSetup.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 import { servedSkillsRpc } from "./banneretServedSkills.ts";
+import { instructionsRpc } from "./banneretInstructions.ts";
 import { memoryChipRpcs } from "./banneretMemoryChip.ts";
 
 export const banneretRpcs = [
   banneretRestartImpactRpc,
   setupSyncRpc,
   servedSkillsRpc,
+  instructionsRpc,
   WsWorkspaceFilesMoveRpc,
   WsWorkspaceFilesDeleteRpc,
   WsWorkspaceFilesMakeDirectoryRpc,

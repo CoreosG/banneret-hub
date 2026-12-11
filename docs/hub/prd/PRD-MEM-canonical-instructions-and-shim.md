@@ -2,13 +2,15 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Not built: every
-write (R1 to R7, R11). The [shim spec](#shim-spec) waits for a mockup.
+Approved PRD · 2026-12-01. Built on 2026-12-10: the server read behind R8 to R10, with no screen. Built on
+2026-12-11: the personal level (R1 to R4, R6, R7, R11) with its screen
+([map](../map/skills-and-instructions.md#one-instructions-file)). Not built: the project and folder level (R5),
+**Keep in step automatically**, and checking drift when a turn ends.
 
 ## Current behaviour
 
-- The Hub writes no instruction file and changes no provider setting [docs/banneret/provider-profiles.md:7].
-- No code creates shims, backups, or a per-machine opt-in state (none under `apps/server/src/banneret`).
+- On a computer that opted in, the Hub writes the personal instruction files in the [shim spec](#shim-spec)
+  [apps/server/src/banneret/instructions/shim.ts]. It changes no provider setting and no project file.
 - The switch notice lists file names from profiles but does not check which exist
   [docs/banneret/provider-profiles.md:17].
 - One server read, `memory.chatFollows`, lists what a chat follows, with the R8 checks
@@ -157,7 +159,7 @@ So who gets it stays as it was:
 
 ## Shim spec
 
-To be built after the mockup. It covers the personal level only; the Hub writes nothing a repository tracks (R5).
+It covers the personal level only; the Hub writes nothing a repository tracks (R5).
 
 The personal source is `~/AGENTS.md`, the file setup sync's **Compare instructions** already compares against.
 
@@ -227,6 +229,17 @@ Read when the state is asked for and when a turn ends. No timer.
 
 ## Decisions made while building
 
+- Agent decision, pending review: a line moves to a provider's own rules when it, or a heading above it, names the
+  provider, its home folder or a term in its profile's `ownTerms` (Claude: "plan mode"). An `@` import stays with
+  its provider.
+- Agent decision, pending review: only the text of a provider that imports is merged into `AGENTS.md`. A provider
+  that cannot keeps its own text outside the copy block.
+- Agent decision, pending review: a file that looks like it holds a secret is left alone, and its text is not sent
+  to the app.
+- Agent decision, pending review: every Instructions request is the person's own, reading the state included.
+- Agent decision, pending review: a preview skips an edited shim; its card is the only way to change it.
+- Agent decision, pending review: after **Keep for this provider** on a copy, the line sits outside the block, and
+  Undo leaves that file as it is.
 - Agent decision, pending review: the personal source is `~/AGENTS.md`.
 - Agent decision, pending review: a provider that cannot import gets a copy of the source in a marked block of its
   personal file; [MEM-04](../decisions/MEM-04-one-instructions-source.md) only names the import shim.

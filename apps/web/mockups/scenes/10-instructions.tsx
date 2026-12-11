@@ -15,6 +15,8 @@ import { noop } from "../noop";
 import type { Scene } from "../scene";
 
 const PREVIEW: InstructionsPreview = {
+  summary: "2 files change. Originals are saved first. Files in your projects are not touched.",
+  sorted: "Your Claude file, sorted",
   groups: [
     {
       title: "For every agent",
@@ -59,6 +61,7 @@ function Page({ state }: { readonly state: string }) {
       {state === "edited" ? (
         <InstructionsEditedCard
           file="CLAUDE.md"
+          agent="Claude"
           added="Always show the plan before editing."
           onMove={noop}
           onKeep={noop}
@@ -67,6 +70,7 @@ function Page({ state }: { readonly state: string }) {
       ) : null}
       <InstructionsSection
         status={status}
+        agents={["Claude"]}
         referenceOnly={state === "reference"}
         onPreview={noop}
         onUndo={noop}
@@ -75,8 +79,8 @@ function Page({ state }: { readonly state: string }) {
       {status === "applied" || status === "edited" ? (
         <InstructionBackups
           backups={[
-            { file: "AGENTS.md", saved: "Saved today at 10:42" },
-            { file: "CLAUDE.md", saved: "Saved today at 10:42" },
+            { id: "AGENTS.md", file: "AGENTS.md", saved: "Saved today at 10:42" },
+            { id: "CLAUDE.md", file: "CLAUDE.md", saved: "Saved today at 10:42" },
           ]}
           onView={noop}
         />
@@ -99,7 +103,12 @@ const scene: Scene = {
         onCancel={noop}
         onApply={noop}
       />
-      <UndoInstructionsDialog open={state === "undo"} onOpenChange={noop} onConfirm={noop} />
+      <UndoInstructionsDialog
+        open={state === "undo"}
+        files={["AGENTS.md", "CLAUDE.md"]}
+        onOpenChange={noop}
+        onConfirm={noop}
+      />
     </>
   ),
 };

@@ -8,6 +8,7 @@ import {
   PERSON_DEVICE_RPC_AGGREGATES,
   setupSyncMethod,
   servedSkillsMethod,
+  instructionsMethod,
 } from "@t3tools/contracts";
 
 export const rpcAggregates = {
@@ -34,6 +35,7 @@ export const rpcAggregates = {
   "server.banneretSettingsSet": "orchestration",
   [setupSyncMethod]: "orchestration",
   [servedSkillsMethod]: "orchestration",
+  [instructionsMethod]: "orchestration",
   "server.banneretUsageGuardWatch": "orchestration",
   "server.banneretUsageGuardSet": "orchestration",
   "server.banneretUsageGuardWorkspaceSet": "orchestration",
