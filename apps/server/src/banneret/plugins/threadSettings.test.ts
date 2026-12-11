@@ -16,6 +16,7 @@ import {
   memoryChanged,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
+  type SafeguardedTool,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -53,10 +54,16 @@ import { saveDesignations } from "../OrchestratorState.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
 
-const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  deviceConfirmation: true,
-}));
+/** Approvals are on, and the role's list holds just these tools. */
+const roleAsks = (...tools: ReadonlyArray<string>) =>
+  Effect.provideService(WorkspacePolicySource, () => ({
+    approvals: {
+      expiryMinutes: 10 as const,
+      asksFirst: ({ tool }: SafeguardedTool) => tools.includes(tool),
+    },
+    deviceConfirmation: true,
+  }));
+const withCompanyPolicy = roleAsks();
 
 const ENVIRONMENT = "env-relay-access";
 const ORIGIN = "https://relay.example.test";
@@ -242,9 +249,9 @@ const workspaces = Workspaces.put({
   ],
 });
 
-registerBuiltinTool("banneret_chat_post", false);
-registerBuiltinTool("banneret_lease_release", false);
-registerBuiltinTool("banneret_skill_delete", true);
+registerBuiltinTool("banneret_chat_post");
+registerBuiltinTool("banneret_lease_release");
+registerBuiltinTool("banneret_skill_delete");
 
 const target = (threadId: string | null, projectId?: ProjectId) =>
   threadId === null ? null : { threadId: ThreadId.make(threadId), ...(projectId && { projectId }) };
@@ -266,11 +273,10 @@ const row = (threadId: string | null, id: string, projectId?: ProjectId) =>
       ...(found.resetTo && { resetTo: found.resetTo }),
     };
   });
-const decided = (threadId: string, name = "banneret_chat_post", sensitive = false) =>
+const decided = (threadId: string, name = "banneret_chat_post") =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
-    return (yield* callSetting(threads, ThreadId.make(threadId), "banneret", name, sensitive))
-      .value;
+    return (yield* callSetting(threads, ThreadId.make(threadId), "banneret", name)).value;
   });
 
 const run = <A, E>(
@@ -290,20 +296,20 @@ const run = <A, E>(
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
-it.effect("Ask first is built in, and an unset tool row follows the Relay row", () =>
+it.effect("a tool runs on its own, and an unset tool row follows the Relay row", () =>
   run(
     Effect.gen(function* () {
-      expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
-      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "ask", source: "relay" });
-      expect(yield* decided("mine")).toBe("ask");
-      yield* set("mine", "relay", "auto");
-      expect(yield* row("mine", "relay")).toEqual({
-        value: "auto",
-        source: "thread",
-        resetTo: "ask",
-      });
+      expect(yield* row("mine", "relay")).toEqual({ value: "auto", source: "builtin" });
       expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "auto", source: "relay" });
       expect(yield* decided("mine")).toBe("auto");
+      yield* set("mine", "relay", "ask");
+      expect(yield* row("mine", "relay")).toEqual({
+        value: "ask",
+        source: "thread",
+        resetTo: "auto",
+      });
+      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "ask", source: "relay" });
+      expect(yield* decided("mine")).toBe("ask");
     }),
     { mine: { turn: {} } },
   ).pipe(withCompanyPolicy),
@@ -333,11 +339,11 @@ it.effect(
   () =>
     run(
       Effect.gen(function* () {
-        yield* set(null, "relay", "auto");
+        yield* set(null, "relay", "ask");
         yield* set(null, "banneret_chat_post", "off");
-        expect(yield* row(null, "relay")).toEqual({ value: "auto", source: "personal" });
+        expect(yield* row(null, "relay")).toEqual({ value: "ask", source: "personal" });
         expect(yield* row("draft-thread", "relay", personal)).toEqual({
-          value: "auto",
+          value: "ask",
           source: "personal",
         });
         expect(yield* row("mine", "banneret_chat_post")).toEqual({
@@ -345,16 +351,15 @@ it.effect(
           source: "personal",
         });
         for (const thread of ["delegated", "linked", "subagent", "launched"]) {
-          expect(yield* row(thread, "relay")).toEqual({ value: "ask", source: "builtin" });
+          expect(yield* row(thread, "relay")).toEqual({ value: "auto", source: "builtin" });
           expect(yield* row(thread, "banneret_chat_post")).toEqual({
-            value: "ask",
+            value: "auto",
             source: "relay",
           });
         }
         // Each can still be set on its own thread.
+        yield* set("delegated", "relay", "ask");
         expect((yield* row("delegated", "relay")).value).toBe("ask");
-        yield* set("delegated", "relay", "auto");
-        expect((yield* row("delegated", "relay")).value).toBe("auto");
       }),
       {
         mine: { turn: {} },
@@ -378,42 +383,55 @@ it.effect(
     ).pipe(withCompanyPolicy),
 );
 
-it.effect("a company lock wins over every other layer and cannot be changed here", () =>
+it.effect("a tool the company turns off stays off and cannot be changed here", () =>
   run(
     Effect.gen(function* () {
       yield* set(null, "banneret_lease_release", "auto");
       expect(yield* row("company", "banneret_lease_release")).toEqual({
-        value: "ask",
+        value: "off",
         source: "lock",
       });
       expect(
         yield* set("company", "banneret_lease_release", "auto").pipe(Effect.flip),
       ).toMatchObject({ message: "Set by your company. Ask a workspace admin to change it." });
-      expect(yield* set("company", "relay", "auto").pipe(Effect.flip)).toMatchObject({
-        message: "Set by your company. Ask a workspace admin to change it.",
-      });
-      expect(yield* row("company", "relay")).toEqual({ value: "ask", source: "lock" });
-      // An unlocked company value is a default the person may change.
+      // An unlocked company Off is a default the person may change.
       expect(yield* row("company", "banneret_chat_post")).toEqual({
-        value: "auto",
+        value: "off",
         source: "company",
       });
       yield* set("company", "banneret_chat_post", "ask");
       expect(yield* decided("company")).toBe("ask");
       expect((yield* state("company")).company).toBe("Company");
       // Personal has no company rows.
-      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "ask", source: "relay" });
+      expect(yield* row("mine", "banneret_chat_post")).toEqual({ value: "auto", source: "relay" });
       expect((yield* state("mine")).company).toBeUndefined();
     }),
     { company: { projectId: company, turn: {} }, mine: { turn: {} } },
     {
       tools: {
-        relay: { value: "ask", locked: true },
-        banneret_lease_release: { value: "ask", locked: true },
-        banneret_chat_post: { value: "auto", locked: false },
+        banneret_lease_release: { value: "off", locked: true },
+        banneret_chat_post: { value: "off", locked: false },
       },
     },
   ).pipe(withCompanyPolicy),
+);
+
+it.effect("a tool on the role's list asks first and cannot be changed here", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set(null, "relay", "auto");
+      expect(yield* row("mine", "banneret_lease_release")).toEqual({
+        value: "ask",
+        source: "lock",
+      });
+      expect(yield* decided("mine", "banneret_lease_release")).toBe("ask");
+      expect(yield* set("mine", "banneret_lease_release", "auto").pipe(Effect.flip)).toMatchObject({
+        message: "Set by your company. Ask a workspace admin to change it.",
+      });
+      expect(yield* decided("mine")).toBe("auto");
+    }).pipe(roleAsks("banneret_lease_release")),
+    { mine: { turn: {} } },
+  ),
 );
 
 it.effect("an unreadable company policy or an unknown workspace means Ask", () =>
@@ -433,21 +451,6 @@ it.effect("an unreadable company policy or an unknown workspace means Ask", () =
     }),
     { company: { projectId: company, turn: {} }, unclaimed: { projectId: unclaimed, turn: {} } },
     null,
-  ).pipe(withCompanyPolicy),
-);
-
-it.effect("a sensitive tool always asks and offers no choice", () =>
-  run(
-    Effect.gen(function* () {
-      yield* set("mine", "relay", "auto");
-      const sensitive = (yield* state("mine")).rows.find((r) => r.id === "banneret_skill_delete");
-      expect(sensitive).toMatchObject({ value: "ask", source: "sensitive", choices: [] });
-      expect(yield* set("mine", "banneret_skill_delete", "auto").pipe(Effect.flip)).toMatchObject({
-        message: "Could not save this Banneret setting.",
-      });
-      expect(yield* decided("mine", "banneret_skill_delete", true)).toBe("ask");
-    }),
-    { mine: { turn: {} } },
   ).pipe(withCompanyPolicy),
 );
 
@@ -604,16 +607,14 @@ it.effect("a clone of a company repository asks until the company claims its fol
   ).pipe(withCompanyPolicy),
 );
 
-it.effect("a tool the settings do not list asks, whatever the Relay row says", () =>
+it.effect("a tool no list or setting names runs on its own", () =>
   run(
     Effect.gen(function* () {
-      yield* set("mine", "relay", "auto");
-      expect(yield* decided("mine")).toBe("auto");
-      expect(yield* decided("mine", "banneret_never_listed")).toBe("ask");
+      expect(yield* decided("mine", "banneret_never_listed")).toBe("auto");
       const threads = yield* ThreadManagementService;
       expect(
-        yield* callSetting(threads, ThreadId.make("mine"), "plugin:unknown", "write_it", false),
-      ).toEqual({ value: "ask", source: "unavailable" });
+        yield* callSetting(threads, ThreadId.make("mine"), "plugin:unknown", "write_it"),
+      ).toEqual({ value: "auto", source: "builtin" });
     }),
     { mine: { turn: {} } },
   ).pipe(withCompanyPolicy),
@@ -626,12 +627,12 @@ it.effect("only a person's session changes Banneret settings", () =>
       const refused = yield* agent[BANNERET_SETTINGS_WS_METHODS.set]({
         target: target("mine"),
         id: "relay",
-        value: "auto",
+        value: "ask",
       }).pipe(Effect.flip);
       expect(refused).toMatchObject({
         message: "Only a person can change Banneret settings, from the Hub on their device.",
       });
-      expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
+      expect(yield* row("mine", "relay")).toEqual({ value: "auto", source: "builtin" });
     }),
     { mine: { turn: {} } },
   ).pipe(withCompanyPolicy),
@@ -878,12 +879,12 @@ it.effect("a company-locked tool stays listed even when the thread is not offere
     Effect.gen(function* () {
       expect(yield* toolIds("locked-chat")).toEqual(["banneret_lease_release"]);
       expect(yield* row("locked-chat", "banneret_lease_release")).toEqual({
-        value: "ask",
+        value: "off",
         source: "lock",
       });
     }),
     { "locked-chat": { projectId: company, turn: {} } },
-    { tools: { banneret_lease_release: { value: "ask", locked: true } } },
+    { tools: { banneret_lease_release: { value: "off", locked: true } } },
   );
 });
 

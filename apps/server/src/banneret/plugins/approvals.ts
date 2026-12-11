@@ -1,6 +1,9 @@
 import {
   policyTargetOf,
   resolveWorkspacePolicy,
+  toolAsksFirst,
+  workspacePolicyChanges,
+  workspacePolicyFor,
   type WorkspacePolicyTarget,
 } from "../workspacePolicy.ts";
 import { ConfirmedMainChange, mainOrchestratorRequestRequired } from "../OrchestratorState.ts";
@@ -43,7 +46,8 @@ import { forward, type StoredTransport } from "./transport.ts";
 import { rpcResponse } from "./catalog.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
-import { localMachineLabel } from "../deviceConfirmationRefusal.ts";
+import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
+import { wasConfirmedDevice } from "../personSession.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
@@ -59,9 +63,11 @@ import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import {
   callSetting,
+  companyRefuses,
   offMessage,
   personTurnRevision,
   registerBuiltinTool,
+  safeguardedTool,
 } from "./threadSettings.ts";
 import { pluginsForThread } from "./session.ts";
 import { withMemoryOption } from "../memory/creationOption.ts";
@@ -91,13 +97,11 @@ import {
   dispatchKind,
   knownDispatch,
   payloadHash,
-  sensitiveAction,
   sensitiveApprovalRequired,
 } from "../sensitiveActions.ts";
 
 import {
-  approvalWaitLimitMs,
-  approvalWaitTimeoutMessage,
+  approvalTimeoutMessage,
   makeSensitiveCompletion,
   registerSensitiveCards,
   requestSensitiveDispatch,
@@ -127,12 +131,7 @@ const moveNeedsNewApproval = (result: unknown) =>
       part.type === "text" &&
       (part.text === linkedMoveRolesChanged || Option.isSome(decodeFailureMessage(part.text))),
   );
-const offHost = (endpoint: string | undefined) => {
-  if (endpoint === undefined) return false;
-  const host = URL.parse(endpoint)?.hostname;
-  return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
-};
-const ruleBlockedBy = new Set(["lock", "unavailable", "sensitive"]);
+const ruleBlockedBy = new Set(["lock", "unavailable"]);
 const error = (message: string) => new McpSchema.InvalidParams({ message });
 const resultError = (text: string) =>
   new McpSchema.CallToolResult({ isError: true, content: [{ type: "text", text }] });
@@ -179,10 +178,24 @@ interface CallContext {
   caller: McpInvocationScope;
   transport?: StoredTransport;
   authorityRevision?: number;
-  freshApproval?: true;
+  /** A tool that only reads, held because the role lists it: it needs no write access. */
+  reads?: true;
 }
+/** Whose safeguards a call falls under: the calling thread's, else those of what it names. */
+const callerTarget = (
+  scope: McpInvocationScope | undefined,
+  args: unknown,
+): WorkspacePolicyTarget => ({
+  ...(scope?.thread ? { threadId: scope.thread.threadId } : policyTargetOf(args)),
+  ...(scope && { environmentId: scope.environmentId }),
+  ...(scope?.client && { sessionId: scope.client.sessionId }),
+});
 interface Machine {
   answering: (thread: ThreadId) => Effect.Effect<boolean, McpSchema.InvalidParams>;
+  /** Whether the person confirmed the device behind a linked machine's session. */
+  confirmedDevice: (sessionId: string) => Effect.Effect<boolean>;
+  /** Whether the company's tool policy refuses a built-in tool in this thread. */
+  refuses: (thread: ThreadId, name: string) => Effect.Effect<boolean>;
   updates: Stream.Stream<number>;
   submit: (
     scope: McpInvocationScope,
@@ -191,7 +204,7 @@ interface Machine {
     args: unknown,
     sensitive: boolean,
     transport?: StoredTransport,
-    roleChange?: boolean,
+    reads?: boolean,
   ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InvalidParams>;
   target: (id: string) => Effect.Effect<WorkspacePolicyTarget | undefined>;
   list: (threadId?: string) => Effect.Effect<Approval[], McpSchema.InvalidParams>;
@@ -258,7 +271,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
       "Project orchestrator offers are not available while answering another agent's question.",
     );
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
-  if (normallyHeld) registerBuiltinTool(tool.name, classify(tool) === "sensitive");
+  if (normallyHeld) registerBuiltinTool(tool.name);
   return (args) => {
     if (isOrchestratorRead(tool.name, args))
       return Effect.flatMap(orchestratorCallAccess, (check) =>
@@ -274,9 +287,10 @@ export function holdWrite(registration: Registration): Registration["handle"] {
     if (isReadAction(tool.name, args)) return handle(args);
     const hold = Effect.gen(function* () {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+      const target = callerTarget(scope, args);
+      const listed = yield* toolAsksFirst({ tool: tool.name }, target);
       const remote =
         scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
-      let roleChange = false;
       let approvedArgs = args;
       if (
         move &&
@@ -296,23 +310,14 @@ export function holdWrite(registration: Registration): Registration["handle"] {
             return resultError("The destination did not identify the thread's orchestrator roles.");
           approvedArgs = { ...args, rolePlan: plan.rolePlan };
         }
-        roleChange = isMovePlan(plan) && plan.endedRoles.length > 0;
       }
       if (remote && mainChangeAction(tool.name, args))
         return resultError(
           "Choose a project. Only a person can change the destination's main orchestrator.",
         );
-      const fresh = sensitiveAction({
-        surface: "mcp",
-        name: tool.name,
-        args: approvedArgs,
-        remote: remote || scope?.client !== undefined,
-        roleChange,
-      });
-      if (move && !fresh) return yield* handle(args);
       if (
         !normallyHeld &&
-        !fresh &&
+        !listed &&
         (!scope?.thread ||
           !(yield* (
             machines.get(scope.environmentId)?.answering(scope.thread.threadId) ??
@@ -320,7 +325,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
           )))
       )
         return yield* options.handle(args);
-      if (scope && !scope.thread && fresh && scope.client) {
+      if (scope && !scope.thread && listed && scope.client) {
         const session = scope.client.sessionId;
         const snapshot = structuredClone(args) as Readonly<Record<string, unknown>>;
         const targetEnvironment = remoteEnvironment(snapshot, scope.environmentId);
@@ -330,6 +335,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
             surface: "mcp",
             name: tool.name,
             title: `Agent · ${tool.name}`,
+            policyTarget: target,
             target: {
               session,
               arguments: snapshot,
@@ -357,33 +363,23 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         toolkitSource,
         tool.name,
         approvedArgs,
-        fresh || classify(tool) === "sensitive",
-        undefined,
-        roleChange,
+        classify(tool) === "sensitive",
       );
     });
     const call = Effect.gen(function* () {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
-      const gated = yield* resolveWorkspacePolicy("approvals", {
-        ...(scope && { environmentId: scope.environmentId }),
-        ...(scope?.thread && { threadId: scope.thread.threadId }),
-        ...(scope?.client && { sessionId: scope.client.sessionId }),
-      });
-      if (!gated) {
+      const approvals = (yield* workspacePolicyFor(callerTarget(scope, args)))?.approvals;
+      if (!approvals) {
         if (scope?.client?.linked && scope.client.access === "read-only")
           return yield* error("This link is read only.");
+        const machine = scope && machines.get(scope.environmentId);
+        if (scope?.thread && machine && (yield* machine.refuses(scope.thread.threadId, tool.name)))
+          return resultError(offMessage(tool.name));
         return yield* handle(args).pipe(Effect.provideService(replay, undefined));
       }
       if ((yield* replay) === tool.name) {
-        const remote =
-          scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
         if (
-          sensitiveAction({
-            surface: "mcp",
-            name: tool.name,
-            args,
-            remote: remote || scope?.client !== undefined,
-          }) &&
+          approvals.asksFirst({ tool: tool.name }) &&
           !approvalMatches(yield* SensitiveCallApproval, tool.name, args)
         )
           return yield* error(sensitiveApprovalRequired);
@@ -421,6 +417,19 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
         if (name === peerPrepareTool) return yield* effect;
         const peerKind = dispatchKind("peer", name, args);
         if (scope?.client?.linked && peerKind === "attested") return yield* effect;
+        // A linked machine reaches a workspace that asks for device confirmation only once confirmed.
+        if (
+          scope?.client?.linked &&
+          (yield* resolveWorkspacePolicy("deviceConfirmation", {
+            ...policyTargetOf(args),
+            environmentId: scope.environmentId,
+          })) &&
+          !(yield* (
+            machines.get(scope.environmentId)?.confirmedDevice(scope.client.sessionId) ??
+            Effect.succeed(false)
+          ))
+        )
+          return yield* error(deviceConfirmationRefusal(yield* localMachineLabel).message);
         if (scope?.client?.linked && peerKind === "safe") {
           if (scope.client.access === "read-only") return yield* error("This link is read only.");
           return yield* effect;
@@ -429,11 +438,14 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
           if (scope.client.access === "read-only") return yield* error("This link is read only.");
           if (!knownDispatch("peer", name)) return yield* error(sensitiveApprovalRequired);
           if (
-            !(yield* resolveWorkspacePolicy("approvals", {
-              ...policyTargetOf(args),
-              environmentId: scope.environmentId,
-              sessionId: scope.client.sessionId,
-            }))
+            !(yield* toolAsksFirst(
+              { tool: name },
+              {
+                ...policyTargetOf(args),
+                environmentId: scope.environmentId,
+                sessionId: scope.client.sessionId,
+              },
+            ))
           )
             return yield* effect;
           if (headers[peerApprovalHeader] === undefined) return yield* error(peerApprovalNeeded);
@@ -454,12 +466,8 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
           );
         }
         if (
-          sensitiveAction({ surface: "mcp", name, args, remote: scope?.client !== undefined }) &&
           !guardedTools.has(name) &&
-          (yield* resolveWorkspacePolicy("approvals", {
-            ...(scope && { environmentId: scope.environmentId }),
-            ...(scope?.thread && { threadId: scope.thread.threadId }),
-          }))
+          (yield* toolAsksFirst({ tool: name }, callerTarget(scope, args)))
         )
           return yield* error(sensitiveApprovalRequired);
         return yield* effect;
@@ -577,13 +585,14 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         ) {
           const thread = ThreadId.make(row.threadId);
           const target = { environmentId: env, threadId: thread };
-          const gated = yield* resolveWorkspacePolicy("approvals", target);
+          const policy = yield* workspacePolicyFor(target);
+          const listed =
+            policy?.approvals?.asksFirst(safeguardedTool(row.source, row.name)) === true;
           const requireAuthority = Effect.gen(function* () {
             if (!(yield* current(row))) return yield* error("The original turn has ended.");
             if (
-              gated &&
-              (yield* resolveWorkspacePolicy("personAuthority", target)) &&
-              (row.authorized === "auto" || row.authorized === "rule") &&
+              policy?.deviceConfirmation &&
+              row.authorized === "rule" &&
               (ctx.authorityRevision === undefined ||
                 (yield* personRevision(thread, RunId.make(row.turn))) !== ctx.authorityRevision)
             )
@@ -594,35 +603,17 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           const permitted = Effect.gen(function* () {
             if (!(yield* current(row)) || !(yield* activity.active(thread)))
               return yield* error("The original turn has ended.");
-            if ((yield* levelFor(thread, row.source)) !== "read_write")
+            const level = yield* levelFor(thread, row.source);
+            if (ctx.reads ? level === "none" : level !== "read_write")
               return yield* error("This source no longer has write access.");
             // The person or their company may have turned the row Off since the call was held.
-            if (gated) {
-              const setting = yield* callSetting(
-                threads,
-                thread,
-                row.source,
-                row.name,
-                row.sensitive,
-              );
-              if (setting.value === "off") return yield* error(offMessage(row.name));
-            }
+            const off = policy?.approvals
+              ? (yield* callSetting(threads, thread, row.source, row.name)).value === "off"
+              : yield* companyRefuses(threads, thread, row.source, row.name);
+            if (off) return yield* error(offMessage(row.name));
           });
           const remote = remoteEnvironment(args, ctx.caller.environmentId);
-          const fresh =
-            gated &&
-            (ctx.freshApproval === true ||
-              ((row.source === toolkitSource || knownDispatch("mcp", row.name)) &&
-                sensitiveAction({
-                  surface: "mcp",
-                  name: row.name,
-                  args,
-                  remote:
-                    remote !== undefined ||
-                    ctx.caller.client !== undefined ||
-                    offHost(ctx.transport?.endpoint),
-                })));
-          if (fresh && row.authorized !== "person") return yield* error(sensitiveApprovalRequired);
+          if (listed && row.authorized !== "person") return yield* error(sensitiveApprovalRequired);
           if ((yield* destination(thread, ctx.transport?.endpoint, remote)).key !== row.destination)
             return yield* error("The tool source changed.");
           yield* permitted;
@@ -637,17 +628,16 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             let toolArgs = args;
             let approvedMovePlan: LinkedMoveRolePlan | undefined;
             if (
-              gated &&
               remote !== undefined &&
               row.name === "banneret_thread_move" &&
               args.action === "move"
             ) {
               const { rolePlan, ...moveArgs } = args;
-              if (row.authorized !== "person" || !isLinkedMoveRolePlan(rolePlan))
+              if (listed && (row.authorized !== "person" || !isLinkedMoveRolePlan(rolePlan)))
                 return yield* error(
                   "This move needs a new approval with the thread's current roles.",
                 );
-              approvedMovePlan = rolePlan;
+              approvedMovePlan = isLinkedMoveRolePlan(rolePlan) ? rolePlan : undefined;
               toolArgs = moveArgs;
             }
             return yield* server.callTool({ name: row.name, arguments: toolArgs }).pipe(
@@ -673,7 +663,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               ),
               Effect.provideService(
                 SensitiveCallApproval,
-                fresh
+                row.authorized === "person"
                   ? { name: row.name, args: toolArgs, payloadHash: payloadHash(toolArgs) }
                   : undefined,
               ),
@@ -888,21 +878,19 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const endPending = Effect.fnUntraced(function* (id: string, reason: string) {
         if (store.expire(id, reason)) yield* publishExpiry(id, reason);
       }, Effect.uninterruptible);
+      const timedOutMessage = (row: Approval) => approvalTimeoutMessage(row.expires - row.created);
       const expireDue = Effect.gen(function* () {
-        const cutoff = (yield* clock.currentTimeMillis) - approvalWaitLimitMs;
-        for (const id of store.pendingThrough(cutoff))
-          yield* endPending(id, approvalWaitTimeoutMessage);
+        for (const row of store.due()) yield* endPending(row.id, timedOutMessage(row));
       });
       yield* expireDue;
       yield* SubscriptionRef.changes(revision).pipe(
-        Stream.map(() => store.oldestPendingCreated()),
+        Stream.map(() => store.nextExpiry()),
         Stream.changes,
-        Stream.switchMap((created) =>
-          created === undefined
+        Stream.switchMap((deadline) =>
+          deadline === undefined
             ? Stream.empty
             : Stream.fromEffect(
                 Effect.gen(function* () {
-                  const deadline = created + approvalWaitLimitMs;
                   for (;;) {
                     const remaining = deadline - (yield* clock.currentTimeMillis);
                     if (remaining <= 0) break;
@@ -917,12 +905,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       );
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending") {
-          const live =
-            (yield* clock.currentTimeMillis) < row.created + approvalWaitLimitMs &&
-            (yield* current(row));
-          if ((yield* clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
-            yield* endPending(row.id, approvalWaitTimeoutMessage);
-          else if (!live) yield* endPending(row.id, "The original turn has ended.");
+          if ((yield* clock.currentTimeMillis) >= row.expires)
+            yield* endPending(row.id, timedOutMessage(row));
+          else if (!(yield* current(row)))
+            yield* endPending(row.id, "The original turn has ended.");
         }
         return store.get(row.id);
       });
@@ -944,6 +930,15 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             ),
             Effect.mapError((e) => error(e.message)),
           ),
+        confirmedDevice: (sessionId) =>
+          wasConfirmedDevice(sessionId).pipe(
+            Effect.provideContext(services),
+            Effect.orElseSucceed(() => false),
+          ),
+        refuses: (thread, name) =>
+          companyRefuses(threads, thread, toolkitSource, name).pipe(
+            Effect.provideContext(services),
+          ),
         updates: SubscriptionRef.changes(revision),
         awaitOutcome: (row) =>
           row.state !== "running"
@@ -961,25 +956,34 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 Effect.map(Option.getOrElse(() => row)),
               ),
         submit: Effect.fn(
-          function* (scope, source, name, args, sensitive, transport, roleChange) {
+          function* (scope, source, name, args, sensitive, transport, reads) {
             if (!scope.thread) return yield* error("A Hub thread is required.");
             const thread = scope.thread.threadId;
             const shell = yield* threads.getThreadShell(thread);
             if (!shell?.activeRunId || !(yield* activity.active(thread)))
               return yield* error("The original turn has ended.");
-            if ((yield* levelFor(thread, source)) !== "read_write")
+            const level = yield* levelFor(thread, source);
+            if (reads ? level === "none" : level !== "read_write")
               return yield* error("Write access is required.");
             const target = { environmentId: env, threadId: thread };
-            const gated = yield* resolveWorkspacePolicy("approvals", target);
-            const setting = gated
-              ? yield* callSetting(threads, thread, source, name, sensitive)
+            const policy = yield* workspacePolicyFor(target);
+            const approvals = policy?.approvals;
+            const listed = approvals?.asksFirst(safeguardedTool(source, name)) === true;
+            const setting = approvals
+              ? yield* callSetting(threads, thread, source, name)
               : undefined;
-            if (setting?.value === "off") return resultError(offMessage(name));
+            if (
+              setting
+                ? setting.value === "off"
+                : yield* companyRefuses(threads, thread, source, name)
+            )
+              return resultError(offMessage(name));
             const records = yield* threads.getThreadRecords(thread, ["runs"], {
               runIds: [shell.activeRunId],
             });
             const messageId = records.runs.find((r) => r.id === shell.activeRunId)?.userMessageId;
             if (
+              !reads &&
               thread.startsWith("review-") &&
               messageId &&
               answeringAsk(messageId) &&
@@ -991,9 +995,38 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             const remote = remoteEnvironment(args, scope.environmentId);
             const bound = yield* destination(thread, transport?.endpoint, remote);
             const encodedArgs = yield* encode(args ?? {});
-            if (!gated) {
-              const safe = yield* approvalSecrets(name, bound.origin, encodedArgs, "{}");
-              if ("refusal" in safe) return resultError(safe.refusal);
+            const message = messageId
+              ? (yield* threads.getMessagesById(thread, [messageId])).get(messageId)
+              : undefined;
+            const own =
+              message !== undefined &&
+              !message.senderThreadId &&
+              !message.linkedSender &&
+              !isLinkedThread(shell) &&
+              !shell.delegatedFrom;
+            const deviceBound = policy?.deviceConfirmation === true;
+            const authorityRevision =
+              !approvals || !deviceBound || listed || isRecipeRunThread(thread)
+                ? undefined
+                : yield* personRevision(thread, shell.activeRunId);
+            const original = {
+              args: encodedArgs,
+              context: yield* encode({
+                caller: { ...scope, capabilities: [...scope.capabilities] },
+                transport,
+                authorityRevision,
+                ...(reads && { reads: true }),
+              }),
+            };
+            const safe = yield* approvalSecrets(
+              name,
+              bound.origin,
+              original.args,
+              original.context,
+            );
+            if ("refusal" in safe) return resultError(safe.refusal);
+            // A card waits for a call on the role's list, one the person set to Ask, or one holding a secret.
+            if (!approvals || !setting || (!listed && setting.value !== "ask" && !safe.masked))
               return yield* execute(
                 {
                   threadId: thread,
@@ -1004,58 +1037,17 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                   destination: bound.key,
                   authorized: "",
                 },
-                { caller: scope, ...(transport && { transport }) },
+                { caller: scope, ...(transport && { transport }), ...(reads && { reads: true }) },
                 yield* decodeArgs(encodedArgs),
               );
-            }
-            const message = messageId
-              ? (yield* threads.getMessagesById(thread, [messageId])).get(messageId)
-              : undefined;
-            const own =
-              message !== undefined &&
-              !message.senderThreadId &&
-              !message.linkedSender &&
-              !isLinkedThread(shell) &&
-              !shell.delegatedFrom;
-            const fresh =
-              roleChange === true ||
-              (source !== toolkitSource && sensitive) ||
-              ((source === toolkitSource || knownDispatch("mcp", name)) &&
-                sensitiveAction({
-                  surface: "mcp",
-                  name,
-                  args,
-                  remote:
-                    remote !== undefined ||
-                    scope.client !== undefined ||
-                    offHost(transport?.endpoint),
-                }));
-            const authorityRevision =
-              fresh ||
-              isRecipeRunThread(thread) ||
-              !(yield* resolveWorkspacePolicy("personAuthority", target))
-                ? undefined
-                : yield* personRevision(thread, shell.activeRunId);
-            const original = {
-              args: encodedArgs,
-              context: yield* encode({
-                caller: { ...scope, capabilities: [...scope.capabilities] },
-                transport,
-                authorityRevision,
-                ...(fresh ? { freshApproval: true } : {}),
-              }),
-            };
-            const safe = yield* approvalSecrets(
-              name,
-              bound.origin,
-              original.args,
-              original.context,
-            );
-            if ("refusal" in safe) return resultError(safe.refusal);
-            const eligible = !safe.masked && authorityRevision !== undefined;
-            // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
-            const ruleEligible =
-              eligible && setting !== undefined && !ruleBlockedBy.has(setting.source);
+            const allowAlways =
+              !listed &&
+              !safe.masked &&
+              own &&
+              !isRecipeRunThread(thread) &&
+              (!deviceBound || authorityRevision !== undefined);
+            // A rule never beats a company lock or an unreadable policy.
+            const ruleEligible = allowAlways && !ruleBlockedBy.has(setting.source);
             const turn = shell.activeRunId;
             const held = holdOrRefuse(() =>
               store.hold(
@@ -1066,17 +1058,16 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                       ? shell.title + " (answering an agent question)"
                       : shell.title,
                   sensitive,
-                  freshApproval: fresh,
                   destination: bound.key,
                   turn,
                   source,
                   name,
                   args: safe.args,
                   context: safe.context,
-                  allowAlways: eligible && !sensitive && own,
+                  allowAlways,
+                  waitMs: approvals.expiryMinutes * 60_000,
                 },
                 original.args,
-                eligible && setting?.value === "auto",
                 ruleEligible,
               ),
             );
@@ -1125,11 +1116,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 catch: () => error("Call approval not found."),
               }),
             );
-            if (
-              choice === "always" &&
-              (!existing.allowAlways ||
-                sensitiveAction({ name: existing.name, args: yield* decodeArgs(existing.args) }))
-            )
+            if (choice === "always" && !existing.allowAlways)
               return yield* error("This call needs approval each time.");
 
             const {
@@ -1140,7 +1127,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               try: () => store.decide(id, choice, actor, reason),
               catch: (e) => error(String(e)),
             });
-            if (timedOut) yield* publishExpiry(id, approvalWaitTimeoutMessage);
+            if (timedOut) yield* publishExpiry(id, timedOutMessage(existing));
             if (!won) return row;
             yield* changed;
             if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);
@@ -1158,11 +1145,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const turns = yield* activity.changes;
       yield* Effect.gen(function* () {
         const { active, threadId } = yield* PubSub.take(turns);
-        if (
-          active ||
-          !(yield* resolveWorkspacePolicy("approvals", { environmentId: env, threadId }))
-        )
-          return;
+        if (active || store.list(threadId).length === 0) return;
         for (const row of store.list(threadId)) {
           if (
             row.state !== "pending" ||
@@ -1196,7 +1179,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                     : (shell?.title ?? card.title ?? card.name),
                 destination: card.key,
                 sensitive: true,
-                freshApproval: true,
+                ...(card.waitMs !== undefined && { waitMs: card.waitMs }),
                 turn: card.run ?? shell?.activeRunId ?? "",
                 source: card.standalone ? "banneret-background" : "banneret-local",
                 name: card.name,
@@ -1220,24 +1203,45 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       );
       machines.set(env, machine);
       yield* Effect.addFinalizer(() => Effect.sync(() => machines.delete(env)));
-      for (const row of store.list()) {
-        if (yield* resolveWorkspacePolicy("approvals", policyTarget(row))) {
-          if (
-            isOrchestratorSet(
-              row.name,
-              yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined)),
-            )
-          ) {
-            yield* endPending(row.id, "The original request is no longer available.");
+      const needsCard = Effect.fnUntraced(function* (row: Approval) {
+        const target = policyTarget(row);
+        const approvals = (yield* workspacePolicyFor(target))?.approvals;
+        if (!approvals) return false;
+        const card = internalCards.get(row.id);
+        if (card)
+          return card.always === true || approvals.asksFirst(card.tool ?? { tool: row.name });
+        if (row.context === "null" || approvals.asksFirst(safeguardedTool(row.source, row.name)))
+          return true;
+        const thread = ThreadId.make(row.threadId);
+        return (yield* callSetting(threads, thread, row.source, row.name)).value === "ask";
+      }, Effect.provideContext(services));
+      // A safeguard turned off: a waiting call that no longer needs a card runs while its turn is open.
+      const releaseUnneeded = Effect.gen(function* () {
+        for (const row of store.list()) {
+          if (row.state !== "pending" || (yield* needsCard(row))) continue;
+          if (!(yield* current(row).pipe(Effect.orElseSucceed(() => false))))
+            yield* endPending(row.id, "The original turn has ended.");
+          else if (store.release(row.id)) {
+            yield* Effect.forkIn(run(row), machineScope);
+            yield* changed;
           }
-          continue;
         }
-        if (!(yield* current(row).pipe(Effect.orElseSucceed(() => false)))) {
-          yield* endPending(row.id, "The original turn has ended.");
-          continue;
-        }
-        if (store.release(row.id)) yield* Effect.forkIn(run(row), machineScope);
-      }
+      });
+      // A role change asked before a restart has no caller left to hear its answer.
+      for (const row of store.list())
+        if (
+          isOrchestratorSet(
+            row.name,
+            yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined)),
+          ) &&
+          (yield* needsCard(row))
+        )
+          yield* endPending(row.id, "The original request is no longer available.");
+      yield* releaseUnneeded;
+      yield* workspacePolicyChanges.pipe(
+        Stream.runForEach(() => releaseUnneeded),
+        Effect.forkScoped,
+      );
     }),
   ).pipe(Layer.provide(mcp.layer));
 import {

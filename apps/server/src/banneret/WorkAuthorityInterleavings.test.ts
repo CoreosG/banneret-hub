@@ -43,10 +43,10 @@ import { personStartedTurn } from "./plugins/threadSettings.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { everyToolAsks } from "./safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
 }));
 

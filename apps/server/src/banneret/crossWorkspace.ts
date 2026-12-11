@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { resolveWorkspacePolicy, anyWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: who may reach threads in every workspace here: a thread a person granted. `thread
 // cross-workspace` only asks (personRequests.ts); a device signs in the app. The separate
 // grant authority verifies each row before it can widen reach. A linked thread's grant names the link session a person here
@@ -38,10 +38,10 @@ export const grantsOnFor = ({
   readonly threadId: ThreadId;
   readonly linkId: string | null;
 }) =>
-  resolveWorkspacePolicy("crossWorkspaceGrants", {
-    threadId,
-    ...(linkId !== null && { sessionId: linkId }),
-  });
+  // A link's grant names a thread on the other machine, which has no workspace here.
+  linkId === null
+    ? resolveWorkspacePolicy("crossWorkspaceGrants", { threadId })
+    : anyWorkspacePolicy("crossWorkspaceGrants");
 
 interface GrantRow {
   readonly thread_id: string;
@@ -95,12 +95,14 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     sql<{ readonly id: string; readonly signed: string }>`SELECT id, signed
       FROM banneret_pending_grant_revocations WHERE target = ${key}`;
   const retryRevoke = Effect.fnUntraced(function* (
-    target: GrantTarget,
+    { threadId, linkId }: GrantTarget,
     pending: Effect.Success<ReturnType<typeof pendingFor>>[number],
   ) {
-    const grant = signedGrantFor(pending.signed, target.threadId, target.linkId);
-    if (!grant) return undefined;
-    const receipt = yield* authority.revoke({ id: pending.id, grant });
+    const target = { threadId, linkId };
+    // An empty proof is a revoke made while the Hub held no signed grant.
+    const grant = signedGrantFor(pending.signed, threadId, linkId);
+    if (pending.signed !== "" && !grant) return undefined;
+    const receipt = yield* authority.revoke({ id: pending.id, ...target, grant });
     if (receipt !== undefined) {
       yield* sql`DELETE FROM banneret_pending_grant_revocations
         WHERE target = ${keyOf(target.threadId, target.linkId)} AND id = ${pending.id}`;
@@ -202,6 +204,7 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
         ),
       ),
     approve: (signed: SignedGrant) => authority.apply(signed),
+    recorded: authority.recorded,
     grant: (threadId: ThreadId, linkId: string | undefined, signed: SignedGrant) =>
       sql.withTransaction(
         Effect.gen(function* () {
@@ -232,16 +235,20 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
             return {
               id: pending.id,
               status: receipt === undefined ? "pending" : receipt.removed ? "revoked" : "absent",
+              held: false,
             } as const;
           }
-          if (!signed) return { id, status: "absent" } as const;
-          const receipt = yield* authority.revoke({ id, grant: signed });
+          // Only a revoke of a signed grant leaves a person something to acknowledge or restore.
+          const held = signed !== undefined;
+          // The authority hears of every revoke, grant here or not: an approval it holds that this
+          // database lost, or one signed and still on its way, must not apply afterwards.
+          const receipt = yield* authority.revoke({ id, threadId, linkId, grant: signed });
           if (receipt === undefined) {
             yield* sql`INSERT INTO banneret_pending_grant_revocations (target, id, signed)
-              VALUES (${key}, ${id}, ${yield* encodeSigned(signed)})`;
-            return { id, status: "pending" } as const;
+              VALUES (${key}, ${id}, ${signed ? yield* encodeSigned(signed) : ""})`;
+            return { id, status: "pending", held } as const;
           }
-          return { id, status: receipt.removed ? "revoked" : "absent" } as const;
+          return { id, status: receipt.removed ? "revoked" : "absent", held } as const;
         }),
       ),
     /** Keeps the title a granted thread last called with, so Settings can name it. */
@@ -258,12 +265,9 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
  */
 export const makeCrossWorkspaceScope = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  if (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
-    yield* grants.ready.pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not prepare cross-workspace grants.", cause),
-      ),
-    );
+  yield* grants.ready.pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not prepare cross-workspace grants.", cause)),
+  );
   return Effect.fnUntraced(function* (caller: McpInvocationScope) {
     if (caller.thread !== undefined) {
       if (

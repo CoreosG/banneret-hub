@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { lock } from "proper-lockfile";
 import { ServerConfig } from "../config.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 
 export const FIRST_DEVICE_MAX_ATTEMPTS = 5;
@@ -150,11 +151,11 @@ export const updatePersonDevices = <A, E, R, AfterE = never, AfterR = never>(
       );
       const { next, value, afterCommit } = yield* update(record);
       const platform = yield* HostProcess.Platform;
-      if (next)
-        yield* Effect.try({
-          try: () => {
-            const temporary = `${file}.${NodeCrypto.randomUUID()}.new`;
-            try {
+      if (next) {
+        const temporary = `${file}.${NodeCrypto.randomUUID()}.new`;
+        yield* Effect.gen(function* () {
+          yield* Effect.try({
+            try: () => {
               NodeFS.writeFileSync(temporary, encode(next) + "\n", {
                 mode: 0o600,
                 flag: "wx",
@@ -169,8 +170,18 @@ export const updatePersonDevices = <A, E, R, AfterE = never, AfterR = never>(
                   fingerprint,
                 });
               }
-              NodeFS.renameSync(temporary, file);
-              if (platform !== "win32") {
+            },
+            catch: failure,
+          });
+          yield* retryLockedRename(
+            Effect.try({
+              try: () => NodeFS.renameSync(temporary, file),
+              catch: (cause) => ({ cause }),
+            }),
+          ).pipe(Effect.mapError(failure));
+          if (platform !== "win32")
+            yield* Effect.try({
+              try: () => {
                 const directory = NodeFS.openSync(
                   NodePath.dirname(file),
                   NodeFS.constants.O_RDONLY,
@@ -180,13 +191,14 @@ export const updatePersonDevices = <A, E, R, AfterE = never, AfterR = never>(
                 } finally {
                   NodeFS.closeSync(directory);
                 }
-              }
-            } finally {
-              NodeFS.rmSync(temporary, { force: true });
-            }
-          },
-          catch: failure,
-        });
+              },
+              catch: failure,
+            });
+        }).pipe(
+          Effect.ensuring(Effect.sync(() => NodeFS.rmSync(temporary, { force: true }))),
+          Effect.uninterruptible,
+        );
+      }
       if (afterCommit) yield* afterCommit;
       return value;
     }),

@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const StoredChoice = BanneretFeatureChoice.mapFields((fields) => ({
   ...fields,
@@ -278,7 +279,7 @@ export const layer = Layer.effect(
               yield* fs.makeDirectory(path.dirname(file), { recursive: true });
               yield* fs.writeFileString(staging, data);
               if (needsBackup) yield* backUp;
-              yield* fs.rename(staging, file);
+              yield* retryLockedRename(fs.rename(staging, file));
               choices = next;
               problem = undefined;
               yield* PubSub.publish(changed, undefined);

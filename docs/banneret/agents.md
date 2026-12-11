@@ -119,7 +119,7 @@ connects. Claude and Codex list tools when their session starts, so after a fail
 
 #### Your own copy of a company server
 
-Your Codex, Claude, Cursor or OpenCode settings may list a company server too. The Hub's filters, tool access and approvals would
+Your Codex, Claude, Cursor, OpenCode or Antigravity settings may list a company server too. The Hub's filters, tool access and approvals would
 not cover that copy. A Hub chat on one of those providers turns it off for that session. The Hub only reads
 your settings. It never changes them, so your copy still works outside the Hub. The chat shows a **Company
 servers** card that says what happened.
@@ -130,14 +130,15 @@ A server of yours counts as a copy when:
 - or it is a command with that address as an argument, such as `mcp-remote`,
 - or it uses the Hub's own name for the server, `co-<source>`.
 
-Other servers stay on in Codex, Claude and OpenCode. In Cursor, company turns load only servers supplied by the Hub.
+Other servers stay on in Codex, Claude, OpenCode and Antigravity. In Cursor, company turns load only servers supplied by the Hub.
 
-| Agent    | How the copy is found and turned off                                                                                                                                                            |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex    | The Hub asks Codex which servers it loads for the folder, at each thread start, resume and fork. It sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. |
-| Claude   | The session's settings deny the company's address (`deniedMcpServers`). For the card, and to deny a copy by name, the Hub reads `.claude.json` and the folder's `.mcp.json` files.              |
-| Cursor   | The company turn skips personal, project and plugin settings. Company tools use the Hub’s approvals, and Cursor handles its built-in tools.                                                     |
-| OpenCode | The Hub reads the servers in OpenCode's config and in your T3 settings, and turns the copy off for that session. If OpenCode cannot answer, the chat does not start.                            |
+| Agent       | How the copy is found and turned off                                                                                                                                                                            |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | The Hub asks Codex which servers it loads for the folder, at each thread start, resume and fork. It sets `enabled = false` for that session. If Codex cannot answer, the thread does not start.                 |
+| Claude      | The session's settings deny the company's address (`deniedMcpServers`). For the card, and to deny a copy by name, the Hub reads `.claude.json` and the folder's `.mcp.json` files.                              |
+| Cursor      | The company turn skips personal, project and plugin settings. Company tools use the Hub’s approvals, and Cursor handles its built-in tools.                                                                     |
+| OpenCode    | The Hub reads the servers in OpenCode's config and in your T3 settings, and turns the copy off for that session. If OpenCode cannot answer, the chat does not start.                                            |
+| Antigravity | A copy in your T3 settings is left out of the session. One in `mcp_config.json` or a plugin stays on, and the Hub refuses its calls when Antigravity asks. If the file cannot be read, the chat does not start. |
 
 - **A Codex server named `co-<source>`.** Codex would mix your settings into the Hub's server, your token
   included. So the Hub's copy is named `co-<source>-hub` in that chat, and yours is off. If that name is taken
@@ -145,6 +146,10 @@ Other servers stay on in Codex, Claude and OpenCode. In Cursor, company turns lo
 - **When a copy stays on.** The card tells you to remove it. This happens to a Codex server with a dot or `=`
   in its name. In Claude, it happens when your launch arguments pass a settings file (`--settings <file>`).
   In OpenCode 1.x, it happens on a server URL you set. Such a chat gets no company servers from the Hub.
+  In Antigravity, it happens to a server in its own settings, which a session cannot turn off. If yours is named
+  `co-<source>`, the Hub's copy is named `co-<source>-hub` in that chat.
+- **Antigravity in a company workspace** offers no "Allow for this thread". Antigravity would remember it and
+  stop asking in a turn that answers another agent, which has to ask before it changes anything.
 - **What the card cannot see.** Claude also denies the address for plugins and claude.ai connectors, but the
   card does not name them. Servers that Codex plugins add are not checked. Other providers are outside this guard.
 

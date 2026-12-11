@@ -20,11 +20,7 @@ import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import {
-  approveUpstreamCall,
-  gatewayAction,
-  makeUpstreamAutoLookup,
-} from "./upstreamMcpApproval.ts";
+import { approveUpstreamCall, gatewayAction } from "./upstreamMcpApproval.ts";
 import { payloadHash, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { makeSensitiveCompletion } from "./sensitiveCards.ts";
@@ -58,7 +54,6 @@ export const layer = Layer.effect(
     const gateway = yield* McpGateway;
     const settings = yield* ServerSettingsService;
     const projections = yield* ProjectionStoreV2;
-    const allowsAuto = yield* makeUpstreamAutoLookup;
     const approvedHere = new WeakMap<HttpServerRequest.HttpServerRequest, UpstreamApproval>();
 
     return HttpClient.transform(fetch, (send, outgoing) =>
@@ -117,7 +112,6 @@ export const layer = Layer.effect(
             scope,
             route.upstream,
             body,
-            allowsAuto,
             outcome.completion,
           ).pipe(
             Effect.catchTags({

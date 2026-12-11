@@ -191,7 +191,7 @@ from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 ### Confirmed devices
 
 Pairing grants the device its assigned access immediately by default. Confirmation codes and prompts apply
-only when company workspace policy enables device confirmation.
+only when a company role's [safeguards](safety.md#safeguards) turn on device confirmation.
 
 Open **Settings → Sharing & access** and select a connected machine. The machine’s desktop app can
 confirm or revoke pairings, including when it attaches to the local background service. The list groups
@@ -205,8 +205,9 @@ unconfirmed pairings by name and shows each device’s OS, IP address and last a
 | Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                |
 | Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected. |
 
-A paired device proves its signing key to the host. An agent link signs a fresh challenge for the destination
-and binds it to the OAuth pairing. An already-confirmed incoming link can also prove its key with a challenge
+A paired device proves its signing key to the host. An agent link signs a fresh challenge that names the
+destination environment and binds it to the OAuth pairing, so a host that receives the proof cannot replay it to
+another. A link made by a Hub with an older proof counts as unproven until it is linked again. An already-confirmed incoming link can also prove its key with a challenge
 bound to its current credential. A public key or an environment label alone grants no authority. Without the
 device confirmation policy, no host asks for this proof: linked organization uses the key the pairing named,
 and confirmations are neither signed nor exchanged.
@@ -214,12 +215,16 @@ and confirmations are neither signed nor exchanged.
 Hosts apply decisions in receipt order after checking each signature against the owner keys they currently
 trust. A relay preserves the signed record and carries no authority to approve it. A withdrawal takes effect
 before the next record in the batch is checked. A withdrawal is final for its identity regardless of when a
-confirmation was signed.
+confirmation was signed. A confirmed pairing that only later proves it is a withdrawn device loses its
+confirmation at that moment.
 
 The owner’s app delivers signed decisions automatically over its confirmed sessions. Linked hosts also exchange
 deltas every 30 seconds. A confirmed one-way link can carry updates in both directions. Each exchange carries
-up to 64 records and has a 1 MiB body limit. Hosts retain signed withdrawals and decisions for their own
-pairings. A relay keeps up to 128 other confirmations in memory and forwards the original signed bytes.
+up to 64 records and has a 1 MiB body limit, and a larger store crosses in further pages. Hosts retain signed
+withdrawals and decisions for their own pairings. A relay keeps up to 128 other confirmations in memory and
+forwards the original signed bytes.
+**Agent decision.** Withdrawals are never pruned: a host that forgot one would accept the older confirmation
+again.
 
 A decision signed by a verified owner device can authorize the host’s shell key to sign withdrawals. Each
 receiving host checks that authorization against its own trusted owner keys. A terminal withdrawal is saved

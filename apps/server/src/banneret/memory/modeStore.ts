@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { MemoryMode, type MemoryMode as Mode } from "@t3tools/contracts";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 
 const Entry = Schema.Struct({ mode: MemoryMode, updatedAt: Schema.String });
 const Modes = Schema.fromJsonString(Schema.Record(Schema.String, Entry));
@@ -55,7 +56,7 @@ export const writeMemoryMode = Effect.fn("MemoryMode.set")(function* (
       const content = yield* encode({ ...modes, [key]: entry });
       yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
       yield* fs.writeFileString(staging, content, { mode: 0o600 });
-      yield* fs.rename(staging, target);
+      yield* retryLockedRename(fs.rename(staging, target));
       return entry;
     }),
   );

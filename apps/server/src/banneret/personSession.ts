@@ -1,4 +1,8 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import {
+  resolveWorkspacePolicy,
+  anyWorkspacePolicy,
+  WorkspacePolicyContext,
+} from "./workspacePolicy.ts";
 // A paired session counts after confirmation by a counted device or the local first-device command.
 // @effect-diagnostics nodeBuiltinImport:off - Each confirmation change has a unique revision.
 import * as NodeCrypto from "node:crypto";
@@ -19,7 +23,7 @@ import * as Stream from "effect/Stream";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
-import { bindDeviceIdentity, deviceIdentityChallenge } from "./personDeviceIdentity.ts";
+import { deviceIdentityChallenge, proveDeviceIdentity } from "./personDeviceIdentity.ts";
 import {
   applyOwnerConfirmations,
   confirmationHost,
@@ -33,6 +37,7 @@ import {
   signShellWithdrawal,
   verifyLocalDecision,
   withdrawnPairing,
+  withoutWithdrawnDevice,
 } from "./ownerConfirmationState.ts";
 import { OwnerGossip } from "./ownerDecisionGossip.ts";
 import { hasVerifiedPeerKey, linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
@@ -117,6 +122,16 @@ export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")
   Effect.orElseSucceed(() => false),
 );
 
+/** A paired device nobody has confirmed. The desktop app, and sessions no device holds, are not one. */
+export const isUnconfirmedDevice = Effect.fn("BanneretPersonDevices.unconfirmed")(
+  function* (session: Pick<Caller, "sessionId">, auth: SessionAuth) {
+    const current = (yield* auth.listClientSessions(session.sessionId)).find((row) => row.current);
+    if (!current || !isConfirmableDevice(current)) return false;
+    return !countsAsPerson(current, new Set((yield* readPersonDevices)?.confirmed));
+  },
+  Effect.orElseSucceed(() => true),
+);
+
 /** Confirmation of the exact pairing remains evidence of ownership for work it already started. */
 export const wasConfirmedDevice = (sessionId: string) =>
   Effect.map(readPersonDevices, (state) => state?.confirmed.includes(sessionId) === true);
@@ -148,7 +163,7 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   session: Caller,
   auth: SessionAuth,
 ) {
-  if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: session.sessionId }))) {
+  if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) {
     const canManage = session.scopes.includes(AuthAccessWriteScope);
     const rows = canManage ? yield* auth.listClientSessions(session.sessionId) : [];
     const dormant: PersonDeviceStates = {
@@ -290,10 +305,14 @@ export const sweepUnusedPairings = (sessions: PairingCleanup) =>
 
 export const pairingCleanupLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) return;
-    const lifecycle = pairingLifecycleOf(yield* SessionStore);
-    if (lifecycle === undefined) return yield* Effect.die("Missing Hub pairing lifecycle");
-    yield* sweepUnusedPairings(lifecycle).pipe(
+    const sessions = yield* SessionStore;
+    // Asked each time: a company may turn device confirmation on while the server runs.
+    yield* Effect.gen(function* () {
+      if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return;
+      const lifecycle = pairingLifecycleOf(sessions);
+      if (lifecycle === undefined) return yield* Effect.die("Missing Hub pairing lifecycle");
+      yield* sweepUnusedPairings(lifecycle);
+    }).pipe(
       Effect.repeat(Schedule.spaced("1 hour")),
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -322,8 +341,7 @@ export const guardRevocation = (
 ) =>
   revocationGuardOn
     ? Effect.gen(function* () {
-        if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: currentSessionId })))
-          return;
+        if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return;
         const rows = yield* list(currentSessionId);
         const stored = readPersonDevicesAt(config.stateDir);
         const confirmed = new Set(stored ? withoutUnsignedImports(stored).confirmed : []);
@@ -360,26 +378,36 @@ export const personDevicesHandler = (
   cleanup?: PairingCleanup,
 ) =>
   Effect.fn("BanneretPersonDevices.handle")(function* (input: PersonDeviceRequest) {
-    if (
-      input.action === "list" ||
-      !(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: session.sessionId }))
-    )
+    if (input.action === "list" || !(yield* anyWorkspacePolicy("deviceConfirmation")))
       return yield* statesOf(session, auth);
     if (input.action === "identify") {
       const current = (yield* auth.listClientSessions(session.sessionId)).find(
         (row) => row.current,
       );
+      const unidentified = refuse("not_confirmable", "Could not identify this paired device.");
       if (
         !current ||
-        (!isConfirmableDevice(current) && !(yield* isVerifiedPersonSession(session, auth))) ||
-        !(yield* bindDeviceIdentity(session.sessionId, input.proof))
+        (!isConfirmableDevice(current) && !(yield* isVerifiedPersonSession(session, auth)))
       )
-        return yield* refuse("not_confirmable", "Could not identify this paired device.");
+        return yield* unidentified;
+      // Under the confirmation lock, so no withdrawal lands between the binding and this check.
+      yield* updatePersonDevices((state) =>
+        Effect.gen(function* () {
+          const identity = yield* proveDeviceIdentity(session.sessionId, input.proof);
+          if (!identity) return yield* unidentified;
+          const next = withoutWithdrawnDevice(state, session.sessionId, identity.thumbprint);
+          // The confirmation goes first: if either write fails, the device is asked to identify again.
+          return { ...(next !== state && { next }), value: undefined, afterCommit: identity.adopt };
+        }),
+      );
       return yield* statesOf(session, auth);
     }
+    // Managing devices reaches every workspace that asks for confirmation.
     if (
       !session.scopes.includes(AuthAccessWriteScope) ||
-      !(yield* isVerifiedPersonSession(session, auth))
+      !(yield* isVerifiedPersonSession(session, auth).pipe(
+        Effect.provideService(WorkspacePolicyContext, { anyWorkspace: true }),
+      ))
     )
       return yield* refuse("not_person", "Only a confirmed device can manage paired devices.");
     if (input.action === "remove-unused" || input.action === "remove-duplicates") {
@@ -498,9 +526,7 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
   Stream.tick("5 seconds").pipe(
     Stream.mapEffect(() =>
       Effect.gen(function* () {
-        if (
-          !(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: session.sessionId }))
-        )
+        if (!(yield* anyWorkspacePolicy("deviceConfirmation")))
           return { firstDeviceAvailable: false, confirmedAt: null, challenge: null };
         const rows = yield* auth.listClientSessions(session.sessionId);
         const state = yield* readPersonDevices;

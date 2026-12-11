@@ -69,7 +69,6 @@ import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 import * as ServedSkills from "./skills/ServedSkills.ts";
-import { mcpAutoHandler } from "./upstreamMcpApproval.ts";
 import { personaRpcHandlers } from "./personas/PersonaChats.ts";
 
 const isPersonDeviceError = Schema.is(PersonDeviceError);
@@ -104,7 +103,6 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretFeatures.rpcHandlers,
     ...UsageGuardService.rpcHandlers(person),
     ...ThreadSettings.rpcHandlers(person),
-    ...mcpAutoHandler(person),
     ...BanneretEnrolment.rpcHandlers,
     ...personGatedHandlers(
       person,

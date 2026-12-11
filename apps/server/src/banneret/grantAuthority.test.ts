@@ -83,6 +83,7 @@ it.effect(
         verify: (grant) => socketAuthority.verify(grant),
         apply: (grant) => socketAuthority.apply(grant),
         revoke: (revocation) => (reachable ? socketAuthority.revoke(revocation) : Effect.undefined),
+        recorded: (request) => (reachable ? socketAuthority.recorded(request) : Effect.undefined),
       };
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -110,6 +111,16 @@ it.effect(
         expect((yield* requests.askFromCli("revoke", threadId)).revocation).toBe("absent");
         expect(yield* requests.pending()).toEqual([]);
 
+        const sign = (approval: Parameters<typeof crossWorkspaceApprovalMessage>[0]) =>
+          Effect.promise(() =>
+            crypto.subtle
+              .sign(
+                { name: "ECDSA", hash: "SHA-256" },
+                key.privateKey,
+                new TextEncoder().encode(crossWorkspaceApprovalMessage(approval)),
+              )
+              .then(encode),
+          );
         const answer = (action: "grant" | "revoke", decision: "confirm" | "restore") =>
           Effect.gen(function* () {
             const listed = yield* device[CROSS_WORKSPACE_WS_METHODS.list]();
@@ -123,15 +134,7 @@ it.effect(
               expiresAt: Date.parse(request.expiresAt),
               action: decision === "restore" ? ("restore" as const) : action,
             };
-            const signature = yield* Effect.promise(() =>
-              crypto.subtle
-                .sign(
-                  { name: "ECDSA", hash: "SHA-256" },
-                  key.privateKey,
-                  new TextEncoder().encode(crossWorkspaceApprovalMessage(approval)),
-                )
-                .then(encode),
-            );
+            const signature = yield* sign(approval);
             const input = {
               kind: "decide" as const,
               id,
@@ -217,9 +220,9 @@ it.effect(
         expect(yield* device[CROSS_WORKSPACE_WS_METHODS.act](restore.input)).toEqual({
           state: "confirmed",
         });
-        expect(yield* live.revoke({ id: revokedBeforeRestore.id, grant: secondGrant })).toEqual({
-          removed: true,
-        });
+        expect(
+          yield* live.revoke({ id: revokedBeforeRestore.id, ...target, grant: secondGrant }),
+        ).toEqual({ removed: true });
         expect(yield* grants.has(threadId)).toBe(true);
 
         reachable = false;
@@ -254,6 +257,97 @@ it.effect(
         expect(inactive.revocation).toBe("absent");
         expect(yield* live.challenge(target, inactive.id)).toMatchObject({ canRestore: false });
         expect(yield* requests.pending()).toEqual([]);
+
+        const act = device[CROSS_WORKSPACE_WS_METHODS.act];
+        const confirmGrant = Effect.gen(function* () {
+          yield* requests.askFromCli("grant", threadId);
+          const signed = yield* answer("grant", "confirm");
+          expect(yield* act(signed.input)).toEqual({ state: "confirmed" });
+          expect(yield* grants.has(threadId)).toBe(true);
+          return signed;
+        });
+
+        // A grant signed before a revoke and delivered after it applies nothing, even though the
+        // revoke found no grant to remove.
+        yield* requests.askFromCli("grant", threadId);
+        const delayed = yield* answer("grant", "confirm");
+        expect((yield* requests.askFromCli("revoke", threadId)).revocation).toBe("absent");
+        expect(yield* live.apply(delayed)).toBe(false);
+        expect(yield* act(delayed.input)).toMatchObject({ state: "pending" });
+        expect(yield* grants.has(threadId)).toBe(false);
+
+        // Nor can a proof the Hub database lost before the revoke come back, reachable authority or not.
+        for (const online of [true, false]) {
+          const held = yield* confirmGrant;
+          yield* sql`DELETE FROM banneret_cross_workspace_proofs`;
+          reachable = online;
+          expect((yield* requests.askFromCli("revoke", threadId)).revocation).toBe(
+            online ? "absent" : "pending",
+          );
+          // With no signed grant held, nothing waits for the person.
+          expect((yield* requests.pending()).filter(({ action }) => action === "revoke")).toEqual(
+            [],
+          );
+          reachable = true;
+          yield* grants.grant(threadId, undefined, held);
+          expect(yield* grants.has(threadId)).toBe(false);
+        }
+
+        // A restore the authority recorded and the Hub lost can be signed again.
+        yield* confirmGrant;
+        const revokedAgain = yield* requests.askFromCli("revoke", threadId);
+        const lost = yield* answer("revoke", "restore");
+        yield* sql
+          .withTransaction(act(lost.input).pipe(Effect.andThen(Effect.fail("lost Hub write"))))
+          .pipe(Effect.flip);
+        expect(yield* grants.has(threadId)).toBe(false);
+        const retried = yield* answer("revoke", "restore");
+        expect(yield* act(retried.input)).toEqual({ state: "confirmed" });
+        expect(yield* grants.has(threadId)).toBe(true);
+
+        // A repeated answer is confirmed by the authority's receipt, for exactly what was shown.
+        expect(yield* act(retried.input)).toEqual({ state: "confirmed" });
+        expect(yield* act({ ...retried.input, linkId })).toMatchObject({ state: "pending" });
+        reachable = false;
+        expect(yield* act(retried.input)).toMatchObject({
+          state: "pending",
+          refusal: expect.stringContaining("Could not check"),
+        });
+        reachable = true;
+        expect(yield* requests.state(revokedAgain.id)).toBe("confirmed");
+
+        // A row written as confirmed has no receipt: it goes back to waiting for the person.
+        const unanswered = yield* requests.askFromCli("revoke", threadId);
+        const acknowledge = yield* answer("revoke", "confirm");
+        yield* sql`UPDATE banneret_person_requests SET state = 'confirmed' WHERE id = ${unanswered.id}`;
+        expect(yield* act(acknowledge.input)).toMatchObject({
+          state: "pending",
+          refusal: expect.stringContaining("never recorded"),
+        });
+        expect((yield* requests.pending()).map(({ id }) => id)).toEqual([unanswered.id]);
+        expect(yield* act((yield* answer("revoke", "confirm")).input)).toEqual({
+          state: "confirmed",
+        });
+        expect(yield* act(acknowledge.input)).toEqual({ state: "confirmed" });
+
+        // Removing an ended link's grant revokes it, so the same rows written back grant nothing.
+        const linkTarget = { threadId, linkId };
+        const challenge = (yield* live.challenge(linkTarget))!;
+        const approval = {
+          authority: challenge.authority,
+          revision: challenge.revision,
+          action: "grant" as const,
+          id: "link-grant",
+          ...linkTarget,
+          expiresAt: fixtureTime + 60_000,
+        };
+        const linked = { approval, proof: { deviceKey, signature: yield* sign(approval) } };
+        expect(yield* live.apply(linked)).toBe(true);
+        yield* grants.grant(threadId, linkId, linked);
+        expect(yield* grants.hasLink(linkId, threadId)).toBe(true);
+        yield* requests.deleteLink(linkId, (yield* ServerConfig.ServerConfig).stateDir);
+        yield* grants.grant(threadId, linkId, linked);
+        expect(yield* grants.hasLink(linkId, threadId)).toBe(false);
       }).pipe(Effect.provideService(GrantAuthority, authority), Effect.provide(fixtureThread));
     }).pipe(
       Effect.provide(storage),

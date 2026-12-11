@@ -25,6 +25,8 @@ import { featureEnabled, type FeatureService } from "../Features.ts";
 import {
   BanneretFeaturePolicy,
   readBanneretFeaturePolicy,
+  BanneretSafeguards,
+  readBanneretSafeguards,
   RelayMe,
   CAPABILITIES_PATH,
   CapabilitiesStamp,
@@ -113,8 +115,6 @@ import {
   parseBanneretRelayAddress,
   MACHINE_POLICY_PATH,
 } from "@t3tools/contracts";
-import { isWindowsRenameLock } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -126,7 +126,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -137,6 +136,7 @@ import packageJson from "../../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { PersistenceDecodeError } from "../../persistence/Errors.ts";
 import * as ServerConfig from "../../config.ts";
+import { retryLockedRename } from "../retryLockedRename.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { readRelayPause } from "../RelayPause.ts";
@@ -207,6 +207,7 @@ const Held = {
   held: Schema.optional(
     Schema.Struct({
       featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+      safeguards: Schema.optionalKey(BanneretSafeguards),
       ...SandboxesRequired,
       ...SignedPolicy,
       signingRequired: Schema.optional(Schema.Literal(true)),
@@ -273,6 +274,7 @@ const Persisted = Schema.Union([
     sharing: Schema.optional(OfficeSharing),
     me: CachedMe,
     featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+    safeguards: Schema.optionalKey(BanneretSafeguards),
     replacedLabel: Schema.optional(Schema.String),
     lastOkAt: Schema.optional(Schema.String),
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
@@ -299,6 +301,39 @@ type Approved = Extract<Persisted, { state: "approved" }>;
 const PersistedJson = Schema.fromJsonString(Persisted);
 const decodePersisted = Schema.decodeUnknownEffect(PersistedJson);
 const encodePersisted = Schema.encodeEffect(PersistedJson);
+
+/** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
+export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = path.join(stateDir, "banneret", "relays");
+  const names = yield* fs
+    .readDirectory(dir)
+    .pipe(
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.die(error),
+      ),
+    );
+  const found: Array<BanneretSafeguards> = [];
+  for (const name of names) {
+    if (!/^[0-9a-f]{16}\.json$/.test(name)) continue;
+    const state = Option.getOrUndefined(
+      yield* fs
+        .readFileString(path.join(dir, name))
+        .pipe(Effect.flatMap(decodePersisted), Effect.option),
+    );
+    const safeguards =
+      state?.state === "configured"
+        ? state.safeguards
+        : state === undefined || state.state === "revoked"
+          ? undefined
+          : state.held?.safeguards;
+    if (safeguards !== undefined) found.push(safeguards);
+  }
+  return found;
+});
 
 const StartReply = Schema.Struct({
   pairingId: Schema.String,
@@ -470,6 +505,7 @@ const heldOf = (state: Persisted, withhold = false) => {
     ...(state.featurePolicy !== undefined && {
       featurePolicy: "id" in state.me ? state.featurePolicy : null,
     }),
+    ...(state.safeguards !== undefined && { safeguards: state.safeguards }),
     ...(withhold && { featurePolicy: null }),
     ...(state.sandboxesRequired && { sandboxesRequired: true as const }),
     ...(state.pin && { signingRequired: true as const }),
@@ -856,7 +892,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const stateFile = path.join(shared.relaysDir, `${relayHash(origin)}.json`);
   const workspaceId = enterpriseWorkspaceId(origin);
   const recovering = () => unreadable.has(workspaceId);
-  const platform = yield* HostProcess.Platform;
   const KEY_SECRET = keySecret(origin);
   const TOKEN_SECRET = tokenSecret(origin);
   const NEXT_KEY_SECRET = nextKeySecret(origin);
@@ -953,15 +988,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         .link(stateFile, stateFile + ".unreadable-" + NodeCrypto.randomUUID())
         .pipe(Effect.orDie);
     }
-    // Windows refuses to replace a file while anything, here or a virus scanner, has it open.
-    yield* fs.rename(staging, stateFile).pipe(
-      Effect.retry({
-        times: 20,
-        schedule: Schedule.spaced("100 millis"),
-        while: (error) => platform === "win32" && isWindowsRenameLock(error),
-      }),
-      Effect.orDie,
-    );
+    yield* retryLockedRename(fs.rename(staging, stateFile)).pipe(Effect.orDie);
     if (repairPending) unreadable.add(workspaceId);
     else unreadable.delete(workspaceId);
     if (!isEnrolled(next)) {
@@ -1690,6 +1717,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
         const featurePolicy = readBanneretFeaturePolicy(capabilities.body, yield* nowMs());
+        const safeguards = readBanneretSafeguards(capabilities.body, yield* nowMs());
         const machinePolicy = MachinePolicy.joinedPolicy(
           from.machinePolicyKey,
           from.held?.machinePolicy,
@@ -1713,6 +1741,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             community,
             me,
             ...(featurePolicy !== undefined && { featurePolicy }),
+            ...(safeguards !== undefined && { safeguards }),
             lastOkAt,
             ...(replacedLabel === undefined ? {} : { replacedLabel }),
             // The mark signedCall saved meanwhile, not the one this step started from.
@@ -1789,7 +1818,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           return true;
         }
         const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
-        const { featurePolicy: previous, me: previousMe, ...state } = current;
+        const {
+          featurePolicy: previous,
+          safeguards: previousSafeguards,
+          me: previousMe,
+          ...state
+        } = current;
         if (read === undefined) {
           // Unpinned only: an answer that does not decode suspends advertised policy, as before.
           etag = undefined;
@@ -1812,9 +1846,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           : "id" in previousMe && previousMe.id === me.id
             ? (previous ?? null)
             : null;
+        // A missing or malformed value keeps what this member last read, and never turns anything on.
+        const safeguards =
+          readBanneretSafeguards(reply.body, yield* nowMs()) ??
+          ("id" in previousMe && previousMe.id === me.id ? previousSafeguards : undefined);
         if (
           stamp?.revision !== state.pin?.stamp.revision ||
           !Equal.equals(featurePolicy, previous) ||
+          !Equal.equals(safeguards, previousSafeguards) ||
           community !== Boolean(state.community) ||
           sandboxesRequired !== Boolean(state.sandboxesRequired) ||
           !Equal.equals(me, previousMe)
@@ -1828,6 +1867,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             community,
             lastOkAt,
             ...(featurePolicy !== undefined && { featurePolicy }),
+            ...(safeguards !== undefined && { safeguards }),
           }).pipe(Effect.uninterruptible);
         } else {
           current = { ...current, lastOkAt };
@@ -2049,6 +2089,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...failedPolicy(state.held?.machinePolicy),
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
@@ -2070,6 +2111,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...failedPolicy(state.held?.machinePolicy),
         };
       case "approved":
@@ -2084,6 +2126,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(state.held?.safeguards !== undefined && { safeguards: state.held.safeguards }),
           ...(failedClosed(state) && { featurePolicy: null }),
           ...failedPolicy(state.held?.machinePolicy),
           ...(health === undefined ? {} : { health }),
@@ -2103,6 +2146,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.featurePolicy !== undefined && {
             featurePolicy: "id" in state.me ? state.featurePolicy : null,
           }),
+          ...(state.safeguards !== undefined && { safeguards: state.safeguards }),
           ...(failedClosed(state) && { featurePolicy: null }),
           ...failedPolicy(state.machinePolicy),
           ...(machinePolicy && { machinePolicy }),

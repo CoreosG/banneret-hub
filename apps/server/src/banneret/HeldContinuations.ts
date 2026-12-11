@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 export const HeldContinuation = Schema.Struct({
   prompt: Schema.String,
@@ -59,7 +60,7 @@ const write = Effect.fn("Banneret.writeHeldContinuations")(function* (held: type
   const temp = `${file}.${NodeCrypto.randomUUID()}.new`;
   const text = yield* Schema.encodeEffect(json)(held);
   yield* fs.writeFileString(temp, text, { mode: 0o600 }).pipe(
-    Effect.andThen(fs.rename(temp, file)),
+    Effect.andThen(retryLockedRename(fs.rename(temp, file))),
     Effect.tapError(() => Effect.ignore(fs.remove(temp))),
   );
 });

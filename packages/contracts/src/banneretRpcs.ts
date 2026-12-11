@@ -36,7 +36,6 @@ import { orchestratorSetupRpc } from "./banneretOrchestratorSetup.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 import { servedSkillsRpc } from "./banneretServedSkills.ts";
 import { memoryChipRpcs } from "./banneretMemoryChip.ts";
-import { mcpAutoRpc, mcpAutoStatusRpc } from "./banneretMcpApprovals.ts";
 
 export const banneretRpcs = [
   banneretRestartImpactRpc,
@@ -73,6 +72,4 @@ export const banneretRpcs = [
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,
   ...memoryChipRpcs,
-  mcpAutoRpc,
-  mcpAutoStatusRpc,
 ] as const;

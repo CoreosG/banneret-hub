@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { workspacesFilePath } from "./Workspaces.ts";
+import { retryLockedRename } from "./retryLockedRename.ts";
 
 const lock = Semaphore.makeUnsafe(1);
 const fileSchema = Schema.fromJsonString(Schema.Record(Schema.String, TakeChoice));
@@ -40,7 +41,7 @@ const write = Effect.fn("TakeChoiceStore.write")(function* (
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode(next));
-  yield* fs.rename(file + ".new", file);
+  yield* retryLockedRename(fs.rename(file + ".new", file));
 }, Effect.uninterruptible);
 
 const change = (name: string, update: (all: Record<string, TakeChoice>) => void) =>

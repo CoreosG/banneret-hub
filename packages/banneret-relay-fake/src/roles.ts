@@ -1,10 +1,25 @@
-import { NamedRolePermissions, type PermissionKey } from "@t3tools/contracts";
+import {
+  type BanneretRoleSafeguards,
+  NamedRolePermissions,
+  type PermissionKey,
+} from "@t3tools/contracts";
 
 export interface RoleWrite {
   name: string;
   forOutside: boolean;
   permissions: Record<string, true | string | string[]>;
+  safeguards?: BanneretRoleSafeguards;
 }
+
+/** A role's safeguards as its members read them: fully filled in. */
+export const memberSafeguards = ({ safeguards }: RoleWrite) => ({
+  approvals: {
+    expiryMinutes: safeguards?.approvals?.expiryMinutes ?? 10,
+    tools: safeguards?.approvals?.tools ?? {},
+  },
+  deviceConfirmation: safeguards?.deviceConfirmation ?? false,
+  crossWorkspaceGrants: safeguards?.crossWorkspaceGrants ?? false,
+});
 const enabled = (keys: string) =>
   Object.fromEntries(keys.split(" ").map((key) => [key, true as const]));
 export const namedPermissions = Object.keys(NamedRolePermissions.fields);

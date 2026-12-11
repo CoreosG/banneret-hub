@@ -1,5 +1,6 @@
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 import { BanneretMachinePolicyStatus } from "./banneretMachinePolicy.ts";
+import { BanneretSafeguards } from "./banneretSafeguards.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
   | "server.banneretSettingsWatch"
@@ -183,6 +184,8 @@ export const BanneretEnrolmentView = Schema.Struct({
   message: Schema.optional(Schema.String),
   me: Schema.optional(RelayMe),
   featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+  /** The member's safeguards as last read from this relay; absent when it never sent any. */
+  safeguards: Schema.optionalKey(BanneretSafeguards),
   /** Absent without a company machine policy. */
   machinePolicy: Schema.optionalKey(BanneretMachinePolicyStatus),
   staleLogin: Schema.optional(Schema.String),

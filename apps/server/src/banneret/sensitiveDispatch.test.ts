@@ -1,12 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WsRpcGroup,
-  mcpAutoMethod,
-  mcpAutoStatusMethod,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, WsRpcGroup } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
@@ -74,20 +67,20 @@ import {
   sensitiveAction,
 } from "./sensitiveActions.ts";
 import { mcpSensitive } from "./dispatchCatalog.ts";
-import {
-  approveUpstreamCall,
-  gatewayAction,
-  makeUpstreamAutoLookup,
-  mcpAutoHandler,
-} from "./upstreamMcpApproval.ts";
+import { approveUpstreamCall, gatewayAction } from "./upstreamMcpApproval.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { everyToolAsks, listAsks } from "./safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
-  personAuthority: true,
+}));
+/** A role that lists something these calls are not. */
+const listsAnotherTool = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: listAsks("t3_project_delete"),
+  deviceConfirmation: true,
 }));
 
 const approvalDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -177,7 +170,7 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
     );
   }).pipe(
     Effect.provideService(WorkspacePolicySource, ({ relayOrigin }) =>
-      relayOrigin === "https://relay.example.test" ? { personAuthority: true } : undefined,
+      relayOrigin === "https://relay.example.test" ? { deviceConfirmation: true } : undefined,
     ),
   ),
 );
@@ -198,7 +191,7 @@ it.effect("an unconfirmed operate session can read a Team person but not wake th
         false,
       ),
     ).toBe("dispatched");
-  }).pipe(Effect.provideService(WorkspacePolicySource, () => ({ personAuthority: true }))),
+  }).pipe(Effect.provideService(WorkspacePolicySource, () => ({ deviceConfirmation: true }))),
 );
 
 it.effect("ACP session management requires confirmation even when listing", () =>
@@ -386,7 +379,7 @@ it.live("ordinary own-link MCP calls skip the approval machine at the source", (
         ),
       ).toEqual(result);
     }
-  }).pipe(withCompanyPolicy),
+  }).pipe(listsAnotherTool),
 );
 
 it.live.each([
@@ -588,7 +581,7 @@ it.live.each([true, false])(
       expect(yield* Queue.size(cards)).toBe(0);
     }).pipe(
       Effect.provideService(WorkspacePolicySource, ({ environmentId }) =>
-        sourceApproval && environmentId === here ? { approvals: true } : undefined,
+        sourceApproval && environmentId === here ? { approvals: everyToolAsks } : undefined,
       ),
     ),
 );
@@ -702,7 +695,7 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
         .pipe(approvalDeadline);
     }
     expect(calls).toEqual(["t3_thread_send", "t3_thread_launch"]);
-  }).pipe(withCompanyPolicy),
+  }).pipe(listsAnotherTool),
 );
 
 it.live("the receiving MCP server admits ordinary sends and protects a linked thread move", () =>
@@ -812,7 +805,7 @@ it.live("the receiving MCP server admits ordinary sends and protects a linked th
     expect(yield* Queue.size(cards)).toBe(0);
   }).pipe(
     Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
-      threadId === "thread" ? { approvals: true } : undefined,
+      threadId === "thread" ? { approvals: everyToolAsks } : undefined,
     ),
   ),
 );
@@ -904,26 +897,10 @@ const upstream = {
   transport: { type: "http", url: "https://mcp.example.test/api", headers: [] },
 } as const;
 
-it.live("only a verified device can approve switching on Auto for a specific upstream", () =>
+it.live("a gateway tool waits for a card only when the role's list says it asks first", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
-    const owner = mcpAutoHandler(Effect.succeed(true));
-    const cli = mcpAutoHandler(Effect.succeed(false))[mcpAutoMethod];
-    const setting = { server: upstream.name, allowAuto: true };
-    expect(yield* Effect.flip(cli(setting))).toMatchObject({
-      _tag: "EnvironmentAuthorizationError",
-    });
-    const status = owner[mcpAutoStatusMethod]({ server: upstream.name });
-    expect(yield* status).toEqual({ allowAuto: false, canChange: true });
-    const change = yield* owner[mcpAutoMethod](setting).pipe(Effect.forkScoped);
-    const settingCard = yield* Queue.take(cards).pipe(approvalDeadline);
-    expect(settingCard.target).toMatchObject(setting);
-    expect((yield* status).allowAuto).toBe(false);
-    yield* settingCard.approve;
-    expect((yield* Fiber.join(change).pipe(approvalDeadline)).allowAuto).toBe(true);
-    expect(yield* settingCard.completion!.pipe(approvalDeadline)).toBeNull();
-    const auto = yield* makeUpstreamAutoLookup;
     const scope = {
       environmentId: here,
       client: undefined,
@@ -944,35 +921,31 @@ it.live("only a verified device can approve switching on Auto for a specific ups
         }),
       );
     expect(
-      yield* approveUpstreamCall(scope, upstream, wire("ordinary_tool"), auto).pipe(
-        approvalDeadline,
-      ),
+      yield* approveUpstreamCall(scope, upstream, wire("search_issues")).pipe(approvalDeadline),
     ).toBe("auto");
-    const post = yield* approveUpstreamCall(scope, upstream, wire("banneret_chat_post"), auto).pipe(
+    const create = yield* approveUpstreamCall(scope, upstream, wire("create_issue")).pipe(
       Effect.forkScoped,
     );
-    const postCard = yield* Queue.take(cards).pipe(approvalDeadline);
-    expect(postCard.target).toMatchObject({ arguments: { message: "fixture text" } });
-    yield* postCard.refuse ?? Effect.void;
-    expect(yield* Fiber.join(post).pipe(approvalDeadline)).toBe("refused");
+    const card = yield* Queue.take(cards).pipe(approvalDeadline);
+    expect(card.target).toMatchObject({ arguments: { message: "fixture text" } });
+    yield* card.refuse ?? Effect.void;
+    expect(yield* Fiber.join(create).pipe(approvalDeadline)).toBe("refused");
+    // A body that cannot be read could carry the listed tool.
+    expect(yield* approveUpstreamCall(scope, upstream, new TextEncoder().encode("[]"))).toBe(
+      "refused",
+    );
   }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(ServerEnvironment, {
-          getEnvironmentId: Effect.succeed(here),
-          getDescriptor: Effect.die("unused"),
-        }),
-        ServerSettingsService.layerTest({
-          mcpServers: { fixture: { enabled: true, transport: upstream.transport } },
-        }),
-        ServerConfig.layerTest(process.cwd(), { prefix: "mcp-auto-approval-" }),
-      ).pipe(Layer.provideMerge(NodeServices.layer)),
-    ),
-    withCompanyPolicy,
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(WorkspacePolicySource, () => ({
+      approvals: {
+        expiryMinutes: 5,
+        asksFirst: (tool) => tool.server === "fixture" && tool.tool === "create_issue",
+      },
+    })),
   ),
 );
 
-it("upstream Auto leaves SENSITIVE tools behind the exact-call card", () => {
+it("reads the one call a gateway body carries, and nothing it cannot read", () => {
   const body = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
   const call = (name: string) => body({ method: "tools/call", params: { name, arguments: {} } });
   expect(gatewayAction(body({ jsonrpc: "2.0", id: 8, result: { approved: true } }))).toEqual({
@@ -986,8 +959,10 @@ it("upstream Auto leaves SENSITIVE tools behind the exact-call card", () => {
   expect(gatewayAction(body({ jsonrpc: "2.0", method: "notifications/progress" }))).toEqual({
     kind: "read",
   });
-  expect(gatewayAction(call("foreign_tool"))).toMatchObject({ kind: "call", fixed: false });
-  expect(gatewayAction(call("banneret_chat_post"))).toMatchObject({ kind: "call", fixed: true });
+  expect(gatewayAction(call("foreign_tool"))).toMatchObject({
+    kind: "call",
+    tool: "foreign_tool",
+  });
   expect(gatewayAction(body([{ method: "tools/call", params: { name: "foreign_tool" } }]))).toEqual(
     { kind: "invalid" },
   );
@@ -1021,7 +996,7 @@ it.effect("resolves WebSocket person authority for the actual project target", (
   }).pipe(
     Effect.provideService(WorkspacePolicySource, (target) =>
       target.projectId === "company-project" || target.workspaceId === "company"
-        ? { personAuthority: true }
+        ? { deviceConfirmation: true }
         : undefined,
     ),
   ),
@@ -1085,13 +1060,9 @@ it.effect("runs an ordinary Hub write and an upstream tool without asking for ap
         params: { name: "banneret_chat_post", arguments: { text: "post" } },
       }),
     );
-    expect(
-      yield* approveUpstreamCall(scope, upstream, body, () => Effect.die("Unexpected Auto lookup")),
-    ).toBe("auto");
-    expect(
-      yield* approveUpstreamCall(scope, upstream, new TextEncoder().encode("[]"), () =>
-        Effect.die("Unexpected Auto lookup"),
-      ),
-    ).toBe("auto");
+    expect(yield* approveUpstreamCall(scope, upstream, body)).toBe("auto");
+    expect(yield* approveUpstreamCall(scope, upstream, new TextEncoder().encode("[]"))).toBe(
+      "auto",
+    );
   }),
 );

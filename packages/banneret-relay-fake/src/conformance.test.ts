@@ -5415,6 +5415,36 @@ describe("chat access and role administration", () => {
     ).toBe(204);
     expect((await call(founder, "DELETE", path)).status).toBe(204);
   });
+  it("keeps, clears and serves a role's safeguards", async () => {
+    const admin = await enrol();
+    const path = base + "/roles/careful";
+    const role = { name: "Careful", forOutside: false, permissions: {} };
+    const safeguards = { approvals: { tools: { pull_request_merge: "ask" } } };
+    const saved = async (write: Record<string, unknown>) => {
+      const reply = await call(admin, "PUT", path, write);
+      expectSchema("RoleDetail", reply.body);
+      return (reply.body as { safeguards?: unknown }).safeguards;
+    };
+    expect(await saved({ ...role, safeguards })).toEqual(safeguards);
+    expect(await saved(role)).toEqual(safeguards);
+    expectError(
+      await call(admin, "PUT", path, { ...role, safeguards: null }),
+      400,
+      "invalid_safeguards",
+    );
+    expectError(
+      await call(admin, "PUT", path, {
+        ...role,
+        safeguards: { approvals: { tools: { "Not A Key": "ask" } } },
+      }),
+      400,
+      "invalid_safeguards",
+    );
+    expect(await saved({ ...role, safeguards: {} })).toBeUndefined();
+    expect((await me(admin)) as unknown).toMatchObject({
+      workflow: { safeguards: { approvals: { expiryMinutes: 10, tools: {} } } },
+    });
+  });
   it("admits an outside requester, delivers their mention to the inbox and keeps it out of the wake queue", async () => {
     const creator = await enrol(),
       guest = await enrol({ admission: "outside" });

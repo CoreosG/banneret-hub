@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { WorkspacePolicyContext } from "./workspacePolicy.ts";
+import { PERSONAL_KEY } from "./OrchestratorScope.ts";
 import * as Features from "./Features.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
 import { personalPoolHandlers } from "./sandbox/PersonalPool.ts";
@@ -34,7 +35,8 @@ export const personGatedHandlers = (
       settingsWriter.pipe(
         Effect.provideService(
           WorkspacePolicyContext,
-          choice.workspaceId === null ? {} : { workspaceId: choice.workspaceId },
+          // No workspace id is Default, which no company's safeguards reach.
+          { workspaceId: choice.workspaceId ?? PERSONAL_KEY },
         ),
       ),
       (is) =>

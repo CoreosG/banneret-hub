@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { resolveWorkspacePolicy, toolAsksFirst } from "./workspacePolicy.ts";
 // Banneret Hub: a thread moving to a linked machine keeps its workspace and its task. The sender
 // refuses while the thread holds a task lease or when the destination project belongs to another
 // workspace; the machine it lands on checks again on its own, without trusting the sender.
@@ -117,7 +117,7 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
     ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
   );
   if (held.length === 0) return;
-  if (!person && (yield* resolveWorkspacePolicy("approvals", { threadId })))
+  if (!person && (yield* resolveWorkspacePolicy("deviceConfirmation", { threadId })))
     return yield* refused(
       "Only a confirmed device of the person can move an orchestrator to another machine.",
     );
@@ -159,7 +159,10 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   },
   person: boolean,
 ) {
-  if (!person && (yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })))
+  if (
+    !person &&
+    (yield* resolveWorkspacePolicy("deviceConfirmation", { threadId: input.threadId }))
+  )
     return yield* refused("A confirmed device must approve this handoff.");
   yield* requireNoThreadLease(input.threadId).pipe(
     Effect.mapError((error) => refused(error.message)),
@@ -356,13 +359,18 @@ export const layer = Layer.effect(
           Effect.provideContext(context),
         );
         const card = yield* SensitiveCallApproval;
-        const confirmed =
-          !(yield* resolveWorkspacePolicy("approvals", { threadId: input.threadId })) ||
+        const approved =
           (yield* VerifiedInputAuthor) === "user" ||
           (card?.name === "t3_thread_transfer" &&
             card.args.threadId === input.threadId &&
             card.args.environmentId === input.environmentId &&
             card.args.projectId === resolved.projectId);
+        const target = { threadId: input.threadId };
+        const confirmed =
+          approved || !(yield* toolAsksFirst({ tool: "banneret_thread_move" }, target));
+        // Without a card to wait on, only the person's own confirmed device hands a thread off.
+        if (!approved && confirmed && (yield* resolveWorkspacePolicy("deviceConfirmation", target)))
+          return yield* refused("A confirmed device must approve this handoff.");
         const start = Effect.scoped(
           Effect.gen(function* () {
             yield* reserveHandoffStart(input.threadId);
@@ -387,6 +395,7 @@ export const layer = Layer.effect(
               payloadHash(resolved),
             ),
             name: "orchestrator.handoff",
+            tool: { tool: "banneret_thread_move" },
             threadId: input.threadId,
             target: {
               threadId: input.threadId,

@@ -15,8 +15,15 @@ const Target = Schema.Struct({
   threadId: ThreadId,
   linkId: Schema.NullOr(Schema.String),
 });
+// A Hub that holds no signed grant for the target revokes by the target alone: removing access needs no proof.
 const decodeRevocation = Schema.decodeUnknownSync(
-  Schema.Struct({ id: Schema.String, grant: SignedCrossWorkspaceApproval }),
+  Schema.Union([
+    Schema.Struct({ id: Schema.String, grant: SignedCrossWorkspaceApproval }),
+    Schema.Struct({ id: Schema.String, ...Target.fields }),
+  ]),
+);
+const decodeDecision = Schema.decodeUnknownSync(
+  Schema.Struct({ id: Schema.String, ...Target.fields }),
 );
 const decodeChallenge = Schema.decodeUnknownSync(
   Schema.Struct({ ...Target.fields, revocationId: Schema.optionalKey(Schema.String) }),
@@ -71,6 +78,10 @@ function grantAuthorityCompanion(
       removed INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS grant_revocations_target ON grant_revocations (target, revision);
+    CREATE TABLE IF NOT EXISTS grant_decisions (
+      id TEXT NOT NULL, target TEXT NOT NULL, restored_revision INTEGER,
+      PRIMARY KEY (id, target)
+    );
   `);
   db.prepare("INSERT INTO authority SELECT ? WHERE NOT EXISTS (SELECT 1 FROM authority)").run(
     NodeCrypto.randomUUID(),
@@ -84,9 +95,25 @@ function grantAuthorityCompanion(
   const revocation = db.prepare(
     "SELECT target, revision, removed FROM grant_revocations WHERE id = ?",
   );
+  // The receipt of an answer a device signed, which the Hub asks for before it reports one it stored.
+  const decision = db.prepare(
+    "SELECT restored_revision FROM grant_decisions WHERE id = ? AND target = ?",
+  );
+  const recordDecision = db.prepare(
+    `INSERT INTO grant_decisions (id, target, restored_revision) VALUES (?, ?, ?)
+     ON CONFLICT(id, target) DO UPDATE
+     SET restored_revision = coalesce(excluded.restored_revision, restored_revision)`,
+  );
+  // A revoke can be restored while nothing came after it, or after it only restores of that same revoke:
+  // a Hub that lost the answer to one asks the person to sign it again.
   const canRestore = (id: string, key: string, revision: number) => {
     const row = revocation.get(id);
-    return row?.target === key && row.removed === 1 && Number(row.revision) + 1 === revision;
+    return (
+      row?.target === key &&
+      row.removed === 1 &&
+      (Number(row.revision) + 1 === revision ||
+        decision.get(id, key)?.restored_revision === revision)
+    );
   };
   const latestRevoke = db.prepare(
     "SELECT MAX(revision) AS revision FROM grant_revocations WHERE target = ?",
@@ -94,37 +121,47 @@ function grantAuthorityCompanion(
   const recordRevoke = db.prepare(
     "INSERT INTO grant_revocations (id, target, revision, removed) VALUES (?, ?, ?, ?)",
   );
-  const revoke = (id: string, grant: SignedCrossWorkspaceApproval) => {
-    const { approval } = grant;
-    if (approval.authority !== authority || approval.action === "revoke") return false;
-    const key = targetKey(approval);
+  const atomically = <A>(change: () => A): A => {
     db.exec("BEGIN IMMEDIATE");
     try {
-      const handled = revocation.get(id);
-      if (handled !== undefined) {
-        db.exec("COMMIT");
-        return handled.target === key && { authority, id, removed: handled.removed === 1 };
-      }
-      const current = read.get(key);
-      const revision = Number(current?.revision ?? 0);
-      const removed =
-        current?.approval === receiptOf(grant) &&
-        revision === approval.revision + 1 &&
-        verified(grant, pins);
-      recordRevoke.run(id, key, revision, Number(removed));
-      write.run(key, revision + 1, null);
+      const result = change();
       db.exec("COMMIT");
-      return { authority, id, removed };
+      return result;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
     }
   };
+  // Every revoke moves the revision on, so nothing signed before it applies after it, whether or not
+  // it found a grant. Only one that removed the grant it names can be restored.
+  const revoke = (request: ReturnType<typeof decodeRevocation>) => {
+    const { id } = request;
+    const grant = "grant" in request ? request.grant : undefined;
+    if (grant && (grant.approval.authority !== authority || grant.approval.action === "revoke"))
+      return false;
+    const key = targetKey("grant" in request ? request.grant.approval : request);
+    return atomically(() => {
+      const handled = revocation.get(id);
+      if (handled !== undefined)
+        return handled.target === key && { authority, id, removed: handled.removed === 1 };
+      const current = read.get(key);
+      const revision = Number(current?.revision ?? 0);
+      const removed =
+        grant !== undefined &&
+        current?.approval === receiptOf(grant) &&
+        revision === grant.approval.revision + 1 &&
+        verified(grant, pins);
+      recordRevoke.run(id, key, revision, Number(removed));
+      write.run(key, revision + 1, null);
+      return { authority, id, removed };
+    });
+  };
 
   return (method: string, input: unknown): unknown => {
-    if (method === "/revoke") {
-      const { id, grant } = decodeRevocation(input);
-      return revoke(id, grant);
+    if (method === "/revoke") return revoke(decodeRevocation(input));
+    if (method === "/receipt") {
+      const { id, ...target } = decodeDecision(input);
+      return { authority, id, recorded: decision.get(id, targetKey(target)) !== undefined };
     }
     if (method === "/challenge") {
       const target = decodeChallenge(input);
@@ -154,10 +191,17 @@ function grantAuthorityCompanion(
         current?.approval === receipt
       );
     if (approval.revision !== revision || approval.expiresAt <= now()) return false;
-    if (approval.action === "revoke") return revocation.get(approval.id)?.target === key;
+    if (approval.action === "revoke") {
+      if (revocation.get(approval.id)?.target !== key) return false;
+      recordDecision.run(approval.id, key, null);
+      return true;
+    }
     if (approval.action === "restore" && !canRestore(approval.id, key, revision)) return false;
-    write.run(key, revision + 1, receipt);
-    return true;
+    return atomically(() => {
+      write.run(key, revision + 1, receipt);
+      recordDecision.run(approval.id, key, approval.action === "restore" ? revision + 1 : null);
+      return true;
+    });
   };
 }
 

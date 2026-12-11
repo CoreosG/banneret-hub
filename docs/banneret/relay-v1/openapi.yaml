@@ -4575,8 +4575,42 @@ components:
           type: boolean
         permissions:
           $ref: '#/components/schemas/RolePermissions'
+        safeguards:
+          description: Absent keeps the stored value; `{}` clears it.
+          $ref: '#/components/schemas/RoleSafeguards'
       allOf:
       - $ref: '#/components/schemas/OutsideRolePermissionConstraint'
+    RoleSafeguards:
+      type: object
+      additionalProperties: false
+      properties:
+        approvals:
+          type: object
+          additionalProperties: false
+          properties:
+            expiryMinutes: {type: integer, enum: [2, 5, 10, 30]}
+            tools: {$ref: '#/components/schemas/SafeguardTools'}
+        deviceConfirmation: {type: boolean}
+        crossWorkspaceGrants: {type: boolean}
+    SafeguardTools:
+      type: object
+      maxProperties: 256
+      propertyNames:
+        pattern: '^([a-z][a-z0-9_]{0,79}|mcp:[a-z0-9][a-z0-9_-]{0,63}(/[A-Za-z0-9_.-]{1,128})?)$'
+      additionalProperties: {type: string, enum: [ask, auto]}
+    MemberSafeguards:
+      description: The caller's own role's safeguards, fully filled in.
+      type: object
+      required: [approvals, deviceConfirmation, crossWorkspaceGrants]
+      properties:
+        approvals:
+          type: object
+          required: [expiryMinutes, tools]
+          properties:
+            expiryMinutes: {type: integer, enum: [2, 5, 10, 30]}
+            tools: {$ref: '#/components/schemas/SafeguardTools'}
+        deviceConfirmation: {type: boolean}
+        crossWorkspaceGrants: {type: boolean}
     RoleDetail:
       type: object
       additionalProperties: false
@@ -4596,6 +4630,8 @@ components:
           type: boolean
         permissions:
           $ref: '#/components/schemas/RolePermissions'
+        safeguards:
+          $ref: '#/components/schemas/RoleSafeguards'
         template:
           type: string
           enum:
@@ -7092,7 +7128,7 @@ components:
                 persona_decision_closed and persona_grant_condition_failed (409).
                 Memory copy codes: revision_mismatch (412), revision_required (428).
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
-                Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
+                Role and chat codes: secret_detected (400), invalid_safeguards (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
                 Agent work codes: agent_ask_off, agent_ask_paused, agent_ask_capped, agent_ask_depth, agent_ask_cycle,
                 agent_ask_circle, agent_ask_declined_recently, agent_ask_no_home, auto_accept_scope, review_same_owner, review_rounds_capped,
@@ -7945,7 +7981,7 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/Repository" } }
         nextCursor: { type: [string, "null"] }
     ProviderDriverKind:
-      description: Open set of provider driver kinds. Known values are claudeAgent, codex, cursor, and opencode.
+      description: Open set of provider driver kinds. Known values are claudeAgent, codex, cursor, opencode, and antigravity.
       type: string
       pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
     PersonaModel:
@@ -9421,6 +9457,7 @@ components:
       properties:
         featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
         toolPolicy: {$ref: '#/components/schemas/ToolPolicy'}
+        safeguards: {$ref: '#/components/schemas/MemberSafeguards'}
         memoryPolicy: {$ref: '#/components/schemas/MemoryPolicy'}
         pool:
           type: object

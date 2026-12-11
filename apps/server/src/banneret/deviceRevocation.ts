@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { anyWorkspacePolicy } from "./workspacePolicy.ts";
 import { PersonDeviceError, type AuthSessionId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,7 @@ export const reviewDeviceRevocation = Effect.fn("BanneretPersonDevices.reviewRev
   function* (target: RevocationTarget) {
     const sessions = yield* SessionStore;
     if (target.kind === "stale") {
-      if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) return [];
+      if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return [];
       const state = yield* readPersonDevices;
       if (!state) return yield* refusal("Could not load device confirmation state.");
       const now = yield* Clock.currentTimeMillis;
@@ -61,7 +61,7 @@ export const applyDeviceRevocation = Effect.fn("BanneretPersonDevices.applyRevoc
 ) {
   const sessions = yield* SessionStore;
   if (target.kind === "stale") {
-    if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) return 0;
+    if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return 0;
     const lifecycle = pairingLifecycleOf(sessions);
     if (!lifecycle) return yield* refusal("Could not load paired devices.");
     return yield* removeUnusedPairings(
@@ -76,7 +76,7 @@ export const applyDeviceRevocation = Effect.fn("BanneretPersonDevices.applyRevoc
   if (!id || reviewed.length !== 1 || deviceFingerprint(id) !== target.fingerprint)
     return yield* refusal("The reviewed pairing does not match that ID.");
   const auth = yield* EnvironmentAuth;
-  if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: id })))
+  if (!(yield* anyWorkspacePolicy("deviceConfirmation")))
     return (yield* auth.revokeClient(id)) ? 1 : 0;
   return yield* updatePersonDevices((state) =>
     Effect.gen(function* () {
