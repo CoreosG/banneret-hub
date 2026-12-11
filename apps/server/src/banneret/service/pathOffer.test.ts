@@ -7,8 +7,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { posixLauncherScript } from "../../cloud/pinnedRuntime.ts";
 import { offerPathOnFirstRun } from "./firstRun.ts";
@@ -174,6 +178,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestConsole.layer))("install PATH of
       const unknown = yield* setup({ shell: "/bin/tcsh" });
       assert.isFalse(yield* unknown.offer());
       assert.deepEqual([...harness.questions, ...unknown.questions], []);
+    }),
+  );
+
+  it.effect("reads the Windows PATH without PowerShell 7's module path", () =>
+    Effect.gen(function* () {
+      const spawned: Array<ChildProcess.CommandOptions> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (command._tag !== "StandardCommand") throw new Error("Expected a standard command");
+          spawned.push(command.options);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(Stream.make("present")),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+      const test = yield* setup({
+        platform: "win32",
+        env: {
+          SystemRoot: "C:\\Windows",
+          PSModulePath: "C:\\Program Files\\PowerShell\\7\\Modules",
+        },
+      });
+      yield* test
+        .offer()
+        .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      assert.deepEqual(
+        spawned.map(({ env, extendEnv }) => ({ env, extendEnv })),
+        [
+          {
+            env: {
+              SHELL: "/bin/zsh",
+              SystemRoot: "C:\\Windows",
+              BANNERET_PATH_DIR: test.binDir,
+              BANNERET_PATH_ADD: "0",
+            },
+            extendEnv: false,
+          },
+        ],
+      );
     }),
   );
 

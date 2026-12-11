@@ -6,7 +6,11 @@ import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
-import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import {
+  windowsPowerShellEnvironment,
+  windowsPowerShellPath,
+  windowsSystem32Path,
+} from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -180,20 +184,25 @@ const scheduler = Effect.fnUntraced(function* (home: JobHome) {
     return yield* new JobError({ reason: "Jobs need USERDOMAIN and USERNAME to be set." });
   }
   const runner = yield* ProcessRunner.ProcessRunner;
-  const run = (command: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
+  const run = (
+    command: string,
+    args: ReadonlyArray<string>,
+    options?: Pick<ProcessRunner.ProcessRunInput, "env" | "extendEnv">,
+  ) =>
     runner
-      .run({ command, args, env, timeout: "1 minute" })
+      .run({ command, args, ...options, timeout: "1 minute" })
       .pipe(Effect.mapError((cause) => new JobError({ reason: cause.message })));
   const prefix = `banneret-job-${domain}-${user}-${stateDirHash(home.stateDir)}-`.replace(
     /[\\/:*?"<>|]/g,
     "_",
   );
-  const powershell = (script: string, env: NodeJS.ProcessEnv) =>
-    run(
-      windowsPowerShellPath(environment),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      env,
-    );
+  const powershell = (script: string, env: NodeJS.ProcessEnv) => {
+    const shell = windowsPowerShellPath(environment);
+    return run(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+      env: windowsPowerShellEnvironment(shell, { ...environment, ...env }),
+      extendEnv: false,
+    });
+  };
   const schtasks = (verb: string, name: string, ...args: Array<string>) =>
     run(windowsSystem32Path(environment, "schtasks.exe"), [verb, "/TN", prefix + name, ...args]);
   /** This home's tasks: job name to task state. */

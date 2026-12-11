@@ -1,5 +1,12 @@
-import { linkOriginIsFenced, ProjectId, type ProjectScript, ThreadId } from "@t3tools/contracts";
+import {
+  linkOriginIsFenced,
+  ProjectId,
+  type ProjectScript,
+  type TerminalOpenInput,
+  ThreadId,
+} from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
@@ -7,6 +14,7 @@ import {
   settleProjectScript,
   setupProjectScript,
 } from "@t3tools/shared/projectScripts";
+import { POWERSHELL_MODULE_PATH_VARIABLE } from "@t3tools/shared/windowsSystem";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -569,35 +577,36 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
+    // The Windows shell is pwsh, or Windows PowerShell 5.1 without it, known only once it runs.
+    // 5.1 breaks on the module path PowerShell 7 passes down, and both build their own without it.
+    const terminal: TerminalOpenInput & { readonly unsetEnv?: ReadonlyArray<string> } = {
+      threadId: input.threadId,
+      terminalId,
+      stopOnSettle: script.stopOnSettle ?? false,
+      cwd,
+      worktreePath: input.worktreePath,
+      env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+      ...((yield* HostProcess.Platform) === "win32"
+        ? { unsetEnv: [POWERSHELL_MODULE_PATH_VARIABLE] }
+        : {}),
+    };
     const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
-      const opened = yield* terminalManager
-        .open(
-          {
-            threadId: input.threadId,
-            terminalId,
-            stopOnSettle: script.stopOnSettle ?? false,
-            cwd,
-            worktreePath: input.worktreePath,
-            env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
-          },
-          { closeOnInterrupt: true },
-        )
-        .pipe(
-          Effect.flatMap((snapshot) =>
-            terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
-              Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
-              Effect.map((shell) => ({ shell, pid: snapshot.pid })),
-            ),
+      const opened = yield* terminalManager.open(terminal, { closeOnInterrupt: true }).pipe(
+        Effect.flatMap((snapshot) =>
+          terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
+            Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
+            Effect.map((shell) => ({ shell, pid: snapshot.pid })),
           ),
-          Effect.mapError(
-            (cause) =>
-              new ProjectSetupScriptOperationError({
-                ...errorContext,
-                operation: "openTerminal",
-                cause,
-              }),
-          ),
-        );
+        ),
+        Effect.mapError(
+          (cause) =>
+            new ProjectSetupScriptOperationError({
+              ...errorContext,
+              operation: "openTerminal",
+              cause,
+            }),
+        ),
+      );
       const { shell } = opened;
       if (shell === null) {
         yield* observed?.abandon() ?? Effect.void;

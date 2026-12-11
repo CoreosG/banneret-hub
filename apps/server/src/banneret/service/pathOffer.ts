@@ -4,6 +4,7 @@
 // terminal an install only prints the command.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetup, pathSetupCommand } from "@t3tools/shared/shell";
+import { windowsPowerShellEnvironment } from "@t3tools/shared/windowsSystem";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -124,16 +125,23 @@ const runUserPathScript = (directory: string, add: boolean) =>
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const environment = yield* HostProcess.Environment;
       const root = environment.SystemRoot ?? environment.windir;
+      const powershell = root
+        ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+        : "powershell.exe";
       const handle = yield* spawner.spawn(
         ChildProcess.make(
-          root ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : "powershell.exe",
+          powershell,
           ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_USER_PATH_SCRIPT],
           {
             stdin: "ignore",
             stderr: "ignore",
-            // Explicit, so an inherited value can never turn a read into a write.
-            env: { BANNERET_PATH_DIR: directory, BANNERET_PATH_ADD: add ? "1" : "0" },
-            extendEnv: true,
+            env: windowsPowerShellEnvironment(powershell, {
+              ...environment,
+              // Always set, so an inherited value can never turn a read into a write.
+              BANNERET_PATH_DIR: directory,
+              BANNERET_PATH_ADD: add ? "1" : "0",
+            }),
+            extendEnv: false,
           },
         ),
       );

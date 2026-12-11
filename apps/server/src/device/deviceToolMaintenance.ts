@@ -1,4 +1,5 @@
 // @effect-diagnostics globalJsonInEffect:off - JSON string literals safely embed paths and arguments in generated JavaScript.
+import { POWERSHELL_MODULE_PATH_VARIABLE } from "@t3tools/shared/windowsSystem";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -61,11 +62,13 @@ async function withToolMaintenance(root, operation) {
     maintenanceFs.rmSync(candidate, { recursive: true, force: true });
   }
 }
+// Windows PowerShell 5.1 cannot load its commands with the module path PowerShell 7 passes down.
+const withoutModulePath = env => Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== '${POWERSHELL_MODULE_PATH_VARIABLE.toUpperCase()}'));
 function pruneTools(root, specs, flat) {
   return withToolMaintenance(root, () => {
     // Keep installs used by any running helper, including older T3 releases.
     const scan = process.platform === 'win32'
-      ? require('node:child_process').spawnSync((process.env.SystemRoot || process.env.windir || 'C:\\Windows') + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'], { encoding: 'utf8', timeout: 10000 })
+      ? require('node:child_process').spawnSync((process.env.SystemRoot || process.env.windir || 'C:\\Windows') + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'], { encoding: 'utf8', timeout: 10000, env: withoutModulePath(process.env) })
       : require('node:child_process').spawnSync('ps', ['-ax', '-o', 'command='], { encoding: 'utf8', timeout: 10000 });
     if (scan.status !== 0 || !scan.stdout) return;
     for (const [name, required] of specs) {

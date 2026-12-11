@@ -29,7 +29,7 @@ import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import * as Launchers from "../banneret/service/launcherNames.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import {
   isExactServiceVersion,
   parseServiceState,
@@ -1019,11 +1019,15 @@ const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")
     }
     return executables.length === 0 ? Option.none<string>() : Option.some(executables.join("\n"));
   }
+  const environment = yield* HostProcess.Environment;
+  const powershell = windowsPowerShellPath(environment);
   const result = yield* runner
     .run({
       ...(platform === "win32"
         ? {
-            command: windowsPowerShellPath(yield* HostProcess.Environment),
+            command: powershell,
+            env: windowsPowerShellEnvironment(powershell, environment),
+            extendEnv: false,
             args: [
               "-NoProfile",
               "-NonInteractive",

@@ -90,6 +90,23 @@ const runWith =
     );
 
 describe("runProcess", () => {
+  it.effect.each([
+    { name: "adds env to the server's own by default", extendEnv: undefined, extended: true },
+    {
+      name: "makes env the child's whole environment when asked",
+      extendEnv: false,
+      extended: false,
+    },
+  ])("$name", ({ extendEnv, extended }) => {
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.options).toMatchObject({ env: { ONLY: "this" }, extendEnv: extended });
+        return makeHandle({});
+      }),
+    );
+    return runWith(spawner)({ command: "tool", args: [], env: { ONLY: "this" }, extendEnv });
+  });
+
   it.effect("resolves and escapes Windows command shims before spawning", () => {
     const spawner = makeSpawner((command) =>
       Effect.sync(() => {

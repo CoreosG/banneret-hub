@@ -48,3 +48,29 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
     }
   });
 });
+
+it("lists Windows processes without PowerShell 7's module path", async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-env-"));
+  const seen = NodePath.join(root, "env.json");
+  try {
+    // The script as a Windows host runs it, recording what its PowerShell would receive.
+    const script =
+      `
+Object.defineProperty(process, 'platform', { value: 'win32' });
+require('node:child_process').spawnSync = (command, args, options) => {
+  require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(options.env));
+  return { status: 1 };
+};` +
+      deviceToolMaintenanceScript +
+      `
+pruneTools(${JSON.stringify(root)}, [], false).catch(error => { console.error(error); process.exitCode = 1; });`;
+    await exec(process.execPath, ["-e", script], {
+      env: { psModulePath: "C:\\Program Files\\PowerShell\\7\\Modules", KEPT: "kept" },
+    });
+    const env = JSON.parse(await NodeFSP.readFile(seen, "utf8"));
+    expect(env.KEPT).toBe("kept");
+    expect(env).not.toHaveProperty("psModulePath");
+  } finally {
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
