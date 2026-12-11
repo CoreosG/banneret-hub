@@ -131,6 +131,27 @@ describe("runProcess", () => {
     );
   });
 
+  it.effect("hands cmd.exe a Windows script as written, quotes included", () => {
+    const script = 'type nul > "D:\\a b\\ran" && git status';
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.command).toBe(script);
+        expect(command.args).toEqual([]);
+        expect(command.options.shell).toBe("C:\\Windows\\System32\\cmd.exe");
+        return makeHandle({});
+      }),
+    );
+
+    return runWith(spawner)({
+      command: "C:\\Windows\\System32\\cmd.exe",
+      args: [],
+      windowsScript: script,
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(SpawnExecutableResolution, (command) => command),
+    );
+  });
+
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
       const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "x".repeat(2048) })));
