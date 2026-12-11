@@ -77,7 +77,7 @@ const REPORT_LIMIT = 8000;
 const TASK: Record<DutyPhase, string> = {
   judge:
     'A request is waiting for you to decide whether the persona takes it on. Decide by your instructions. Do not start the work. Reply with only this JSON object: {"decision": "accept" or "refuse", "reason": "one or two sentences"}',
-  work: "A request was accepted. Do the work within your instructions, or hand parts of it to a subagent. Your last message is posted as the report, so write in it what you did and what you found. If you could not finish, say so and why.",
+  work: "A request was accepted. Do the work within your instructions. Do not end your turn until it is done, and wait for any subagent you start: your last message is posted as the report, so write in it what you did and what you found. If you could not finish, say so and why.",
 };
 
 /** The prompt of one run. The requester's words go in as JSON, marked as data. */

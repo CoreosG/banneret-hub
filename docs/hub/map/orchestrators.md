@@ -1127,6 +1127,8 @@ Besides "Moving a thread", what ships:
 - The duty loop has no switch in the app, does not watch anything but the queue, does not write the hand-off note,
   does not act as the persona's bot identity (comments and channel posts), and does not start runs on shared machines
   or sandboxes → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R6, R12, R25.
+- A duty run that ends its turn before the work is done, such as to wait for something in the background, posts what
+  it had written as the report → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
 - Not built: proposing memory from a personal chat (R22) → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Company settings cannot edit a persona's name, model list, instructions, skills or delegated permissions, or
   remove a request rule → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R1, R4, R17.
