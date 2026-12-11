@@ -165,15 +165,23 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
     ProjectService.ProjectService,
     Effect.gen(function* () {
       const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const held = [...projects];
+      const find = (id: ProjectId) =>
+        Effect.sync(() => Option.fromNullishOr(held.find((project) => project.id === id)));
       return ProjectService.ProjectService.of({
-        getById: (id: ProjectId) =>
-          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
-        getShell: (id: ProjectId) =>
-          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+        getById: find,
+        getShell: find,
+        create: (input: { projectId: ProjectId; title: string; workspaceRoot: string }) =>
+          Effect.sync(() => {
+            const { projectId: id, title, workspaceRoot } = input;
+            const project = { ...held[0]!, id, title, workspaceRoot };
+            held.push(project);
+            return project;
+          }),
         snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
-        listShells: () => Effect.succeed(projects),
+        listShells: () => Effect.succeed(held),
         listPage: () =>
-          Effect.forEach(projects, (project) =>
+          Effect.forEach(held, (project) =>
             identities
               .resolve(project.workspaceRoot)
               .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
@@ -990,45 +998,59 @@ it.live("a No project thread arrives in the other machine's No project with its 
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+/** A thread in a repository with no remote, and a linked box with a project and a No project. */
+const makeNoRemoteMove = (access: Parameters<typeof linkTo>[2]) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, laptopRepo, boxRepo } = yield* makeRepos;
+    yield* git(laptopRepo, ["remote", "remove", "origin"]);
+    yield* fileSystem.writeFileString(
+      path.join(laptopRepo, "app.ts"),
+      "export const version = 2;\n",
+    );
+    const boxScratch = path.join(root, "box-scratch");
+    yield* fileSystem.makeDirectory(boxScratch);
+    const scratchId = ProjectId.make("project:box-scratch");
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const b = yield* serveBox(
+      boxRepo,
+      path.join(root, "box-state"),
+      turns,
+      [projectAt("project:box", boxRepo), projectAt(scratchId, boxScratch)],
+      box,
+      {
+        namedProjectsRoot: path.join(root, "box-projects"),
+        ensureScratchProject: Effect.succeed({ projectId: scratchId }),
+        isScratchProject: (id: ProjectId) => Effect.succeed(id === scratchId),
+        folderForThread: () => {
+          const folder = path.join(boxScratch, "moved-thread");
+          return fileSystem
+            .makeDirectory(folder)
+            .pipe(Effect.as(Option.some(folder)), Effect.orDie);
+        },
+        claimNamedFolder: (name: string) => {
+          const folder = path.join(root, "box-projects", name);
+          return fileSystem.makeDirectory(folder).pipe(Effect.as(folder), Effect.orDie);
+        },
+      } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"],
+    );
+    const a = yield* makeLaptop(laptopRepo, turns);
+    yield* linkTo(a.links, b, access);
+    yield* seedThread(a, laptopRepo);
+    return { a, b, root };
+  });
+
 it.live.each([
   { where: "a project there", pick: "project:box" },
   { where: "its No project", pick: "banneret:no-project" },
+  { where: "a new project there", pick: "banneret:new-project:Shop" },
 ])("a thread with no remote picks from the other machine's list, and moves to $where", ({ pick }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      yield* git(laptopRepo, ["remote", "remove", "origin"]);
-      yield* fileSystem.writeFileString(
-        path.join(laptopRepo, "app.ts"),
-        "export const version = 2;\n",
-      );
-      const boxScratch = path.join(root, "box-scratch");
-      yield* fileSystem.makeDirectory(boxScratch);
-      const scratchId = ProjectId.make("project:box-scratch");
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(
-        boxRepo,
-        path.join(root, "box-state"),
-        turns,
-        [projectAt("project:box", boxRepo), projectAt(scratchId, boxScratch)],
-        box,
-        {
-          namedProjectsRoot: path.join(root, "box-projects"),
-          ensureScratchProject: Effect.succeed({ projectId: scratchId }),
-          isScratchProject: (id: ProjectId) => Effect.succeed(id === scratchId),
-          folderForThread: () => {
-            const folder = path.join(boxScratch, "moved-thread");
-            return fileSystem
-              .makeDirectory(folder)
-              .pipe(Effect.as(Option.some(folder)), Effect.orDie);
-          },
-        } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"],
-      );
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
+      const { a, b, root } = yield* makeNoRemoteMove("full-access");
 
       // The laptop knows nothing of the box's projects: the box lists them, No project once.
       const [offered] = yield* a.handoff.options(threadId);
@@ -1036,6 +1058,7 @@ it.live.each([
       expect(offered?.projectChoices?.map((choice) => choice.id)).toEqual([
         "project:box",
         "banneret:no-project",
+        expect.stringMatching(/^banneret:new-project:./),
       ]);
 
       yield* a.handoff.start({
@@ -1047,9 +1070,44 @@ it.live.each([
       expect(moved).toMatchObject({ state: "departed" });
       if (moved?.state !== "departed") return;
       const there = yield* idle(b.orchestrator, moved.threadId);
+      const made = path.join(root, "box-projects", "Shop");
+      const isNew = pick.startsWith("banneret:new-project:");
+      // A new project is the repository itself, so its thread works in the project's folder.
+      if (isNew) {
+        expect(there.thread.worktreePath).toBeNull();
+        expect(there.thread.projectId).toMatch(/^handoff-project-/);
+        expect(yield* git(made, ["status", "--porcelain"])).toBe(" M app.ts\n");
+      }
       expect(
-        yield* fileSystem.readFileString(path.join(there.thread.worktreePath!, "app.ts")),
+        yield* fileSystem.readFileString(
+          path.join(isNew ? made : there.thread.worktreePath!, "app.ts"),
+        ),
       ).toBe("export const version = 2;\n");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a link without full access cannot make a project on the other machine", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { a, root } = yield* makeNoRemoteMove("auto-accept-edits");
+
+      const [offered] = yield* a.handoff.options(threadId);
+      expect(offered?.projectChoices?.map((choice) => choice.id)).toEqual([
+        "project:box",
+        "banneret:no-project",
+      ]);
+      const failed = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("banneret:new-project:Shop"),
+        })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("needs a link with full access");
+      expect(yield* fileSystem.exists(path.join(root, "box-projects", "Shop"))).toBe(false);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -2023,6 +2081,7 @@ const moveFromMember = (options: {
   readonly companyThread?: boolean;
   readonly saysWhose?: boolean;
   readonly linkNamesMachine?: boolean;
+  readonly projectId?: ProjectId;
 }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -2072,7 +2131,11 @@ const moveFromMember = (options: {
       }).pipe(Effect.provideContext(b.core));
     }
     yield* seedThread(a, laptopRepo);
-    return yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+    return yield* a.handoff.start({
+      threadId,
+      environmentId: box.environmentId,
+      ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
+    });
   });
 
 it.live.each([
@@ -2093,6 +2156,15 @@ it.live.each([
   [
     "a company's thread does not land in a project the company does not own",
     { companyThread: true, linkNamesMachine: true },
+    "This thread belongs to a company workspace and cannot land in this project.",
+  ],
+  [
+    "a company's thread does not get a new project, which would be nobody's",
+    {
+      companyThread: true,
+      linkNamesMachine: true,
+      projectId: ProjectId.make("banneret:new-project:Shop"),
+    },
     "This thread belongs to a company workspace and cannot land in this project.",
   ],
   [

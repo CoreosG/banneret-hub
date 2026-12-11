@@ -2,11 +2,15 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   HANDOFF_NO_PROJECT,
+  handoffNewProjectId,
+  handoffNewProjectName,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2TurnItem,
   type ThreadHandoffProjectChoice,
+  type ProjectId,
 } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import type { LinkableMachine } from "./linkRequest.ts";
 
@@ -113,4 +117,25 @@ export const handoffProjectCandidates = <Known extends ThreadHandoffProjectChoic
   if (listed === undefined) return known;
   if (listed.some((project) => project.id === HANDOFF_NO_PROJECT)) return listed;
   return [...listed, ...known.filter((project) => !listed.some(({ id }) => id === project.id))];
+};
+
+/** The destinations a typed filter leaves, by name or path. A new project is always offered. */
+export const filterHandoffProjects = <Choice extends ThreadHandoffProjectChoice>(
+  choices: ReadonlyArray<Choice>,
+  query: string,
+  titleOf: (choice: Choice) => string,
+): ReadonlyArray<Choice> => {
+  const needle = foldSearchText(query.trim());
+  if (needle === "") return choices;
+  return choices.filter(
+    (choice) =>
+      handoffNewProjectName(choice.id) !== null ||
+      foldSearchText(`${titleOf(choice)}\n${choice.workspaceRoot ?? ""}`).includes(needle),
+  );
+};
+
+/** What to send for a picked destination: a new project goes by the name the person gave it. */
+export const handoffChoiceId = (picked: ProjectId, typedName: string | undefined): ProjectId => {
+  const offered = handoffNewProjectName(picked);
+  return offered === null ? picked : handoffNewProjectId(typedName?.trim() || offered);
 };

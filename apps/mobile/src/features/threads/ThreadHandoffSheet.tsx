@@ -76,6 +76,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     needsProject,
     starting !== null || outboxWaiting,
     chosen?.projectChoices,
+    undefined,
+    chosen?.label,
   );
   const content = (
     <ScrollView

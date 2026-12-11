@@ -14140,5 +14140,7 @@
   ],
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+  ],
+  "decc8f120c67fb41": ["Neues Projekt auf ", ["machine"]],
+  "ad4de444e26b9760": "Name des neuen Projekts"
 }

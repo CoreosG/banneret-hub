@@ -301,7 +301,14 @@ my main orchestrator** on the destination.
 - **Which project.** A thread with a Git remote goes to the project there with the same repository. A thread
   with none offers every project on the other machine and its No project, asked of that machine, whether or not
   this app has seen them. A thread in a project may continue in No project, unless it is a Solo workspace's
-  [apps/server/src/peer/handoff/ThreadHandoff.ts] [packages/client-runtime/src/handoffRequest.ts].
+  [apps/server/src/peer/handoff/ThreadHandoff.ts] [packages/client-runtime/src/handoffRequest.ts]. The list
+  filters by name or folder as the person types.
+- **A new project.** Over a full-access link, a Default thread with no remote may also choose **New project on `<machine>`**, under a name
+  that starts as its own project's. The other machine makes a folder for it in its folder for new projects, puts
+  the repository there with its uncommitted changes, and the thread works in that folder. Nothing is made until the
+  move passes that machine's checks. A company's or a Solo workspace's thread is not offered it, since the new
+  project would belong to neither [apps/server/src/banneret/handoffDestination.ts]
+  [apps/server/src/banneret/handoffGuard.ts].
 - **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
   when the relay's record names it. The Hub

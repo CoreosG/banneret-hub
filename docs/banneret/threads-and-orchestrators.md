@@ -28,7 +28,10 @@ company workspace does not group threads on a linked machine.
 ## Moving a thread to another machine
 
 A thread in a repository with a remote goes to the project there with that repository. A thread in a local
-repository with no remote asks you where: any project on the other machine, or its **No project**.
+repository with no remote asks you where: any project on the other machine, its **No project**, or **New project on
+`<machine>`**. Type in the list to filter it by name or folder. A new project starts with your project's name, which
+you can change, and is made in the other machine's folder for new projects. It needs a full-access link, and company
+and Solo threads are not offered it.
 
 A thread in Default or a Solo workspace is yours: it moves to any project on your other machine that is not a
 company's, or into its **No project**, even when one of the machines has joined a company.

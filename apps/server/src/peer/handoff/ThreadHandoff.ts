@@ -2,6 +2,8 @@ import {
   CommandId,
   type EnvironmentId,
   HANDOFF_NO_PROJECT,
+  handoffNewProjectId,
+  handoffNewProjectName,
   isMovedThreadId,
   linkOriginIsFenced,
   MessageId,
@@ -311,7 +313,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Every project there, and which of them is its No project. */
+  /** Every project there, which of them is its No project, and whether it can make a new one. */
   const remoteProjects = Effect.fnUntraced(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
@@ -326,20 +328,23 @@ const make = Effect.gen(function* () {
       }
     >();
     let noProjectId: ProjectId | undefined;
+    let newProjects = false;
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
         readonly projects: ReadonlyArray<NonNullable<ReturnType<typeof listed.get>>>;
         readonly nextCursor: number | null;
         readonly noProjectId?: ProjectId;
+        readonly newProjects?: boolean;
       } = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const project of page.projects) listed.set(project.id, project);
       noProjectId ??= page.noProjectId;
+      newProjects ||= page.newProjects === true;
       cursor = page.nextCursor;
     }
-    return { projects: [...listed.values()], noProjectId };
+    return { projects: [...listed.values()], noProjectId, newProjects };
   });
 
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
@@ -369,6 +374,11 @@ const make = Effect.gen(function* () {
       // No repository to match on, so the user picks from everything there. A list that cannot be
       // read still leaves the machine pickable, which is all a No project thread needs.
       const there = yield* remoteProjects(scope, environmentId).pipe(Effect.option);
+      // The other machine adds a project only for a link with full access.
+      const mayAdd = yield* links.get(environmentId).pipe(
+        Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+        Effect.orElseSucceed(() => false),
+      );
       return {
         projectId: null,
         projectSelectionRequired: true,
@@ -380,6 +390,10 @@ const make = Effect.gen(function* () {
                   .filter(({ id }) => id !== there.value.noProjectId)
                   .map(choice),
                 { id: HANDOFF_NO_PROJECT, title: "No project" },
+                // Titled with the name it would get, which the person may change.
+                ...(there.value.newProjects && mayAdd && here !== undefined
+                  ? [{ id: handoffNewProjectId(here.title), title: here.title }]
+                  : []),
               ],
             }
           : {}),
@@ -718,7 +732,9 @@ const make = Effect.gen(function* () {
                 outDir: tempDir,
                 trackedFolders,
                 extras: requested,
-                selfContained: projectId === HANDOFF_NO_PROJECT,
+                // Neither destination has any of the repository's history yet.
+                selfContained:
+                  projectId === HANDOFF_NO_PROJECT || handoffNewProjectName(projectId) !== null,
               })
               .pipe(
                 // A folder outside git is refused too: moving only the conversation leaves its files behind.

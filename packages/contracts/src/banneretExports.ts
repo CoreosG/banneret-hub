@@ -5,7 +5,11 @@ export * from "./banneretMachinePolicy.ts";
 export * from "./workspaceFiles.ts";
 export * from "./banneretPorts.ts";
 export * from "./banneretWorkspaces.ts";
-export { HANDOFF_NO_PROJECT } from "./banneretHandoff.ts";
+export {
+  HANDOFF_NO_PROJECT,
+  handoffNewProjectId,
+  handoffNewProjectName,
+} from "./banneretHandoff.ts";
 export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
 export * from "./banneretOpenItems.ts";

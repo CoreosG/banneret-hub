@@ -1,5 +1,9 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { handoffProjectCandidates } from "@t3tools/client-runtime/handoff-request";
+import {
+  filterHandoffProjects,
+  handoffChoiceId,
+  handoffProjectCandidates,
+} from "@t3tools/client-runtime/handoff-request";
 import {
   getCloneDirectoryName,
   projectSubdirectory,
@@ -8,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   HANDOFF_NO_PROJECT,
+  handoffNewProjectName,
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
@@ -18,6 +23,7 @@ import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
+import { AppTextInput } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -30,6 +36,8 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  /** The chosen machine's name. */
+  machine = "",
 ) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -41,6 +49,9 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
+  const [query, setQuery] = useState("");
+  // What the person typed for a new project, in place of the name it would get.
+  const [name, setName] = useState<string>();
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
@@ -60,8 +71,16 @@ export function useHandoffProject(
       "",
   );
 
+  const titleOf = (candidate: ThreadHandoffProjectChoice) =>
+    handoffNewProjectName(candidate.id) !== null
+      ? gt`New project on ${{ machine }}`
+      : candidate.id === HANDOFF_NO_PROJECT
+        ? gt`No project`
+        : candidate.title;
+  const newName = project === undefined ? null : handoffNewProjectName(project.id);
+
   return {
-    projectId: project?.id,
+    projectId: project === undefined ? undefined : handoffChoiceId(project.id, name),
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
         ? () =>
@@ -81,10 +100,18 @@ export function useHandoffProject(
     picker:
       needsProject && candidates.length > 0 ? (
         <SettingsSection title={gt`Choose a project`}>
-          {candidates.map((candidate, index) => (
+          <AppTextInput
+            accessibilityLabel={gt`Search projects`}
+            placeholder={gt`Search projects`}
+            value={query}
+            onChangeText={setQuery}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          {filterHandoffProjects(candidates, query, titleOf).map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}
-              label={candidate.id === HANDOFF_NO_PROJECT ? gt`No project` : candidate.title}
+              label={titleOf(candidate)}
               {...(candidate.workspaceRoot === undefined
                 ? {}
                 : { description: candidate.workspaceRoot })}
@@ -96,6 +123,15 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {newName === null ? null : (
+            <AppTextInput
+              accessibilityLabel={gt`New project name`}
+              value={name ?? newName}
+              onChangeText={setName}
+              editable={!disabled}
+              maxLength={128}
+            />
+          )}
         </SettingsSection>
       ) : null,
   };

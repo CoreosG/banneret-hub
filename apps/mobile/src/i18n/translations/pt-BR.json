@@ -14090,5 +14090,7 @@
       "plural",
       { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
-  ]
+  ],
+  "decc8f120c67fb41": ["Novo projeto em ", ["machine"]],
+  "ad4de444e26b9760": "Nome do novo projeto"
 }
