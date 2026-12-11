@@ -5,6 +5,7 @@ import { PersonalNotesSettings } from "./memoryPage/PersonalNotesSettings";
 import { MemoryModeSettings } from "./MemoryModeSettings";
 import { MemoryModelsSettings } from "./memoryChip/MemoryModelsSettings";
 import { MemoryRoundupSetting } from "./memoryChip/MemoryRoundup";
+import { MemoryLearningRows } from "./memoryChip/MemoryLearningSettings";
 import { MemoryImportSetting } from "./MemoryTransfer";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { CompanySignInSettings } from "./SourceSignIns";
@@ -163,6 +164,7 @@ function MemoryRow({
         </SettingsSection>
       )}
       {checked && <MemoryRoundupSetting environmentId={environmentId} label={label} />}
+      {checked && <MemoryLearningRows environmentId={environmentId} label={label} />}
       <MemoryModeSettings environmentId={environmentId} enabled={checked} />
       {writable && (
         <div className="px-3 sm:px-4">
