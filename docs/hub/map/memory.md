@@ -229,7 +229,7 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
 
 - At the top, **Skip notes an agent already has**, off by default.
 - **Import from a file…** beside **New note**: pick a file, preview its rules with none ticked, import the picked
-  lines. A file the secret list matches shows nothing of it; a file that changed since the preview imports
+  lines. With other projects in the workspace, a **Project** choice above the files lists another project's. A file the secret list matches shows nothing of it; a file that changed since the preview imports
   nothing until reloaded.
 - Under a note, while the switch is on, **Also in** and **Sent to** with **Send anyway**.
 - Under an imported note, the line it came from. If the file now says something else, both wordings with **Use new
@@ -270,6 +270,11 @@ first. The call returns, for each matched note, where it also is (file and line)
 **Import by link.** The person picks one of the files found for the project, previews its rules and confirms the
 lines to take. Each becomes a proposal that remembers its file and line. A project file's rules are proposed to
 Project; a home file's rules to Personal.
+
+The main orchestrator can pick any project of its own workspace, wherever it sits itself. No project, archived
+projects and another workspace's projects are never offered, and a request naming one is refused. A rule taken from another project's
+file is proposed to that project and waits in the main orchestrator's review. A project orchestrator reads only
+its own project's files [apps/server/src/banneret/memory/providerLinks.ts].
 
 | Link state | Meaning                                   | What the person can do                          |
 | ---------- | ----------------------------------------- | ----------------------------------------------- |
@@ -934,6 +939,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
+- A rule imported for another project shows its source as text in review, without the link controls, and once
+  confirmed it is not listed on the main orchestrator's Memory page. Project orchestrators have no Memory page.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 
