@@ -73,7 +73,7 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../banneret/plugins/session.ts";
-import { withoutHubNames } from "../banneret/companyServerNames.ts";
+import { withoutHubStandIns } from "../banneret/companyServerNames.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -731,8 +731,8 @@ export const layerWithOptions = (
           },
           resolved: McpProviderSessionTools,
         ) {
-          // Banneret Hub: a company's server is never replaced by the person's one of the same name.
-          const tools = withoutHubNames(resolved, credential.soloPlugins);
+          // Banneret Hub: no server of the person's stands in for a company's.
+          const tools = withoutHubStandIns(resolved, credential.soloPlugins);
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
             enabled: yield* mcpGatewayEnabled,

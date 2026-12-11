@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,6 +10,7 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as CompanyServerNames from "./companyServerNames.ts";
 import { readStoredSafeguards } from "./relay/Enrolment.ts";
+import { markCompanyEntry } from "./sources/ownCopies.ts";
 
 const server = {
   enabled: true,
@@ -142,14 +143,47 @@ it.effect("reads the safeguards saved with a join, and none from an unreadable f
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const own = (name: string) => ({ name, transport: server.transport });
+const own = (name: string, url = "https://own.example.test/mcp") => ({
+  name,
+  transport: { type: "http" as const, url, headers: [] },
+});
+const bridge = (name: string, url: string) => ({
+  name,
+  transport: { type: "stdio" as const, command: "npx", args: ["mcp-remote", url], env: [] },
+});
+const toolsWith = (servers: ReadonlyArray<ResolvedMcpServer>) => ({
+  servers,
+  disabledSkills: [],
+  fingerprint: "f",
+});
 
-it("leaves a thread's own server out when the company's has its name", () => {
-  const tools = { servers: [own("co-x"), own("tracker")], disabledSkills: [], fingerprint: "f" };
+it("leaves a thread's own server out when the Hub's has its name", () => {
+  const tools = toolsWith([own("co-x"), own("tracker")]);
   const hub = { pluginClaude: { "co-x": {} } } as never;
-  expect(CompanyServerNames.withoutHubNames(tools, hub)).toEqual({
+  expect(CompanyServerNames.withoutHubStandIns(tools, hub)).toEqual({
     ...tools,
     servers: [own("tracker")],
   });
-  expect(CompanyServerNames.withoutHubNames(tools, undefined)).toBe(tools);
+  expect(CompanyServerNames.withoutHubStandIns(tools, undefined)).toBe(tools);
+});
+
+it("leaves out a server under another name that goes to a company server's address", () => {
+  const entry = markCompanyEntry(
+    {},
+    { threadId: ThreadId.make("t"), sourceId: "x", url: "https://mcp.example.test/mcp" },
+  );
+  const hub = { pluginClaude: { "co-x": entry } } as never;
+  const kept = [
+    own("other-path", "https://mcp.example.test/other"),
+    own("other-host", "https://mcp.example.org/mcp"),
+    own("other-port", "https://mcp.example.test:8443/mcp"),
+    bridge("other-bridge", "https://mcp.example.org/mcp"),
+  ];
+  const tools = toolsWith([
+    own("same", "https://mcp.example.test/mcp"),
+    own("written-differently", "HTTPS://MCP.Example.Test:443/mcp/?session=1"),
+    bridge("through-a-bridge", "https://mcp.example.test/mcp"),
+    ...kept,
+  ]);
+  expect(CompanyServerNames.withoutHubStandIns(tools, hub).servers).toEqual(kept);
 });

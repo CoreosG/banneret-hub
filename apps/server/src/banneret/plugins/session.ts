@@ -79,6 +79,15 @@ export const pluginsForThread = Effect.fn(function* (
   return plugins;
 });
 
+/** The name a plugin's server runs under in a thread. */
+const serverName = ({ manifest, company }: ThreadPlugin) =>
+  // A company source keeps the `co-<source>` name the join file and task linking use.
+  company ? manifest.source : "banneret-plugin-" + manifest.source;
+
+/** Lets a launch find the person's own copies of a company source (ownCopies.ts). */
+const standingFor = <T extends object>(threadId: ThreadId, { company }: ThreadPlugin, entry: T) =>
+  company ? markCompanyEntry(entry, { threadId, sourceId: company.id, url: company.url }) : entry;
+
 class CompanyPolicyUnreadable extends Schema.TaggedError<CompanyPolicyUnreadable>()(
   "CompanyPolicyUnreadable",
   { relayOrigin: Schema.String, unreadable: Schema.Literals(["featurePolicy", "savedJoin"]) },
@@ -102,11 +111,15 @@ const requireCompanyPolicy = Effect.fn(function* (relayOrigin: string) {
  * What a new agent session gets. `company` is true for a company workspace and for a thread whose
  * owner cannot be told. Fails when that company's policy or servers cannot be looked up.
  */
-const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: EnvironmentId) {
+const sessionPlugins = Effect.fn(function* <E, R>(
+  threadId: ThreadId,
+  readThread: Effect.Effect<OrchestrationV2AppThread, E, R>,
+  environmentId: EnvironmentId,
+) {
   // A persona chat gets T3's own MCP server only, which offers it the persona's tools. Counting it
   // as unchecked switches off every server of the person's, in settings or in the agent's config.
   if (isPersonaChatThread(threadId)) return { company: true, plugins: [], unchecked: true };
-  const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
+  const thread = yield* readThread;
   // Not `threadWorkspace`: a broken orchestrator file says nothing about who owns the thread.
   const found = yield* threadOwner(thread.id, thread.projectId, environmentId);
   const company = found === null || found.owner?.kind === "enterprise";
@@ -121,6 +134,27 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
     : lookup.pipe(Effect.orElseSucceed(() => []));
   return { company, plugins, unchecked: false };
 });
+
+/**
+ * The servers the Hub adds to a thread's new agent session, by name, without a session's address or
+ * token. Null where such a session gets none of the person's servers: a persona chat, a thread from
+ * outside, or one whose company servers cannot be looked up.
+ */
+export const serversAddedTo = Effect.fn(
+  function* (thread: OrchestrationV2AppThread, environmentId: EnvironmentId) {
+    if (isOutsideThread(thread.id)) return null;
+    const { plugins, unchecked } = yield* sessionPlugins(
+      thread.id,
+      Effect.succeed(thread),
+      environmentId,
+    );
+    if (unchecked) return null;
+    return Object.fromEntries(
+      plugins.map((plugin) => [serverName(plugin), standingFor(thread.id, plugin, {})]),
+    );
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 export const revokeInstance = (
   registry: Registry.McpSessionRegistry["Service"],
@@ -164,6 +198,7 @@ export const McpSessionRegistry = Effect.gen(function* () {
       const session = issued.config;
       const { company, plugins, unchecked } = yield* sessionPlugins(
         request.threadId,
+        Effect.flatMap(ProjectionStoreV2, (store) => store.getThread(request.threadId)),
         session.environmentId,
       ).pipe(
         Effect.provideService(ProjectService, project.value),
@@ -182,23 +217,13 @@ export const McpSessionRegistry = Effect.gen(function* () {
       );
       forgetLaunch(request.threadId);
       if (unchecked) markUnchecked(request.threadId);
-      const servers = plugins.map(({ manifest, company }) => {
-        const url = new URL("/banneret/plugins/" + manifest.source, session.endpoint).href;
+      const servers = plugins.map((plugin) => {
+        const url = new URL("/banneret/plugins/" + plugin.manifest.source, session.endpoint).href;
         const headers = { Authorization: session.authorizationHeader };
-        /** Lets a launch find the person's own copies of this source (ownCopies.ts). */
-        const standsFor = <T extends object>(entry: T) =>
-          company
-            ? markCompanyEntry(entry, {
-                threadId: request.threadId,
-                sourceId: company.id,
-                url: company.url,
-              })
-            : entry;
         return {
-          // A company source keeps the `co-<source>` name the join file and task linking use.
-          name: company ? manifest.source : "banneret-plugin-" + manifest.source,
-          claude: standsFor({ type: "http" as const, url, headers }),
-          codex: standsFor({ url, http_headers: headers }),
+          name: serverName(plugin),
+          claude: standingFor(request.threadId, plugin, { type: "http" as const, url, headers }),
+          codex: standingFor(request.threadId, plugin, { url, http_headers: headers }),
         };
       });
       const claude = Object.fromEntries(servers.map((s) => [s.name, s.claude]));
