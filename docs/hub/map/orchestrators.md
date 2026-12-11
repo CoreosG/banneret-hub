@@ -70,8 +70,8 @@ would leave its own folder behind. See "Moving a thread".
 Company persona discovery and commands are defined in the [signed relay contract](../../banneret/relay-v1/README.md#personas).
 The Hub shows a company's personas, lets a permitted person hold a persona's duty from their machine with its
 hand-off note or chat with a persona privately, and lists persona approvals in Needs you. See "Company personas"
-and "Personal persona sessions". The persona's own work loop is not built;
-[PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes it.
+and "Personal persona sessions". The persona's own work loop ships off; Known gaps lists what it leaves out of
+[PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 
 ## Parts
 
@@ -170,7 +170,8 @@ hand-off request shows the same toast. So does a **Take** that claimed the task 
 orchestrator thread: the result carries `handoffFailure: "no_model"` and the claim stays
 [apps/server/src/banneret/lease/LeaseService.ts:987-1009] [apps/web/src/banneret/leaseStore.ts:285]. **Take now** on a hand-off card
 shows the toast too, and the card keeps its status [apps/web/src/banneret/chat/HandoffCards.tsx:179-183]. The
-background hand-off check only logs it [apps/server/src/banneret/chat/Handoffs.ts:154].
+background hand-off check shows nothing: the hand-off waits and nothing is taken
+[apps/server/src/banneret/chat/Handoffs.ts:190, 242, 260].
 
 ### Setting up the main orchestrator
 
@@ -1229,9 +1230,9 @@ Besides "Moving a thread", what ships:
 
 ## Known gaps
 
-- A hand-off that is accepted by rule takes the task in the background. With no orchestrator the task stays claimed
-  and the Hub only logs it; the person sees the **Set up orchestrator** notice from **Take now** on the hand-off card
-  and from a sandbox request, not from the background take → no PRD.
+- With no orchestrator set up, a hand-off that a rule would accept stays open and nothing tells the person why. The
+  **Set up orchestrator** notice shows from **Take now** on the hand-off card and from a sandbox request, not from
+  the background check [apps/server/src/banneret/chat/Handoffs.ts:260] → no PRD.
 - Default designation is per machine: a person with three machines can have three Default mains, and a Default
   role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
   that nobody took over from each other, set before the relay held them, are both left alone.

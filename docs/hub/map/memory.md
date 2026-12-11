@@ -932,8 +932,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
   project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
-- Planned, not built. The approved direction removes the "New notes go to" picker. See
-  [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

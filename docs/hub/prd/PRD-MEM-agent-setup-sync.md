@@ -4,8 +4,8 @@
 
 Approved PRD · 2026-12-03. Partially built.
 
-- Reference-only machines (R1) are enforced by the server. Settings shows the mark; a control to set it is
-  not built.
+- Reference-only machines (R1) are built: the server enforces the mark, and **Settings → Memory** has a
+  **Reference only** switch (#694).
 - R8 is built. R12 translates through a plugin manifest for the three built-in providers; an adapter cannot
   add another provider, so acceptance criterion 11's "another provider" is not met.
 

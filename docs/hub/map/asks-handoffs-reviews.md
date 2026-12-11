@@ -421,9 +421,6 @@ that workspace.
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.
 - Several ask limits have no configuration key. →
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
-- The single usage threshold is gone from the relay contract (`autoDecision` and `ruleMatch` replace it). Planned, not
-  built in the Hub: a recipe gets an ordered list of provider accounts, each with its own limit, for auto-accepted
-  runs, with overrides for a requester and a daily cap. The owner's machine decides, so the relay holds no account → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part K.
 
 ## Decisions
 

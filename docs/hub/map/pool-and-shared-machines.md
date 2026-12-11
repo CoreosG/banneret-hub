@@ -537,8 +537,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
 - No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- Sandboxes on a person's own machine and the outside chat and tool connection are planned →
-  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
+- A sandbox on a personal host gets no sign-ins, and an outside chat does not say "Keep it connected" (the booking
+  card does) → [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md) P3, O12.
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
 - Seat port range, UID range and host paths are fixed in the host kit → no PRD.
 
