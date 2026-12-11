@@ -16,10 +16,11 @@ export const POWERSHELL_MODULE_PATH_VARIABLE = "PSModulePath";
  * cannot find commands such as Get-CimInstance, Add-Type or Get-FileHash. Without the variable,
  * 5.1 builds its own default path. Any other program gets `env` unchanged.
  */
-export const windowsPowerShellEnvironment = (
+export const windowsPowerShellEnvironment = <Value>(
   command: string,
-  env: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv => {
+  // Generic over the values, because a spawn's env may also hold redacted ones.
+  env: Readonly<Record<string, Value>>,
+): Record<string, Value> => {
   const program = command.split(/[\\/]/u).at(-1)?.toLowerCase();
   if (program !== "powershell.exe" && program !== "powershell") return env;
   // Windows names are case-insensitive, so any spelling of the key is the same variable.
