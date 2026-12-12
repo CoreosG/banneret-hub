@@ -302,7 +302,11 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
                     <summary className="cursor-pointer text-muted-foreground">
                       Pause controls
                     </summary>
-                    <PauseSetting id={environmentId} label="This machine" origin={origin} />
+                    <PauseSetting
+                      id={environmentId}
+                      label={origin === undefined ? "This machine" : "Your machines"}
+                      origin={origin}
+                    />
                   </details>
                 ) : (
                   <PauseRecovery id={environmentId} origin={origin} />

@@ -555,7 +555,11 @@ function EnabledPauseControls({
           aria-label="Confirm stop all"
           className="flex flex-wrap items-center gap-2"
         >
-          <span>Pause new work and interrupt every running turn on this machine?</span>
+          <span>
+            {selected === undefined
+              ? "Pause new work and interrupt every running turn on this machine?"
+              : "Pause new work on all your machines in this company and interrupt every running turn on this machine?"}
+          </span>
           <Button
             variant="destructive"
             size={size}
@@ -604,7 +608,12 @@ export function PauseSetting({
     <>
       <SettingsRow
         title={label}
-        description="Pause new work lets running turns finish. Stop all also interrupts them."
+        description={
+          // In a company workspace the relay keeps the pause for the person, so it holds all their machines.
+          origin === undefined
+            ? "Pause new work lets running turns finish. Stop all also interrupts them."
+            : "Pause new work lets running turns finish. It holds new work on all your machines in this company. Stop all also interrupts the turns running on this machine."
+        }
         control={
           // Capped so a long line in the controls wraps there instead of squeezing the description.
           <div className="max-w-xs">

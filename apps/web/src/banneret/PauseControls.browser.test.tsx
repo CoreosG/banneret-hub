@@ -319,3 +319,26 @@ it("keeps the Pause controls description readable beside a long control line", a
   await expect.element(screen.getByRole("button", { name: "Stop everything" })).toBeVisible();
   readable();
 });
+
+// The relay keeps a company workspace's pause for the person, so it holds every machine they have there.
+it("says a company pause holds all the person's machines and Stop all interrupts only this one", async () => {
+  using _storage = keepBrowserStorage();
+  for (const workspace of ["company", "personal"] as const) {
+    using _fixture = pauseFixture(workspace);
+    const company = workspace === "company";
+    await using screen = await render(
+      <PauseSetting id={machine} label="Pause" origin={company ? origin : undefined} />,
+    );
+    const allMachines = screen.getByText("all your machines in this company", { exact: false });
+    await expect
+      .element(screen.getByText("Pause new work lets running turns finish.", { exact: false }))
+      .toBeVisible();
+    if (company) await expect.element(allMachines).toBeVisible();
+    else await expect.element(allMachines).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Stop all" }).click();
+    await expect
+      .element(screen.getByText("interrupt every running turn on this machine?", { exact: false }))
+      .toBeVisible();
+    expect(allMachines.elements()).toHaveLength(company ? 2 : 0);
+  }
+});

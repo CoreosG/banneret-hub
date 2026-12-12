@@ -21,7 +21,9 @@ device confirmation, and confirmation for reach across workspaces. Personal and 
 - **Exact-call approvals** hold one stored action for a person's decision when the role's safeguards list
   its tool.
 - **Answer turns** run read-only by default when an agent answers another person's agent.
-- **Pause** stops new automatic work on a machine; **Stop all** also interrupts running turns.
+- **Pause** stops new automatic work on a machine, or in a company workspace on all of the person's machines
+  there; **Stop all** also interrupts the running turns on the machine it was pressed on. Settings → Banneret
+  names the row **This machine** or, in a company workspace, **Your machines**.
 - **Read guards** keep chat text away from agents that may not read it, including through Needs you.
 - **Secret scans** refuse or mask known token shapes in some stored text.
 - **Permission modes** (inherited from T3 Code) govern the CLI's own shell and file tools. A machine's
@@ -45,7 +47,7 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Approval machine and store          | app server `plugins/approvals.ts`, `plugins/approvalStore.ts`                                                      | Holds calls in `approvals.sqlite`, decides, runs the stored call                                               |
 | Approval calls                      | app server `plugins/approvalHandlers.ts`                                                                           | RPC `plugins.approvals` (stream) and `plugins.decide`                                                          |
 | Answer turn policy                  | app server `chat/turnPolicy.ts`, `chat/AnswerTurn.ts`, `chat/AnswerRuns.ts`, `chat/Deliveries.ts`                  | Applies the effective answer permissions and enforces the token and time caps                                  |
-| Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                                          | The per-machine switch, the held-message queue, Stop and Stop all                                              |
+| Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                                          | The machine switch, the person's relay pause, the held-message queue, Stop and Stop all                        |
 | Needs guard and answer mask         | app server `agents/handlers.ts:60-100, 587-588`                                                                    | Filters what `banneret_needs` returns to agents; masks tokens in ask answers                                   |
 | Header controls                     | web `Pause.tsx`, `CallApprovals.tsx`, `chat/ThreadHeader.tsx`                                                      | **Pause new work** / **Stop all**, approval cards                                                              |
 | Banneret settings                   | contracts `banneretThreadSettings.ts`; app server `plugins/threadSettings.ts`; web `banneret/BanneretSettings.tsx` | The resolver, per-thread values, personal defaults and company rules; the check at the hold; the composer chip |
