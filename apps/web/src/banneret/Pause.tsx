@@ -558,7 +558,7 @@ function EnabledPauseControls({
           <span>
             {selected === undefined
               ? "Pause new work and interrupt every running turn on this machine?"
-              : "Pause new work on all your machines in this company and interrupt every running turn on this machine?"}
+              : "Pause automatic work on all your machines in this company and interrupt every running turn on this machine?"}
           </span>
           <Button
             variant="destructive"
@@ -612,7 +612,7 @@ export function PauseSetting({
           // In a company workspace the relay keeps the pause for the person, so it holds all their machines.
           origin === undefined
             ? "Pause new work lets running turns finish. Stop all also interrupts them."
-            : "Pause new work lets running turns finish. It holds new work on all your machines in this company. Stop all also interrupts the turns running on this machine."
+            : "Pause new work lets running turns finish. It holds automatic work on all your machines in this company; messages you send still run. Stop all also interrupts the turns running on this machine."
         }
         control={
           // Capped so a long line in the controls wraps there instead of squeezing the description.
