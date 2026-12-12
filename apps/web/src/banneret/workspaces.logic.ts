@@ -113,8 +113,36 @@ function resolveOwnership(
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-function mergedWorkspaces(lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>) {
-  const merged = mergeBanneretWorkspaces(...lists);
+/**
+ * Enterprise workspaces an environment holds live and is still enrolled in. Another machine leaving
+ * the company tombstones only its own copy, so that tombstone must not hide these.
+ */
+function joinedLiveIds(
+  copies: EnvironmentWorkspaces,
+  enrolments: Readonly<Record<string, ReadonlyArray<{ workspaceId: string; state: string }>>>,
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(copies).flatMap(([environmentId, copy]) =>
+      copy.flatMap((entry) =>
+        entry.relay !== undefined &&
+        !entry.deleted &&
+        (enrolments[environmentId] ?? []).some(
+          (view) => view.workspaceId === entry.id && view.state !== "none",
+        )
+          ? [entry.id]
+          : [],
+      ),
+    ),
+  );
+}
+
+function mergedWorkspaces(
+  lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
+  keepLive: ReadonlySet<string> = new Set(),
+) {
+  const merged = mergeBanneretWorkspaces(
+    ...lists.map((list) => list.filter((entry) => !(entry.deleted && keepLive.has(entry.id)))),
+  );
   const released = merged
     .filter((workspace) => workspace.deleted)
     .flatMap((workspace) => Object.keys(workspace.projectClaims ?? {}))
@@ -138,7 +166,7 @@ export function resolveJoinedWorkspaces(
   enrolments: Parameters<typeof joinedWorkspaces>[1],
   copies?: EnvironmentWorkspaces,
 ): BanneretWorkspace[] {
-  const { live, released } = mergedWorkspaces(lists);
+  const { live, released } = mergedWorkspaces(lists, joinedLiveIds(copies ?? {}, enrolments));
   return resolveOwnership(joinedWorkspaces(live, enrolments, copies), released);
 }
 
@@ -466,7 +494,10 @@ export function workspaceSwitchTarget(input: {
     : { id: null, name: DEFAULT_WORKSPACE_LABEL };
 }
 
-/** The records an environment lacks or holds older copies of, to bring it up to date. */
+/**
+ * The records an environment lacks or holds older copies of, to bring it up to date. An Enterprise
+ * tombstone is another machine leaving the company, so it never goes to one that still holds it live.
+ */
 export function staleOnEnvironment(
   merged: ReadonlyArray<BanneretWorkspace>,
   environmentCopy: ReadonlyArray<BanneretWorkspace>,
@@ -474,6 +505,7 @@ export function staleOnEnvironment(
   const held = new Map(environmentCopy.map((workspace) => [workspace.id, workspace]));
   return merged.filter((workspace) => {
     const current = held.get(workspace.id);
+    if (workspace.deleted && workspace.relay && current && !current.deleted) return false;
     if (!current || current.updatedAt < workspace.updatedAt) return true;
     return Object.entries(workspace.projectClaims ?? {}).some(([key, claim]) => {
       const known =

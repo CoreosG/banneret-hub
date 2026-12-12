@@ -6,6 +6,7 @@ import {
   type RepositoryIdentity,
   ThreadId,
   UNASSIGNED_SCRATCH_OWNER,
+  mergeBanneretWorkspaces,
   withWorkspaceClaims,
 } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
@@ -34,6 +35,7 @@ import {
   staleOnEnvironment,
   workspaceIdForProject,
   workspaceProjectKey,
+  type EnvironmentWorkspaces,
 } from "./workspaces.logic";
 import { projectRowText, workspaceWithProjects } from "./WorkspaceProjectPicker";
 import { claimNewProject } from "./claimNewProject";
@@ -98,6 +100,46 @@ describe("resolveJoinedWorkspaces", () => {
     const result = resolveJoinedWorkspaces([[joined, newer]], {});
     expect(keysOf(result, "newer")).toEqual([shared]);
     expect(keysOf(result, "joined")).toEqual([]);
+  });
+});
+
+describe("an Enterprise workspace another machine left", () => {
+  const relay = { origin: "https://relay.example", displayName: "Company" };
+  const live = workspace({
+    id: "company",
+    name: "Company",
+    kind: "enterprise",
+    relay,
+    projectKeys: ["path:a:/repo"],
+  });
+  const tombstone = {
+    ...withWorkspaceClaims(live, new Map([["path:a:/repo", true]]), "2026-11-26T12:00:00.000Z"),
+    projectKeys: [],
+    deleted: true,
+  };
+  const copies = { a: [live], b: [tombstone] } as unknown as EnvironmentWorkspaces;
+  const lists = Object.values(copies);
+  const view = (state: string) => ({ workspaceId: "company", state });
+
+  it("stays, with its projects, while a machine that holds it is still joined", () => {
+    const result = resolveJoinedWorkspaces(lists, { a: [view("configured")], b: [] }, copies);
+    expect(result.map((entry) => [entry.id, entry.projectKeys])).toEqual([
+      ["company", ["path:a:/repo"]],
+    ]);
+  });
+
+  it("goes once no machine that holds it is joined", () => {
+    const result = resolveJoinedWorkspaces(lists, { a: [view("none")], b: [] }, copies);
+    expect(result).toEqual([]);
+  });
+
+  it("never sends the tombstone to a machine that holds it live", () => {
+    const merged = mergeBanneretWorkspaces(...lists);
+    expect(staleOnEnvironment(merged, [live])).toEqual([]);
+    const solo = { ...tombstone, kind: "solo" as const, relay: undefined };
+    expect(staleOnEnvironment([solo], [{ ...live, kind: "solo", relay: undefined }])).toEqual([
+      solo,
+    ]);
   });
 });
 
