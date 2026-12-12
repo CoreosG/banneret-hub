@@ -102,7 +102,12 @@ export function resolveProjectPathForDispatch(
   cwd: string | null | undefined,
   platform: string,
 ): string {
-  const trimmedValue = collapsePosixRoot(value.trim(), platform);
+  const typed = value.trim();
+  // An absolute path typed after the browser's `~/` start names that folder, not one under home.
+  const afterHome = typed.startsWith("~/") ? typed.slice(2) : "";
+  const absoluteAfterHome =
+    afterHome.startsWith("/") || (isWindowsPlatform(platform) && isWindowsAbsolutePath(afterHome));
+  const trimmedValue = collapsePosixRoot(absoluteAfterHome ? afterHome : typed, platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   // The destination server expands `~/`, so it is a root of its own, and `..` cannot leave it here.
   const base =

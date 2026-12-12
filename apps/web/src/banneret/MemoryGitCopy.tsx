@@ -1,5 +1,9 @@
 // Banneret Hub: the Git memory copy's row and dialogs, wired to this machine's Hub.
-import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   MEMORY_PHRASE_REFUSED,
   MEMORY_REMOTE_UNCONFIRMED,
@@ -58,6 +62,12 @@ type Open =
 
 const FAILED = "Git copy failed. Try again.";
 
+/** The Hub's own reason for a refused call, such as an unconfirmed device, else the generic line. */
+function refusal(result: Parameters<typeof squashAtomCommandFailure>[0]) {
+  const error = squashAtomCommandFailure(result);
+  return new Error(error instanceof Error && error.message ? error.message : FAILED);
+}
+
 export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
   const navigate = useNavigate();
   const { copyToClipboard } = useCopyToClipboard({
@@ -91,7 +101,7 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
       environmentId,
       input: { threadId },
     });
-    if (result._tag !== "Success") throw new Error(FAILED);
+    if (result._tag !== "Success") throw refusal(result);
   }
 
   const loaded = useChatRead(async () => {
@@ -115,8 +125,8 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
     setFailure("");
     try {
       await run();
-    } catch {
-      setFailure(FAILED);
+    } catch (error) {
+      setFailure(error instanceof Error && error.message ? error.message : FAILED);
     }
     setBusy(false);
     setRevision((previous) => previous + 1);
@@ -134,7 +144,7 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
           ...(privateConfirmed ? { privateConfirmed } : {}),
         },
       });
-      if (result._tag !== "Success") throw new Error(FAILED);
+      if (result._tag !== "Success") throw refusal(result);
       if (result.value === MEMORY_REMOTE_UNCONFIRMED) return setDialog({ kind: "private" });
       setDialog(undefined);
       // The Hub answers a refusal in words and keeps the old address.

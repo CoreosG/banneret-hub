@@ -258,6 +258,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       (yield* grantedSender(link).pipe(Effect.orElseSucceed(() => undefined)))
     )
       return;
+    // Below Full access a link reaches only its own link's threads, with or without grant policy.
+    if (threadId !== undefined && link.access !== "full-access")
+      return yield* Ref.set(call.refusal, "access");
     if (!(yield* anyWorkspacePolicy("crossWorkspaceGrants"))) return;
     if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
     if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return;

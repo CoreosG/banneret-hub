@@ -19,4 +19,18 @@ describe("resolveProjectPathForDispatch", () => {
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
   });
+
+  it("takes an absolute path typed after the browser's ~/ start as that path, not one under home", () => {
+    expect(resolveProjectPathForDispatch("~//Users/me/work/app", null, "MacIntel")).toBe(
+      "/Users/me/work/app",
+    );
+    expect(resolveProjectPathForDispatch("~//Users/me/work/app/", null, "Linux")).toBe(
+      "/Users/me/work/app",
+    );
+    expect(resolveProjectPathForDispatch("~/C:\\Users\\me\\app", null, "Win32")).toBe(
+      "C:\\Users\\me\\app",
+    );
+    // A folder under home stays home-relative.
+    expect(resolveProjectPathForDispatch("~/work/app", null, "MacIntel")).toBe("~/work/app");
+  });
 });
