@@ -534,7 +534,7 @@ const makeFromInputs = (inputs: FactsInputs) =>
     const collect = Effect.fn("BanneretFacts.collect")(function* (
       relayOrigin: string,
       taskIdFor?: TaskIdFor,
-      shareUsage = true,
+      shareUsage = false,
     ) {
       const state = relayActivity.get(relayOrigin) ?? {
         sessions: new Map<string, string>(),

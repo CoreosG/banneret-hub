@@ -88,7 +88,11 @@ waiting on permission makes its parent count as waiting.
 | Stopped        | session ended                                      | dropped after 3,600 s                          | [docs/banneret/relay-v1/README.md:816]     |
 
 The reason a stopped agent stopped (e.g. a usage limit) is shown only when its owner turns on `shareUsage`; it is
-off by default [apps/web/src/banneret/offices/OfficeSettings.tsx:112-118, 146-164]. `since` changes when the state
+off by default [apps/web/src/banneret/offices/OfficeSettings.tsx:112-118, 146-164]. The app server sends usage
+percentages only when the person saved Sharing with the box ticked on a machine that is not Hidden, and the company
+allows `usageDisplay`; a person who never saved Sharing sends none
+[apps/server/src/banneret/relay/Enrolment.ts sharesUsageFrom]. Usage access ("Show agent usage?") is a separate,
+local permission to read an agent's history and sign-in files; it does not decide sharing. `since` changes when the state
 changes. Office robots use these sprites: working, idle, stopped, usage-limit, waiting-on-you (viewer's own),
 waiting-on-someone-else, not-heard-from [apps/web/src/banneret/offices/office/layout.ts:87-96]. Labels in the
 filters: Working, Waiting, Idle, Not heard from, Stopped [apps/web/src/banneret/offices/DeskDetails.tsx:19-26].
@@ -218,8 +222,9 @@ sits in the header, since the tab's own × shows only on hover. Agent facts only
 
 ### Wake and usage for one person
 
-The app server answers `server.banneretTeamPerson {relayOrigin, action}`. The person panel reads it once when it
-opens a person, and only when the team section has `wake` or `usage`
+The app server answers `server.banneretTeamPerson {relayOrigin, action}`. The person panel reads it when it
+opens a person, again when the window is back in focus and every 15 s, and only when the team section has `wake` or
+`usage`
 [apps/server/src/banneret/relay/TeamPerson.ts; apps/web/src/banneret/offices/PersonControls.tsx].
 
 | Action                 | Answer                                                            |

@@ -2447,7 +2447,8 @@ describe("BanneretEnrolment", () => {
               (r) =>
                 r.url === "/relay/v1/facts" &&
                 JSON.parse(r.body).machine.share === share &&
-                JSON.parse(r.body).machine.shareUsage,
+                // A hidden machine never shares usage.
+                (JSON.parse(r.body).machine.shareUsage ?? true) === (share !== "hidden"),
             ),
           );
         }

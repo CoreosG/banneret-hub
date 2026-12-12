@@ -9,7 +9,7 @@ import {
   type TeamUsageWindow,
 } from "@t3tools/contracts";
 import { BellIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -34,14 +34,32 @@ async function teamPerson({ environmentId, relayOrigin }: RelayTarget, action: T
   return result.value;
 }
 
-/** What the viewer may do with and see of this person, read once when their panel opens. */
+/** How often an open panel reads the person's controls again, so usage they start sharing shows up. */
+const PERSON_REREAD_MS = 15_000;
+
+/**
+ * What the viewer may do with and see of this person. Read when their panel opens, again when the window is
+ * back in focus, and every 15 seconds while it stays open.
+ */
 export function useTeamPerson(target: RelayTarget, personId: string, flags: readonly string[]) {
   const offered = flags.includes(TEAM_WAKE_FLAG) || flags.includes(TEAM_USAGE_FLAG);
+  const [tick, setTick] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- usage a person starts sharing reaches the relay with their next heartbeat, so the open panel reads again on focus and on a short timer
+  useEffect(() => {
+    if (!offered) return;
+    const again = () => setTick((n) => n + 1);
+    const timer = setInterval(again, PERSON_REREAD_MS);
+    window.addEventListener("focus", again);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", again);
+    };
+  }, [offered]);
   const read = useChatRead(async () => {
     if (!offered) return undefined;
     const result = await teamPerson(target, { kind: "read", personId });
     return result.kind === "controls" ? { ...result, personId } : undefined;
-  }, `${personId}:${offered}`);
+  }, `${personId}:${offered}:${tick}`);
   // The panel is reused for the next person, whose answer may still be on the way.
   return offered && read.value?.personId === personId ? read.value : undefined;
 }

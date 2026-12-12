@@ -996,11 +996,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
   let allows: FeatureService["enabled"] = () => Effect.succeed(true);
-  // Usage percentages leave this machine only where the company policy and the person allow it.
+  // Usage percentages leave this machine only where the company policy allows it and the person turned
+  // sharing on for a machine that is not hidden. A person who never saved Sharing shares nothing.
   const sharesUsageFrom = (from: Configured) =>
     Effect.map(
       allows("usageDisplay", from.relayOrigin),
-      (allowed) => allowed && from.sharing?.shareUsage !== false,
+      (allowed) => allowed && from.sharing?.shareUsage === true && from.sharing.share !== "hidden",
     );
   let backoffMs = 0;
   let lastMarkSaveMs = 0;
