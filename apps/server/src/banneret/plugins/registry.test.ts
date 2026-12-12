@@ -29,6 +29,7 @@ import { McpServer } from "effect/ai";
 import * as Queue from "effect/Queue";
 import { Features, layer as featureLayer } from "../Features.ts";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import {
   ServerEnvironment,
@@ -58,6 +59,8 @@ import * as Secrets from "../../auth/ServerSecretStore.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { approvalTimeoutMessage, raiseSensitiveCard } from "../sensitiveCards.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
@@ -700,6 +703,49 @@ it.live.each([true, false])(
         expect((yield* approvals.decide(second.id, "refuse", "Ana", "Too late")).actor).toBe("Leo");
         expect(yield* Fiber.join(approved)).toMatchObject({ result: { content: [] } });
         expect(writes).toEqual([changed]);
+
+        // A card that always asks is listed and answered where no safeguard is on, by a person only.
+        const unguarded = Effect.provideService(WorkspacePolicySource, () => undefined);
+        let chosen = false;
+        expect(
+          yield* raiseSensitiveCard(environmentId, {
+            key: "main-follow-test",
+            name: "orchestrator.handoff",
+            threadId,
+            target: { role: "main", threadId },
+            always: true,
+            approve: Effect.sync(() => (chosen = true)),
+          }).pipe(unguarded),
+        ).toBe(true);
+        expect(chosen).toBe(false);
+        const leo = (person: boolean) =>
+          approvalHandlers(Effect.succeed("Leo"), Effect.succeed(person));
+        const { "plugins.approvals": waitingFor } = leo(true);
+        const asked = yield* waitingFor({ threadId }).pipe(
+          Stream.map((rows) => rows.find((row) => row.state === "pending")),
+          Stream.runHead,
+          unguarded,
+          // The list for a whole workspace reads these; one thread's does not.
+          Effect.provide(
+            Layer.merge(
+              Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+              Layer.mock(OrchestratorV2)({}),
+            ),
+          ),
+        );
+        const mainCard = Option.getOrThrow(asked)!;
+        expect(mainCard.name).toBe("orchestrator.handoff");
+        const answer = (person: boolean) => {
+          const { "plugins.decide": decideAs } = leo(person);
+          return decideAs({ id: mainCard.id, choice: "once", reason: "" }).pipe(unguarded);
+        };
+        expect(yield* Effect.flip(answer(false))).toMatchObject({
+          detail: expect.stringContaining("Only a confirmed device"),
+        });
+        expect(chosen).toBe(false);
+        expect(yield* answer(true)).toMatchObject({ state: "ran" });
+        expect(chosen).toBe(true);
+
         const denied = yield* submit({
           ...request,
           params: { ...request.params, arguments: { task: "T400" } },

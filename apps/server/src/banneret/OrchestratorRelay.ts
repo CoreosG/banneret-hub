@@ -40,7 +40,7 @@ import {
   saveProjectDesignationLocked,
   wasRefused,
 } from "./OrchestratorState.ts";
-import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
+import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
 import * as Workspaces from "./Workspaces.ts";
 
 import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
@@ -371,19 +371,50 @@ const deny = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
 /** Whether a company is the one a thread lands in: its project, or the workspace its No project thread names. */
-const inCompany = (
+export const inCompany = (
   scope: DesignationScope,
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
   scratchWorkspace: string | null,
 ) => (scratchWorkspace === null ? scope.contains(project) : scope.key === scratchWorkspace);
 
-/** A role the relay says the source thread holds, in the company the destination project belongs to. */
+/**
+ * A project role that may follow a handoff: one the relay says the source thread holds in a company, or
+ * one the sending Hub stated for Default, which has no relay and so no revision.
+ */
 interface FollowedRole {
   readonly scope: DesignationScope;
-  readonly record: RelayDesignation;
+  readonly record: Pick<RelayDesignation, "slot" | "environmentId" | "threadId" | "revision">;
 }
 
-/** Only a company project role can follow a handoff. A person designates the main on arrival. */
+/**
+ * The Default project role the sending Hub stated (`defaultRoles.ts`), under the rules a company's
+ * follows: the same repository, and a slot this machine has free.
+ */
+export const statedRoleToFollow = Effect.fn("BanneretOrchestratorRelay.statedRoleToFollow")(
+  function* (
+    project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
+    stated: {
+      readonly slot: string;
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    },
+    scratchWorkspace: string | null,
+    arrivedThreadId: ThreadId,
+  ) {
+    const scope = (yield* loadScopes()).find((candidate) => candidate.key === PERSONAL_KEY);
+    if (!scope || !inCompany(scope, project, scratchWorkspace)) return [];
+    if (scratchWorkspace !== null || stated.slot !== (yield* slotOfProject(project.id)))
+      return yield* deny("This project is not the repository that orchestrator is for.");
+    const holder = (yield* readDesignations)[scope.key]?.projects[project.id];
+    // A retry of an import that already took the role.
+    if (holder === arrivedThreadId) return [];
+    if (holder !== undefined)
+      return yield* deny("This project already has an orchestrator on this machine.");
+    return [{ scope, record: { ...stated, revision: "" } }] satisfies FollowedRole[];
+  },
+);
+
+/** Only a project role can follow a handoff. A person designates the main on arrival. */
 export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow")(function* (
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
   source: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
@@ -433,25 +464,28 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
   const context =
     yield* Effect.context<Effect.Services<typeof readDesignations | typeof joinedRelay>>();
   for (const { scope, record } of roles) {
-    if (!scope.relayOrigin || record.slot !== slot) continue;
+    if (record.slot !== slot) continue;
     const origin = scope.relayOrigin;
     const approve = designationLock
       .withPermits(1)(
         Effect.gen(function* () {
           const local = (yield* readDesignations)[scope.key];
           if (local?.projects[arrived.projectId] !== undefined) return false;
-          const relay = yield* joinedRelay(origin);
-          if (!relay) return false;
-          const current = (yield* readRelayDesignations(relay))?.find(
-            (candidate) => candidate.slot === slot,
-          );
-          if (
-            current?.revision !== record.revision ||
-            current.environmentId !== record.environmentId ||
-            current.threadId !== record.threadId
-          )
-            return false;
-          yield* putRelayDesignation(relay, slot, record.revision, arrived.threadId);
+          // A company's relay moves the record first; Default has only this machine's own.
+          if (origin !== undefined) {
+            const relay = yield* joinedRelay(origin);
+            if (!relay) return false;
+            const current = (yield* readRelayDesignations(relay))?.find(
+              (candidate) => candidate.slot === slot,
+            );
+            if (
+              current?.revision !== record.revision ||
+              current.environmentId !== record.environmentId ||
+              current.threadId !== record.threadId
+            )
+              return false;
+            yield* putRelayDesignation(relay, slot, record.revision, arrived.threadId);
+          }
           yield* saveProjectDesignationLocked(scope.key, arrived.projectId, arrived.threadId);
           return true;
         }),

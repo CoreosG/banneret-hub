@@ -108,13 +108,18 @@ const waitingCards = (
     }),
   );
 export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Effect<boolean>) => ({
-  // An admin may turn the first safeguard on, or the last one off, while this stays open.
+  // An admin may turn the first safeguard on, or the last one off, while this stays open. With none on,
+  // the list holds only the cards that always ask, and a machine without approvals has none.
   "plugins.approvals": (input: { threadId: ThreadId } | { workspaceId: string }) =>
     workspacePolicyChanges.pipe(
       Stream.mapEffect(() => hasWorkspacePolicy),
       Stream.changes,
       Stream.switchMap((on) =>
-        on ? waitingCards(input, person) : Stream.succeed<CallApproval[]>([]),
+        on
+          ? waitingCards(input, person)
+          : waitingCards(input, person).pipe(
+              Stream.catch(() => Stream.succeed<CallApproval[]>([])),
+            ),
       ),
       Stream.mapError(failure),
     ),
@@ -131,10 +136,11 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
       reason: "refused",
       detail: "No approval is required.",
     });
-    if (!(yield* hasWorkspacePolicy)) return yield* noApproval;
     const m = yield* machine.pipe(Effect.orElseSucceed(() => undefined));
+    const always = m?.alwaysAsks(id) === true;
+    if (!always && !(yield* hasWorkspacePolicy)) return yield* noApproval;
     const target = m && (yield* m.target(id));
-    if (!m || !target || !(yield* resolveWorkspacePolicy("approvals", target)))
+    if (!m || !target || (!always && !(yield* resolveWorkspacePolicy("approvals", target))))
       return yield* noApproval;
     const { sessionId: _originalCaller, ...destination } = target;
     if (!(yield* person.pipe(Effect.provideService(WorkspacePolicyContext, destination))))

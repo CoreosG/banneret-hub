@@ -1,5 +1,9 @@
 import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
-import { OrchestratorDesignations, ThreadHandoffError } from "@t3tools/contracts";
+import {
+  OrchestratorDesignations,
+  ThreadHandoffError,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -63,6 +67,19 @@ const location = Effect.gen(function* () {
   const dir = path.dirname(yield* workspacesFilePath);
   return { dir, file: path.join(dir, "orchestrators.json") };
 });
+/** Whether a thread can still hold a role: not archived, deleted, settled or moved to another machine. */
+export const isActiveThread = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "deletedAt" | "settledAt" | "settledOverride" | "handoff"
+  >,
+) =>
+  !thread.archivedAt &&
+  !thread.deletedAt &&
+  !thread.settledAt &&
+  thread.settledOverride !== "settled" &&
+  thread.handoff?.state !== "departed";
+
 export const readDesignations = Effect.gen(function* () {
   const { file } = yield* location;
   const fs = yield* FileSystem.FileSystem;

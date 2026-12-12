@@ -12,6 +12,7 @@ export {
 } from "./banneretHandoff.ts";
 export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
+export type { HandoffRoleStatement } from "./banneretHandoff.ts";
 export * from "./banneretOpenItems.ts";
 export * from "./banneretNeedsLocator.ts";
 export * from "./banneretRestartImpact.ts";

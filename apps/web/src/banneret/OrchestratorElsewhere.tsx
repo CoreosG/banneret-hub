@@ -1,6 +1,7 @@
-// Banneret Hub: the sidebar row for a main orchestrator that the person's company relay names on another of
-// their machines: "Main orchestrator · on <machine>", with "· offline" when the relay has not heard from it
-// lately. Nothing replaces it on its own: "Set up here instead" opens the usual setup card.
+// Banneret Hub: the sidebar row for a main orchestrator on another of the person's machines, as a company's
+// relay names it or, in Default, as a linked machine says: "Main orchestrator · on <machine>", with
+// "· offline" when that machine has not been heard from. Nothing replaces it on its own: "Set up here
+// instead" opens the usual setup card.
 import type { OrchestratorElsewhere } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { WorkflowIcon } from "lucide-react";
@@ -29,7 +30,7 @@ export function MainOrchestratorElsewhere(props: {
   const reachable = useConnectedEnvironmentIds().includes(away.environmentId);
   const label = elsewhereLabel(away);
   const { environmentId, relayOrigin } = target;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the relay's view of the other machine changes with no event here
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what another machine says changes with no event here
   useEffect(() => {
     const refresh = setInterval(
       () => void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" }),

@@ -231,6 +231,8 @@ const testServices = Layer.mergeAll(
   Layer.succeed(HostProcess.Hostname, "Fixture Mac"),
   ServerSettingsService.layerTest({ linkedEnvironmentsEnabled: true }),
   ServerConfig.layerTest(process.cwd(), { prefix: "http-dispatch-" }),
+  // The linked orchestrator read asks for it; no test here calls that route.
+  Layer.mock(ThreadManagementService)({}),
   Layer.succeed(HttpRouter.RouterConfig, { caseSensitive: false }),
   NodeHttpPlatform.layer,
   NodeCrypto.layer,

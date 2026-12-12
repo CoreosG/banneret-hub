@@ -27,8 +27,8 @@ most one of each role per workspace, in Default and in each company workspace:
 
 Designation is a local record on the machine. A company's relay also keeps one record per person and role (which
 machine and thread hold it, and which holder it replaced), so the person's other machines can show where it is
-[relay contract](../../banneret/relay-v1/README.md#orchestrator-designations). Default has no relay and stays per
-machine. The thread itself stays a
+[relay contract](../../banneret/relay-v1/README.md#orchestrator-designations). Default has no relay: a machine asks
+the machines it links to instead (see "Following a move"). The thread itself stays a
 normal T3 thread: same composer, same provider session, same settle and archive actions. Designation adds
 behaviour around it: it receives tasks on Take, it gets the company tools even in a No project folder (main of a
 company only), it gets the memory and workflow-review features that belong to orchestrators, and T3's automatic
@@ -81,6 +81,7 @@ and "Personal persona sessions". The persona's own work loop ships off; Known ga
 | Refused roles                        | app server, `banneret/orchestrator-refusals.json`         | The roles a relay refused to take from a background publish: key `<relay origin> <slot>`, value `{ threadId, revision }`, where `revision` is the relay record's, or null when it had none [apps/server/src/banneret/OrchestratorState.ts]                                                                                |
 | Workspace scopes                     | app server, `OrchestratorScope.ts`                        | Default, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                                                                                                                                            |
 | Selection service                    | app server, `Orchestrator.ts`                             | `get`, `set`, `create`, `choose` and `configure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                                                                                                                      |
+| Default across machines              | app server, `defaultRoles.ts`                             | States the Default roles that leave with a thread, checks them on arrival, and reads a linked machine's main over `GET /api/links/default-orchestrator` [apps/server/src/banneret/defaultRoles.ts]                                                                                                                        |
 | Designation cleaner                  | app server, `OrchestratorState.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                                                                                                                    |
 | Settlement skip                      | app server, `ThreadSettlementService.ts`                  | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                                                                                                                         |
 | Thread move service                  | app server, `ThreadMove.ts`                               | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                                                                                                                  |
@@ -311,17 +312,21 @@ that sends to it is switched off the next time it runs. On top of that, in the w
   the one here; if it cannot be made there, the row says so and stays. Webhook tasks are not listed
   [apps/web/src/banneret/MovedTaskNeeds.tsx].
 - When a move the app watched finishes and left such tasks, a toast says how many, with **Review tasks** and **Show
-  old copy**. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
+  old copy**. It also says the main orchestrator role went along when the app is connected to the other machine and
+  that machine holds it. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
 - A shown old copy stays open instead of jumping, with a notice in place of the composer: **Hide again** and
   **Open on `<machine>`** [apps/web/src/banneret/oldCopy.tsx].
 - In **Move to…**, the main orchestrator's footer says the thread stays the main orchestrator.
+- For Default's main, **Continue on another machine** says **Your orchestrator role moves too**
+  [apps/web/src/components/chat/ThreadHandoffDialog.tsx] [apps/web/src/banneret/MoveFollowUps.tsx].
 
 ### Following a move
 
 An orchestrator thread uses the ordinary handoff to another machine. A project role can follow the
-handoff. The imported thread arrives without the main role, which the person can give it with **Make
-my main orchestrator** on the destination.
-[apps/server/src/banneret/handoffGuard.ts] [apps/server/src/banneret/OrchestratorRelay.ts].
+handoff, and so can Default's main. A company's thread arrives without the main role, which the person can give it
+with **Make my main orchestrator** on the destination.
+[apps/server/src/banneret/handoffGuard.ts] [apps/server/src/banneret/OrchestratorRelay.ts]
+[apps/server/src/banneret/defaultRoles.ts].
 
 - **The relay record.** In a company, every role set here is also written to the relay's record for the person
   (`main`, or one per repository), naming this machine and the thread. A relay without the routes answers 404 and
@@ -375,12 +380,13 @@ my main orchestrator** on the destination.
   move passes that machine's checks. A company's or a Solo workspace's thread is not offered it, since the new
   project would belong to neither [apps/server/src/banneret/handoffDestination.ts]
   [apps/server/src/banneret/handoffGuard.ts].
-- **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
+- **Before the move.** Where the workspace asks for a confirmed device, only a verified person can start a
+  handoff for a thread that holds a role. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
   when the relay's record names it. The Hub
   publishes it first. Otherwise the move is refused before anything is packed: "`<company>`'s relay can't keep an
   orchestrator across machines yet…" or "Could not confirm this orchestrator with `<company>`…". A Default role
-  is refused ("An orchestrator in the Default workspace can't move to another machine yet…"). A company thread keeps to its
+  needs no relay and holds nothing back. A company thread keeps to its
   workspace (the existing rule). A No project thread offers the other machine's No project as its one
   destination, in the same workspace.
 - **Whose the thread is.** The sending machine decides it from the workspace claims as the move is sent: a
@@ -395,12 +401,34 @@ my main orchestrator** on the destination.
   reads the relay record for the project role and checks the destination repository. After the
   import, it rewrites that role with the revision it read before and installs it after relay
   confirmation. A changed record or unreachable relay leaves the imported thread without the
-  project role, and a retry can finish it. MAIN is a separate choice. After arrival a verified
+  project role, and a retry can finish it. A company's MAIN is a separate choice. After arrival a verified
   person on this machine can use **Make main**, and any existing main stays in place until the
   person makes that choice. A No project thread lands in this machine's No project, with its workspace
   recorded. The company must be joined here and its relay must list the sending machine. The import tool
   applies these checks to every move that arrives over a link.
   [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/handoffGuard.ts]
+- **Default roles.** With no relay to say who holds them, the sending Hub does. With a thread that is a Default
+  orchestrator it sends a statement naming both machines, the thread and its roles, good for five minutes and
+  signed with the key the link's pairing proved. Over a link below full access, or with a statement that does not
+  check out, the thread lands without a role.
+  - A **project** role is stated with its repository. The destination takes it as it takes a company's: for the
+    same repository, into a free slot, asking first only where a safeguard does; a project that already has an
+    orchestrator there refuses the move.
+  - The **main** role is stated only when a person started the move: in the app, or by approving the agent's
+    request. A restart of the source Hub before the thread has left drops that, and the role stays behind. The
+    thread moves whatever happens to the role:
+
+    | The destination's Default main                  | On arrival                                                      |
+    | ----------------------------------------------- | --------------------------------------------------------------- |
+    | none, or the thread this one was moved from     | the moved thread is main                                        |
+    | another thread, also one that is Offline        | a card asks: **Approve once** moves the role, **Deny** keeps it |
+    | the card goes unanswered, or main changes first | the destination keeps what it has                               |
+
+    The card asks even on a machine with no safeguard. It sits in the moved thread and in **Needs you**, and only a
+    person's session can answer it. It is held in memory: a restart of the destination drops it. An import sent
+    again does not bring the role a second time.
+    [apps/server/src/banneret/defaultRoles.ts] [apps/server/src/banneret/OrchestratorRelay.ts]
+    [apps/server/src/banneret/plugins/approvalHandlers.ts]
 - **A No project thread's files.** The sender packs the whole history of the thread's repository, since No
   project there holds no clone to build on. The thread's new No project folder becomes that repository, on the
   same branch with the same uncommitted work, with no remote set. A history over the 50 MiB a handoff carries
@@ -408,8 +436,10 @@ my main orchestrator** on the destination.
 - _Agent decision, pending review:_ the moved repository arrives without a remote, so a machine never gets a
   push address from the other side of a link.
 - **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it.
-  A project role follows once the relay confirms the destination holder. The source keeps its offline
-  MAIN until a verified person clears or replaces it there.
+  A project role follows once the relay confirms the destination holder, or in Default once the destination takes
+  it. A Default source gives its main up once the destination names the moved thread as its own, asked at once and
+  then every five minutes. Otherwise the source keeps its offline MAIN until a verified person clears or replaces it
+  there.
 - **A moved thread is local** when it arrived over a full-access link or its person adopted it: memory, the
   Memory value, tool levels, the plugin session and discovery follow the machine's own rules. A thread a linked
   agent started stays linked, and one moved over a link below full access stays fenced until adopted
@@ -422,13 +452,20 @@ my main orchestrator** on the destination.
   independently verifiable person approval. The previous machine keeps its MAIN and shows
   **Conflict**. A verified person can clear the role on that machine or explicitly set MAIN there
   again. Project roles still reconcile separately.
+- **Other machines, in Default.** For a verified person, a machine with no Default main asks every machine it links
+  to, over `GET /api/links/default-orchestrator`. That answers a full-access link only, with the thread id of its
+  live main and nothing else, and only while Linked environments is on. A link goes one way, so only the machine
+  that made it sees the other. A machine that stops answering shows as offline until this Hub restarts. Setting up
+  a main here asks **Set up a second main orchestrator?** with **Set up here too** and Cancel; nothing settles or
+  replaces the other, and Default shows no **Conflict** [apps/server/src/banneret/defaultRoles.ts]
+  [apps/web/src/banneret/threadMenu.ts].
 - **Remove machine.** In Machines, the first click on **Remove** for a machine the relay names as a holder shows
   that orchestrators live there and offers **Move them first**, which opens upstream's handoff dialog for the
   first of them when this window is connected to that machine. **Remove for good** still works
   [apps/web/src/banneret/MachinesDialog.tsx].
 
-Not built: carrying the role's other state (Memory value, tool levels, lease entries) and the summary, a Default
-role following a move, hiding the stale source copy, waking a dead machine
+Not built: carrying the role's other state (Memory value, tool levels, lease entries) and the summary, hiding the
+stale source copy, waking a dead machine
 → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3.
 
 **Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
@@ -579,9 +616,10 @@ shows it [apps/web/src/banneret/sidebarOrchestrators.ts]. The command palette st
 A project's orchestrator is shown the same way, once, as an **Orchestrator** row under its project's folder header
 while the folder is open [apps/web/src/banneret/ProjectOrchestratorRow.tsx]; with the folder closed it has no row and
 the list leaves it out as well; without folders, it stays in the list with its tag.
-When this machine has no main and the company's relay names the person's main on another of their machines, the
-row reads **Main orchestrator · on `<machine>`** instead, with **· offline** when the relay has not heard from that
-machine in 90 seconds, and a button **Set up here instead** that opens the usual setup card. The row opens the
+When this machine has no main and the person's main is on another of their machines, as the company's relay names
+it or, in Default, as a linked machine says, the row reads **Main orchestrator · on `<machine>`** instead, with
+**· offline** when the relay has not heard from that machine in 90 seconds or the linked machine does not answer,
+and a button **Set up here instead** that opens the usual setup card. The row opens the
 thread on that machine only when this window is connected to it; nothing wakes or replaces it
 [apps/web/src/banneret/OrchestratorElsewhere.tsx].
 An empty slot shows **Orchestrator** before the first answer and **Set up orchestrator** after deferring,

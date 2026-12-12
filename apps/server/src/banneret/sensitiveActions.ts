@@ -15,6 +15,7 @@ import {
   httpRead,
   httpSafe,
   linkedAgentActivityPath,
+  linkedDefaultMainPath,
   linkedRestartImpactPath,
   ownerConfirmationsPath,
   peerPairingApprovalPath,
@@ -213,6 +214,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("attested", ["t3_linked_organization", `POST ${ownerConfirmationsPath}`]),
     ...from("read", [
       `GET ${linkedAgentActivityPath}`,
+      `GET ${linkedDefaultMainPath}`,
       `GET ${linkedRestartImpactPath}`,
       `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
       `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,

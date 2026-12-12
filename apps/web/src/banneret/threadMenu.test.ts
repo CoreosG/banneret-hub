@@ -174,6 +174,43 @@ describe("the thread menu's Banneret items", () => {
     });
   });
 
+  it("offers no Settle for a Default main on a linked machine, only one here as well", async () => {
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ main: "in-mine", projects: {} }) as never,
+    );
+    useOrchestrators.setState({
+      byRelay: {
+        [relayKey({ environmentId: env, relayOrigin: PERSONAL_ORIGIN })]: {
+          main: null,
+          projects: {},
+          elsewhere: [
+            {
+              role: "main",
+              slot: "main",
+              threadId: "peer-main" as ThreadId,
+              environmentId: "peer" as EnvironmentId,
+              machineId: "peer",
+              machine: "Studio",
+              online: false,
+            },
+          ],
+        },
+      },
+    });
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    const make = find(roles(menu), "Make my main orchestrator for Default")!;
+    await menu.run(make.id as `banneret-${string}`);
+    const { question } = useQuestion.getState();
+    expect(question?.title).toBe("Set up a second main orchestrator?");
+    expect(question?.lines[0]).toContain("on Studio, which is offline");
+    expect(question?.buttons.map((button) => button.label)).toEqual(["Set up here too"]);
+    expect(vi.mocked(runAtomCommand)).not.toHaveBeenCalled();
+    await question?.buttons[0]?.run();
+    expect(vi.mocked(runAtomCommand).mock.calls[0]?.[2]).toMatchObject({
+      input: { action: "set", threadId: "in-mine", replace: "keep" },
+    });
+  });
+
   it("asks Settle, Keep both or Cancel before replacing the main orchestrator", async () => {
     vi.mocked(runAtomCommand).mockResolvedValue(
       AsyncResult.success({ main: null, projects: {} }) as never,

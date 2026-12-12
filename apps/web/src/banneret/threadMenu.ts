@@ -322,21 +322,34 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
 /** The main another of the person's machines holds, while this machine has none of its own. */
 export const remoteMainOf = (scope: Scope) => {
   const designations = designationsOf(scope);
-  return designations.main === null
-    ? designations.elsewhere?.find((role) => role.role === "main")
-    : undefined;
+  const main =
+    designations.main === null
+      ? designations.elsewhere?.find((role) => role.role === "main")
+      : undefined;
+  // Only a company's relay can tell another machine to settle its main; Default has none.
+  return main && { ...main, canSettle: scope.workspaceId !== null };
 };
 
-/** A main on another machine is never replaced unasked: settle it there, or keep both. */
+/** A main on another machine is never replaced unasked: settle it there where that can be done, or keep both. */
 export function askAboutRemoteMain(
   remote: NonNullable<ReturnType<typeof remoteMainOf>>,
   proceed: (replace: "settle" | "keep") => Promise<void>,
   extra: ReadonlyArray<string> = [],
 ) {
+  const offline = remote.online ? "" : ", which is offline";
+  if (!remote.canSettle)
+    return askQuestion({
+      title: "Set up a second main orchestrator?",
+      lines: [
+        `Your main orchestrator is on ${remote.machine}${offline}. It stays one there until you retire it on that machine.`,
+        ...extra,
+      ],
+      buttons: [{ label: "Set up here too", primary: true, run: () => proceed("keep") }],
+    });
   askQuestion({
     title: `Settle the main orchestrator on ${remote.machine}?`,
     lines: [
-      `A new main orchestrator replaces it. It is on ${remote.machine}${remote.online ? "" : ", which is offline"}. Settle ends it when that machine next reads this; Keep both leaves it there as an ordinary thread.`,
+      `A new main orchestrator replaces it. It is on ${remote.machine}${offline}. Settle ends it when that machine next reads this; Keep both leaves it there as an ordinary thread.`,
       ...extra,
     ],
     buttons: [
