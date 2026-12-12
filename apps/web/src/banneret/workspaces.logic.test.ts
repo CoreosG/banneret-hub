@@ -860,4 +860,23 @@ describe("homeWorkspacesSettled", () => {
     expect(homeWorkspacesSettled([desk], {})).toBe(false);
     expect(homeWorkspacesSettled([desk], { [desk]: [] })).toBe(true);
   });
+  it("waits for a linked machine's list while no settled list names the active workspace", () => {
+    const linked = EnvironmentId.make("linked");
+    const solo = workspace({ id: "solo" });
+    expect(homeWorkspacesSettled([desk], { [desk]: [] }, [desk, linked], "solo")).toBe(false);
+    expect(homeWorkspacesSettled([desk], { [desk]: [solo] }, [desk, linked], "solo")).toBe(true);
+    expect(
+      homeWorkspacesSettled(
+        [desk, linked],
+        { [desk]: [], [linked]: [solo] },
+        [desk, linked],
+        "solo",
+      ),
+    ).toBe(true);
+    // Once every known machine has answered, a workspace none lists falls back to Default.
+    expect(
+      homeWorkspacesSettled([desk, linked], { [desk]: [], [linked]: [] }, [desk, linked], "solo"),
+    ).toBe(true);
+    expect(homeWorkspacesSettled([desk], { [desk]: [] }, [desk, linked], null)).toBe(true);
+  });
 });
