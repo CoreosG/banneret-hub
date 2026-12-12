@@ -151,6 +151,51 @@ function mergedWorkspaces(
   return { live: merged.filter((workspace) => !workspace.deleted), released };
 }
 
+type Enrolments = Readonly<Record<string, ReadonlyArray<{ workspaceId: string; state: string }>>>;
+
+/**
+ * Each environment's copy without the live company rows of a company it is not enrolled in, while
+ * another machine holds it live and is enrolled (as {@link joinedLiveIds} counts it). Such a copy is stale: it never counts
+ * in a merge and is never passed on. A machine whose enrolments are not read yet keeps its copy, and
+ * so does a company no machine is in, for Not signed in.
+ */
+export function enrolledCopies(
+  copies: EnvironmentWorkspaces,
+  enrolments: Enrolments,
+): EnvironmentWorkspaces {
+  const joined = joinedLiveIds(copies, enrolments);
+  return Object.fromEntries(
+    Object.entries(copies).map(([environmentId, copy]) => {
+      const views = enrolments[environmentId];
+      if (views === undefined) return [environmentId, copy];
+      const enrolled = new Set(
+        views.flatMap((view) => (view.state === "none" ? [] : [view.workspaceId])),
+      );
+      return [
+        environmentId,
+        copy.filter(
+          (entry) =>
+            !entry.relay || entry.deleted || enrolled.has(entry.id) || !joined.has(entry.id),
+        ),
+      ];
+    }),
+  ) as EnvironmentWorkspaces;
+}
+
+/**
+ * Every live workspace, including Enterprise ones never joined, merged like
+ * {@link resolveJoinedWorkspaces}: another machine's company tombstone and the claims it released do
+ * not reach a company a machine holds live and is enrolled in.
+ */
+export function resolveAllWorkspaces(
+  lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
+  enrolments: Enrolments,
+  copies: EnvironmentWorkspaces = {},
+): BanneretWorkspace[] {
+  const { live, released } = mergedWorkspaces(lists, joinedLiveIds(copies, enrolments));
+  return resolveOwnership(live, released);
+}
+
 export function resolveWorkspaces(
   ...lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>
 ): BanneretWorkspace[] {
@@ -496,10 +541,27 @@ export function workspaceSwitchTarget(input: {
 }
 
 /**
+ * The rows that may be written to an environment whose copy is `environmentCopy`. A machine that left a
+ * company keeps its tombstone: only its own enrolment brings the company back there, so no live
+ * company row goes to it. Every write to an environment goes through this.
+ */
+export function writableOnEnvironment(
+  rows: ReadonlyArray<BanneretWorkspace>,
+  environmentCopy: ReadonlyArray<BanneretWorkspace>,
+): BanneretWorkspace[] {
+  const left = new Set(
+    environmentCopy.flatMap((workspace) =>
+      workspace.deleted && workspace.relay ? [workspace.id] : [],
+    ),
+  );
+  return rows.filter((workspace) => workspace.deleted || !left.has(workspace.id));
+}
+
+/**
  * The records an environment lacks or holds older copies of, merged from every copy, to bring it up
  * to date. An Enterprise tombstone is one machine leaving the company, so while any copy holds the
  * workspace live it is left out of the merge: neither it nor the claims it released go anywhere. A
- * machine that left keeps its tombstone: only its own enrolment brings the company back there.
+ * machine that left keeps its tombstone ({@link writableOnEnvironment}).
  */
 export function staleOnEnvironment(
   copies: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
@@ -516,9 +578,8 @@ export function staleOnEnvironment(
       copy.filter((workspace) => !(workspace.deleted && workspace.relay && live.has(workspace.id))),
     ),
   );
-  return merged.filter((workspace) => {
+  return writableOnEnvironment(merged, environmentCopy).filter((workspace) => {
     const current = held.get(workspace.id);
-    if (current?.deleted && current.relay && !workspace.deleted) return false;
     if (!current || current.updatedAt < workspace.updatedAt) return true;
     return Object.entries(workspace.projectClaims ?? {}).some(([key, claim]) => {
       const known =

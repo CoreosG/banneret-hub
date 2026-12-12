@@ -17,10 +17,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
 import { useEnrolmentStore } from "./enrolmentStore";
 import {
+  enrolledCopies,
   homeWorkspacesSettled,
+  resolveAllWorkspaces,
   resolveJoinedWorkspaces,
-  resolveWorkspaces,
   staleOnEnvironment,
+  writableOnEnvironment,
   type ActiveWorkspaceId,
   type EnvironmentWorkspaces,
 } from "./workspaces.logic";
@@ -136,35 +138,37 @@ export function openWorkspaceDialog(dialog: WorkspaceDialogState) {
   useWorkspacesStore.setState({ dialog });
 }
 
+/** Every copy that counts: this client's writes and each environment's enrolled copy. */
 function allCopies(state: WorkspacesState) {
-  return [state.local, ...Object.values(state.byEnvironment)];
+  return [
+    state.local,
+    ...Object.values(enrolledCopies(state.byEnvironment, useEnrolmentStore.getState().views)),
+  ];
 }
 
 /** Every live entry, merged across environments, including Enterprise ones never joined. */
 export function useAllWorkspaces(): BanneretWorkspace[] {
   const byEnvironment = useWorkspacesStore((state) => state.byEnvironment);
   const local = useWorkspacesStore((state) => state.local);
-  return resolveWorkspaces(local, ...Object.values(byEnvironment));
+  const views = useEnrolmentStore((state) => state.views);
+  const copies = enrolledCopies(byEnvironment, views);
+  return resolveAllWorkspaces([local, ...Object.values(copies)], views, copies);
 }
 
 /** The workspaces the person is in, merged across environments: what every scope reads. */
 export function useWorkspaces(): BanneretWorkspace[] {
   const local = useWorkspacesStore((state) => state.local);
   const byEnvironment = useWorkspacesStore((state) => state.byEnvironment);
-  return resolveJoinedWorkspaces(
-    [local, ...Object.values(byEnvironment)],
-    useEnrolmentStore((state) => state.views),
-    byEnvironment,
-  );
+  const views = useEnrolmentStore((state) => state.views);
+  const copies = enrolledCopies(byEnvironment, views);
+  return resolveJoinedWorkspaces([local, ...Object.values(copies)], views, copies);
 }
 
 /** {@link useWorkspaces} outside React. */
 export function currentWorkspaces(state = useWorkspacesStore.getState()): BanneretWorkspace[] {
-  return resolveJoinedWorkspaces(
-    [state.local, ...Object.values(state.byEnvironment)],
-    useEnrolmentStore.getState().views,
-    state.byEnvironment,
-  );
+  const { views } = useEnrolmentStore.getState();
+  const copies = enrolledCopies(state.byEnvironment, views);
+  return resolveJoinedWorkspaces([state.local, ...Object.values(copies)], views, copies);
 }
 
 /** Whether this environment's workspaces have settled: an answer, or an empty list after a timeout. */
@@ -221,16 +225,23 @@ export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId, at
   if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
 }
 
-/** Records changed workspaces here at once, then on every known environment. */
+/**
+ * Records changed workspaces here at once, then on every known environment, except a live company
+ * row on a machine that left it ({@link writableOnEnvironment}).
+ */
 export async function saveWorkspaces(changed: ReadonlyArray<BanneretWorkspace>) {
   useWorkspacesStore.setState((state) => ({
     local: mergeBanneretWorkspaces(state.local, changed),
   }));
-  const targets = Object.keys(useWorkspacesStore.getState().byEnvironment) as EnvironmentId[];
+  const { byEnvironment } = useWorkspacesStore.getState();
   await Promise.all(
-    targets.map(async (environmentId) => {
-      const stored = await workspacesRpc.put(environmentId, changed);
-      if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
-    }),
+    (Object.entries(byEnvironment) as [EnvironmentId, ReadonlyArray<BanneretWorkspace>][]).map(
+      async ([environmentId, copy]) => {
+        const rows = writableOnEnvironment(changed, copy);
+        if (rows.length === 0) return;
+        const stored = await workspacesRpc.put(environmentId, rows);
+        if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
+      },
+    ),
   );
 }

@@ -19,6 +19,7 @@ import {
   homeWorkspacesSettled,
   workspaceSwitchTarget,
   deleteWorkspace,
+  enrolledCopies,
   filterProjectsForWorkspace,
   filterThreadsForWorkspace,
   workspaceIdForThread,
@@ -30,6 +31,7 @@ import {
   newlySharedProjects,
   projectOwnership,
   sidebarProjectsForWorkspace,
+  resolveAllWorkspaces,
   resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
@@ -204,6 +206,70 @@ describe("an Enterprise workspace another machine left", () => {
         ]);
       }
     });
+  });
+});
+
+describe("a company row already brought back on the machine that left", () => {
+  // The tester's files: b left, then a save on a wrote a live row to b that kept the first project
+  // released. a keeps both claims.
+  const relay = { origin: "https://relay.example", displayName: "Company" };
+  const base = workspace({ id: "ent-company", name: "Company", kind: "enterprise", relay });
+  const joined = {
+    ...withWorkspaceClaims(
+      withWorkspaceClaims(base, new Map([["path:a:/first", false]]), "2026-12-12T09:34:31.924Z"),
+      new Map([["path:a:/second", false]]),
+      "2026-12-12T09:37:04.746Z",
+    ),
+    updatedAt: "2026-12-12T09:37:04.746Z",
+  };
+  const revived = withWorkspaceClaims(
+    joined,
+    new Map([["path:a:/first", true]]),
+    "2026-12-12T09:35:43.924Z",
+  );
+  const all = { a: [joined], b: [revived] } as unknown as EnvironmentWorkspaces;
+  const enrolment = (workspaceId: string, state: string) => ({ workspaceId, state });
+  const views = {
+    a: [enrolment("ent-company", "configured")],
+    b: [enrolment("ent-company", "none")],
+  };
+
+  it("never counts the copy of a machine not in the company", () => {
+    const copies = enrolledCopies(all, views);
+    const result = resolveJoinedWorkspaces([[], ...Object.values(copies)], views, copies);
+    expect(result.map((entry) => [entry.id, entry.projectKeys])).toEqual([
+      ["ent-company", ["path:a:/first", "path:a:/second"]],
+    ]);
+    expect(staleOnEnvironment(Object.values(copies), [joined])).toEqual([]);
+  });
+
+  it("keeps it before enrolments are read, and for a company no machine is in", () => {
+    expect(enrolledCopies(all, {})).toEqual(all);
+    const nobody = { a: [enrolment("ent-company", "none")], b: [] };
+    expect(enrolledCopies(all, nobody)).toEqual(all);
+  });
+});
+
+describe("resolveAllWorkspaces", () => {
+  it("never gives a joined company the claims another machine's tombstone released", () => {
+    const relay = { origin: "https://relay.example", displayName: "Company" };
+    const claimed = withWorkspaceClaims(
+      workspace({ id: "company", kind: "enterprise", relay }),
+      new Map([["path:a:/repo", false]]),
+      "2026-11-26T08:04:38.000Z",
+    );
+    const joined = { ...claimed, updatedAt: "2026-11-26T08:11:58.000Z" };
+    const left = {
+      ...withWorkspaceClaims(joined, new Map([["path:a:/repo", true]]), "2026-11-26T08:10:17.000Z"),
+      projectKeys: [],
+      deleted: true,
+    };
+    const all = { a: [joined], b: [left] } as unknown as EnvironmentWorkspaces;
+    const views = { a: [{ workspaceId: "company", state: "configured" }], b: [] };
+    expect(resolveWorkspaces([joined], [left])[0]?.projectKeys).toEqual([]);
+    expect(
+      resolveAllWorkspaces(Object.values(all), views, all).map((entry) => entry.projectKeys),
+    ).toEqual([["path:a:/repo"]]);
   });
 });
 
