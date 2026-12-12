@@ -14,7 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useWorkspaceScopedProjects } from "../banneret/useWorkspaceScopedProjects";
-import { useConnectedWorkspacesLoaded } from "../banneret/workspacesStore";
+import { useHomeWorkspacesLoaded } from "../banneret/workspacesStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
@@ -41,8 +41,9 @@ function IndexDraftLanding() {
   const threads = useVisibleThreadShells();
   const shellsBootstrapped = useAllEnvironmentShellsBootstrapped();
   // Banneret Hub: until the workspace lists load, the active workspace reads as Default, so a
-  // draft started then lands in the wrong workspace and asks to switch.
-  const workspacesLoaded = useConnectedWorkspacesLoaded();
+  // draft started then lands in the wrong workspace and asks to switch. The cached thread list
+  // shows before any machine connects, so Home also waits for a connection.
+  const workspacesLoaded = useHomeWorkspacesLoaded();
   const bootstrapped = shellsBootstrapped && workspacesLoaded;
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();

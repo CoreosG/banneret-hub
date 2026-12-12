@@ -15,6 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Project } from "../types";
 import {
   assignProjects,
+  homeWorkspacesSettled,
   workspaceSwitchTarget,
   deleteWorkspace,
   filterProjectsForWorkspace,
@@ -847,5 +848,16 @@ describe("machineAskingConfirmation", () => {
     const machines = { [primary]: [view(true, "https://other.example"), view(false)] };
     expect(machineAskingConfirmation(machines, relay, primary)).toBeNull();
     expect(machineAskingConfirmation({ [primary]: [view(true)] }, undefined, primary)).toBeNull();
+  });
+});
+
+describe("homeWorkspacesSettled", () => {
+  const desk = EnvironmentId.make("desk");
+  it("waits while no machine is connected, though the cached thread list already shows", () => {
+    expect(homeWorkspacesSettled([], {})).toBe(false);
+  });
+  it("waits for every connected machine's list, then settles", () => {
+    expect(homeWorkspacesSettled([desk], {})).toBe(false);
+    expect(homeWorkspacesSettled([desk], { [desk]: [] })).toBe(true);
   });
 });
