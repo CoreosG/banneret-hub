@@ -2352,10 +2352,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       const offer = teamPersonOffer({
         teamFlags: joined ? teamFlags : null,
         teamOffice: yield* enabled("teamOffice"),
+        // The relay advertises agents and direct messages but no agent_dms flag; it checks each wake itself.
         agentMessages:
           sections.includes("chat") &&
           chatFlags.includes("agents") &&
-          chatFlags.includes("agent_dms") &&
+          chatFlags.includes("dms") &&
           (yield* enabled("teamChat")),
         usageDisplay: yield* enabled("usageDisplay"),
       });

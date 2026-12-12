@@ -386,6 +386,11 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
   )[];
   readonly promote?: boolean;
   readonly search?: boolean;
+  /**
+   * False plays the shipped relay's chat flags: it advertises `agent_inbox` and `dms` but never `agents` or
+   * `agent_dms`, though people can direct message agents there.
+   */
+  readonly agentDMFlags?: boolean;
   readonly pool?: PoolConfig;
   readonly poolClock?: () => number;
   readonly healthSources?: readonly HealthSource[];
@@ -5070,9 +5075,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       "reactions",
                       "dms",
                       "group_dms",
-                      "agents",
+                      ...(options.agentDMFlags === false ? [] : ["agents"]),
                       "asks",
-                      "agent_dms",
+                      ...(options.agentDMFlags === false ? [] : ["agent_dms"]),
                       "others_agents",
                       "agent_owner_dm_read",
                     ],
