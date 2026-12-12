@@ -186,10 +186,11 @@ export function ArchivedThreadsPanel() {
         } else {
           groups.set(groupKey, {
             project,
-            // A folder titled "No project" that is not one is named as the sidebar names it.
+            // A folder titled "No project" that is not one is named as the sidebar names it, also
+            // when its name comes from a group that spans machines.
             title: noProject
               ? gt`No project`
-              : (logicalGroup?.displayName ?? newThreadProjectLabel(project.title, project)),
+              : newThreadProjectLabel(logicalGroup?.displayName ?? project.title, project),
             threads: projectThreads,
           });
         }
