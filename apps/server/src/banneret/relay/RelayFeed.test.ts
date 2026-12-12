@@ -1313,6 +1313,28 @@ describe("Team person panel", () => {
     ),
   );
 
+  it.live("offers Wake on a relay that advertises direct messages but no agent_dms flag", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const machineId = yield* join(fake, relay);
+            yield* ready;
+            const personId = yield* nameOrchestrator(machineId);
+            const service = yield* RelayFeed.BanneretRelayFeed;
+
+            expect(
+              yield* service.teamPerson(focus.origin, { kind: "read", personId }),
+            ).toMatchObject({ kind: "controls", canWake: true });
+            expect(
+              yield* service.teamPerson(focus.origin, { kind: "wake", personId, key: "wake_1" }),
+            ).toEqual({ kind: "sent" });
+          }),
+        ),
+      { chat: true, teamFeatures: ["wake", "usage"], agentDMFlags: false },
+    ),
+  );
+
   it.live("offers nothing and asks nothing on a relay without the flags", () =>
     withFake(
       (fake, relay) =>
