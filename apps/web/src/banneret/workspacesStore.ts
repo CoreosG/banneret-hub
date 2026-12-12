@@ -215,8 +215,7 @@ export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId, at
     return;
   }
   storeEnvironmentCopy(environmentId, listed.workspaces);
-  const merged = mergeBanneretWorkspaces(...allCopies(useWorkspacesStore.getState()));
-  const stale = staleOnEnvironment(merged, listed.workspaces);
+  const stale = staleOnEnvironment(allCopies(useWorkspacesStore.getState()), listed.workspaces);
   if (stale.length === 0) return;
   const stored = await workspacesRpc.put(environmentId, stale);
   if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
