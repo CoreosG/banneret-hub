@@ -80,3 +80,52 @@ it("Home opens no draft while the cached thread list shows and no machine is con
   useWorkspacesStore.setState({ byEnvironment: { [environmentId]: [] } });
   await vi.waitFor(() => expect(startDraft).toHaveBeenCalledTimes(1));
 });
+
+it("Home opens no draft for a linked machine's Default project before the linked machine that lists the active Solo workspace answers", async () => {
+  using stack = new DisposableStack();
+  // The Solo workspace is listed only by the linked machine. This machine answers first, so until the
+  // linked machine's list answers the active workspace reads as Default.
+  const desk = EnvironmentId.make("desk");
+  const linked = EnvironmentId.make("linked");
+  const linkedProject = {
+    ...noProject,
+    id: ProjectId.make("rc-proj"),
+    environmentId: linked,
+    title: "rc-proj",
+    workspaceRoot: "/srv/rc-proj",
+    isScratch: false,
+  };
+  const startDraft = vi.fn(async () => ({ draftId: "draft" }));
+  stack.use(vi.mocked(useNewThreadHandler).mockReturnValue(startDraft as never));
+  stack.use(vi.mocked(useAllEnvironmentShellsBootstrapped).mockReturnValue(true));
+  stack.use(vi.mocked(useProjects).mockReturnValue([linkedProject] as never));
+  stack.use(vi.mocked(useVisibleThreadShells).mockReturnValue([]));
+  stack.use(vi.mocked(readProject).mockReturnValue(linkedProject as never));
+  stack.use(
+    vi.mocked(useEnvironments).mockReturnValue({
+      environments: [{ environmentId: desk }, { environmentId: linked }],
+      isReady: true,
+    } as never),
+  );
+  const connected = vi.mocked(useConnectedEnvironmentIds).mockReturnValue([desk]);
+  stack.use(connected);
+  stack.use(
+    vi
+      .spyOn(Route, "useRouteContext")
+      .mockReturnValue({ authGateState: { status: "authenticated" } } as never),
+  );
+  const prior = useWorkspacesStore.getState();
+  stack.defer(() => useWorkspacesStore.setState(prior, true));
+  useWorkspacesStore.setState({ activeId: "solo", local: [], byEnvironment: { [desk]: [] } });
+  const Home = Route.options.component!;
+
+  const committed = vi.fn();
+  await using _screen = await render(
+    <>
+      <Home />
+      <Committed onCommit={committed} />
+    </>,
+  );
+  await vi.waitFor(() => expect(committed).toHaveBeenCalled());
+  expect(startDraft).not.toHaveBeenCalled();
+});

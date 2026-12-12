@@ -188,15 +188,22 @@ export const notSignedInWorkspaces = (all: BanneretWorkspace[], joined: Banneret
 export type WorkspaceBinding = ActiveWorkspaceId | undefined;
 
 /**
- * Whether Home knows the active workspace: at least one machine is connected and every connected
- * machine's list has settled. A cached thread list loads before any machine connects; with none
- * connected the active workspace still reads as Default.
+ * Whether Home knows the active workspace: a machine is connected and every connected machine's
+ * list has settled. An active workspace no settled list names waits for every known machine, since
+ * a workspace only a linked machine lists reads as Default until that machine answers.
  */
 export function homeWorkspacesSettled(
   connected: ReadonlyArray<EnvironmentId>,
   byEnvironment: EnvironmentWorkspaces,
+  known: ReadonlyArray<EnvironmentId> = connected,
+  activeId: ActiveWorkspaceId = null,
 ): boolean {
-  return connected.length > 0 && connected.every((id) => Object.hasOwn(byEnvironment, id));
+  const settled = (id: EnvironmentId) => Object.hasOwn(byEnvironment, id);
+  if (connected.length === 0 || !connected.every(settled)) return false;
+  const listed = Object.values(byEnvironment).some((copy) =>
+    copy.some((workspace) => workspace.id === activeId && !workspace.deleted),
+  );
+  return activeId === null || listed || known.every(settled);
 }
 
 /** An active id that no longer names a live workspace falls back to Personal. */

@@ -14,7 +14,7 @@ import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useConnectedEnvironmentIds } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
 import { useEnrolmentStore } from "./enrolmentStore";
 import {
   homeWorkspacesSettled,
@@ -185,7 +185,10 @@ export function useConnectedWorkspacesLoaded(): boolean {
 /** {@link homeWorkspacesSettled}: what Home waits for before it opens a draft. */
 export function useHomeWorkspacesLoaded(): boolean {
   const connected = useConnectedEnvironmentIds();
-  return useWorkspacesStore((state) => homeWorkspacesSettled(connected, state.byEnvironment));
+  const known = useEnvironments().environments.map(({ environmentId }) => environmentId);
+  return useWorkspacesStore((state) =>
+    homeWorkspacesSettled(connected, state.byEnvironment, known, state.activeId),
+  );
 }
 
 function storeEnvironmentCopy(
