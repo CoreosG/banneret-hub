@@ -495,17 +495,27 @@ export function workspaceSwitchTarget(input: {
 }
 
 /**
- * The records an environment lacks or holds older copies of, to bring it up to date. An Enterprise
- * tombstone is another machine leaving the company, so it never goes to one that still holds it live.
+ * The records an environment lacks or holds older copies of, merged from every copy, to bring it up
+ * to date. An Enterprise tombstone is another machine leaving the company, so it is left out of the
+ * merge for an environment that still holds the workspace live: neither it nor the claims it released
+ * go there.
  */
 export function staleOnEnvironment(
-  merged: ReadonlyArray<BanneretWorkspace>,
+  copies: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
   environmentCopy: ReadonlyArray<BanneretWorkspace>,
 ): BanneretWorkspace[] {
   const held = new Map(environmentCopy.map((workspace) => [workspace.id, workspace]));
+  const holdsLive = (workspace: BanneretWorkspace) => {
+    const current = held.get(workspace.id);
+    return current !== undefined && !current.deleted;
+  };
+  const merged = mergeBanneretWorkspaces(
+    ...copies.map((copy) =>
+      copy.filter((workspace) => !(workspace.deleted && workspace.relay && holdsLive(workspace))),
+    ),
+  );
   return merged.filter((workspace) => {
     const current = held.get(workspace.id);
-    if (workspace.deleted && workspace.relay && current && !current.deleted) return false;
     if (!current || current.updatedAt < workspace.updatedAt) return true;
     return Object.entries(workspace.projectClaims ?? {}).some(([key, claim]) => {
       const known =

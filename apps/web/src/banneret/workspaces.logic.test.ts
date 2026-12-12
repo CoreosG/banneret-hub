@@ -134,12 +134,19 @@ describe("an Enterprise workspace another machine left", () => {
   });
 
   it("never sends the tombstone to a machine that holds it live", () => {
-    const merged = mergeBanneretWorkspaces(...lists);
-    expect(staleOnEnvironment(merged, [live])).toEqual([]);
+    expect(staleOnEnvironment(lists, [live])).toEqual([]);
     const solo = { ...tombstone, kind: "solo" as const, relay: undefined };
-    expect(staleOnEnvironment([solo], [{ ...live, kind: "solo", relay: undefined }])).toEqual([
+    expect(staleOnEnvironment([[solo]], [{ ...live, kind: "solo", relay: undefined }])).toEqual([
       solo,
     ]);
+  });
+
+  it("never sends the claims it released to a machine whose live copy is newer", () => {
+    // The merge keeps the newer live copy but takes the tombstone's newer released claim, so a
+    // filter on the merged record alone sends this machine a copy with its project removed.
+    const newer = withWorkspaceClaims(live, new Map(), "2026-11-26T13:00:00.000Z");
+    expect(mergeBanneretWorkspaces([newer], [tombstone])[0]?.projectKeys).toEqual([]);
+    expect(staleOnEnvironment([[newer], [tombstone]], [newer])).toEqual([]);
   });
 });
 
@@ -206,7 +213,7 @@ describe("resolveWorkspaces", () => {
       ...withWorkspaceClaims(current, new Map([["repo:second", false]]), "2026-11-26T13:00:00Z"),
       updatedAt: current.updatedAt,
     };
-    expect(staleOnEnvironment([union], [current])).toEqual([union]);
+    expect(staleOnEnvironment([[union]], [current])).toEqual([union]);
   });
 });
 
@@ -807,7 +814,7 @@ describe("staleOnEnvironment", () => {
   it("lists what an environment lacks or holds older", () => {
     const current = workspace({ updatedAt: "2026-11-26T11:00:00.000Z" });
     const other = workspace({ id: "w2" });
-    expect(staleOnEnvironment([current, other], [workspace({}), other])).toEqual([current]);
+    expect(staleOnEnvironment([[current, other]], [workspace({}), other])).toEqual([current]);
   });
 });
 

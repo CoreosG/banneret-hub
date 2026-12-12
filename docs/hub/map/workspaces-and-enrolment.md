@@ -208,8 +208,8 @@ Rules:
 - Deleting a workspace leaves a tombstone; its projects go to Default, never to another workspace that also
   claims them [apps/web/src/banneret/workspaces.logic.ts].
 - An Enterprise tombstone is one machine leaving the company. While another machine holds the workspace live and
-  is still enrolled, the client keeps showing it, and never sends that machine the tombstone
-  [apps/web/src/banneret/workspaces.logic.ts].
+  is still enrolled, the client keeps showing it, and never sends that machine the tombstone or the project
+  claims it released [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any
