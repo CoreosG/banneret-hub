@@ -131,3 +131,62 @@ it("lists No project once when only the archive knows a folder, and names a clai
   expect(page.getByRole("heading", { name: "No project", exact: true }).elements()).toHaveLength(1);
   await expect.element(page.getByRole("heading", { name: "No project (project)" })).toBeVisible();
 });
+
+it("names a claimed folder apart when archived threads come from two machines", async () => {
+  using stack = new DisposableStack();
+  // With two machines the panel names a project after its sidebar group. The group of a folder the
+  // server titled "No project" but does not flag is plainly "No project" too.
+  const laptop = EnvironmentId.make("laptop");
+  const laptopHome = {
+    ...project("laptop-home", "C:\\Users\\ada\\.banneret\\scratch", { isScratch: true }),
+    environmentId: laptop,
+  };
+  const claimed = project("claimed", "/home/ada/.t3/scratch/2026-start");
+  stack.use(vi.mocked(useProjects).mockReturnValue([projects[0], laptopHome, claimed] as never));
+  stack.use(
+    vi.mocked(useSettingsScope).mockReturnValue({
+      scope: { kind: "all", environmentIds: [environmentId, laptop] },
+      groups: [
+        {
+          projectKey: "desk:claimed",
+          displayName: "No project",
+          memberProjectRefs: [{ environmentId, projectId: claimed.id }],
+        },
+      ],
+      environments: [],
+    } as never),
+  );
+  stack.use(
+    vi.mocked(useArchivedThreadSnapshots).mockReturnValue({
+      snapshots: [
+        {
+          environmentId,
+          snapshot: {
+            projects: [projects[0], claimed],
+            threads: [
+              thread("a", "home", "Plan the garden"),
+              thread("c", "claimed", "Start a repository"),
+            ],
+          },
+        },
+        {
+          environmentId: laptop,
+          snapshot: {
+            projects: [laptopHome],
+            threads: [thread("d", "laptop-home", "Pack the bags")],
+          },
+        },
+      ] as never,
+      error: null,
+      isLoading: false,
+      refresh: () => undefined,
+    }),
+  );
+
+  await using _screen = await render(<ArchivedThreadsPanel />);
+
+  await expect.element(page.getByText("Start a repository")).toBeVisible();
+  await expect.element(page.getByText("Pack the bags")).toBeVisible();
+  expect(page.getByRole("heading", { name: "No project", exact: true }).elements()).toHaveLength(1);
+  await expect.element(page.getByRole("heading", { name: "No project (project)" })).toBeVisible();
+});
