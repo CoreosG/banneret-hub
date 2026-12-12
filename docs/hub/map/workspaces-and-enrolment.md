@@ -210,8 +210,9 @@ Rules:
 - An Enterprise tombstone is one machine leaving the company. While another machine holds the workspace live and
   is enrolled, or its enrolments are not read yet, the client keeps showing it with its projects. While any
   machine holds it live, the client sends no machine the tombstone or the project claims it released, and it
-  never sends the live workspace back to the machine that left: only that machine's own join recreates it
-  [apps/web/src/banneret/workspaces.logic.ts].
+  never sends the live workspace back to the machine that left, neither when a machine loads nor when a
+  workspace is saved: only that machine's own join recreates it [apps/web/src/banneret/workspaces.logic.ts,
+  apps/web/src/banneret/workspacesStore.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any

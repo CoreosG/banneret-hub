@@ -496,10 +496,27 @@ export function workspaceSwitchTarget(input: {
 }
 
 /**
+ * The rows that may be written to an environment whose copy is `environmentCopy`. A machine that left a
+ * company keeps its tombstone: only its own enrolment brings the company back there, so no live
+ * company row goes to it. Every write to an environment goes through this.
+ */
+export function writableOnEnvironment(
+  rows: ReadonlyArray<BanneretWorkspace>,
+  environmentCopy: ReadonlyArray<BanneretWorkspace>,
+): BanneretWorkspace[] {
+  const left = new Set(
+    environmentCopy.flatMap((workspace) =>
+      workspace.deleted && workspace.relay ? [workspace.id] : [],
+    ),
+  );
+  return rows.filter((workspace) => workspace.deleted || !left.has(workspace.id));
+}
+
+/**
  * The records an environment lacks or holds older copies of, merged from every copy, to bring it up
  * to date. An Enterprise tombstone is one machine leaving the company, so while any copy holds the
  * workspace live it is left out of the merge: neither it nor the claims it released go anywhere. A
- * machine that left keeps its tombstone: only its own enrolment brings the company back there.
+ * machine that left keeps its tombstone ({@link writableOnEnvironment}).
  */
 export function staleOnEnvironment(
   copies: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
@@ -516,9 +533,8 @@ export function staleOnEnvironment(
       copy.filter((workspace) => !(workspace.deleted && workspace.relay && live.has(workspace.id))),
     ),
   );
-  return merged.filter((workspace) => {
+  return writableOnEnvironment(merged, environmentCopy).filter((workspace) => {
     const current = held.get(workspace.id);
-    if (current?.deleted && current.relay && !workspace.deleted) return false;
     if (!current || current.updatedAt < workspace.updatedAt) return true;
     return Object.entries(workspace.projectClaims ?? {}).some(([key, claim]) => {
       const known =

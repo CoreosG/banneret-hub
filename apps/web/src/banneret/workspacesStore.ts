@@ -21,6 +21,7 @@ import {
   resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
+  writableOnEnvironment,
   type ActiveWorkspaceId,
   type EnvironmentWorkspaces,
 } from "./workspaces.logic";
@@ -221,16 +222,23 @@ export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId, at
   if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
 }
 
-/** Records changed workspaces here at once, then on every known environment. */
+/**
+ * Records changed workspaces here at once, then on every known environment, except a live company
+ * row on a machine that left it ({@link writableOnEnvironment}).
+ */
 export async function saveWorkspaces(changed: ReadonlyArray<BanneretWorkspace>) {
   useWorkspacesStore.setState((state) => ({
     local: mergeBanneretWorkspaces(state.local, changed),
   }));
-  const targets = Object.keys(useWorkspacesStore.getState().byEnvironment) as EnvironmentId[];
+  const { byEnvironment } = useWorkspacesStore.getState();
   await Promise.all(
-    targets.map(async (environmentId) => {
-      const stored = await workspacesRpc.put(environmentId, changed);
-      if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
-    }),
+    (Object.entries(byEnvironment) as [EnvironmentId, ReadonlyArray<BanneretWorkspace>][]).map(
+      async ([environmentId, copy]) => {
+        const rows = writableOnEnvironment(changed, copy);
+        if (rows.length === 0) return;
+        const stored = await workspacesRpc.put(environmentId, rows);
+        if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
+      },
+    ),
   );
 }
