@@ -187,6 +187,18 @@ export const notSignedInWorkspaces = (all: BanneretWorkspace[], joined: Banneret
 /** What a part of the app is bound to: one workspace, or undefined to follow the active one. */
 export type WorkspaceBinding = ActiveWorkspaceId | undefined;
 
+/**
+ * Whether Home knows the active workspace: at least one machine is connected and every connected
+ * machine's list has settled. A cached thread list loads before any machine connects; with none
+ * connected the active workspace still reads as Default.
+ */
+export function homeWorkspacesSettled(
+  connected: ReadonlyArray<EnvironmentId>,
+  byEnvironment: EnvironmentWorkspaces,
+): boolean {
+  return connected.length > 0 && connected.every((id) => Object.hasOwn(byEnvironment, id));
+}
+
 /** An active id that no longer names a live workspace falls back to Personal. */
 export function effectiveWorkspaceId(
   activeId: ActiveWorkspaceId,
