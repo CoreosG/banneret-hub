@@ -80,6 +80,29 @@ function splitAbsolutePath(value: string): {
   return null;
 }
 
+/**
+ * The browser types after its current folder (`~/` at first), so a new start typed there begins the
+ * path again: `~/`, a second `/` (an absolute path), or on Windows a drive or UNC path. Only plain
+ * relative input stays under the browsed folder.
+ */
+export function restartTypedPath(value: string, platform = ""): string {
+  const windows = isWindowsPlatform(platform);
+  for (let index = value.length - 1; index > 0; index--) {
+    const before = value[index - 1];
+    if (before !== "/" && !(windows && before === "\\")) continue;
+    const rest = value.slice(index);
+    if (
+      rest === "~" ||
+      rest.startsWith("~/") ||
+      (windows && rest.startsWith("~\\")) ||
+      (!windows && rest.startsWith("/")) ||
+      (windows && (isWindowsDrivePath(rest) || isUncPath(rest)))
+    )
+      return rest;
+  }
+  return value;
+}
+
 export function isFilesystemBrowseQuery(value: string, platform = ""): boolean {
   const allowWindowsPaths = isWindowsPlatform(platform);
   return (
@@ -102,16 +125,11 @@ export function resolveProjectPathForDispatch(
   cwd: string | null | undefined,
   platform: string,
 ): string {
-  const typed = value.trim();
-  // An absolute path typed after the browser's `~/` start names that folder, not one under home.
-  const afterHome = typed.startsWith("~/") ? typed.slice(2) : "";
-  const absoluteAfterHome =
-    afterHome.startsWith("/") || (isWindowsPlatform(platform) && isWindowsAbsolutePath(afterHome));
-  const trimmedValue = collapsePosixRoot(absoluteAfterHome ? afterHome : typed, platform);
+  const trimmedValue = collapsePosixRoot(restartTypedPath(value.trim(), platform), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   // The destination server expands `~/`, so it is a root of its own, and `..` cannot leave it here.
   const base =
-    !relativeTo && trimmedValue.startsWith("~/")
+    !relativeTo && (trimmedValue === "~" || trimmedValue.startsWith("~/"))
       ? {
           root: "~/",
           separator: "/" as const,
