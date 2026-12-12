@@ -179,7 +179,7 @@ const shells = [personalThread, companyThread, orchestrator, peerThread].map((id
   projectId: scratch,
   ...(id === peerThread ? { linkOrigin: { sessionId: "peer", label: "Peer" } } : {}),
 }));
-const peer = (access: "full-access" | "approval-required") =>
+const peer = (access: "full-access" | "approval-required" | "read-only") =>
   caller({ client: { sessionId: "peer", label: "Peer", linked: true, access } });
 const shellSnapshot = (threadIds?: ReadonlyArray<ThreadId>, entries = shells) => ({
   schemaVersion: 1,
