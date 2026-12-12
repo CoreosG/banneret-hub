@@ -2070,7 +2070,9 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   const REMOTE = EnvironmentId.make("remote");
   const SENDER = EnvironmentId.make("sender");
   const remoteProject = ProjectId.make("remote-app");
-  const machines = (...environments: ReadonlyArray<string>) =>
+  type Machine = string | { environmentId: string; revokedAt: string };
+  const removed = (environmentId: string) => ({ environmentId, revokedAt: "2026-12-11T00:00:00Z" });
+  const machines = (...environments: ReadonlyArray<Machine>) =>
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
       ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
       relay: () =>
@@ -2078,7 +2080,11 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           signedGet: () =>
             Effect.succeed({
               status: 200,
-              body: { items: environments.map((environmentId) => ({ environmentId })) },
+              body: {
+                items: environments.map((row) =>
+                  typeof row === "string" ? { environmentId: row } : row,
+                ),
+              },
             }),
         } as never),
     });
@@ -2107,7 +2113,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     workspaceRoot: string,
     input: { projectId?: ProjectId | undefined } = {},
     thread = "in-company",
-    inCompany: ReadonlyArray<string> = [REMOTE],
+    inCompany: ReadonlyArray<Machine> = [REMOTE],
     author: "user" | "agent" = "user",
   ) => {
     const inner = upstream(workspaceRoot);
@@ -2227,11 +2233,11 @@ describe("a thread handed to another machine keeps its workspace and its task", 
       Effect.gen(function* () {
         yield* joinedRemote;
         yield* recordScratchOwner(id("in-scratch"), companyWorkspaceId);
-        expect(yield* offeredFor("in-scratch", [], [REMOTE])).toMatchObject({
+        expect(yield* offeredFor("in-scratch", [], [REMOTE, removed(REMOTE)])).toMatchObject({
           projectId: "banneret:no-project",
           reason: null,
         });
-        expect(yield* offeredFor("in-scratch", [], [SENDER])).toMatchObject({
+        expect(yield* offeredFor("in-scratch", [], [SENDER, removed(REMOTE)])).toMatchObject({
           projectId: null,
           projectSelectionRequired: false,
           reason: "Remote is not in Company, so this thread cannot move there.",
@@ -2253,7 +2259,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
         Effect.gen(function* () {
           yield* joinedRemote;
           yield* recordScratchOwner(id("in-scratch"), companyWorkspaceId);
-          const outside = start("/company/remote", {}, "in-scratch", [SENDER]);
+          const outside = start("/company/remote", {}, "in-scratch", [SENDER, removed(REMOTE)]);
           expect((yield* Effect.flip(outside.run)).message).toBe(
             "That machine is not in Company, so this thread cannot move there.",
           );
@@ -2333,7 +2339,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   const offeredFor = (
     thread: string,
     projectChoices = listed,
-    inCompany: ReadonlyArray<string> = [REMOTE],
+    inCompany: ReadonlyArray<Machine> = [REMOTE],
   ) =>
     Effect.flatMap(ThreadHandoff, (handoff) => handoff.options(id(thread))).pipe(
       Effect.provide(
@@ -2440,7 +2446,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   const land = (
     projectRoot: string,
     from: EnvironmentId | null,
-    listed: ReadonlyArray<string>,
+    listed: ReadonlyArray<Machine>,
     workspaceId: string | null = null,
     claimKeys: ReadonlyArray<string> = [],
   ) =>
@@ -2455,6 +2461,10 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     return w.run(
       Effect.gen(function* () {
         yield* land("/company/app", SENDER, [SENDER], companyWorkspaceId);
+        const revoked = yield* Effect.flip(
+          land("/company/app", SENDER, [removed(SENDER)], companyWorkspaceId),
+        );
+        expect(revoked.code).toBe("capability_denied");
         const stranger = yield* Effect.flip(
           land("/company/app", EnvironmentId.make("stranger"), [SENDER], companyWorkspaceId),
         );
