@@ -148,6 +148,63 @@ describe("an Enterprise workspace another machine left", () => {
     expect(mergeBanneretWorkspaces([newer], [tombstone])[0]?.projectKeys).toEqual([]);
     expect(staleOnEnvironment([[newer], [tombstone]], [newer])).toEqual([]);
   });
+
+  describe("a joined machine's row newer than the tombstone, its claim older", () => {
+    // The joined machine's row was written after the other machine left, its project claim before.
+    const claimed = withWorkspaceClaims(
+      { ...live, projectKeys: [] },
+      new Map([["path:a:/repo", false]]),
+      "2026-11-26T08:04:38.000Z",
+    );
+    const joined = { ...claimed, updatedAt: "2026-11-26T08:11:58.000Z" };
+    const left = {
+      ...withWorkspaceClaims(joined, new Map([["path:a:/repo", true]]), "2026-11-26T08:10:17.000Z"),
+      projectKeys: [],
+      deleted: true,
+    };
+    const views = { a: [view("configured")], b: [] };
+
+    it("never brings the company back on the machine that left", () => {
+      expect(staleOnEnvironment([[joined], [left]], [left])).toEqual([]);
+    });
+
+    it("keeps the project in the company before the joined machine's enrolments are read", () => {
+      const all = { a: [joined], b: [left] } as unknown as EnvironmentWorkspaces;
+      for (const enrolments of [{}, { b: [] }]) {
+        const result = resolveJoinedWorkspaces(Object.values(all), enrolments, all);
+        expect(result.map((entry) => [entry.id, entry.projectKeys])).toEqual([
+          ["company", ["path:a:/repo"]],
+        ]);
+      }
+    });
+
+    it("never sends the claims it released to a machine that does not hold the company", () => {
+      expect(staleOnEnvironment([[joined], [left]], [])).toEqual([joined]);
+    });
+
+    it("keeps the joined machine's project in the company across load orders", () => {
+      for (const order of [
+        ["a", "b"],
+        ["b", "a"],
+      ] as const) {
+        const copies: Record<string, BanneretWorkspace[]> = { a: [joined], b: [left] };
+        for (const id of order) {
+          const others = Object.entries(copies).filter(([key]) => key !== id);
+          const stale = staleOnEnvironment(
+            [copies[id]!, ...others.map(([, copy]) => copy)],
+            copies[id]!,
+          );
+          copies[id] = mergeBanneretWorkspaces(copies[id]!, stale);
+        }
+        const all = copies as unknown as EnvironmentWorkspaces;
+        expect(copies.a![0]?.projectKeys).toEqual(["path:a:/repo"]);
+        const result = resolveJoinedWorkspaces(Object.values(all), views, all);
+        expect(result.map((entry) => [entry.id, entry.projectKeys])).toEqual([
+          ["company", ["path:a:/repo"]],
+        ]);
+      }
+    });
+  });
 });
 
 describe("resolveWorkspaces", () => {
