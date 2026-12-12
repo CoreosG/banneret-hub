@@ -23,7 +23,6 @@ const config = {
   requestPolicies: [],
   bufferWhileHeld: false,
   showUsage: false,
-  delegatePermissions: {},
 };
 const bundle = (instructions, settings = {}) => ({ instructions, skills: [], tools: [], settings });
 

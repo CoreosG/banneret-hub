@@ -1216,8 +1216,9 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
   Versions count from 1 in the order their content was first stored; storing the same content again adds none.
   The catalog's `approvedHash` says which one is approved.
 - `configure` returns `400 malformed` for a `minimumTier` above the number of listed models.
-- A bundle contains instructions, skills, a tool list and settings. The relay computes its lowercase SHA-256 hash
-  over UTF-8 bytes of the RFC 8785 canonical JSON bundle. Approving a hash changes the current version atomically.
+- A bundle contains instructions, skills, a tool list, settings and, optionally, `delegatePermissions` (see
+  "Scoped grants"). The relay computes its lowercase SHA-256 hash over UTF-8 bytes of the RFC 8785 canonical JSON
+  bundle, so delegations are part of the version. Approving a hash changes the current version atomically.
 - A session belongs to its operator and enrolled machine. A start reports the approved hash and the provider/model
   pair. Every session command repeats both in `proof` and passes the current permission check. A mismatched hash
   returns `409 persona_bundle_outdated`. A disallowed model returns `403 persona_model_not_allowed`. Models are
@@ -1279,12 +1280,22 @@ its proposer in their personal sessions only. Notes never replace approved instr
 
 ### Scoped grants
 
-A persona's `delegatePermissions` maps each grantable permission to the company's required conditions.
-An absent permission cannot be delegated. A proposal names one accepted request, recipient agent handle and
-session, permission, scope and expiry. The scope is one environment or one pull request and its current head.
-The proposal may add conditions. The relay checks the union even when the proposal's conditions list is empty.
-It checks at proposal, at approval and on each use. An issued grant retains its issue-time conditions and also
-applies the current company conditions. The persona operator must still hold the permission.
+A bundle's `delegatePermissions` maps each grantable permission to the company's required conditions. Only the
+approved bundle's map counts: a version waiting for approval grants nothing and takes nothing away. An absent
+permission cannot be delegated, and a bundle without the field delegates nothing. `configure` does not take the
+field and returns `400 malformed` when it is sent; delegations kept in a persona's settings by an earlier relay
+are dropped.
+
+A proposal names one accepted request, recipient agent handle and session, permission, scope and expiry. The
+scope is one environment or one pull request and its current head. The proposal may add conditions. The relay
+checks the union even when the proposal's conditions list is empty. It checks at proposal, at approval and on
+each use, and the persona operator must still hold the permission.
+
+A grant belongs to the approval in force when it was proposed, not to a bundle version. Every `approve_bundle` is
+a new approval, also one that approves an earlier version again or the version already approved. After a later
+approval, deciding to accept the grant and using it return `409 persona_bundle_outdated`, for good: approving the
+earlier version again does not bring the grant back. Approving a change to the delegations therefore makes the
+duty holder load the new version, and refuses the grants already issued.
 
 The owning device starts a session for a registered agent with a signed `start_agent_session` call. The reply
 returns a public `sessionId` and a private, unguessable `secret` once, with `Cache-Control: no-store`. The

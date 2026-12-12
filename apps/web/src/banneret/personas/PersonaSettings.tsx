@@ -129,6 +129,7 @@ export function PersonaSettingsView(props: {
     return result;
   };
   const { bundle, pending } = settings;
+  const delegations = bundle?.delegations ?? [];
   const restore = (bundleHash: string) => apply({ kind: "restoreBundle", personaId, bundleHash });
   const roleName = (role: string) => roles.find(({ id }) => id === role)?.name ?? role;
   return (
@@ -185,6 +186,12 @@ export function PersonaSettingsView(props: {
                 ))}
               </ul>
             </details>
+          )}
+          {pending?.changesDelegations && settings.approvedVersion !== null && (
+            <p className="text-warning text-xs">
+              Version {pending.version} changes what the persona may delegate. Approving it makes
+              the person on duty reload the persona, and grants already given are refused.
+            </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-muted-foreground text-xs">{bundleStatus(settings)}</span>
@@ -304,19 +311,26 @@ export function PersonaSettingsView(props: {
         <Setting
           name="Delegated permissions"
           detail={
-            settings.delegations.length === 0
-              ? "The persona grants no permissions."
-              : settings.delegations.map((delegation) => (
-                  <span key={delegation.permission} className="block">
-                    {delegationText(delegation, roleName)}
-                  </span>
-                ))
+            <>
+              {delegations.length === 0
+                ? "The persona grants no permissions."
+                : delegations.map((delegation) => (
+                    <span key={delegation.permission} className="block">
+                      {delegationText(delegation, roleName)}
+                    </span>
+                  ))}
+              {pending?.changesDelegations && (
+                <span className="block text-warning">
+                  Not in force until version {pending.version} is approved.
+                </span>
+              )}
+            </>
           }
         >
           <Button
             size="sm"
             variant="outline"
-            disabled={busy}
+            disabled={busy || !bundle}
             onClick={() => setDialog("delegations")}
           >
             Edit permissions
@@ -416,6 +430,7 @@ export function PersonaSettingsView(props: {
           personaId={personaId}
           bundleHash={viewing.bundleHash}
           version={viewing.version}
+          roleName={roleName}
           onClose={() => setViewing(null)}
           onRestore={async () => {
             const result = await restore(viewing.bundleHash);
@@ -453,12 +468,12 @@ export function PersonaSettingsView(props: {
           onSave={(repositories) => closing(save({ repositories }))}
         />
       )}
-      {dialog === "delegations" && (
+      {dialog === "delegations" && bundle && (
         <DelegationDialog
-          delegations={settings.delegations}
+          bundle={bundle}
           roles={roles}
           onClose={() => setDialog(null)}
-          onSave={(delegations) => closing(save({ delegations }))}
+          onSave={(edit) => closing(apply({ kind: "saveDelegations", personaId, ...edit }))}
         />
       )}
       {dialog === "rules" && (

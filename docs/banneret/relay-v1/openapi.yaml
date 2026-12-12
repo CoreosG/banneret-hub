@@ -8061,11 +8061,7 @@ components:
             additionalProperties: false
         bufferWhileHeld: {type: boolean}
         showUsage: {type: boolean}
-        delegatePermissions:
-          type: object
-          propertyNames: {minLength: 1}
-          additionalProperties: {type: array, items: {$ref: '#/components/schemas/PersonaGrantCondition'}}
-      required: [name, models, repositories, requestPolicies, bufferWhileHeld, showUsage, delegatePermissions]
+      required: [name, models, repositories, requestPolicies, bufferWhileHeld, showUsage]
       additionalProperties: false
     PersonaBundle:
       type: object
@@ -8091,6 +8087,10 @@ components:
             required: [name, repositoryAccess]
             additionalProperties: false
         settings: {type: object, additionalProperties: true}
+        delegatePermissions:
+          type: object
+          propertyNames: {minLength: 1}
+          additionalProperties: {type: array, items: {$ref: '#/components/schemas/PersonaGrantCondition'}}
       required: [instructions, skills, tools, settings]
       additionalProperties: false
     PersonaHash: {type: string, pattern: '^[0-9a-f]{64}$'}

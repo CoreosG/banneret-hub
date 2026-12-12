@@ -19,6 +19,7 @@ type AgentSession = {
   secretDigest: Buffer;
 };
 type Audit = Output<"recorded">["audit"];
+type Delegations = NonNullable<Input<"put_bundle">["bundle"]["delegatePermissions"]>;
 type ErrorCode =
   | "malformed"
   | "forbidden"
@@ -59,6 +60,8 @@ interface Persona {
   /** When each bundle was first stored; their order is the version numbers. */
   bundleTimes: Map<string, string>;
   approvedHash: string | null;
+  /** Counts approvals, so approving a version again is a different approval. */
+  approval: number;
   sessions: Map<string, { view: Session; machineId: string }>;
   duty?: { sessionId: string; deadline: number; usagePercent?: number | undefined };
   note: NonNullable<Output<"session">["note"]>;
@@ -71,7 +74,7 @@ interface Persona {
   /** The audit entry each `tool_used` call id wrote, by session and call id. */
   toolCalls: Map<string, Audit>;
   memory: Map<string, Output<"memory">["memory"]>;
-  grants: Map<string, { view: Grant; proof: Proof }>;
+  grants: Map<string, { view: Grant; proof: Proof; approval: number }>;
 }
 
 const id = () => NodeCrypto.randomBytes(32).toString("hex");
@@ -142,6 +145,11 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       access.fail("persona_bundle_outdated", "Persona bundle is out of date.");
     if (!allowedModel(p, proof.model))
       access.fail("persona_model_not_allowed", "Model not allowed for this persona.");
+  };
+  /** A grant lasts only as long as the approval it was proposed under. */
+  const checkApproval = (p: Persona, grant: { approval: number }) => {
+    if (grant.approval !== p.approval)
+      access.fail("persona_bundle_outdated", "The grant belongs to an earlier approval.");
   };
   const dropDuty = (p: Persona) => {
     if (!p.duty) return;
@@ -247,8 +255,11 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
   ) => {
     if (Date.parse(input.expiresAt) <= now())
       access.fail("persona_grant_condition_failed", "The grant has expired.");
-    const companyConditions = Object.hasOwn(p.config.delegatePermissions, input.permission)
-      ? p.config.delegatePermissions[input.permission]
+    // Only the approved bundle delegates; a version still waiting for approval changes nothing.
+    const approved = p.approvedHash ? p.bundles.get(p.approvedHash) : undefined;
+    const delegated = approved?.delegatePermissions ?? ({} as Delegations);
+    const companyConditions = Object.hasOwn(delegated, input.permission)
+      ? delegated[input.permission]
       : undefined;
     if (!companyConditions || !access.has(operator.id, input.permission))
       return access.fail("forbidden", "The persona cannot delegate this permission.");
@@ -320,6 +331,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           bundles: new Map(),
           bundleTimes: new Map(),
           approvedHash: null,
+          approval: 0,
           sessions: new Map(),
           note: { goal: "", done: "", next: "" },
           requests: new Map(),
@@ -429,6 +441,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       case "approve_bundle":
         if (!p.bundles.has(input.bundleHash)) access.fail("not_found", "Unknown bundle.");
         p.approvedHash = input.bundleHash;
+        p.approval += 1;
         record();
         return { op: "bundle", bundleHash: input.bundleHash };
       case "read_bundle": {
@@ -508,6 +521,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           access.fail("persona_decision_closed", "This grant has already been decided.");
         access.scan(input.reason);
         if (input.decision === "accept") {
+          checkApproval(p, stored);
           checkProof(p, stored.proof);
           requirePermission(stored.view.operator, "persona.assume");
           const conditions = checkGrant(
@@ -560,6 +574,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         if (view.state === "void")
           access.fail("persona_grant_condition_failed", "The pull request head changed.");
         if (view.state !== "active") access.fail("forbidden", "The grant has no approval.");
+        checkApproval(p, stored);
         checkProof(p, proof);
         requirePermission(view.operator, "persona.assume");
         checkGrant(p, view.operator, view.requester, view);
@@ -774,7 +789,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
             requester: request.requester,
             state: "proposed",
           } as const;
-          p.grants.set(grant.id, { proof, view: grant });
+          p.grants.set(grant.id, { proof, view: grant, approval: p.approval });
           record(grant.requester, grant.requestId);
           return { op: "grant", grant };
         }

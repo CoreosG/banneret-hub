@@ -13321,13 +13321,13 @@ describe("company persona contract", () => {
     requestPolicies: [],
     bufferWhileHeld: false,
     showUsage: false,
-    delegatePermissions: { "board.signOff": [] },
   };
   const bundle = {
     instructions: "Review release notes.",
     skills: [],
     tools: [{ name: "review", repositoryAccess: true }],
     settings: {},
+    delegatePermissions: { "board.signOff": [] },
   };
   const permissionRole = {
     name: "Persona operator",
@@ -13403,6 +13403,13 @@ describe("company persona contract", () => {
         ).not.toHaveProperty("personas");
         expect((await call(operator, "GET", root)).body).toEqual({ items: [] });
         expectError(await invoke(admin, { op: "configure", config }), 403, "forbidden");
+        // Delegations belong to the bundle, where a change waits for approval.
+        const delegating = { ...config, delegatePermissions: bundle.delegatePermissions };
+        expectError(
+          await invoke(operator, { op: "configure", config: delegating }),
+          400,
+          "malformed",
+        );
         await ok(operator, { op: "configure", config });
         const stored = await ok(operator, { op: "put_bundle", bundle });
         if (stored.op !== "bundle") throw new Error("expected an uploaded bundle");
@@ -13621,16 +13628,16 @@ describe("company persona contract", () => {
       expectSchema("PersonaCatalog", reply.body);
       return reply.body;
     };
-    const settings = {
-      ...config,
-      showUsage: options.usage ?? false,
-      delegatePermissions: options.companyConditions
-        ? { "board.signOff": [{ kind: "checks_passed" }] }
-        : config.delegatePermissions,
-    };
+    const settings = { ...config, showUsage: options.usage ?? false };
     await ok(operator, { op: "configure", config: settings });
-    const upload = async (instructions: string) => {
-      const result = await ok(operator, { op: "put_bundle", bundle: { ...bundle, instructions } });
+    const companyDelegations: Record<string, unknown> = options.companyConditions
+      ? { "board.signOff": [{ kind: "checks_passed" }] }
+      : bundle.delegatePermissions;
+    const upload = async (instructions: string, delegatePermissions = companyDelegations) => {
+      const result = await ok(operator, {
+        op: "put_bundle",
+        bundle: { ...bundle, instructions, delegatePermissions },
+      });
       if (result.op !== "bundle") throw new Error("expected a bundle");
       await ok(operator, { op: "approve_bundle", bundleHash: result.bundleHash });
       return result.bundleHash;
@@ -13738,22 +13745,65 @@ describe("company persona contract", () => {
           expect(extra).toMatchObject({
             grant: { conditions: [{ kind: "checks_passed" }, { kind: "review_clear" }] },
           });
-          await f.ok(f.operator, {
-            op: "configure",
-            config: {
-              ...f.settings,
-              delegatePermissions: {
-                "board.signOff": [{ kind: "checks_passed" }, { kind: "review_clear" }],
-              },
-            },
+          // Stricter conditions are a new version. Approving it refuses the grant already issued.
+          const stricter = await f.upload(bundle.instructions, {
+            "board.signOff": [{ kind: "checks_passed" }, { kind: "review_clear" }],
           });
+          expectError(await f.invoke(f.requester, use), 409, "persona_bundle_outdated");
+          // The duty holder loads the new version, and its conditions apply.
           f.change.reviewClear = false;
-          expectError(await f.invoke(f.requester, use), 409, "persona_grant_condition_failed");
+          const proof = { ...f.proof, bundleHash: stricter };
+          expectError(
+            await f.invoke(f.operator, { ...f.propose, proof }),
+            409,
+            "persona_grant_condition_failed",
+          );
         },
         { companyConditions: true },
       );
     },
   );
+
+  it.skipIf(external)("keeps a grant to the approval it was proposed under", async () => {
+    await withPersona(async (f) => {
+      const issued = await f.proposeGrant();
+      await f.ok(f.operator, issued.decide);
+      const waiting = await f.proposeGrant();
+      await f.upload("Review the revised release notes.");
+      const { bundleHash } = f.proof;
+      await f.ok(f.operator, { op: "approve_bundle", bundleHash });
+      // The first version is approved again, and neither of its grants comes back.
+      expectError(await f.invoke(f.requester, issued.use), 409, "persona_bundle_outdated");
+      expectError(await f.invoke(f.operator, waiting.decide), 409, "persona_bundle_outdated");
+      // A grant proposed under the new approval works.
+      const fresh = await f.proposeGrant();
+      await f.ok(f.operator, fresh.decide);
+      expect((await f.ok(f.requester, fresh.use)).op).toBe("recorded");
+      // Approving the version already approved is a new approval too.
+      await f.ok(f.operator, { op: "approve_bundle", bundleHash });
+      expectError(await f.invoke(f.requester, fresh.use), 409, "persona_bundle_outdated");
+    });
+  });
+
+  it.skipIf(external)("delegates only what the approved bundle carries", async () => {
+    await withPersona(async (f) => {
+      const { delegatePermissions: _, ...without } = bundle;
+      const stored = await f.ok(f.operator, { op: "put_bundle", bundle: without });
+      if (stored.op !== "bundle") throw new Error("expected a bundle");
+      const { bundleHash } = stored;
+      // A version waiting for approval takes nothing away.
+      expect((await f.ok(f.operator, f.propose)).op).toBe("grant");
+      await f.ok(f.operator, { op: "approve_bundle", bundleHash });
+      const propose = { ...f.propose, proof: { ...f.proof, bundleHash } };
+      expectError(await f.invoke(f.operator, propose), 403, "forbidden");
+      // Nor does a waiting version give anything.
+      await f.ok(f.operator, {
+        op: "put_bundle",
+        bundle: { ...bundle, instructions: "Waiting for approval." },
+      });
+      expectError(await f.invoke(f.operator, propose), 403, "forbidden");
+    });
+  });
 
   it.skipIf(external)(
     "requires an agent session proof in addition to the signed device",
