@@ -21,6 +21,7 @@ import {
   BundleContent,
   BundleDialog,
   DelegationDialog,
+  DutyDialog,
   ModelsDialog,
   NameDialog,
   RulesDialog,
@@ -32,6 +33,7 @@ import {
   activityLabel,
   bundleStatus,
   delegationText,
+  dutySummary,
   handlingLabel,
   modelText,
   refusalMessage,
@@ -77,7 +79,7 @@ export function PersonaSettingsView(props: {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<
-    "name" | "models" | "bundle" | "scope" | "rules" | "delegations" | null
+    "name" | "models" | "bundle" | "scope" | "rules" | "delegations" | "duty" | null
   >(null);
   const [roles, setRoles] = useState<ReadonlyArray<RoleChoice>>([]);
   // The earlier version being read.
@@ -345,6 +347,15 @@ export function PersonaSettingsView(props: {
           />
         </Setting>
       </Section>
+      {bundle?.duty && (
+        <Section title="Duty loop">
+          <Setting name="Checks and machines" detail={dutySummary(bundle.duty)}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setDialog("duty")}>
+              Edit duty loop
+            </Button>
+          </Setting>
+        </Section>
+      )}
       <Section title="Memory proposals">
         {decided && (
           <p role="status" className="px-2.5 py-2 text-muted-foreground text-xs">
@@ -444,6 +455,14 @@ export function PersonaSettingsView(props: {
           bundle={bundle}
           onClose={() => setDialog(null)}
           onSave={(edit) => closing(apply({ kind: "saveBundle", personaId, ...edit }))}
+        />
+      )}
+      {dialog === "duty" && bundle?.duty && (
+        <DutyDialog
+          hash={bundle.hash}
+          duty={bundle.duty}
+          onClose={() => setDialog(null)}
+          onSave={(edit) => closing(apply({ kind: "saveDutySettings", personaId, ...edit }))}
         />
       )}
       {dialog === "scope" && (
