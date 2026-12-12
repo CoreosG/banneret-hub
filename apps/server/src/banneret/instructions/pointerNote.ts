@@ -15,11 +15,8 @@ export const needsPointer = (driver: string) => !builtInProfileData.some(({ id }
 
 const exists = (path: string) => NodeFSP.stat(path).catch(() => undefined);
 
-/**
- * The AGENTS.md files with text from the repository's root down to `folder`, outermost first.
- * Outside a repository, only the one in `folder`.
- */
-export async function sharedFiles(folder: string) {
+/** `folder` and each folder above it up to the repository's root. Outside a repository, only it. */
+export async function projectFolders(folder: string) {
   const up = [NodePath.resolve(folder)];
   let inRepository = false;
   while (!(inRepository = !!(await exists(NodePath.join(up.at(-1)!, ".git"))))) {
@@ -27,8 +24,13 @@ export async function sharedFiles(folder: string) {
     if (parent === up.at(-1)) break;
     up.push(parent);
   }
+  return inRepository ? up : up.slice(0, 1);
+}
+
+/** The AGENTS.md files with text in those folders, outermost first. */
+export async function sharedFiles(folder: string) {
   const found: Array<{ path: string; bytes: number }> = [];
-  for (const each of inRepository ? up.reverse() : up.slice(0, 1)) {
+  for (const each of (await projectFolders(folder)).reverse()) {
     const path = NodePath.join(each, "AGENTS.md");
     const stat = await exists(path);
     if (stat?.isFile() && stat.size) found.push({ path, bytes: stat.size });
@@ -36,7 +38,7 @@ export async function sharedFiles(folder: string) {
   return found;
 }
 
-const note = (paths: ReadonlyArray<string>) =>
+export const pointerNote = (paths: ReadonlyArray<string>) =>
   [
     "<banneret_instructions>",
     "This project keeps its instructions in AGENTS.md. Unless you already have their text, read these files and follow them before you start:",
@@ -77,5 +79,5 @@ export const withPointerNote = Effect.fnUntraced(function* (
   told.delete(providerThread.id);
   told.set(providerThread.id, { signature, message: message.messageId });
   if (told.size > 512) told.delete(told.keys().next().value!);
-  return { ...message, text: `${message.text}\n\n${note(paths)}` };
+  return { ...message, text: `${message.text}\n\n${pointerNote(paths)}` };
 });

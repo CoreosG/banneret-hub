@@ -57,7 +57,15 @@ const InstructionNotice = Schema.Struct({
 });
 const Preview = Schema.Struct({
   token: Schema.String,
-  kind: Schema.Literals(["first", "automatic", "confirm", "resolution", "undo", "proposal"]),
+  kind: Schema.Literals([
+    "first",
+    "automatic",
+    "confirm",
+    "resolution",
+    "undo",
+    "proposal",
+    "setting",
+  ]),
   deadline: Schema.NullOr(Schema.Number),
   changes: Schema.Array(Change),
 });
@@ -74,6 +82,17 @@ export const SetupSyncView = Schema.Struct({
   skips: Schema.Array(Skip),
   outcomes: Schema.Array(Change),
   canUndo: Schema.Boolean,
+  /**
+   * The setting that makes an agent read AGENTS.md, in the agent's own settings file: `off` can be
+   * saved, `saved` was saved from here and can be removed, `own` is already decided by the person's
+   * own settings. Only for the person's own setup.
+   */
+  agentsSetting: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(["off", "saved", "own"]),
+      providers: Schema.Array(Provider),
+    }),
+  ),
   /** Setup sync never writes on this machine, in any scope. Absent means it may. */
   referenceOnly: Schema.optional(Schema.Boolean),
 });
@@ -84,6 +103,8 @@ const Action = Schema.Union([
     includeInstructions: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literals(["preview", "disable", "syncNow", "undo"]) }),
+  /** Previews saving that setting (`on`) or removing it. Nothing is written until `apply`. */
+  Schema.Struct({ kind: Schema.Literal("agentsSetting"), on: Schema.Boolean }),
   /** Marks or unmarks the whole machine, whatever project the request names. */
   Schema.Struct({ kind: Schema.Literal("referenceOnly"), referenceOnly: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literals(["apply", "cancel"]), token: Schema.String }),

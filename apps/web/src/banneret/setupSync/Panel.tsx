@@ -185,6 +185,7 @@ const dialogTitle = {
   resolution: "Preview the chosen version",
   undo: "Undo last sync?",
   proposal: "Review agent proposal",
+  setting: "Review settings change",
 };
 const primaryText = {
   first: "Enable and apply",
@@ -193,7 +194,15 @@ const primaryText = {
   resolution: "Apply change",
   undo: "Undo sync",
   proposal: "Apply proposal",
+  setting: "Apply change",
 };
+const agentsSettingText = {
+  off: "Chats here already read AGENTS.md. This saves the same setting for sessions you start yourself.",
+  saved: "Saved. Sessions you start yourself read AGENTS.md too.",
+  own: "Your own settings already decide this, so nothing here changes them.",
+};
+/** A preview the person opened for one change: closing the dialog drops it. */
+const dropsOnClose = (kind: keyof typeof dialogTitle) => kind === "first" || kind === "setting";
 
 function approvalItem(id: string) {
   return id.startsWith("skill:") ? "skill" : id.startsWith("prompt:") ? "command" : "hook";
@@ -378,6 +387,42 @@ export function SetupSyncPanel({
           }
         />
       </SettingsSection>
+      {view.agentsSetting && !project && (
+        <SettingsSection title="Instructions">
+          <SettingsRow
+            title="Read AGENTS.md in your own sessions"
+            description={`${view.agentsSetting.providers.map((id) => providers[id]).join(", ")}. ${agentsSettingText[view.agentsSetting.state]}`}
+            control={
+              <div className="flex flex-wrap justify-end gap-2">
+                {/* With sync off there are no sync details to hold the Undo button. */}
+                {view.canUndo && !view.enabled && (
+                  <Button
+                    variant="ghost"
+                    disabled={disabled || busy}
+                    onClick={() => void act({ kind: "undo" }, { kind: "preview" })}
+                  >
+                    Undo last change
+                  </Button>
+                )}
+                {view.agentsSetting.state !== "own" && (
+                  <Button
+                    variant="outline"
+                    disabled={disabled || busy || view.referenceOnly}
+                    onClick={() =>
+                      void act(
+                        { kind: "agentsSetting", on: view.agentsSetting?.state === "off" },
+                        { kind: "preview" },
+                      )
+                    }
+                  >
+                    {view.agentsSetting.state === "off" ? "Preview change" : "Preview removal"}
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        </SettingsSection>
+      )}
       <SettingsSection title="Provider adapters">
         <SettingsRow
           title="Claude Code"
@@ -402,7 +447,8 @@ export function SetupSyncPanel({
         open={mode !== null}
         onOpenChange={(open) => {
           if (!open) {
-            if (preview?.kind === "first") void act({ kind: "cancel", token: preview.token }, null);
+            if (preview && dropsOnClose(preview.kind))
+              void act({ kind: "cancel", token: preview.token }, null);
             else setMode(null);
           }
         }}
@@ -577,7 +623,7 @@ export function SetupSyncPanel({
                       onClick={() =>
                         void act(
                           { kind: "cancel", token: preview.token },
-                          preview.kind === "first" ? null : { kind: "details" },
+                          dropsOnClose(preview.kind) ? null : { kind: "details" },
                         )
                       }
                     >
@@ -719,7 +765,7 @@ export function SetupSyncPanel({
                         disabled={busy || disabled}
                         onClick={() => void act({ kind: "undo" }, { kind: "preview" })}
                       >
-                        Undo last sync
+                        {view.enabled ? "Undo last sync" : "Undo last change"}
                       </Button>
                     )}
                     <Button onClick={() => setMode(null)}>Done</Button>

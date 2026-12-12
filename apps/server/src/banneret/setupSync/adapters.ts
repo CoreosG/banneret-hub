@@ -4,7 +4,7 @@ import { preserveTextStyle, stripBom } from "./textStyle.ts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { scanMemory } from "../memory/files.ts";
 import type { Portable, Provider } from "./model.ts";
-import { permissionFiles, setupPaths } from "./profilePaths.ts";
+import { agentsSetting, permissionFiles, setupPaths } from "./profilePaths.ts";
 
 type Fields = Record<string, unknown>;
 export type FileStamp = { hash: string; mtime: string; mode: number; uid: number; gid: number };
@@ -92,7 +92,7 @@ export function safeText(value: string) {
   }
 }
 
-function json(text: string) {
+export function json(text: string) {
   const value: unknown = JSON.parse(stripBom(text));
   if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("unreadable");
   return record(value);
@@ -451,15 +451,28 @@ function renderServer(
       );
 }
 
+/** A kind of file content setup sync writes. `setting` is never carried between providers. */
+export type DocumentKind = Portable["kind"] | "setting";
+
+/** Whether `value` holds nothing but parts of `expected`. */
+function onlyPartOf(value: unknown, expected: unknown): boolean {
+  if (typeof value !== "object" || value === null) return value === expected;
+  return (
+    typeof expected === "object" &&
+    expected !== null &&
+    Object.entries(value).every(([key, part]) => onlyPartOf(part, record(expected)[key]))
+  );
+}
+
 export function documentHasSecret(
-  kind: Portable["kind"],
+  kind: DocumentKind,
   provider: Provider,
   text: string | null,
   secrets: Pick<SecretScanner, "has">,
 ) {
   if (text === null) return false;
   if (secrets.has(text)) return true;
-  if (kind === "server" || kind === "permission" || kind === "hook") {
+  if (kind === "server" || kind === "permission" || kind === "hook" || kind === "setting") {
     const toml = provider === "codex" && kind !== "hook";
     const config = toml ? record(parseToml(text)) : json(text);
     return (
@@ -473,9 +486,11 @@ export function documentHasSecret(
   return false;
 }
 
-export function portableDocument(kind: Portable["kind"], provider: Provider, text: string | null) {
+export function portableDocument(kind: DocumentKind, provider: Provider, text: string | null) {
   if (text === null) return true;
   if (!safeText(text)) return false;
+  // The rest of the file is the person's own; the write only adds or removes the setting.
+  if (kind === "setting") return !!json(text);
   if (kind === "server" || (kind === "permission" && provider === "codex")) {
     const codex = provider === "codex";
     const field = codex ? "mcp_servers" : "mcpServers";
@@ -496,9 +511,14 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
         [...cursorHooks(text).values()].every((item) => "value" in item)
       );
     }
+    const setting = record(agentsSetting(provider));
     return (
       Object.keys(config).every(
-        (key) => key === "hooks" || (provider === "claudeCode" && key === "permissions"),
+        (key) =>
+          key === "hooks" ||
+          (provider === "claudeCode" && key === "permissions") ||
+          // The saved AGENTS.md setting must not stop hooks being synced into the same file.
+          (Object.hasOwn(setting, key) && onlyPartOf(config[key], setting[key])),
       ) &&
       Object.entries(record(config.permissions)).every(
         ([mode, rules]) => ["deny", "allow", "ask"].includes(mode) && names(rules),
@@ -509,7 +529,7 @@ export function portableDocument(kind: Portable["kind"], provider: Provider, tex
   return true;
 }
 
-function renderJson(text: string | null, config: Fields) {
+export function renderJson(text: string | null, config: Fields) {
   return preserveTextStyle(text, JSON.stringify(config, null, 2) + "\n");
 }
 
