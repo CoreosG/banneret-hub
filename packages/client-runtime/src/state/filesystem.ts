@@ -27,6 +27,7 @@ import {
   getBrowseParentPath,
   hasTrailingPathSeparator,
   isFilesystemBrowseQuery,
+  restartTypedPath,
 } from "./projects.ts";
 import {
   createEnvironmentQueryAtomFamily,
@@ -78,7 +79,8 @@ export function resolveFilesystemReadAccess(
 export function getFilesystemBrowsePath(query: string, platform = "", enabled = true) {
   const isBrowsing = enabled && isFilesystemBrowseQuery(query, platform);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
-  const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : collapsePosixRoot(query, platform);
+  const typed = restartTypedPath(query, platform);
+  const browseQuery = /^[a-zA-Z]:$/.test(typed) ? `${typed}\\` : collapsePosixRoot(typed, platform);
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
   const filterQuery =
     isBrowsing && !hasTrailingPathSeparator(browseQuery)

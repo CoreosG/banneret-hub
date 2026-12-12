@@ -108,6 +108,7 @@ import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { PeerThreadCall } from "./peerThreadCall.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   crossWorkspaceGrants: true,
@@ -178,7 +179,7 @@ const shells = [personalThread, companyThread, orchestrator, peerThread].map((id
   projectId: scratch,
   ...(id === peerThread ? { linkOrigin: { sessionId: "peer", label: "Peer" } } : {}),
 }));
-const peer = (access: "full-access" | "approval-required") =>
+const peer = (access: "full-access" | "approval-required" | "read-only") =>
   caller({ client: { sessionId: "peer", label: "Peer", linked: true, access } });
 const shellSnapshot = (threadIds?: ReadonlyArray<ThreadId>, entries = shells) => ({
   schemaVersion: 1,
@@ -1131,7 +1132,7 @@ const remoteOrchestrator = ThreadId.make("remote-orchestrator");
 /** A call through link session `link` for the laptop's orchestrator thread. */
 const peerFrom = (
   environment: EnvironmentId,
-  access: "full-access" | "approval-required",
+  access: "full-access" | "approval-required" | "read-only",
   link = "peer",
 ) =>
   caller({
@@ -1474,6 +1475,36 @@ it.effect("logs a below-Full link's denials, which no grant widens", () =>
     });
     expect(yield* ops(peerFrom(laptop, "approval-required"), peerThread)).toEqual(reached);
   }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
+);
+
+it.effect(
+  "tells a read-only link why a thread it did not start is refused, without grant policy",
+  () =>
+    Effect.gen(function* () {
+      yield* ownWorkspaces;
+      const ops = yield* peerOps;
+      const refusalFor = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const refusal = yield* Ref.make<"unconfirmed" | "access" | "agent" | undefined>(
+            undefined,
+          );
+          const result = yield* ops(peerFrom(laptop, "read-only"), threadId).pipe(
+            Effect.provideService(PeerThreadCall, {
+              sessionId: "peer",
+              target: threadId,
+              list: false,
+              refusal,
+            }),
+          );
+          return { read: result.read, refusal: yield* Ref.get(refusal) };
+        });
+      expect(yield* refusalFor(companyThread)).toEqual({ read: "missing", refusal: "access" });
+      expect(yield* refusalFor(peerThread)).toEqual({ read: "ok", refusal: undefined });
+    }).pipe(
+      Effect.provide(testLayer),
+      Effect.scoped,
+      Effect.provideService(WorkspacePolicySource, () => ({})),
+    ),
 );
 
 it.effect("shows a context transfer only when the caller reaches both of its threads", () =>

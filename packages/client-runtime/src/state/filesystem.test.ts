@@ -78,6 +78,17 @@ describe("filesystem browse model", () => {
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
   });
 
+  it("lists the folder a home or absolute path typed after the browsed folder names", () => {
+    expect(getFilesystemBrowsePath("~//Users/me/wo", "MacIntel")).toMatchObject({
+      directoryPath: "/Users/me/",
+      filterQuery: "wo",
+    });
+    expect(getFilesystemBrowsePath("~/projects/~/wo", "MacIntel")).toMatchObject({
+      directoryPath: "~/",
+      filterQuery: "wo",
+    });
+  });
+
   it("completes Tab like a shell", () => {
     const entry = (name: string) => ({ name, fullPath: `/Users/me/${name}` });
     expect(getFilesystemBrowseTabCompletion([entry("Creations")], "Creation")).toEqual({

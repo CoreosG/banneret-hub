@@ -1,4 +1,11 @@
-import { EnvironmentId, ThreadId, type MemoryRelayCopyView } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MEMORY_REMOTE_UNCONFIRMED,
+  TaskLeaseError,
+  ThreadId,
+  type MemoryRelayCopyView,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
@@ -71,6 +78,45 @@ function hub(start: MemoryRelayCopyView["state"]) {
   });
   return calls;
 }
+
+/** The Hub side of `memory.setRepo`: asks once about an unchecked host, or refuses with its reason. */
+function gitHub(refuse?: string) {
+  hub("unavailable");
+  const relay = respond.getMockImplementation()!;
+  const saved: string[] = [];
+  respond.mockImplementation(async (registry, command, args) => {
+    if (command.tag !== "memory.setRepo") return relay(registry, command, args);
+    if (refuse)
+      return {
+        _tag: "Failure",
+        cause: Cause.fail(new TaskLeaseError({ reason: "unavailable", detail: refuse })),
+      };
+    if (!args.input.privateConfirmed) return { _tag: "Success", value: MEMORY_REMOTE_UNCONFIRMED };
+    saved.push(args.input.url);
+    return { _tag: "Success", value: "Git copy enabled." };
+  });
+  return saved;
+}
+
+const ADDRESS = "ssh://me@host.example/srv/copy.git";
+
+it("asks whether a repository it cannot check is private, then saves it", async () => {
+  const saved = gitHub();
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await screen.getByRole("textbox", { name: "Repository address" }).fill(ADDRESS);
+  await screen.getByRole("button", { name: "Save" }).click();
+  await screen.getByRole("button", { name: "Yes, it's private" }).click();
+  await expect.poll(() => saved).toEqual([ADDRESS]);
+});
+
+it("shows the Hub's reason when it refuses to save the repository", async () => {
+  const reason = "Only a confirmed device can perform this action on this Mac.";
+  gitHub(reason);
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await screen.getByRole("textbox", { name: "Repository address" }).fill(ADDRESS);
+  await screen.getByRole("button", { name: "Save" }).click();
+  await expect.element(screen.getByText(reason)).toBeVisible();
+});
 
 const storageHolds = (text: string) =>
   [localStorage, sessionStorage].some((storage) =>
