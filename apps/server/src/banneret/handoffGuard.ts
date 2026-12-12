@@ -70,7 +70,7 @@ import { EXPORT_LOCKED_TEXT, exportAllowed } from "./files/transferAccess.ts";
 
 const MACHINE_PAGES = 10;
 
-/** The machines a company's relay lists; null when the relay cannot be read from here. */
+/** Current members only. The relay also keeps removed machines in its list. */
 const relayMachines = Effect.fn("Banneret.relayMachines")(
   function* (relayOrigin: string) {
     const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
@@ -84,11 +84,12 @@ const relayMachines = Effect.fn("Banneret.relayMachines")(
       const body = reply.body as { items?: unknown; nextCursor?: unknown } | null;
       const items = Array.isArray(body?.items) ? (body.items as unknown[]) : [];
       for (const item of items) {
-        const environmentId =
-          typeof item === "object" && item !== null
-            ? (item as { environmentId?: unknown }).environmentId
-            : undefined;
-        if (typeof environmentId === "string") listed.add(environmentId);
+        if (typeof item !== "object" || item === null) continue;
+        const { environmentId, revokedAt } = item as {
+          environmentId?: unknown;
+          revokedAt?: unknown;
+        };
+        if (revokedAt === undefined && typeof environmentId === "string") listed.add(environmentId);
       }
       cursor = typeof body?.nextCursor === "string" ? body.nextCursor : null;
       if (cursor === null) break;
