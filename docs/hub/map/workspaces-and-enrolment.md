@@ -213,6 +213,10 @@ Rules:
   never sends the live workspace back to the machine that left, neither when a machine loads nor when a
   workspace is saved: only that machine's own join recreates it [apps/web/src/banneret/workspaces.logic.ts,
   apps/web/src/banneret/workspacesStore.ts].
+- A live company copy on a machine not enrolled in that company is stale while another machine holds the
+  company live and is enrolled: the client leaves it out of every merge and never passes it on. A machine
+  whose enrolments are not read yet keeps its copy, and so does a company no machine is in
+  [apps/web/src/banneret/workspaces.logic.ts].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any
