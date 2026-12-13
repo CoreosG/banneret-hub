@@ -1134,6 +1134,7 @@ export function Timeline({
                         )}
                         {!m.deleted && enterprise.feed.chatFlags?.includes("promote") && (
                           <PostToTracker
+                            message={m.text}
                             enterprise={enterprise}
                             id={m.id}
                             linked={

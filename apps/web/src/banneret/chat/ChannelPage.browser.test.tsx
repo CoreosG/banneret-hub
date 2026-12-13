@@ -1,3 +1,4 @@
+import { singleBoard } from "../boards.testkit";
 import { useFeatureChoices } from "../featuresStore";
 import { JoinRequests } from "./JoinRequests";
 import appCss from "../../index.css?inline";
@@ -306,6 +307,7 @@ async function setupChannel(
     noInvite: false,
     /** The relay refuses to add this agent. */
     refusedAgent: "",
+    board: null as BanneretFeedState["board"],
     review: undefined as ChatAsk | undefined,
     /** The relay offers recipes with the lane. */
     recipes: true,
@@ -335,7 +337,8 @@ async function setupChannel(
             ...(scenario === "lane" ? ["agent_lane", ...(access.recipes ? ["recipes"] : [])] : []),
             ...(access.hiddenTask ? ["task_links"] : []),
             ...(access.systemLines ? ["search"] : []),
-            ...(access.review ? ["reviews", "promote"] : []),
+            ...(access.review ? ["reviews"] : []),
+            ...(access.review || access.board ? ["promote"] : []),
           ],
       chatRevision: ++revision,
       revision: 1,
@@ -343,7 +346,7 @@ async function setupChannel(
       live: true,
       since: null,
       needsCount: null,
-      board: null,
+      board: access.board,
       map: null,
       feed: null,
       graveyard: null,
@@ -508,6 +511,7 @@ async function setupChannel(
     router,
     access,
     origin,
+    platformId,
     message,
     people,
     rpc,
@@ -550,6 +554,110 @@ it("hides and restores saved pins while keeping All chats", async () => {
   expect(rpc.mock.calls.some(([, action]) => action.kind === "unpin")).toBe(false);
   await act(() => useFeatureChoices.setState({ [env]: [] }));
   await expect.element(pins.getByRole("button", { name: /^platform\b/ })).toBeVisible();
+});
+
+it("posts only the chosen message to the selected issue after explicit confirmation", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { router, rpc, show, access, message, platformId } = await setupChannel(
+    resources,
+    "messages",
+    {
+      width: 960,
+      height: 650,
+    },
+  );
+  const scope = "example-org/example-app";
+  const url = "https://github.com/" + scope + "/issues/42";
+  access.limited = false;
+  access.board = {
+    value: singleBoard({
+      state: "ok",
+      notMeasured: [],
+      columns: [{ id: "free", title: "Free" }],
+      cards: ["draft", "issue"].map((kind) => ({
+        kind,
+        column: "free",
+        status: "planned",
+        statusWhy: "Open",
+        assignees: [],
+        restsOn: [],
+        prs: [],
+        task: {
+          id: kind,
+          title:
+            kind === "draft"
+              ? "Draft without an issue"
+              : "Check resumable uploads and progress indicators before releasing the desktop client",
+          openedAt: "2026-12-01T00:00:00Z",
+          closedAt: null,
+          ref: {
+            tracker: "github",
+            host: "github.com",
+            scope,
+            key: kind === "draft" ? "draft-1" : "42",
+            url: kind === "draft" ? "" : url,
+          },
+        },
+      })),
+    }),
+    fetchedAt: null,
+    atWork: [],
+    leases: false,
+    checked: true,
+  };
+  const run = rpc.getMockImplementation()!;
+  let attempts = 0;
+  rpc.mockImplementation(async (target, action) => {
+    if (action.kind !== "promote") return run(target, action);
+    if (++attempts === 1) throw new Error("Posting is temporarily unavailable.");
+    return "Posted to GitHub";
+  });
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await show(["chat"]);
+  await router.navigate({ href: "/channels/" + platformId + "?message=" + message });
+  const row = screen.getByRole("article").filter({ hasText: "The release candidate is ready" });
+  await expect.element(row).toHaveAttribute("data-chat-focused", "true");
+  await row.getByLabelText("Message actions").click();
+  const open = row.getByRole("button", { name: "Post to an issue" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Post to an issue" });
+  await expect.element(dialog.getByText(/The release candidate is ready/)).toBeVisible();
+  const picker = dialog.getByRole("combobox", { name: "Issue" });
+  await expect.element(picker).toBeVisible();
+  expect(picker.getByRole("option", { name: /Draft without/ }).elements()).toHaveLength(0);
+  expect(picker.element().getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  await expect.element(dialog.getByRole("button", { name: "Post comment" })).toBeDisabled();
+  await picker.selectOptions("issue");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(attempts).toBe(0);
+  await expect.element(open).toHaveFocus();
+  await open.click();
+  await picker.selectOptions("issue");
+  await page.viewport(340, 740);
+  const post = dialog.getByRole("button", { name: "Post comment" });
+  await vi.waitFor(() => {
+    expectInside(dialog.element(), windowRect(), "the issue dialog");
+    expectClickable(post.element(), "Post comment");
+    expect(picker.element().getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  });
+  await post.click();
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Posting is temporarily unavailable.");
+  await expect.element(picker).toHaveValue("issue");
+  await post.click();
+  await expect.element(row.getByRole("link", { name: /Posted to/ })).toHaveAttribute("href", url);
+  expect(rpc.mock.calls.flatMap(([, a]) => (a.kind === "promote" ? [a] : []))).toEqual(
+    Array.from({ length: 2 }, () => ({
+      kind: "promote",
+      id: message,
+      tracker: "github",
+      host: "github.com",
+      scope,
+      key: "42",
+      hubOrigin: location.origin,
+    })),
+  );
 });
 
 it("keeps the review result visible when Provider integrations are off", async () => {
@@ -835,7 +943,7 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
   expect(screen.getByText("Upload verification").elements()).toHaveLength(0);
   const actions = screen.getByLabelText("Message actions").first();
   await actions.click();
-  expect(screen.getByRole("button", { name: "Post to GitHub" }).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Post to an issue" }).elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "React with thumbs up" }).elements()).toHaveLength(0);
   expect(screen.getByText(/Only an explicit @mention/).elements()).toHaveLength(0);
   await actions.click();
