@@ -20,7 +20,7 @@ import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { threadOwner, threadWorkspace } from "./workspace.ts";
-import { readPlugins } from "./registry.ts";
+import { readPlugins, soloPluginRevision } from "./registry.ts";
 import {
   everyOwnName,
   forgetLaunch,
@@ -209,7 +209,8 @@ export const McpSessionRegistry = Effect.gen(function* () {
       const issued = yield* issue(request);
       if (isOutsideThread(request.threadId)) return issued;
       const session = issued.config;
-      const { company, plugins, unchecked } = yield* sessionPlugins(
+      const initial = soloPluginRevision();
+      const load = sessionPlugins(
         request.threadId,
         Effect.flatMap(ProjectionStoreV2, (store) => store.getThread(request.threadId)),
         session.environmentId,
@@ -228,9 +229,10 @@ export const McpSessionRegistry = Effect.gen(function* () {
           ).pipe(Effect.as({ company: true, plugins: [], unchecked: true })),
         ),
       );
+      const { company, plugins, unchecked } = yield* load;
       forgetLaunch(request.threadId);
       if (unchecked) markUnchecked(request.threadId);
-      const servers = plugins.map((plugin) => {
+      const serverFor = (plugin: ThreadPlugin) => {
         const url = new URL("/banneret/plugins/" + plugin.manifest.source, session.endpoint).href;
         const headers = {
           Authorization: session.authorizationHeader,
@@ -241,13 +243,28 @@ export const McpSessionRegistry = Effect.gen(function* () {
           claude: standingFor(request.threadId, plugin, { type: "http" as const, url, headers }),
           codex: standingFor(request.threadId, plugin, { url, http_headers: headers }),
         };
-      });
+      };
+      const servers = plugins.map(serverFor);
       const claude = Object.fromEntries(servers.map((s) => [s.name, s.claude]));
       return {
         config: {
           ...session,
           soloPlugins: {
             pluginClaude: claude,
+            ...(!company &&
+              !unchecked && {
+                liveSolo: {
+                  initial,
+                  revision: soloPluginRevision,
+                  read: Effect.map(load, (next) => {
+                    if (next.company || next.unchecked || isOutsideThread(request.threadId))
+                      return {};
+                    return Object.fromEntries(
+                      next.plugins.map(serverFor).map((s) => [s.name, s.claude]),
+                    );
+                  }),
+                },
+              }),
             pluginCodex: Object.fromEntries(servers.map((s) => ["mcp_servers." + s.name, s.codex])),
             pluginCursor: claude,
             pluginOpenCode: claude,

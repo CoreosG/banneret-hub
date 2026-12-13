@@ -1,6 +1,14 @@
+import type * as Effect from "effect/Effect";
+
 type HttpPluginServer = { type: "http"; url: string; headers: Record<string, string> };
 
 export interface SoloPluginServers {
+  /** Re-read local registrations between prompts, only for a personal workspace. */
+  readonly liveSolo?: {
+    readonly revision: () => number;
+    readonly initial: number;
+    readonly read: Effect.Effect<Record<string, HttpPluginServer>>;
+  };
   readonly pluginClaude?: Record<string, HttpPluginServer>;
   readonly pluginCodex?: Record<string, { url: string; http_headers: Record<string, string> }>;
   readonly pluginCursor?: Record<string, HttpPluginServer>;

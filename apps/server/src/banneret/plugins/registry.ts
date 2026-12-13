@@ -165,6 +165,10 @@ const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: Plugi
     });
 });
 
+// One inexpensive signal for live providers. Only successful local edits need a fresh lookup.
+let revision = 0;
+export const soloPluginRevision = () => revision;
+
 const change = (
   id: PluginTarget,
   update: (items: ReadonlyArray<Installation>) => ReadonlyArray<Installation> | TaskLeaseError,
@@ -179,6 +183,7 @@ const change = (
       const store = yield* secretStore;
       if (next.length) yield* store.set(key(id), new TextEncoder().encode(encodeInstalled(next)));
       else yield* store.remove(key(id));
+      revision += 1;
       return summary(next, yield* currentDate);
     }).pipe(Effect.mapError((e) => (isTaskError(e) ? e : storeFailure()))),
   );
