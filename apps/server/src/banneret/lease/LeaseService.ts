@@ -2278,12 +2278,16 @@ export const rpcHandlers = {
 };
 
 /**
- * Only a person's session confirms, edits, dismisses or restores memory. An agent's session, which the CLI
+ * Only a person manages plugins and memory. An agent's session, which the CLI
  * and MCP clients carry as a bot, is refused whatever scopes it holds.
  */
 const personOnly = (person: Effect.Effect<boolean>) => {
+  const pluginAccess = "Only a person at a confirmed device can manage or open plugins.";
   const guard =
-    <I, A, E, R>(handler: (input: I) => Effect.Effect<A, E, R>) =>
+    <I, A, E, R>(
+      handler: (input: I) => Effect.Effect<A, E, R>,
+      detail = "Only a person can confirm or change memory, from their own device.",
+    ) =>
     (input: I) =>
       Effect.flatMap(person, (ok): Effect.Effect<A, E | TaskLeaseError, R> =>
         ok
@@ -2291,14 +2295,15 @@ const personOnly = (person: Effect.Effect<boolean>) => {
           : Effect.fail(
               new TaskLeaseError({
                 reason: "unavailable",
-                detail: "Only the owner can make this change from a confirmed device.",
+                detail,
               }),
             ),
       );
   return {
-    "plugins.signIn": guard(rpcHandlers["plugins.signIn"]),
-    "plugins.add": guard(rpcHandlers["plugins.add"]),
-    "plugins.remove": guard(rpcHandlers["plugins.remove"]),
+    "plugins.view": guard(rpcHandlers["plugins.view"], pluginAccess),
+    "plugins.signIn": guard(rpcHandlers["plugins.signIn"], pluginAccess),
+    "plugins.add": guard(rpcHandlers["plugins.add"], pluginAccess),
+    "plugins.remove": guard(rpcHandlers["plugins.remove"], pluginAccess),
     "memory.review": guard(rpcHandlers["memory.review"]),
     "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
     "memory.setSetting": guard(rpcHandlers["memory.setSetting"]),
