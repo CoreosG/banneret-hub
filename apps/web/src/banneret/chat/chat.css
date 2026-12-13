@@ -216,6 +216,12 @@
 }
 [data-chat-picker] {
   position: absolute;
+  z-index: 1;
+  max-height: min(18rem, 45dvh);
+  max-width: 100%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
   bottom: 100%;
   left: 0;
   background: var(--popover);
@@ -223,6 +229,14 @@
   border-radius: 0.55rem;
   display: grid;
   padding: 0.35rem;
+}
+[data-chat-picker] button {
+  text-align: left;
+  border-radius: 0.35rem;
+}
+[data-chat-picker] button:is(:hover, :focus-visible) {
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 @media (max-width: 640px) {
   [data-chat-columns]:has([data-chat-thread]) [data-chat-column] {

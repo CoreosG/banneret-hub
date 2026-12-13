@@ -882,6 +882,55 @@ it("opens only when offered, reads the channel, posts, replies, edits and delete
   await expect.element(screen.getByRole("button", { name: /2 replies/ })).toBeVisible();
 });
 
+it("completes dotted mentions in the middle of a draft without posting", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { router, rpc, show, people } = await setupChannel(resources, "messages", {
+    width: 960,
+    height: 520,
+  });
+  const run = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (target, action) => {
+    if (action.kind === "members")
+      return {
+        items: Array.from({ length: 12 }, (_, i) => ({
+          ...people[0],
+          id: "person-" + i,
+          kind: "person",
+          login: i === 0 ? "first.last" : "teammate" + i,
+        })),
+        nextCursor: null,
+      };
+    return run(target, action);
+  });
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await show(["chat"]);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+  const input = screen.getByRole("textbox", { name: "Channel message" });
+  const suggestion = screen.getByRole("button", { name: "@first.last", exact: true });
+  await input.fill("Thanks @");
+  await expect.element(suggestion).toBeVisible();
+  expect(suggestion.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{Escape}");
+  await expect.element(suggestion).not.toBeInTheDocument();
+  await expect.element(input).toHaveFocus();
+  await expect.element(input).toHaveValue("Thanks @");
+  await input.fill("Thanks @first.");
+  await expect.element(suggestion).toBeVisible();
+  await suggestion.click();
+  await expect.element(input).toHaveValue("Thanks @first.last ");
+  await expect.element(input).toHaveFocus();
+  await input.fill("Thanks for checking.");
+  await input.click();
+  (input.element() as HTMLTextAreaElement).setSelectionRange(7, 7);
+  await userEvent.keyboard("@first.");
+  await expect.element(suggestion).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(input).toHaveValue("Thanks @first.last for checking.");
+  await userEvent.keyboard("again ");
+  await expect.element(input).toHaveValue("Thanks @first.last again for checking.");
+  expect(rpc.mock.calls.some(([, action]) => action.kind === "post")).toBe(false);
+});
+
 it("adds a channel member and approves a community join request", async () => {
   await using resources = new AsyncDisposableStack();
   const { router, origin, rpc, show, asLeo } = await setupChannel(resources, "membership");
