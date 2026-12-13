@@ -298,6 +298,44 @@ describe("LeaseService take", () => {
       }),
   );
 
+  it.effect("defers automatic race cleanup until the winning assignment is visible", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker);
+      const result = yield* service.take({ ...ref });
+      expect(result.outcome).toBe("incomplete");
+      expect(result.detail).toContain(OTHER);
+      expect(result.detail).toContain("Unassign me");
+      expect(result.status.actions.withdraw).toBe(true);
+      expect(tracker.assignees).toEqual([ME]);
+      expect(tracker.labels).toContain("claimed");
+      expect(tracker.writes.at(-1)).toBe(`comment release: lost_claim · @${OTHER}`);
+    }),
+  );
+
+  it.effect("never clears the assignment while the winner is still restoring theirs", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ assignees: [ME, "observer"], labels: ["claimed", "urgent"] });
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 3);
+      addComment(tracker, ME, `claim: ${ME}/hub`, 2);
+      const service = yield* leases(tracker);
+      const first = yield* service.withdraw(ref);
+      expect(first.outcome).toBe("incomplete");
+      expect(first.status.actions.withdraw).toBe(true);
+      expect(tracker.assignees).toEqual([ME, "observer"]);
+      expect((yield* failureOf(service.withdraw(ref))).reason).toBe("failed");
+      expect(tracker.assignees).toEqual([ME, "observer"]);
+      tracker.assignees.push(OTHER);
+      expect((yield* service.withdraw(ref)).outcome).toBe("withdrawn");
+      expect(tracker.assignees).toEqual(["observer", OTHER]);
+      expect(tracker.labels).toEqual(["claimed", "urgent"]);
+      expect(tracker.writes.filter((write) => write.startsWith("comment"))).toHaveLength(1);
+    }),
+  );
+
   it.effect("retries only the losing assignment when withdrawal was already recorded", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);
@@ -921,6 +959,70 @@ describe("LeaseService company lease settings", () => {
         detail: "You hold 2 tasks and the limit here is 2. Release one first.",
       });
       expect(tracker.writes).toEqual([]);
+    }),
+  );
+
+  it.effect("a withdrawn losing claim does not block the next task while unassignment waits", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      const first = yield* service.take(ref);
+      expect(first.status.actions.withdraw).toBe(true);
+      // The fixture serves one issue at a time. Keep the service and its lead reservations.
+      Object.assign(tracker, newTracker());
+      expect((yield* service.take({ ...ref, key: "8" })).outcome).toBe("taken");
+    }),
+  );
+
+  it.effect("a failed withdrawal comment still counts toward the task limit", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ refuseComments: /lost_claim/ });
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      const first = yield* service.take(ref);
+      expect(first.status.lease?.claimants).toContain(ME);
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
+    }),
+  );
+
+  it.effect("a repeated take cannot free the slot of an unreported claim", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+      const writes = tracker.writes.slice();
+      expect((yield* service.take(ref)).outcome).toBe("lost");
+      expect(tracker.writes).toEqual(writes);
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
+    }),
+  );
+
+  it.effect("a failed duplicate read cannot free the slot of a recent claim", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+      tracker.failDetails = 1;
+      yield* failureOf(service.take(ref));
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
+    }),
+  );
+
+  it.effect("an unsuccessful initial claim comment frees the slot for a different task", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ failComments: 1 });
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      yield* failureOf(service.take(ref));
+      expect((yield* service.take({ ...ref, key: "8" })).outcome).toBe("taken");
     }),
   );
 

@@ -104,7 +104,7 @@ import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import { forgetTaskLead, reserveTaskLead } from "./taskLeadLimit.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
-import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
+import { onlyAssignmentRemains, trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { OutsideClaimAuthority, requireSandboxAdmission } from "./SandboxAdmission.ts";
@@ -702,12 +702,55 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return yield* result(ref, "taken");
   });
 
+  // null clears an incomplete take and its label. A lost race must keep the label.
+  // Tracker updates replace the whole assignee list. A loser can otherwise erase
+  // a concurrent repair by the winner with a list read just before that repair.
+  const clearAssignment = Effect.fn("LeaseService.clearAssignment")(function* (
+    ref: TaskLeaseRef,
+    viewer: string,
+    winningClaim: string | null | undefined,
+  ) {
+    if (winningClaim === null) {
+      const claimLabel = yield* claimLabelOf(ref);
+      return yield* reconcile(ref, (current) => ({
+        assignees: withoutName(current.assignees, viewer),
+        labels: withoutName(current.labels, claimLabel),
+      }));
+    }
+    const delays =
+      Duration.toMillis(Duration.fromInputUnsafe(readBackDelay)) > 0 ? [0, 250, 750, 2000] : [0];
+    for (const delay of delays) {
+      if (delay) yield* Effect.sleep(delay);
+      const snapshot = yield* read(ref);
+      const currentViewer = yield* requireAvailable(snapshot);
+      const assignees = snapshot.detail.assignees.map(({ login }) => login);
+      if (!assignees.some((name) => same(name, viewer))) return;
+      const holder = snapshot.fold.lease?.holder;
+      if (
+        !same(currentViewer, viewer) ||
+        !snapshot.pendingUnassignment ||
+        snapshot.fold.claim?.id !== winningClaim ||
+        !holder
+      )
+        return yield* new TaskLeaseError({
+          reason: "refused",
+          detail: "The claim changed. Check the task again.",
+        });
+      if (!assignees.some((name) => same(name, holder))) continue;
+      return yield* issues.update({ ...ref, assignees: withoutName(assignees, viewer) });
+    }
+    return yield* new TaskLeaseError({
+      reason: "failed",
+      detail: "The tracker has not confirmed the winner’s assignment yet.",
+    });
+  });
+
   /** Withdraw the viewer's standing claim with a system reason, then unassign them. */
   const withdrawClaim = Effect.fn("LeaseService.withdrawClaim")(function* (
     ref: TaskLeaseRef,
     viewer: string,
     line: string,
-    keepClaimedLabel: boolean,
+    winningClaim: string | null | undefined,
     outcome: "lost" | "withdrawn",
     detail?: string,
   ) {
@@ -723,19 +766,15 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       }
       return yield* new TaskLeaseError({ reason: "failed", detail: posted });
     }
-    const claimLabel = yield* claimLabelOf(ref);
-    const unassigned = yield* attempt(
-      reconcile(ref, (current) => ({
-        assignees: withoutName(current.assignees, viewer),
-        labels: keepClaimedLabel ? current.labels : withoutName(current.labels, claimLabel),
-      })),
-    );
+    const unassigned = yield* attempt(clearAssignment(ref, viewer, winningClaim));
     if (unassigned !== null) {
-      return yield* result(
-        ref,
-        "incomplete",
-        `The claim is withdrawn, but unassigning you failed: ${unassigned} Retry to remove your assignment.`,
-      );
+      const answer = yield* result(ref, "incomplete");
+      return {
+        ...answer,
+        detail: onlyAssignmentRemains(answer)
+          ? `${answer.status.lease?.holder} holds the task. ${unassigned} Choose “Unassign me” to retry.`
+          : `The claim is withdrawn, but unassigning you failed: ${unassigned} Check the task again.`,
+      };
     }
     return yield* result(ref, outcome, detail);
   });
@@ -801,9 +840,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           yield* reserveTaskLead(enrolment, yield* workflowOf(ref), ref);
           const requestId = NodeCrypto.randomUUID();
           yield* comment(ref, formatTakeoverComment(viewer, requestId)).pipe(
+            Effect.andThen(() => relay.signedTakeover(trackerRef(ref), requestId)),
+            Effect.tapError(() => forgetTaskLead(enrolment, ref)),
             Effect.mapError(failed),
           );
-          yield* relay.signedTakeover(trackerRef(ref), requestId).pipe(Effect.mapError(failed));
           const after = yield* result(ref, "takeover_pending").pipe(Effect.result);
           if (after._tag === "Success")
             return {
@@ -868,7 +908,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           snapshot.foldComments.some(
             (comment) => comment.id === snapshot.fold.claim?.id && comment.body === body,
           );
-        yield* comment(ref, body).pipe(Effect.mapError(failed));
+        yield* comment(ref, body).pipe(
+          Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+          Effect.mapError(failed),
+        );
         const assigned = yield* attempt(assignHolder(ref, viewer));
         if (assigned !== null) {
           const observed = yield* Effect.result(read(ref));
@@ -939,18 +982,22 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           ref,
           viewer,
           formatWithdrawLine("lost_claim", `@${winner}`),
-          true,
+          after.fold.claim?.id,
           "lost",
           `${winner} took it first.`,
         );
       }).pipe(
-        // A take that left no claim behind frees its place under the limit.
-        Effect.tap(({ outcome }) =>
-          outcome === "lost" || outcome === "withdrawn"
+        // A duplicate take also returns "lost" when the viewer already holds the task.
+        // A failed read proves nothing about an earlier claim, so only undo a failed
+        // initial comment above or a confirmed withdrawal here.
+        Effect.tap((answer) => {
+          const { lease, viewer } = answer.status;
+          const lostToAnother =
+            answer.outcome === "lost" && lease && viewer && !same(lease.holder, viewer);
+          return lostToAnother || answer.outcome === "withdrawn" || onlyAssignmentRemains(answer)
             ? forgetTaskLead(enrolment, ref)
-            : Effect.void,
-        ),
-        Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+            : Effect.void;
+        }),
       ),
     );
   };
@@ -1061,7 +1108,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             ref,
             viewer,
             formatWithdrawLine("take_failed"),
-            claimants.length > 1,
+            null,
             "withdrawn",
           );
         }
@@ -1070,7 +1117,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             ref,
             viewer,
             formatWithdrawLine("lost_claim", `@${claimants[0] ?? ""}`),
-            true,
+            before.fold.claim?.id,
             "withdrawn",
           );
         }
@@ -1079,13 +1126,8 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           before.pendingUnassignment ||
           (lease !== null && lease.state === "incomplete" && same(lease.holder, viewer))
         ) {
-          const claimLabel = before.pendingUnassignment ? null : yield* claimLabelOf(ref);
           const cleared = yield* attempt(
-            reconcile(ref, (current) => ({
-              assignees: withoutName(current.assignees, viewer),
-              labels:
-                claimLabel === null ? current.labels : withoutName(current.labels, claimLabel),
-            })),
+            clearAssignment(ref, viewer, before.pendingUnassignment ? before.fold.claim?.id : null),
           );
           if (cleared !== null) {
             return yield* new TaskLeaseError({ reason: "failed", detail: cleared });
@@ -1289,8 +1331,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     finish: (ref) => finishOrRelease(ref, finish),
     withdraw: (ref) =>
       orderLeaseWrites(ref, withdraw(ref)).pipe(
-        Effect.tap(({ outcome }) =>
-          outcome === "withdrawn" ? forgetTaskLead(enrolment, ref) : Effect.void,
+        Effect.tap((answer) =>
+          answer.outcome === "withdrawn" || onlyAssignmentRemains(answer)
+            ? forgetTaskLead(enrolment, ref)
+            : Effect.void,
         ),
       ),
     projectStatuses,

@@ -122,6 +122,18 @@ export const dropThreadLease = Effect.fn("ThreadLeaseOwnership.drop")(function* 
 /** A claim error other than `failed` says the claim did not happen. */
 const claimDidNotHappen = (error: unknown) => isTaskLeaseError(error) && error.reason !== "failed";
 
+/** The viewer has withdrawn and only the tracker assignment needs cleanup.
+ * A failed withdrawal comment still leaves them among the claimants. */
+export function onlyAssignmentRemains({ outcome, status }: TaskLeaseResult) {
+  if (outcome !== "incomplete" || !status.actions.withdraw || !status.viewer || !status.lease)
+    return false;
+  const viewer = status.viewer.toLowerCase();
+  return (
+    status.lease.holder.toLowerCase() !== viewer &&
+    !status.lease.claimants.some((login) => login.toLowerCase() === viewer)
+  );
+}
+
 export const trackThreadTake = Effect.fn("ThreadLeaseOwnership.trackTake")(function* <E, R>(
   ref: LeasedTask,
   threadId: ThreadId,
@@ -131,7 +143,8 @@ export const trackThreadTake = Effect.fn("ThreadLeaseOwnership.trackTake")(funct
   const result = yield* take.pipe(
     Effect.tapError((error) => (claimDidNotHappen(error) ? undo : Effect.void)),
   );
-  if (result.outcome === "lost" || result.outcome === "withdrawn") yield* undo;
+  if (result.outcome === "lost" || result.outcome === "withdrawn" || onlyAssignmentRemains(result))
+    yield* undo;
   return result;
 });
 
@@ -142,7 +155,11 @@ export const trackThreadRelease = <E, R>(
   withThreadLeaseLock(
     Effect.gen(function* () {
       const result = yield* release;
-      if (result.outcome === "released" || result.outcome === "withdrawn")
+      if (
+        result.outcome === "released" ||
+        result.outcome === "withdrawn" ||
+        onlyAssignmentRemains(result)
+      )
         yield* dropThreadLease(ref);
       return result;
     }),
