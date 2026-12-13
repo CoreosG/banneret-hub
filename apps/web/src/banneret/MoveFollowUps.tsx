@@ -129,6 +129,7 @@ export interface PausedTask {
   /** Recreating it on the new machine did not work; it stays paused here. */
   readonly failed?: boolean;
   readonly createdThere?: boolean;
+  readonly gate?: "review" | "unavailable" | undefined;
   readonly busy?: boolean;
 }
 
@@ -159,6 +160,13 @@ export function PausedAfterMove({
               <span className="text-muted-foreground text-xs">
                 {task.schedule} · sends to {thread}
               </span>
+              {task.gate && !task.createdThere ? (
+                <span className="text-muted-foreground text-xs">
+                  {task.gate === "review"
+                    ? "The copy starts paused. Review the gate script in Settings → Scheduled tasks before enabling it."
+                    : `Can't confirm gate script support on ${machine}. Connect or update that machine to copy this task.`}
+                </span>
+              ) : null}
               {task.createdThere && !task.busy ? (
                 <span role="status" className="text-muted-foreground text-xs">
                   Created on {machine}. Delete the old copy here.
@@ -166,19 +174,21 @@ export function PausedAfterMove({
               ) : null}
               {task.failed ? (
                 <span role="alert" className="text-destructive text-xs">
-                  Couldn't create it on {machine}. The task is still paused here.
+                  {task.gate
+                    ? `Couldn't verify the paused copy on ${machine}. Check Scheduled tasks there. The original is still paused here.`
+                    : `Couldn't create it on ${machine}. The task is still paused here.`}
                 </span>
               ) : null}
             </span>
-            <span className="flex shrink-0 items-center gap-2">
-              {!task.createdThere && (
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {!task.createdThere && task.gate !== "unavailable" && (
                 <Button
                   size="xs"
                   variant="outline"
                   disabled={task.busy}
                   onClick={() => onRecreate(task.id)}
                 >
-                  Recreate on {machine}
+                  {task.gate ? "Copy to" : "Recreate on"} {machine}
                 </Button>
               )}
               <Button

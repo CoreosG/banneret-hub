@@ -47,3 +47,22 @@ it("disables both actions while the request is pending", async () => {
   await expect.element(screen.getByRole("button", { name: "Recreate on Laptop" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Delete task" })).toBeDisabled();
 });
+
+it("explains how to review a gated task before enabling it", async () => {
+  const view = await mount({ gate: "review" });
+  await using screen = view.screen;
+  await expect.element(screen.getByText(/Review the gate script/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Copy to Laptop" }));
+  expect(view.onRecreate).toHaveBeenCalledExactlyOnceWith("daily");
+});
+
+it("keeps the old task when gate support cannot be confirmed", async () => {
+  const view = await mount({ gate: "unavailable" });
+  await using screen = view.screen;
+  await expect
+    .element(screen.getByText(/Can't confirm gate script support on Laptop/))
+    .toBeVisible();
+  expect(screen.getByRole("button", { name: /Copy to|Recreate/ }).elements()).toHaveLength(0);
+  expect(view.onRecreate).not.toHaveBeenCalled();
+  expect(view.onDelete).not.toHaveBeenCalled();
+});

@@ -49,16 +49,18 @@ export const movedThread = (shell: Shell): MovedThread | null =>
 export const tasksLeftBehind = (tasks: ReadonlyArray<ScheduledTask>, thread: ThreadId) =>
   tasks.filter((task) => task.threadId === thread && task.schedule.type !== "webhook");
 
-/** The same task, sending to the thread where it continues. Null for a webhook task. */
+/** The same task, sending to the thread where it continues. Never turn a gated task into an unconditional one. */
 export function recreatedTask(
   task: ScheduledTask,
   destination: {
     readonly handoffId: string;
+    readonly supportsGateScripts?: boolean;
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
   },
 ): ScheduledTaskUpsertInput | null {
-  if (task.schedule.type === "webhook") return null;
+  if (task.schedule.type === "webhook" || (task.gateScript && !destination.supportsGateScripts))
+    return null;
   // A lost response or a failed cleanup can lead to a retry after reload.
   // The server reuses the task for a command id. Hash to bound its size across repeated moves.
   const key = JSON.stringify([destination.handoffId, destination.threadId, task.id]);
@@ -66,7 +68,9 @@ export function recreatedTask(
     commandId: CommandId.make("move-task-" + bytesToHex(sha256(new TextEncoder().encode(key)))),
     title: task.title,
     prompt: task.prompt,
-    enabled: true,
+    // A script written for the old folder needs review in its new location.
+    enabled: !task.gateScript,
+    ...(task.gateScript ? { gateScript: task.gateScript } : {}),
     schedule: task.schedule,
     projectId: destination.projectId,
     threadId: destination.threadId,

@@ -11,6 +11,7 @@ import { scheduleLabel } from "../components/settings/scheduledTasksSettings.log
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings } from "../hooks/useSettings";
 import { readThreadShell, useThreadShells } from "../state/entities";
+import { useEnvironment } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -69,6 +70,9 @@ function ThreadTasks({
   readonly tasks: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
 }) {
+  const destination = useEnvironment(thread.to.environmentId);
+  const supportsGateScripts =
+    destination?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const create = useAtomCommand(serverEnvironment.upsertScheduledTask, { reportFailure: false });
   const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, { reportFailure: false });
@@ -106,15 +110,27 @@ function ThreadTasks({
         ? null
         : recreatedTask(task, {
             handoffId: thread.handoffId,
+            supportsGateScripts,
             projectId: there.projectId,
             threadId: thread.to.threadId,
           });
     const created = input ? await create({ environmentId: thread.to.environmentId, input }) : null;
-    if (created?._tag !== "Success") {
+    if (
+      created?._tag !== "Success" ||
+      (task.gateScript &&
+        (created.value.task.gateScript !== task.gateScript || created.value.task.enabled))
+    ) {
       mark(setFailed, task.id, true);
       return;
     }
     // Made there: the one here goes, so it is not made twice.
+    if (task.gateScript) {
+      toastManager.add({
+        type: "success",
+        title: `“${task.title}” is paused on ${thread.to.label}`,
+        description: "Review the gate script in Settings → Scheduled tasks before enabling it.",
+      });
+    }
     mark(setCreatedThere, task.id, true);
     await deleteHere(task);
   };
@@ -137,6 +153,7 @@ function ThreadTasks({
         name: task.title,
         schedule: scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt),
         failed: failed.has(task.id),
+        gate: task.gateScript ? (supportsGateScripts ? "review" : "unavailable") : undefined,
         createdThere: createdThere.has(task.id),
         busy: busy.has(task.id),
       }))}
