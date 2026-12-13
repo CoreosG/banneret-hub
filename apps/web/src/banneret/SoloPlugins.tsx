@@ -1,10 +1,11 @@
+import { pluginAddressError } from "./pluginAddress";
 import { useFeature } from "./featuresStore";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { PluginTarget, EnvironmentId } from "@t3tools/contracts";
+import { type PluginTarget, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -30,10 +31,25 @@ const remove = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "plugins.remove",
 });
 
+const capabilityNames = new Map([
+  ["tasks", "Tasks"],
+  ["skills", "Skills"],
+  ["chat", "Chat"],
+  ["search", "Search"],
+  ["memory", "Memory"],
+  ["health", "Health checks"],
+]);
+
+function showNotice(node: HTMLParagraphElement | null) {
+  node?.scrollIntoView({ block: "nearest" });
+}
+
 function Plugins({
+  reload,
   workspaceId,
   environmentId,
 }: {
+  reload: () => void;
   workspaceId: PluginTarget;
   environmentId: EnvironmentId;
 }) {
@@ -51,7 +67,18 @@ function Plugins({
   >([]);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(true);
+  const [pending, setPending] = useState<"load" | "add" | "remove" | null>("load");
+  const busy = pending !== null;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const id = useId();
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const [invalid, setInvalid] = useState<"plugin" | "manifest" | null>(null);
+  function clearFeedback() {
+    setInvalid(null);
+    setError("");
+    setVersionRefused(false);
+    setNotice("");
+  }
   const [error, setError] = useState("");
   const [versionRefused, setVersionRefused] = useState(false);
   const endpoint = useRef<HTMLInputElement>(null);
@@ -64,13 +91,13 @@ function Plugins({
       (result) => {
         if (!active) return;
         if (result._tag === "Success") setPlugins(result.value);
-        else setError("Could not load plugins.");
-        setBusy(false);
+        else setLoadFailed(true);
+        setPending(null);
       },
       () => {
         if (active) {
-          setError("Could not reach this machine.");
-          setBusy(false);
+          setLoadFailed(true);
+          setPending(null);
         }
       },
     );
@@ -80,15 +107,21 @@ function Plugins({
   }, [environmentId, workspaceId]);
   async function save(source?: string) {
     if (busy || !writable) return;
-    setNotice("");
-    if (!source && !endpoint.current?.value.trim()) {
-      setError("Enter the MCP endpoint for this plugin.");
-      endpoint.current?.focus();
-      return;
+    clearFeedback();
+    if (!source) {
+      for (const field of ["plugin", "manifest"] as const) {
+        const input = field === "plugin" ? endpoint.current : manifest.current;
+        const message = pluginAddressError(input?.value ?? "", field);
+        if (message) {
+          if (field === "manifest" && advanced.current) advanced.current.open = true;
+          setError(message);
+          setInvalid(field);
+          input?.focus();
+          return;
+        }
+      }
     }
-    setBusy(true);
-    setError("");
-    setVersionRefused(false);
+    setPending(source ? "remove" : "add");
     try {
       const result = source
         ? await runAtomCommand(appAtomRegistry, remove, {
@@ -109,6 +142,7 @@ function Plugins({
         setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
         setConfirmRemove(null);
         if (!source) {
+          if (advanced.current) advanced.current.open = false;
           if (endpoint.current) endpoint.current.value = "";
           if (manifest.current) manifest.current.value = "";
         }
@@ -134,9 +168,20 @@ function Plugins({
     } catch {
       setError("Could not reach this machine.");
     }
-    if (token.current) token.current.value = "";
-    setBusy(false);
+    if (!source && token.current) token.current.value = "";
+    setPending(null);
   }
+  if (loadFailed)
+    return (
+      <div className="grid gap-2 text-sm">
+        <p role="alert">
+          Could not load plugins on this machine. Check the connection and try again.
+        </p>
+        <Button type="button" variant="outline" onClick={reload}>
+          Retry
+        </Button>
+      </div>
+    );
   return (
     <fieldset
       disabled={!writable || busy}
@@ -152,18 +197,30 @@ function Plugins({
         }
       }}
     >
-      <legend className="font-semibold">Solo plugins</legend>
+      <legend className="font-semibold">Workspace plugins</legend>
       <p className="text-muted-foreground">Changes apply immediately to this workspace only.</p>
       {!writable && <p role="status">You have read-only access on this machine.</p>}
-      {busy && <p role="status">Loading plugins…</p>}
-      {!busy && !plugins.length && !error && <p>No plugins installed.</p>}
-      {notice && <p role="status">{notice}</p>}
+      {pending === "load" && <p role="status">Loading plugins…</p>}
+
+      {notice && (
+        <p role="status" className="rounded-md bg-success/10 p-2" ref={showNotice}>
+          {notice}
+        </p>
+      )}
       {plugins.map((p) => (
         <div key={p.source} className="grid min-w-0 gap-1 rounded-lg border p-3">
           <strong>{p.source}</strong>
-          {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null} {p.description}
-          <p>
-            {p.capabilities.join(", ")} · {p.auth}
+          {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null}
+          {p.description.toLowerCase() !== p.source.toLowerCase() && <p>{p.description}</p>}
+          <div className="flex flex-wrap gap-1">
+            {Array.from(new Set(p.capabilities)).map((c) => (
+              <span className="rounded-md bg-muted px-2 py-1 text-xs" key={c}>
+                {capabilityNames.get(c) ?? c}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {p.auth === "per-user-token" ? "Personal access token" : "Service account"}
           </p>
           {p.versionStatus ? (
             <PluginVersionNote
@@ -172,64 +229,95 @@ function Plugins({
               serverSentence={p.warning ?? ""}
             />
           ) : null}
-          {confirmRemove === p.source ? (
-            <div className="flex flex-wrap gap-2">
+          {writable &&
+            (confirmRemove === p.source ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => void save(p.source)}
+                >
+                  {pending === "remove" ? "Removing…" : "Confirm removal"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setConfirmRemove(null)}
+                >
+                  Keep plugin
+                </Button>
+              </div>
+            ) : (
               <Button
                 type="button"
-                size="sm"
-                variant="destructive"
-                onClick={() => void save(p.source)}
-              >
-                Confirm removal
-              </Button>
-              <Button
-                type="button"
+                className="w-fit"
                 size="sm"
                 variant="outline"
-                onClick={() => setConfirmRemove(null)}
+                aria-label={`Remove ${p.source}`}
+                onClick={() => {
+                  clearFeedback();
+                  setConfirmRemove(p.source);
+                }}
               >
-                Keep plugin
+                Remove
               </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              className="w-fit"
-              size="sm"
-              variant="outline"
-              aria-label={`Remove ${p.source}`}
-              onClick={() => setConfirmRemove(p.source)}
-            >
-              Remove
-            </Button>
-          )}
+            ))}
         </div>
       ))}
-      <label className="grid min-w-0 gap-1.5">
-        MCP endpoint
-        <Input ref={endpoint} placeholder="http://127.0.0.1:8787/mcp" />
-      </label>
-      <p className="text-xs text-muted-foreground">
-        Use HTTPS or a local server. Leave the manifest blank to use plugin.json beside the
-        endpoint.
-      </p>
-      <label className="grid min-w-0 gap-1.5">
-        Manifest URL (optional)
-        <Input ref={manifest} placeholder="Optional" />
-      </label>
-      <label className="grid min-w-0 gap-1.5">
-        Access token (if required)
-        <Input ref={token} type="password" autoComplete="new-password" />
-      </label>
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
+      {writable && pending !== "load" && (
+        <div className="grid min-w-0 gap-3 rounded-xl border p-3" onInput={clearFeedback}>
+          <label className="grid min-w-0 gap-1.5 font-medium">
+            Plugin link
+            <Input
+              ref={endpoint}
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={invalid === "plugin"}
+              aria-describedby={invalid === "plugin" ? id : undefined}
+              placeholder="https://example.com/mcp"
+            />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Paste the MCP endpoint from your plugin provider. Use HTTPS or a local server.
+          </p>
+          <details ref={advanced} className="min-w-0">
+            <summary className="cursor-pointer font-medium">Token and options</summary>
+            <div className="grid min-w-0 gap-3 pt-3">
+              <label className="grid min-w-0 gap-1.5">
+                Access token (if required)
+                <Input ref={token} type="password" autoComplete="new-password" />
+              </label>
+              <label className="grid min-w-0 gap-1.5">
+                Manifest URL (optional)
+                <Input
+                  ref={manifest}
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={invalid === "manifest"}
+                  aria-describedby={invalid === "manifest" ? id : undefined}
+                  placeholder="https://example.com/plugin.json"
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Leave blank to look for plugin.json beside the endpoint.
+              </p>
+            </div>
+          </details>
+          {error && (
+            <p id={id} className="text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+          {versionRefused ? <PluginVersionRefusedError /> : null}
+          <Button type="button" onClick={() => void save()}>
+            {pending === "add" ? "Adding plugin…" : "Add plugin"}
+          </Button>
+        </div>
       )}
-      {versionRefused ? <PluginVersionRefusedError /> : null}
-      <Button type="button" onClick={() => void save()}>
-        Add a plugin by URL
-      </Button>
     </fieldset>
   );
 }
@@ -245,9 +333,11 @@ export function SoloPlugins({ workspaceId }: { workspaceId: PluginTarget }) {
 
 function SoloPluginSettings({ workspaceId }: { workspaceId: PluginTarget }) {
   const environmentId = usePrimaryEnvironmentId();
+  const [retry, setRetry] = useState(0);
   return environmentId ? (
     <Plugins
-      key={JSON.stringify([environmentId, workspaceId])}
+      key={JSON.stringify([environmentId, workspaceId, retry])}
+      reload={() => setRetry((n) => n + 1)}
       environmentId={environmentId}
       workspaceId={workspaceId}
     />

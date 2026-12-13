@@ -335,8 +335,15 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
       ),
     ).toBe(true);
     expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
-      "existing capability owner",
+      'The plugin "pulse" is already installed in this workspace.',
     );
+    served = { ...health, source: "other", contractVersion: 1 };
+    expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
+      'The plugin "pulse" already provides health',
+    );
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: personal })).toMatchObject([
+      { source: "pulse" },
+    ]);
     expect(
       yield* pluginHandlers["plugins.remove"]({ workspaceId: personal, source: "pulse" }),
     ).toEqual([]);

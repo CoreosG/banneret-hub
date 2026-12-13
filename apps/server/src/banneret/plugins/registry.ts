@@ -164,17 +164,15 @@ const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: Plugi
 
 const change = (
   id: PluginTarget,
-  update: (items: ReadonlyArray<Installation>) => ReadonlyArray<Installation>,
+  update: (items: ReadonlyArray<Installation>) => ReadonlyArray<Installation> | TaskLeaseError,
 ) =>
   lock.withPermits(1)(
     Effect.gen(function* () {
       yield* checkPluginFeature(id);
       yield* checkWorkspace(id);
       const current = yield* readInstalled(id);
-      const next = yield* Effect.try({
-        try: () => update(current),
-        catch: () => failure("Remove the existing capability owner first."),
-      });
+      const next = update(current);
+      if ("_tag" in next) return yield* next;
       const store = yield* secretStore;
       if (next.length) yield* store.set(key(id), new TextEncoder().encode(encodeInstalled(next)));
       else yield* store.remove(key(id));
@@ -229,14 +227,21 @@ export const pluginHandlers = {
     if ((manifest.auth === "per-user-token" && !token) || /[\r\n]/.test(token))
       return yield* failure("Enter a valid plugin token.");
     return yield* change(input.workspaceId, (items) => {
-      if (
-        items.some(
-          (p) =>
-            p.manifest.source === manifest.source ||
-            p.manifest.capabilities.some((c) => manifest.capabilities.includes(c)),
-        )
-      )
-        throw new Error();
+      if (items.some((p) => p.manifest.source === manifest.source))
+        return failure(
+          'The plugin "' + manifest.source + '" is already installed in this workspace.',
+        );
+      for (const item of items) {
+        const overlap = item.manifest.capabilities.find((c) => manifest.capabilities.includes(c));
+        if (overlap)
+          return failure(
+            'The plugin "' +
+              item.manifest.source +
+              '" already provides ' +
+              overlap +
+              ". Remove it first if you want to switch providers.",
+          );
+      }
       return [...items, { endpoint, manifest, token }];
     });
   }),
