@@ -146,6 +146,30 @@ it("runs Review my workflow in Default without addressing a company", async () =
   expect(screen.router?.state.location.pathname).toBe("/machine/default-main");
 });
 
+it("explains the machine memory setting when the Default review cannot run", async () => {
+  show(null);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  respond
+    .mockReset()
+    .mockImplementation(async (_, __, { input }) =>
+      input.action === "get"
+        ? { _tag: "Success", value: { main: "local-main", projects: {} } }
+        : { _tag: "Failure" },
+    );
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(<PaletteItem />);
+  await screen.getByRole("button", { name: "Review my workflow" }).click();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description: expect.stringMatching(/memory.*machine.*Settings/),
+      }),
+    ),
+  );
+  expect(runs()).toHaveLength(1);
+});
+
 it("explains how to choose a main orchestrator and offers nothing in a Solo workspace", async () => {
   respond.mockReset();
   respond.mockResolvedValue({ _tag: "Success", value: { main: null, projects: {} } });

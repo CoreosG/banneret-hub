@@ -3,6 +3,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import {
   isWorkflowPhrase,
   WORKFLOW_HINT,
+  WORKFLOW_RUN_ERROR,
   workflowAction,
   workflowReviewOffered,
 } from "./WorkflowReview";
@@ -71,7 +72,7 @@ export function openMemoryCommand(
     void workflowAction(routeThreadRef, "run").catch(() =>
       toastManager.add({
         type: "error",
-        title: "Run workflow review in your private main orchestrator chat.",
+        ...WORKFLOW_RUN_ERROR,
       }),
     );
   } else if (match) setMemoryCard(routeThreadRef, match[1]?.trim() ?? "");

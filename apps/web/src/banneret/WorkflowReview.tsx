@@ -31,6 +31,11 @@ const needs = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 export const isWorkflowPhrase = (prompt: string) =>
   /^review\s+my\s+workflow\s*[.!?]*$/i.test(prompt.trim());
+export const WORKFLOW_RUN_ERROR = {
+  title: "Could not run the workflow review.",
+  description:
+    "Check that Banneret memory is on for this machine in Settings and that this chat is your private main orchestrator.",
+};
 export const WORKFLOW_HINT = {
   title: "Workflow review runs in your main orchestrator chat",
   description: "Open that chat and choose Review my workflow, or use the command palette.",
