@@ -1,10 +1,10 @@
 import { ClaudeChoices } from "./WorkspaceAccount";
-import type { SignInAction, SourceSignIn } from "@t3tools/contracts";
+import { EnvironmentId, type SignInAction, type SourceSignIn } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import { PluginCards, SignInPrompts, SignInSettingsList } from "./SourceSignIns";
+import { PluginCards, SignInPrompts, SignInSettingsList, WorkspacePlugins } from "./SourceSignIns";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, forEachViewport, windowRect } from "./test/viewports";
 import "~/index.css";
@@ -59,6 +59,27 @@ const OWN_COPIES: readonly SourceSignIn[] = [
   }),
   row({ sourceId: "wiki", state: "signed_out", ownCopy: { settings: "Claude", off: false } }),
 ];
+
+const follow = vi.hoisted(() => vi.fn<() => () => void>());
+vi.mock(import("./relayFeedStore"), async (original) => ({
+  ...(await original()),
+  watchFeed: follow,
+}));
+
+it("follows an inactive company's integrations while Manage workspaces is open", async () => {
+  const stop = vi.fn();
+  follow.mockReturnValue(stop);
+  const target = {
+    environmentId: EnvironmentId.make("local"),
+    relayOrigin: "https://relay.example.test",
+  };
+  {
+    await using _view = await render(<WorkspacePlugins {...target} />);
+    expect(follow).toHaveBeenCalledWith(target);
+    expect(follow.mock.calls.length - stop.mock.calls.length).toBe(1);
+  }
+  expect(stop.mock.calls.length).toBe(follow.mock.calls.length);
+});
 
 describe("company sign-ins", () => {
   it("requires an explicit share and passes only the verified selection to the machine", async () => {

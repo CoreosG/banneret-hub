@@ -1,6 +1,6 @@
 import { T } from "gt-react";
 import { readLocalApi } from "../localApi";
-import { useEnvironmentFeed } from "./relayFeedStore";
+import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: this machine's sign-ins to company servers, in Settings and in a thread that needs one.
 // The machine holds the sign-in. This page sends a pasted token or address once and never gets one back.
@@ -25,7 +25,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { SettingsSection } from "../components/settings/settingsLayout";
@@ -562,6 +562,8 @@ export function WorkspacePlugins({
   environmentId: EnvironmentId;
   relayOrigin: string;
 }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hold a relay subscription while the dialog shows a company, even without an active tab after choosing Later
+  useEffect(() => watchFeed({ environmentId, relayOrigin }), [environmentId, relayOrigin]);
   const state = useEnvironmentFeed({ environmentId, relayOrigin });
   const entries = state.workspacePlugins ?? [];
   const chat = state.elsewhere?.chat;
