@@ -228,22 +228,11 @@ export function WorkTab(props: {
   const nothing =
     work.needs.length +
       work.live.length +
-      work.closed.length +
       work.agents.length +
       work.projects.length +
       work.prs.length +
       (props.chat?.chats.length ?? 0) ===
     0;
-  if (nothing)
-    return (
-      <p
-        data-testid="work-empty"
-        className="px-6 py-14 text-center text-muted-foreground text-sm leading-4.5"
-      >
-        Nothing started yet. Tell this orchestrator what to do, and its agents, open items and pull
-        requests will appear here.
-      </p>
-    );
   const sourceWord = (row: NeedsRow) =>
     row.source.kind === "elsewhere"
       ? `on ${row.source.machine}`
@@ -254,6 +243,22 @@ export function WorkTab(props: {
           : null;
   return (
     <>
+      {work.openState === "error" ? (
+        <p role="status" className="px-2 py-2 text-muted-foreground text-xs">
+          Couldn’t refresh open items. Retrying automatically.
+        </p>
+      ) : nothing && work.openState === "loading" ? (
+        <p role="status" className="px-2 py-2 text-muted-foreground text-xs">
+          Loading open items…
+        </p>
+      ) : nothing ? (
+        <p
+          data-testid="work-empty"
+          className="px-6 py-6 text-center text-muted-foreground text-sm leading-4.5"
+        >
+          No active work. Ask this orchestrator to track an item or delegate a task.
+        </p>
+      ) : null}
       {work.needs.length > 0 ? (
         <SurfaceSection
           {...section("needs")}
@@ -300,7 +305,7 @@ export function WorkTab(props: {
           })}
         </SurfaceSection>
       ) : null}
-      {work.live.length + work.closed.length > 0 ? (
+      {work.live.length > 0 ? (
         <SurfaceSection
           {...section("items")}
           title="Open items"
@@ -326,30 +331,6 @@ export function WorkTab(props: {
               act={work.act}
             />
           ))}
-          {
-            // Closed items are read when the group is first opened, not with every poll.
-            <details
-              className="mt-1"
-              onToggle={(event) => {
-                if (event.currentTarget.open && !work.closedLoaded) void work.loadClosed();
-              }}
-            >
-              <summary className="cursor-pointer px-2 py-1 font-medium text-muted-foreground text-xs">
-                Closed
-                {work.closedLoaded || work.closed.length > 0 ? ` · ${work.closed.length}` : ""}
-              </summary>
-              {work.closed.map((item) => (
-                <SourcedOpenItemCard
-                  key={item.id}
-                  environmentId={props.thread.environmentId}
-                  item={item}
-                  detail={work.details[item.id]}
-                  onOpen={work.open}
-                  act={work.act}
-                />
-              ))}
-            </details>
-          }
         </SurfaceSection>
       ) : null}
       {work.agents.length > 0 ? (
@@ -462,6 +443,41 @@ export function WorkTab(props: {
           />
         </SurfaceSection>
       ) : null}
+      <details
+        className="border-t border-border/60 px-2 pb-1"
+        onToggle={(event) => {
+          if (event.currentTarget.open) void work.loadClosed();
+        }}
+      >
+        <summary className="cursor-pointer py-2 font-medium text-muted-foreground text-xs hover:text-foreground">
+          Closed items
+          {work.closed.length > 0 ? ` · ${work.closed.length}` : ""}
+        </summary>
+        {work.closedState === "error" ? (
+          <div role="alert" className="flex items-center justify-between gap-2 text-xs">
+            Couldn’t load closed items.
+            <Button size="sm" variant="outline" onClick={() => void work.loadClosed()}>
+              Retry
+            </Button>
+          </div>
+        ) : work.closedState === "loading" ? (
+          <p role="status" className="text-muted-foreground text-xs">
+            Loading closed items…
+          </p>
+        ) : work.closedState === "ready" && work.closed.length === 0 ? (
+          <p className="text-muted-foreground text-xs">No closed items yet.</p>
+        ) : null}
+        {work.closed.map((item) => (
+          <SourcedOpenItemCard
+            key={item.id}
+            environmentId={props.thread.environmentId}
+            item={item}
+            detail={work.details[item.id]}
+            onOpen={work.open}
+            act={work.act}
+          />
+        ))}
+      </details>
     </>
   );
 }
