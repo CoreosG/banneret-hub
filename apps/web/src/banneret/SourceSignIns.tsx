@@ -89,7 +89,7 @@ const CHECKS: Record<SourceCheck["state"], { text: (check: SourceCheck) => strin
       tone: "text-warning",
     },
     degraded: { text: () => "slow to answer", tone: "text-warning" },
-    auth_failed: { text: () => "would not let the company check it", tone: "text-destructive" },
+    auth_failed: { text: () => "the server denied access", tone: "text-destructive" },
     reachable: {
       text: () => "answers, but asks for a sign-in before it shows its tools",
       tone: "text-muted-foreground",
@@ -419,36 +419,43 @@ export function PluginCards({
           !!mcp?.removalDate && new Date().toISOString().slice(0, 10) > mcp.removalDate;
         const unsupported =
           !!mcp && (mcp.versionStatus === "unsupported" || mcp.contractVersion !== 1 || retired);
+        const check = row?.check ?? { state: "unchecked" as const };
         const offline =
           stale ||
           unsupported ||
           (mcp &&
             (!row ||
-              row.check?.state === "down" ||
-              row.check?.state === "shape_missing" ||
+              check.state === "down" ||
+              check.state === "shape_missing" ||
               !!mcp.missingTools?.length));
+        const signIn = !offline && row && needsPerson(row);
+        const showCheck = !stale && !unsupported && row && check.state !== "ok";
         return (
           <li className="flex flex-col gap-1 p-3 wrap-anywhere" key={id}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong className="min-w-0">{title}</strong>
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs font-medium ${offline ? "bg-muted text-muted-foreground" : row && needsPerson(row) ? "bg-warning/15 text-foreground" : "bg-success/15 text-foreground"}`}
-              >
-                {offline ? (
-                  <T>Unavailable</T>
-                ) : row && needsPerson(row) ? (
-                  <T>Sign in</T>
-                ) : (
-                  <T>Ready</T>
-                )}
-              </span>
+              {offline || signIn || !showCheck ? (
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-xs font-medium",
+                    offline
+                      ? "bg-muted text-muted-foreground"
+                      : signIn
+                        ? "bg-warning/15 text-foreground"
+                        : "bg-success/15 text-foreground",
+                  )}
+                >
+                  {offline ? <T>Unavailable</T> : signIn ? <T>Sign in</T> : <T>Ready</T>}
+                </span>
+              ) : null}
             </div>
+            {showCheck && <CheckLine check={check} />}
             {stale && (
               <p>
                 <T>Reconnect to refresh access.</T>
               </p>
             )}
-            {unsupported && (
+            {unsupported && !retired && (
               <p>
                 Contract {mcp.contractVersion} · supported {mcp.minVersion ?? 1}–
                 {mcp.maxVersion ?? 1}
@@ -467,7 +474,7 @@ export function PluginCards({
                 <T>Missing tools</T> · {mcp.missingTools.join(", ")}
               </p>
             ) : null}
-            {row && needsPerson(row) && !offline && (
+            {signIn && (
               <p className="text-muted-foreground">
                 <T>Sign in under Settings → Chat → Company servers.</T>
               </p>

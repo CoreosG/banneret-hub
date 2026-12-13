@@ -445,7 +445,7 @@ const EVERY_CHECK: readonly SourceSignIn[] = (
     ["ok", "working"],
     ["shape_missing", "some Change requests, Identity and Repository access tools are missing"],
     ["degraded", "slow to answer"],
-    ["auth_failed", "would not let the company check it"],
+    ["auth_failed", "the server denied access"],
     ["reachable", "answers, but asks for a sign-in before it shows its tools"],
     ["down", "not reachable"],
   ] as const
@@ -496,4 +496,72 @@ forEachViewport("the company check on each server wraps inside its card", async 
     expect(line.textContent).toMatch(/^Company check: .+ · (\d+ (min|h|d) ago|just now)$/);
   }
   expect([...lines].map((line) => line.textContent)).toContain("Company check: checking now");
+});
+
+it("reports company checks accurately and keeps the separate view available during an outage", async () => {
+  const open = vi.fn();
+  const entries = [
+    {
+      id: "docs",
+      title: "Team docs",
+      mcp: { sourceId: "docs", contractVersion: 1 },
+      view: { url: "https://docs.example.test/" },
+    },
+  ];
+  const cards = (check?: SourceSignIn["check"]) => (
+    <PluginCards
+      entries={entries}
+      stale={false}
+      rows={[row({ sourceId: "docs", state: "signed_in", ...(check && { check }) })]}
+      open={open}
+    />
+  );
+  await using screen = await render(cards({ state: "ok" }));
+  const ready = page.getByText("Ready", { exact: true });
+  await expect.element(ready).toBeVisible();
+  for (const [state, message] of [
+    ["auth_failed", "the server denied access"],
+    ["degraded", "slow to answer"],
+    ["unchecked", "not checked yet"],
+    ["checking", "checking now"],
+    ["reachable", "asks for a sign-in"],
+    ["shape_missing", "some tools are missing"],
+    ["down", "not reachable"],
+  ] as const) {
+    await screen.rerender(cards({ state }));
+    await expect.element(ready).not.toBeInTheDocument();
+    await expect.element(page.getByText(message, { exact: false })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Open Team docs" }).click();
+  expect(open.mock.calls).toEqual([["docs", "https://docs.example.test/"]]);
+  await screen.rerender(cards());
+  await expect.element(page.getByText(/not checked yet/)).toBeVisible();
+  await screen.rerender(cards({ state: "ok" }));
+  await expect.element(ready).toBeVisible();
+});
+
+it("does not describe a retired tool contract as supported", async () => {
+  const entries = [
+    {
+      id: "docs",
+      title: "Team docs",
+      mcp: {
+        sourceId: "docs",
+        contractVersion: 1,
+        versionStatus: "retiring" as const,
+        removalDate: "2001-06-30",
+      },
+    },
+  ];
+  await using screen = await render(
+    <PluginCards
+      entries={entries}
+      stale={false}
+      rows={[row({ sourceId: "docs", state: "signed_in", check: { state: "ok" } })]}
+      open={vi.fn()}
+    />,
+  );
+  await expect.element(screen.getByText("Unavailable")).toBeVisible();
+  await expect.element(screen.getByText(/Last supported day/)).toBeVisible();
+  await expect.element(screen.getByText(/supported 1–1/)).not.toBeInTheDocument();
 });
