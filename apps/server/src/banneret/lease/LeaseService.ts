@@ -837,11 +837,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
               reason: "refused",
               detail: "You cannot request a takeover on this claim.",
             });
-          yield* reserveTaskLead(enrolment, yield* workflowOf(ref), ref);
+          const undoPlace = yield* reserveTaskLead(enrolment, yield* workflowOf(ref), ref);
           const requestId = NodeCrypto.randomUUID();
           yield* comment(ref, formatTakeoverComment(viewer, requestId)).pipe(
             Effect.andThen(() => relay.signedTakeover(trackerRef(ref), requestId)),
-            Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+            Effect.tapError(() => undoPlace),
             Effect.mapError(failed),
           );
           const after = yield* result(ref, "takeover_pending").pipe(Effect.result);
@@ -892,7 +892,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             detail: `Assigned to ${before.assigneeHold.join(", ")}. Only an assignee can take this task here.`,
           });
         const document = yield* workflowOf(ref);
-        yield* reserveTaskLead(enrolment, document, ref);
+        const undoPlace = yield* reserveTaskLead(enrolment, document, ref);
         const label = input.agent ?? "hub";
         const policy = document?.leaseTakeover;
         const agent =
@@ -909,7 +909,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             (comment) => comment.id === snapshot.fold.claim?.id && comment.body === body,
           );
         yield* comment(ref, body).pipe(
-          Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+          Effect.tapError(() => undoPlace),
           Effect.mapError(failed),
         );
         const assigned = yield* attempt(assignHolder(ref, viewer));
@@ -1392,15 +1392,6 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 });
 
 /** The task limit around a write to a plugin that owns claims. */
-const withinTaskLeadLimit = Effect.fn("LeaseService.withinTaskLeadLimit")(function* <A, E, R>(
-  ref: TaskLeaseRef,
-  write: Effect.Effect<A, E, R>,
-) {
-  const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
-  yield* reserveTaskLead(enrolment, (yield* WorkflowDocuments).get(ref.relayOrigin), ref);
-  return yield* write.pipe(Effect.tapError(() => forgetTaskLead(enrolment, ref)));
-});
-
 const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
   input: TaskLeaseTakeInput,
   threadId?: ThreadId,
@@ -1414,7 +1405,7 @@ const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
       detail: "Sandbox claims are unavailable for this task.",
     });
   if (owner) yield* requireProviderTasks(input.relayOrigin);
-  if (owner) return yield* withinTaskLeadLimit(input, ProviderLeases.take(input, owner, threadId));
+  if (owner) return yield* ProviderLeases.take(input, owner, threadId);
   const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
   return handoff ? yield* routeTake(input, handoff, answer) : answer;
 });
@@ -1609,9 +1600,7 @@ const takeRpc = Effect.fn("LeaseService.rpc.take")(function* (
     if (!relay || !pause) return yield* refused;
     const service = yield* LeaseService;
     const work = owner
-      ? withinTaskLeadLimit(input, ProviderLeases.takeover(input, owner)).pipe(
-          Effect.map((result): TaskLeaseResult => result),
-        )
+      ? ProviderLeases.takeover(input, owner).pipe(Effect.map((result): TaskLeaseResult => result))
       : service.take(input, person);
     return yield* pause.whenRunning(work, Effect.fail(refused), relay);
   }
