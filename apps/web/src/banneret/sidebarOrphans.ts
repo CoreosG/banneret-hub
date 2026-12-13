@@ -1,6 +1,5 @@
-// Banneret Hub: delegated agents have no sidebar row. A task a linked machine delegated here whose
-// parent this app cannot list gets none either; one that needs the person is gathered under a single
-// row instead. The sidebar's search finds all of them.
+// A delegated chat whose parent is unavailable stays searchable. An explicit pin gives
+// it its own row, so it no longer needs the grouped attention row.
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
@@ -13,6 +12,7 @@ type Thread = Pick<
   | "id"
   | "environmentId"
   | "delegatedFrom"
+  | "pinnedAt"
   | "settledOverride"
   | "runtime"
   | "hasPendingApprovals"
@@ -22,8 +22,9 @@ type Thread = Pick<
 >;
 
 /** Its parent was deleted or archived, or sits on a machine that is not linked here. */
-function isOrphan(thread: Thread, underParent: ReadonlySet<string>) {
+function isHiddenOrphan(thread: Thread, underParent: ReadonlySet<string>) {
   return (
+    thread.pinnedAt == null &&
     thread.delegatedFrom != null &&
     !underParent.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))
   );
@@ -42,16 +43,16 @@ function needsPerson(thread: Thread) {
   return (status === "failed" || status === "interrupted") && thread.settledOverride !== "settled";
 }
 
-/** The threads that may have a row: every one but an orphan. */
+/** The threads that may have a row: exclude unpinned orphans. */
 export function withoutOrphans<T extends Thread>(
   threads: ReadonlyArray<T>,
   underParent: ReadonlySet<string>,
 ): ReadonlyArray<T> {
-  const rows = threads.filter((thread) => !isOrphan(thread, underParent));
+  const rows = threads.filter((thread) => !isHiddenOrphan(thread, underParent));
   return rows.length === threads.length ? threads : rows;
 }
 
-/** The orphans that need the person, themselves or through a stuck subagent under them. */
+/** The hidden orphans that need the person, themselves or through a stuck subagent under them. */
 export function orphansNeedingPerson<T extends Thread>(
   threads: ReadonlyArray<T>,
   underParent: ReadonlySet<string>,
@@ -59,7 +60,7 @@ export function orphansNeedingPerson<T extends Thread>(
 ): ReadonlyArray<T> {
   return threads.filter(
     (thread) =>
-      isOrphan(thread, underParent) &&
+      isHiddenOrphan(thread, underParent) &&
       (needsPerson(thread) ||
         stuckUnder.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))),
   );
@@ -91,7 +92,7 @@ export function sidebarSearchCandidates<T extends Searched>(
   return [...filterSearchableThreads(listed), ...agents];
 }
 
-/** The sidebar's list without orphans. A search keeps them, so they can still be found. */
+/** The sidebar's list without unpinned orphans. A search keeps them, so they can still be found. */
 export function useWithoutOrphans<T extends Thread>(
   threads: ReadonlyArray<T>,
   searching: boolean,

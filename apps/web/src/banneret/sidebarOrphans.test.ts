@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -56,6 +57,24 @@ describe("sidebar rows for subagents", () => {
         ),
     );
     expect(ids(rows)).toEqual(["parent", "launched"]);
+  });
+
+  it("respects a pin after a machine change without duplicating the agent in search or alerts", () => {
+    const lead = thread("lead", {
+      delegatedFrom: from("previous-machine", "main"),
+      pinnedAt: "2026-12-13T17:00:00Z",
+      hasPendingUserInput: true,
+    });
+    const rows = withoutOrphans([lead], listedParent);
+    const list = partitionThreadList({
+      threads: rows,
+      delegatedUnderParent: listedParent,
+      now: "2026-12-13T17:01:00Z",
+    });
+    expect(ids(list.pinnedThreads)).toEqual(["lead"]);
+    expect(ids(sidebarSearchCandidates(rows, [lead], null))).toEqual(["lead"]);
+    expect(orphansNeedingPerson([lead], listedParent, new Map())).toEqual([]);
+    expect(withoutOrphans([{ ...lead, pinnedAt: null }], listedParent)).toEqual([]);
   });
 
   it("keeps the orphans that need the person", () => {
