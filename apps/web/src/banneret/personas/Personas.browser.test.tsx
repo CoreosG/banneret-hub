@@ -16,6 +16,8 @@ import { NeedsPage } from "../NeedsPage";
 import { feedRpc } from "../relayFeedStore";
 import {
   expectClickable,
+  expectInside,
+  windowRect,
   expectNoPageScroll,
   expectUnclipped,
   forEachViewport,
@@ -634,6 +636,24 @@ it("retries only the failed persona read and keeps the working grant visible", a
   ).toHaveLength(1);
 });
 
+it("keeps every inbox filter in view at phone width", async () => {
+  await page.viewport(340, 740);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { answer: withGrant, feed: { needsCount: 0 } });
+  await hub.open("/needs");
+  const filters = main().getByRole("group", { name: "Needs you filters" });
+  const approvals = filters.getByText("Approvals", { exact: true });
+  await expect.element(approvals).toBeVisible();
+  for (const button of filters.element().querySelectorAll("button")) {
+    expectInside(button, windowRect(), button.textContent!);
+    const box = button.getBoundingClientRect();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(36);
+    expectUnclipped(button, button.textContent!, "x");
+  }
+  await approvals.click();
+  await expect.element(main().getByText("Sign off for an agent")).toBeVisible();
+});
+
 it("shows a grant's requester, pull request head, conditions and expiry", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
@@ -720,7 +740,7 @@ forEachViewport("persona approvals in Needs you", async (at) => {
     value: { items: [], nextCursor: null },
     fetchedAt: "2026-12-04T10:00:00.000Z",
   });
-  await hub.publishFeed({ revision: 2, needsCount: 2 });
+  await hub.publishFeed({ revision: 2, needsCount: 0 });
   await hub.open("/needs");
   await expect.element(main().getByText("Loading…")).not.toBeInTheDocument();
   const approvals = main().getByRole("region", { name: "Persona approvals" });

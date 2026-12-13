@@ -247,6 +247,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
       />
       <ToggleGroup
         aria-label="Needs you filters"
+        className="max-w-full flex-wrap max-sm:w-full"
         value={[filter]}
         onValueChange={(values) => {
           const next = shownFilters.find((f) => f === values[0]);
@@ -254,7 +255,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         }}
       >
         {shownFilters.map((f) => (
-          <Toggle key={f} value={f}>
+          <Toggle key={f} value={f} className="min-w-max grow max-sm:h-9 max-[390px]:basis-[30%]">
             {f}
           </Toggle>
         ))}
