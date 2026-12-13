@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../accounts/Gate.ts";
+import { enterpriseWorkspaceId } from "./Enrolment.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- node:crypto random ids and digest are synchronous.
 // Banneret Hub: what the heartbeat (POST /facts) reports besides the machine itself. Activity facts
 // come only from threads in projects of this relay's Enterprise workspace (P1-18, §7.4); usage only
@@ -133,6 +135,7 @@ export class FactsReadError extends Schema.TaggedError<FactsReadError>()("FactsR
 
 /** Upstream state the facts are built from. The server reads it through existing services. */
 export interface FactsInputs {
+  readonly eligibleClaude?: (origin: string) => Effect.Effect<string | undefined>;
   readonly environmentId: string;
   readonly workspaces: Effect.Effect<ReadonlyArray<BanneretWorkspace>, FactsReadError>;
   readonly projects: Effect.Effect<ReadonlyArray<FactsProject>, FactsReadError>;
@@ -565,9 +568,13 @@ const makeFromInputs = (inputs: FactsInputs) =>
           ),
         ),
       );
+      const claude =
+        shareUsage && inputs.eligibleClaude ? yield* inputs.eligibleClaude(relayOrigin) : undefined;
       const usage = shareUsage
         ? yield* inputs.providers.pipe(
-            Effect.map(buildUsage),
+            Effect.map((all) =>
+              buildUsage(all.filter((p) => p.driver !== "claudeAgent" || p.instanceId === claude)),
+            ),
             Effect.orElseSucceed((): UsageFact[] => []),
           )
         : [];
@@ -589,6 +596,7 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagementService;
     const projects = yield* ProjectService;
     const providers = yield* ProviderRegistry;
+    const accounts = yield* WorkspaceAccounts;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
     const { stateDir } = yield* ServerConfig;
@@ -619,6 +627,8 @@ export const layer = Layer.effect(
         return (yield* threads.getShellSnapshot({ location: "active", threadIds: ids })).threads;
       }, Effect.mapError(readError)),
       providers: providers.getProviders,
+      eligibleClaude: (origin) =>
+        accounts?.eligible(enterpriseWorkspaceId(origin), origin) ?? Effect.undefined,
       policyFingerprint: Effect.succeed(policyFingerprint),
       setup: (relayOrigin) =>
         Effect.tryPromise({

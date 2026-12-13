@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -70,6 +72,7 @@ const resolveInstance = (
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -85,6 +88,12 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     // Banneret Hub: a company's signed policy may limit who reads this project's code.
+    const account = yield* (
+      accounts?.resolve({ projectId, instanceId: selection.instanceId, model: selection.model }) ??
+      Effect.undefined
+    );
+    if (account && "hold" in account)
+      return yield* new TextGenerationError({ operation, detail: remedies[account.hold] });
     const refused = yield* machinePolicyTextRefusal(projectId);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
@@ -123,6 +132,8 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      if (account?.workspace !== undefined)
+        return yield* new TextGenerationError({ operation, detail: remedies.account_unavailable });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -140,6 +151,7 @@ export const make = Effect.gen(function* () {
           (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
+              (!accounts || provider?.driver !== "claudeAgent") &&
               !refused(instanceId) &&
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&

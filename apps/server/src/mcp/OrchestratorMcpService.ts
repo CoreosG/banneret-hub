@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -1528,6 +1530,7 @@ const make = Effect.gen(function* () {
   const secretPolicy = yield* LocalSecretPolicy;
   const originals = yield* HeldOriginals;
   const random = yield* SecureRandom.SecureRandom;
+  const accounts = yield* WorkspaceAccounts;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -1847,6 +1850,8 @@ const make = Effect.gen(function* () {
   ) =>
     threadManagement
       .assertProviderInstanceEnabled({
+        threadId: parent.thread.id,
+        model: target.modelSelection.model,
         projectId: parent.thread.projectId,
         commandId,
         instanceId: target.modelSelection.instanceId,
@@ -1920,6 +1925,24 @@ const make = Effect.gen(function* () {
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
     let instanceId = requestedInstanceId;
+    if (
+      accounts &&
+      requestedDriver === "claudeAgent" &&
+      !instanceId &&
+      !input.skipProjectEnablementFilter
+    ) {
+      const selected = yield* accounts.resolve({
+        projectId: input.parent.thread.projectId,
+        threadId: input.parent.thread.id,
+        instanceId:
+          input.providers.find((p) => p.driver === requestedDriver)?.instanceId ?? "claudeAgent",
+        implicit: true,
+      });
+      if ("hold" in selected)
+        return yield* failure("provider_unavailable", remedies[selected.hold]);
+      instanceId = input.providers.find((p) => p.instanceId === selected.id)?.instanceId;
+      if (!instanceId) return yield* failure("provider_unavailable", remedies.account_unavailable);
+    }
 
     if (instanceId === undefined && requestedDriver !== undefined) {
       const candidates = input.providers.filter(

@@ -97,6 +97,7 @@ export function resolveNewThreadModelSelection(input: {
   );
   if (
     !provider ||
+    provider.driver === "claudeAgent" ||
     !window ||
     !fallback?.enabled ||
     !fallback.installed ||

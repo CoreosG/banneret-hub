@@ -1,3 +1,4 @@
+import { WorkspaceAccounts } from "../accounts/Gate.ts";
 // Banneret Hub: connects the memory-model list to the provider instances (S14-S19). Installed with the
 // memory watcher; the list itself, its placement and its fallback are in `memoryModels.ts`.
 import {
@@ -33,6 +34,7 @@ const localDrivers: ReadonlySet<string> = new Set(["ollama"]);
 
 export const setupMemoryModels = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry;
+  const accounts = yield* WorkspaceAccounts;
   const gate = yield* ProviderInstallationGate;
   const threads = yield* ThreadManagementService;
   const generators = yield* TextGenerators.TextGenerators;
@@ -97,7 +99,18 @@ export const setupMemoryModels = Effect.gen(function* () {
   const ask = Effect.fn("BanneretMemory.models.ask")(function* <A>(
     entry: MemoryModelInput,
     request: { readonly prompt: string; readonly schema: Schema.Codec<A> },
+    threadId?: ThreadId,
   ) {
+    if (accounts) {
+      const thread = threadId ? yield* threads.getThreadShell(threadId) : null;
+      const decision = yield* accounts.resolve({
+        projectId: thread?.projectId,
+        threadId,
+        instanceId: entry.instanceId,
+        model: entry.model,
+      });
+      if ("hold" in decision) return yield* refused();
+    }
     const instance = yield* registry.getInstance(entry.instanceId);
     const generator = instance ? undefined : yield* generators.runner(entry.instanceId);
     const runner = generator ?? instance?.textGeneration.runStructured;

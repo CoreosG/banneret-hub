@@ -16,6 +16,9 @@ export type BanneretSubscriptionTag =
 export {
   ToolLevel,
   type PluginTarget,
+  WorkspaceAccountInput,
+  WorkspaceAccountView,
+  WorkspaceClaudePreview,
   CallApproval,
   OwnCopy,
   SourceCheck,

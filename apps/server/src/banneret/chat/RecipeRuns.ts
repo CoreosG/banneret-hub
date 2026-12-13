@@ -743,9 +743,12 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       (recipe.model_instance && recipe.model
         ? ({ instanceId: recipe.model_instance, model: recipe.model } as ModelSelection)
         : undefined);
-    const { modelSelection } = yield* modelForNewThread(project, chosen).pipe(
+    const selected = yield* modelForNewThread(project, chosen).pipe(
       Effect.provideContext(modelContext),
+      Effect.orElseSucceed(() => undefined),
     );
+    if (!selected) return "wait" as const;
+    const { modelSelection } = selected;
     // The usage guard keeps a run from starting; the delivery stays pending inside its window.
     if ((yield* (yield* UsageGuard).holds(project, modelSelection)) !== undefined)
       return "wait" as const;

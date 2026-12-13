@@ -70,13 +70,16 @@ export const previewFor = Effect.fn("UsageGuard.previewFor")(function* (input: {
   readonly workspaceId: string;
   readonly settings: Settings;
   readonly accountInstances: ReadonlySet<string>;
+  readonly pinned?: boolean;
   /** The guard itself holds this fallback in this workspace. */
   readonly held: (selection: ModelSelection) => Effect.Effect<boolean>;
 }) {
   const { ports, accountInstances } = input;
-  const list = input.settings.fallbacks.length
-    ? input.settings.fallbacks
-    : yield* ports.defaultFallbacks;
+  const list = input.pinned
+    ? []
+    : input.settings.fallbacks.length
+      ? input.settings.fallbacks
+      : yield* ports.defaultFallbacks;
   let target: ModelSelection | null = null;
   for (const candidate of list) {
     if (accountInstances.has(candidate.instanceId)) continue;

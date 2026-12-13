@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import * as Banneret from "../banneret/orchestratorHooks.ts";
 import { SentMessages } from "../banneret/safety/sentMessages.ts";
 import { HeldOriginals } from "../banneret/safety/heldOriginals.ts";
@@ -1832,6 +1834,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -9301,6 +9304,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pendingForkTransfer = supersedesForkTransfer
       ? undefined
       : pendingForkTransferForThread(projection);
+    if (accounts) {
+      const result = yield* accounts.resolve({
+        projectId: projection.thread.projectId,
+        threadId: projection.thread.id,
+        model: modelSelection.model,
+        instanceId: modelSelection.instanceId,
+        previousId:
+          pendingForkTransfer?.sourceProviderInstanceId ??
+          projection.thread.modelSelection.instanceId,
+        sourceThreadId: pendingForkTransfer?.sourceThreadId,
+      });
+      if ("hold" in result)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: remedies[result.hold] + " (" + result.hold + ")",
+        });
+    }
     const pendingMergeBackSourceThreadIds = new Set(
       pendingMergeBackTransfers.map((transfer) => transfer.sourceThreadId),
     );

@@ -1,3 +1,6 @@
+import { WorkspaceAccounts } from "./accounts/Gate.ts";
+import { remedies } from "./accounts/selection.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { policyTargetOf, WorkspacePolicyContext, toolAsksFirst } from "./workspacePolicy.ts";
 import {
   inputAuthor,
@@ -185,6 +188,7 @@ export const lifecycle = Layer.effectDiscard(
 export const modelForNewThread = Effect.fn("BanneretOrchestrator.modelForNewThread")(function* (
   projectId: ProjectId,
   chosen?: ModelSelection,
+  launchWorkspace?: string,
 ) {
   const settings = yield* (yield* ServerSettingsService).getSettings;
   const modelSelection =
@@ -201,6 +205,22 @@ export const modelForNewThread = Effect.fn("BanneretOrchestrator.modelForNewThre
       reason: "no_model",
       detail: "No model is available on this machine.",
     });
+  const accounts = yield* WorkspaceAccounts;
+  if (accounts) {
+    const result = yield* accounts.resolve({
+      projectId,
+      launchWorkspace,
+      instanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+      implicit: !chosen && !settings.projectSettingsOverrides[projectId]?.defaultModelSelection,
+    });
+    if ("hold" in result)
+      return yield* new TaskLeaseError({ reason: "no_model", detail: remedies[result.hold] });
+    return {
+      settings,
+      modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make(result.id) },
+    };
+  }
   return { settings, modelSelection };
 });
 
@@ -213,7 +233,11 @@ export const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(funct
   asker: "person" | "agent" = "person",
   scratchWorkspace?: string,
 ) {
-  const { settings, modelSelection } = yield* modelForNewThread(projectId, chosen);
+  const { settings, modelSelection } = yield* modelForNewThread(
+    projectId,
+    chosen,
+    scratchWorkspace ?? "personal",
+  );
   const thread = yield* (yield* ThreadLaunchService)
     .launch({
       commandId,

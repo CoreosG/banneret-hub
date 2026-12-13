@@ -143,6 +143,7 @@ const factsLayer = (world: World) =>
         projects: Effect.sync(() => world.projects),
         threads: () => Effect.sync(() => world.threads),
         providers: Effect.sync(() => world.providers),
+        eligibleClaude: () => Effect.succeed("claudeAgent"),
         policyFingerprint: Effect.sync(() => world.policyFingerprint),
       });
     }),
@@ -652,6 +653,12 @@ describe("BanneretFacts heartbeat", () => {
               { id: "seven_day_fable", kind: "weekly", label: "Weekly · Fable", usedPercent: 5 },
             ]),
           ),
+          {
+            ...claude(
+              readings([{ id: "five_hour", kind: "session", label: "S", usedPercent: 91 }]),
+            ),
+            instanceId: ProviderInstanceId.make("other-company"),
+          },
           {
             // A login behind a custom endpoint is not the owner's subscription.
             ...claude(

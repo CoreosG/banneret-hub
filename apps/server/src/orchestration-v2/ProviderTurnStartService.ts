@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import { guardTurnStart, providerPromptAuthority } from "../banneret/providerTurn.ts";
 import { NOT_KEPT_FAILURE, notKept, SentMessages } from "../banneret/safety/sentMessages.ts";
 import { HeldOriginals } from "../banneret/safety/heldOriginals.ts";
@@ -473,6 +475,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const authorizeProviderPrompt = yield* providerPromptAuthority;
+    const accounts = yield* WorkspaceAccounts;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const sentMessages = yield* SentMessages;
     const originals = yield* HeldOriginals;
@@ -951,6 +954,20 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      if (accounts) {
+        const result = yield* accounts.resolve({
+          projectId: projection.thread.projectId,
+          threadId,
+          instanceId: run.providerInstanceId,
+          model: run.modelSelection.model,
+          remember: true,
+        });
+        if ("hold" in result)
+          return yield* new ProviderTurnStartError({
+            runId,
+            cause: remedies[result.hold] + " (" + result.hold + ")",
+          });
+      }
       yield* guardTurnStart(run, ProviderTurnStartError);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);

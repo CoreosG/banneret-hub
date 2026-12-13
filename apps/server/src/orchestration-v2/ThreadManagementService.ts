@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import { makeScratchCommandOwnership } from "../banneret/scratchCreation.ts";
 import type {
   OrchestrationV2SearchThreadInput,
@@ -376,11 +378,13 @@ export class ThreadManagementWorktreeRestoreError extends Schema.TaggedError<Thr
 export class ThreadManagementProviderInstanceDisabledError extends Schema.TaggedError<ThreadManagementProviderInstanceDisabledError>()(
   "ThreadManagementProviderInstanceDisabledError",
   {
+    hold: Schema.optionalKey(Schema.String),
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
   },
 ) {
   override get message(): string {
+    if (this.hold) return this.hold;
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
@@ -520,6 +524,10 @@ export interface ThreadManagementServiceShape {
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
+    readonly model?: string;
+    readonly threadId?: ThreadId | undefined;
+    readonly previousId?: string;
+    readonly launchWorkspace?: string | null | undefined;
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
     readonly instanceId: ProviderInstanceId;
@@ -665,6 +673,7 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -684,6 +693,18 @@ const make = Effect.gen(function* () {
             ? Effect.void
             : serverSettings.getSettings.pipe(
                 Effect.orDie,
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    if (!accounts) return;
+                    const result = yield* accounts.resolve(input);
+                    if ("hold" in result)
+                      return yield* new ThreadManagementProviderInstanceDisabledError({
+                        projectId: input.projectId,
+                        instanceId: input.instanceId,
+                        hold: remedies[result.hold] + " (" + result.hold + ")",
+                      });
+                  }),
+                ),
                 Effect.flatMap((current) =>
                   resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
                     ? Effect.void
@@ -825,15 +846,22 @@ const make = Effect.gen(function* () {
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
                   instanceId: projection.thread.modelSelection.instanceId,
+                  threadId: command.threadId,
+                  model: projection.thread.modelSelection.model,
                 }),
               ),
             );
+      case "thread.model-selection.set":
+      case "provider.switch":
       case "message.dispatch":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
+              threadId: command.threadId,
+              previousId: projection.thread.modelSelection.instanceId,
+              model: (command.modelSelection ?? projection.thread.modelSelection).model,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
             }),
           ),
@@ -844,6 +872,8 @@ const make = Effect.gen(function* () {
             assertProviderInstanceEnabled({
               projectId: parent.thread.projectId,
               commandId: command.commandId,
+              threadId: command.parentThreadId,
+              model: command.modelSelection.model,
               instanceId: command.modelSelection.instanceId,
             }),
           ),
@@ -861,6 +891,8 @@ const make = Effect.gen(function* () {
                     projectId: projection.thread.projectId,
                     commandId: command.commandId,
                     instanceId: run.providerInstanceId,
+                    model: run.modelSelection.model,
+                    threadId: command.threadId,
                   });
             }),
           );

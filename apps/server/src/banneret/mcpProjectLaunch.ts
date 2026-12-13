@@ -83,6 +83,7 @@ export const prepareMcpThreadLaunch = Effect.fnUntraced(function* (
       `Could not confirm with ${targetWorkspace?.name}'s relay that this machine's person is still a member, so nothing can be started in its projects. Check the connection to ${targetWorkspace?.name} and try again.`,
     );
   return {
+    workspaceId,
     launchThread: (input: Parameters<typeof launchThread>[0]) =>
       launchThread(input).pipe(withScratchWorkspace(workspaceId)),
   };

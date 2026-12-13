@@ -122,6 +122,11 @@ it.effect("holds a workspace only when it uses the stopped account", () =>
     yield* guard.evaluate;
     assert.isString(yield* guard.blocked("personal-project", "claude", "model"));
     assert.strictEqual(yield* guard.blocked("company-project", "claude", "model"), undefined);
+    assert.strictEqual(
+      yield* guard.blocked("personal-project", "claude", "model", COMPANY),
+      undefined,
+    );
+    assert.isString(yield* guard.blocked("company-project", "claude", "model", PERSONAL));
   }),
 );
 
