@@ -12,7 +12,7 @@ import { useId } from "react";
 
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import type { RelayTarget } from "./enrolmentStore";
-import { isFreeToContinue, releaseForOther } from "./lease.logic";
+import { isFreeToContinue, releaseForOther, retryLeaseLabel } from "./lease.logic";
 import { routeMachine, startLease, takeLabel, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
@@ -104,7 +104,9 @@ function LeaseItems(props: {
           act: () => run("release"),
         }
       : null,
-    status.actions.finish ? { id: "finish", label: "Finish", act: () => run("finish") } : null,
+    status.actions.finish
+      ? { id: "finish", label: retryLeaseLabel(status), act: () => run("finish") }
+      : null,
     status.actions.withdraw
       ? { id: "withdraw", label: "Withdraw", act: () => run("withdraw") }
       : null,

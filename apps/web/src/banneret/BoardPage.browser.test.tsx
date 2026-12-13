@@ -1122,7 +1122,7 @@ describe("Enterprise board", () => {
       );
       await vi.waitFor(() =>
         expect(cardOf("22").querySelector('[data-testid="lease-buttons"]')?.textContent).toBe(
-          "FinishWithdraw",
+          "Retry releaseWithdraw",
         ),
       );
       await userEvent.click(page.getByRole("button", { name: "Release…" }));
