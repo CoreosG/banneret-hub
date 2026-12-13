@@ -3,15 +3,23 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
+import { usePendingRecipes } from "./chat/pendingRecipes";
 import { RecipeRunNeeds } from "./RecipeRunNeeds";
 import { forEachViewport } from "./test/viewports";
 
 const calls = vi.hoisted(() => ({
+  reads: [] as string[],
+  next: undefined as Promise<readonly never[]> | undefined,
   decisions: [] as Array<[string, string, string?]>,
   runs: [] as any[],
 }));
 vi.mock("./chat/recipes", () => ({
-  recipeRuns: async () => calls.runs,
+  recipeRuns: async (source: { relayOrigin: string }) => {
+    calls.reads.push(source.relayOrigin);
+    const next = calls.next;
+    calls.next = undefined;
+    return next ?? calls.runs;
+  },
   decideKept: async (_target: unknown, id: string, decision: string, edit?: string) => {
     calls.decisions.push(edit === undefined ? [id, decision] : [id, decision, edit]);
     calls.runs = calls.runs.filter((r) => r.deliveryId !== id);
@@ -26,6 +34,65 @@ function applyStyles(): Disposable {
   document.head.append(style);
   return { [Symbol.dispose]: () => style.remove() };
 }
+
+it("shares a pending read across views and refreshes both after a decision", async () => {
+  calls.reads = [];
+  calls.runs = [
+    {
+      deliveryId: "d7",
+      recipeId: "r7",
+      recipeName: "Weekly review",
+      state: "awaiting_ok",
+      conversationId: "c7",
+      createdAt: "2026-12-06T12:00:00.000Z",
+    },
+  ];
+  function Summary() {
+    const pending = usePendingRecipes(target);
+    return <output>{pending.value?.length}</output>;
+  }
+  await using screen = await render(
+    <>
+      <Summary />
+      <RecipeRunNeeds target={target} />
+    </>,
+  );
+  await expect.element(screen.getByText("Run Weekly review?")).toBeVisible();
+  expect(calls.reads).toEqual([target.relayOrigin]);
+  await screen.getByRole("button", { name: "Skip" }).click();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("0");
+  expect(calls.reads).toEqual([target.relayOrigin, target.relayOrigin]);
+});
+
+it.each([
+  { ...target, relayOrigin: "https://other.test" },
+  { ...target, environmentId: EnvironmentId.make("other") },
+])(
+  "hides the previous recipe while another target loads ($relayOrigin, $environmentId)",
+  async (other) => {
+    calls.runs = [
+      {
+        deliveryId: "d8",
+        recipeId: "r8",
+        recipeName: "Private report",
+        state: "awaiting_ok",
+        conversationId: "c8",
+        createdAt: "2026-12-06T12:00:00.000Z",
+      },
+    ];
+    await using screen = await render(<RecipeRunNeeds target={target} />);
+    await expect.element(screen.getByText("Run Private report?")).toBeVisible();
+    const next = Promise.withResolvers<readonly never[]>();
+    calls.next = next.promise;
+    try {
+      await screen.rerender(<RecipeRunNeeds target={other} />);
+      expect(screen.getByText("Run Private report?").elements()).toHaveLength(0);
+      expect(screen.getByRole("button", { name: "Run" }).elements()).toHaveLength(0);
+    } finally {
+      next.resolve([]);
+    }
+  },
+);
 
 it("asks 'Run <recipe>?' with the invocation quoted, and Run or Skip answers it", async () => {
   calls.decisions = [];
