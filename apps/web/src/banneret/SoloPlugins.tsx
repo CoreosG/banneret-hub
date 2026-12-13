@@ -165,7 +165,7 @@ function Plugins({
             });
         if (result._tag === "Success") {
           setPlugins(result.value);
-          setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
+          setNotice(source ? "Plugin removed." : "Plugin added. Start a new chat to use it.");
           setConfirmRemove(null);
           if (!source) {
             setReview(null);
@@ -233,7 +233,7 @@ function Plugins({
       }}
     >
       <legend className="font-semibold">Workspace plugins</legend>
-      <p className="text-muted-foreground">Changes apply immediately to this workspace only.</p>
+      <p className="text-muted-foreground">Changes affect only this workspace.</p>
       {!writable && <p role="status">You have read-only access on this machine.</p>}
       {pending === "load" && <p role="status">Loading plugins…</p>}
 
