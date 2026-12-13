@@ -1534,6 +1534,86 @@ describe("A company's own tracker", () => {
     await expect.element(page.getByText("Released.")).toBeVisible();
   });
 
+  const delegated = (claim: string) => ({
+    ...held("member-b"),
+    actions: { ...NO_ACTIONS, delegatedRelease: { claim, holderId: "user-b" } },
+  });
+
+  it("names the holder, cancels without a write and releases only the displayed claim", async () => {
+    const { emit, rpc } = setup({ issues: false });
+    rpc.check.mockResolvedValue(ok(delegated("claim-7")));
+    rpc.release.mockResolvedValue(result("released", sourceStatus()));
+    await using _task = await openTask(external);
+    await emit(companyFeed());
+    await userEvent.click(button("Release for member-b…"));
+    const dialog = page.getByTestId("release-dialog");
+    await expect
+      .element(dialog.getByText("member-b holds this task. Releasing it ends their claim."))
+      .toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(rpc.release).not.toHaveBeenCalled();
+    await userEvent.click(button("Release for member-b…"));
+    await userEvent.click(dialog.getByRole("radio", { name: "Done" }));
+    await userEvent.click(button("Release"));
+    expect(rpc.release).toHaveBeenCalledWith(
+      RELAY,
+      expect.objectContaining({
+        taskId: "t_2",
+        reason: "done",
+        delegatedRelease: { claim: "claim-7", holderId: "user-b" },
+      }),
+    );
+    await expect.element(page.getByText("Released.")).toBeVisible();
+  });
+
+  it("stops offering a stale release after the same person claims again", async () => {
+    const { emit, rpc } = setup({ issues: false });
+    rpc.check.mockResolvedValue(ok(delegated("claim-7")));
+    rpc.release.mockResolvedValue({
+      ok: false,
+      message: "Example Jira says that claim has changed. Open the task again.",
+    });
+    await using _task = await openTask(external);
+    await emit(companyFeed());
+    await userEvent.click(button("Release for member-b…"));
+    const dialog = page.getByTestId("release-dialog");
+    await userEvent.click(dialog.getByRole("radio", { name: "Done" }));
+    await userEvent.fill(page.getByLabelText("Goal"), "Verify the invitation email");
+    rpc.check.mockResolvedValue(ok(delegated("claim-8")));
+    await userEvent.click(button("Release"));
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "You can no longer release this claim for member-b. Check the current owner before trying again.",
+      );
+    await expect.element(dialog.getByText("Goal: Verify the invitation email")).toBeVisible();
+    expect(button("Release").elements()).toHaveLength(0);
+    expect(rpc.release).toHaveBeenCalledTimes(1);
+    await userEvent.click(dialog.getByRole("button", { name: "Close", exact: true }).last());
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(button("Release for member-b…")).toBeVisible();
+  });
+
+  it("keeps the same claim retryable when the source did not answer", async () => {
+    const { emit, rpc } = setup({ issues: false });
+    rpc.check.mockResolvedValue(ok(delegated("claim-7")));
+    rpc.release
+      .mockResolvedValueOnce({ ok: false, message: "Example Jira did not answer. Try again." })
+      .mockResolvedValueOnce(result("released", sourceStatus()));
+    await using _task = await openTask(external);
+    await emit(companyFeed());
+    await userEvent.click(button("Release for member-b…"));
+    await userEvent.click(page.getByRole("radio", { name: "Done" }));
+    await userEvent.click(button("Release"));
+    await expect
+      .element(page.getByTestId("release-dialog").getByRole("alert"))
+      .toHaveTextContent("Example Jira did not answer. Try again.");
+    await userEvent.click(button("Release"));
+    await expect.element(page.getByText("Released.")).toBeVisible();
+    expect(rpc.release.mock.calls[1]).toEqual(rpc.release.mock.calls[0]);
+  });
+
   it("hides Release for another member's plugin claim", async () => {
     const { emit, rpc } = setup({ issues: false });
     rpc.check.mockResolvedValue(
@@ -1548,6 +1628,7 @@ describe("A company's own tracker", () => {
       .element(page.getByTestId("owner-from-source"))
       .toHaveTextContent("member-b, says Example Jira");
     await expect.element(button("Release…")).not.toBeInTheDocument();
+    await expect.element(button("Release for member-b…")).not.toBeInTheDocument();
   });
 
   it("takes on a second joined machine without a checkout", async () => {

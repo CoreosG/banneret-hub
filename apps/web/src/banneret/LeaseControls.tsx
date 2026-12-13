@@ -43,6 +43,7 @@ import {
   withdrawLabel,
   hasLeftoverAssignment,
   releaseInput,
+  releaseNote,
   type ReleaseForOther,
   type ReleaseForm,
 } from "./lease.logic";
@@ -1053,6 +1054,47 @@ function ReleaseDialog() {
   const pick = !target.held && target.machines.length > 1;
   const [failure, setFailure] = useState<string | null>(null);
   const running = entry?.phase.kind === "running";
+  // After a failed write the store checks again. A new claim by the same holder
+  // still needs a new decision. Keep retries available if the tracker could not be checked.
+  const checked = entry?.statusOn === machine.environmentId ? entry.status : null;
+  const offered = checked?.actions.delegatedRelease;
+  const stale =
+    target.forOther !== undefined &&
+    checked?.availability === "available" &&
+    (offered?.claim !== target.forOther.claim || offered.holderId !== target.forOther.holderId);
+  if (stale) {
+    const draft = [form.otherText.trim(), releaseNote(form)].filter(Boolean).join("\n");
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) openReleaseDialog(null);
+        }}
+      >
+        <DialogPopup className="max-w-lg" data-testid="release-dialog">
+          <DialogHeader>
+            <DialogTitle>Release unavailable</DialogTitle>
+            <DialogDescription className="break-words">{target.title}</DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <p role="alert" className="text-sm break-words">
+              You can no longer release this claim for {target.forOther.holder}. Check the current
+              owner before trying again.
+            </p>
+            {draft && (
+              <div className="space-y-1 text-sm">
+                <p className="text-muted-foreground">Copy your note before closing</p>
+                <p className="select-text whitespace-pre-wrap break-words">{draft}</p>
+              </div>
+            )}
+          </DialogPanel>
+          <DialogFooter>
+            <Button onClick={() => openReleaseDialog(null)}>Close</Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    );
+  }
   const problem = releaseFormProblem(form, reasons);
   const send = async () => {
     if (form.reason === null || problem !== null) return;
@@ -1108,12 +1150,16 @@ function ReleaseDialog() {
             </p>
           )}
           <ReleaseFormBody form={form} reasons={reasons} onChange={setForm} />
-          {failure === null ? null : (
-            <p role="alert" className="mt-3 text-xs" {...toneProps("error", "fg")}>
-              {failure}
-            </p>
-          )}
         </DialogPanel>
+        {failure && (
+          <p
+            role="alert"
+            className="max-h-[20dvh] shrink-0 overflow-y-auto px-6 py-2 text-sm break-words"
+            {...toneProps("error", "fg")}
+          >
+            {failure}
+          </p>
+        )}
         <DialogFooter>
           <span
             className="me-auto self-center text-muted-foreground text-xs"
