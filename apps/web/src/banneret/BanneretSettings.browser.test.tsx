@@ -88,6 +88,7 @@ interface World {
   role?: MemoryRole;
   /** The server could not read the local settings file. */
   warning?: string;
+  noApprovals?: boolean;
   /** The built-in tool rows the server sends for the thread; unset, every one. */
   threadTools?: ReadonlyArray<string>;
 }
@@ -154,16 +155,18 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
   const relay = row("relay", "Relay", "relay", "relay");
   const sent = (id: string) => !forThread || !world.threadTools || world.threadTools.includes(id);
   return {
-    rows: [
-      relay,
-      ...TOOLS.filter(([id]) => sent(id)).map(([id, name]) =>
-        row(id, name, "banneret", "tool", relay.value),
-      ),
-      ...(sent("banneret_skill_delete")
-        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", relay.value)]
-        : []),
-      row("tracker_issue_create", "Issue create", "plugin:tracker", "plugin"),
-    ],
+    rows: world.noApprovals
+      ? []
+      : [
+          relay,
+          ...TOOLS.filter(([id]) => sent(id)).map(([id, name]) =>
+            row(id, name, "banneret", "tool", relay.value),
+          ),
+          ...(sent("banneret_skill_delete")
+            ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", relay.value)]
+            : []),
+          row("tracker_issue_create", "Issue create", "plugin:tracker", "plugin"),
+        ],
     groups: forThread
       ? [
           { id: "banneret", name: "Banneret tools", on: true },
@@ -315,6 +318,42 @@ it("switches sections from the rail, with a dot on a section this thread changed
   await expect.element(page.getByRole("switch", { name: "Tracker in this thread" })).toBeChecked();
 });
 
+it("explains a chat without approval rows and keeps group controls available", async () => {
+  using resources = new DisposableStack();
+  resources.defer(() => void page.viewport(1280, 800));
+  await page.viewport(390, 844);
+  const { saved, app } = await start(resources, { thread: {}, personal: {}, noApprovals: true });
+  await using _app = app;
+  await userEvent.click(chip());
+  await expect.element(popover().getByText(/Relay settings appear when/)).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
+  await expect
+    .element(popover().getByText("No tools in this chat have individual approval settings."))
+    .toBeVisible();
+  await expect
+    .element(popover().getByRole("switch", { name: "Banneret tools in this thread" }))
+    .toBeEnabled();
+  await expect.element(popover().getByText(/once an agent has used them/)).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
+  await expect.element(popover().getByText(/With no box ticked/)).toBeVisible();
+  expect(saved).toEqual([]);
+});
+
+it("explains settings without tool defaults", async () => {
+  using resources = new DisposableStack();
+  const { saved, app } = await start(
+    resources,
+    { ...companyWorld(), noApprovals: true },
+    "/settings/banneret",
+  );
+  await using _app = app;
+  await expect.element(page.getByText(/Relay defaults appear when/)).toBeVisible();
+  await expect
+    .element(page.getByText("No tools have approval defaults you can change."))
+    .toBeVisible();
+  expect(saved).toEqual([]);
+});
+
 it("lists only the tool rows the server sends for the thread", async () => {
   using resources = new DisposableStack();
   // A Personal No project chat whose agent is offered one built-in write tool.
@@ -377,6 +416,11 @@ it("finds settings by name or tool id across sections", async () => {
     await expect
       .element(page.getByRole("button", { name, exact: true }))
       .toHaveAttribute("aria-pressed", "false");
+  await userEvent.fill(
+    page.getByRole("searchbox", { name: "Search Banneret settings" }),
+    "absent-tool",
+  );
+  await expect.element(popover().getByText("No tools match your search.")).toBeVisible();
 });
 
 it("shows a company lock as set by the company, and its default as a value to change", async () => {
@@ -597,6 +641,21 @@ it("warns when the settings cannot be read, and blocks every change", async () =
       .element(page.getByRole("checkbox", { name: new RegExp(`^${label}`) }))
       .toBeDisabled();
   expect(saved).toEqual([]);
+});
+
+it("shows a read failure instead of explaining missing approvals as workspace policy", async () => {
+  using resources = new DisposableStack();
+  const warning = "Your Banneret settings could not be read.";
+  const { app } = await start(resources, { thread: {}, personal: {}, warning, noApprovals: true });
+  await using _app = app;
+  await userEvent.click(chip());
+  await expect.element(popover().getByRole("alert")).toHaveTextContent(warning);
+  expect(popover().element().textContent).not.toContain("Relay settings appear");
+  await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
+  await expect
+    .element(popover().getByRole("switch", { name: "Banneret tools in this thread" }))
+    .toBeDisabled();
+  expect(popover().element().textContent).not.toContain("No tools in this chat");
 });
 
 it("sets each role's Memory default in Settings → Banneret", async () => {
