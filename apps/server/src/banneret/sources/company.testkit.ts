@@ -270,9 +270,15 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
       disableListenLog: true,
     }).pipe(Layer.build);
     const registry = yield* McpSessionRegistry;
+    let grant: string | undefined;
     const issue = Effect.gen(function* () {
       const issued = yield* registry.issue({ threadId: input.threadId, providerInstanceId });
-      return (issued.config as McpProviderSessionConfig).soloPlugins;
+      const config = (issued.config as McpProviderSessionConfig).soloPlugins;
+      const server = config?.pluginClaude?.["co-fixture-gw"] as
+        | { headers?: Record<string, string> }
+        | undefined;
+      grant = server?.headers?.["x-banneret-grant"];
+      return config;
     });
     const http = yield* HttpClient.HttpClient;
     /** Without an id the message is a notification. */
@@ -280,6 +286,7 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
       http.post("/banneret/plugins/co-fixture-gw", {
         headers: {
           authorization: "Bearer session",
+          ...(grant && { "x-banneret-grant": grant }),
           accept: "application/json, text/event-stream",
         },
         body: HttpBody.text(
@@ -310,7 +317,7 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
         headers: { authorization: "Bearer session", accept: "text/event-stream" },
       }),
       rpc,
-      names: rpc("tools/list").pipe(
+      names: Effect.suspend(() => rpc("tools/list")).pipe(
         Effect.map((reply) => (reply.json.result?.tools ?? []).map((tool) => tool.name)),
       ),
       call: (name: string, args: object = {}) =>

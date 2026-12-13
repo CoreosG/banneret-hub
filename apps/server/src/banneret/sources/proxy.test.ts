@@ -31,6 +31,7 @@ import {
   taskToolFixture,
 } from "./company.testkit.ts";
 import { REQUIRED } from "./filters.ts";
+import { writeSavedOwnership } from "./ownership.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
@@ -178,6 +179,60 @@ describe("company sources in a thread", () => {
       ).pipe(withCompanyPolicy);
     },
   );
+
+  it.live("isolates a tools-only grant and expires pending writes on replacement", () => {
+    const threadId = ThreadId.make("thread-library");
+    return inThread(
+      threadId,
+      Effect.gen(function* () {
+        const company = yield* companyServer;
+        company.state.tools = [...TOOLS, read("fixture_library_lookup"), { name: "fixture_edit" }];
+        const t = yield* hub({ threadId, url: company.url });
+        const publish = (tools: string[]) =>
+          writeSavedOwnership(ORIGIN, {
+            key: ORIGIN + " m_1",
+            memberId: "member-a",
+            owners: {},
+            sources: [{ ...t.source, provides: [] }],
+            workspacePlugins: [
+              {
+                id: "library",
+                title: "Library",
+                mcp: { sourceId: t.source.id, contractVersion: 1, tools },
+              },
+            ],
+          });
+        yield* publish(["fixture_library_lookup", "fixture_edit"]);
+        yield* t.issue;
+        expect(yield* t.names).toEqual(["fixture_library_lookup", "fixture_edit"]);
+        expect((yield* t.call("fixture_library_lookup")).text).toContain(
+          "company:fixture_library_lookup",
+        );
+        for (const name of [
+          "fixture_deploy_status",
+          "fixture_tasks_claim",
+          "tasks_claim",
+          "memory_person_list",
+        ])
+          yield* t.call(name);
+        yield* t.rpc("resources/list");
+        yield* t.rpc("prompts/list");
+        const approvals = yield* approvalMachine(environmentId);
+        const held = yield* t.call("fixture_edit").pipe(Effect.forkChild);
+        const next = yield* nextApproval(approvals);
+        yield* publish(["fixture_edit"]);
+        yield* approvals.decide(next.id, "once", "Member A", "");
+        expect((yield* Fiber.join(held)).text).toContain("changed");
+        expect((yield* t.post("tools/list")).status).toBe(404);
+        expect(
+          company.state.calls.filter((c) => c.method === "tools/call").map((c) => c.tool),
+        ).toEqual(["fixture_library_lookup"]);
+        expect(
+          company.state.calls.filter((c) => c.method !== "tools/call" && c.method !== "tools/list"),
+        ).toEqual([]);
+      }),
+    ).pipe(withCompanyPolicy);
+  });
 
   it.live("adds co-<source> for both CLIs and applies owners, levels and approvals", () => {
     const threadId = ThreadId.make("thread-offer");

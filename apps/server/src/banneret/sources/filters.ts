@@ -1,5 +1,5 @@
 // Banneret Hub: which of a company source's tools a thread's agent gets, read from the naming convention
-// `<prefix><capability>_<verb>` (docs/banneret/agents.md). No per-source tool list.
+// `<prefix><capability>_<verb>` (docs/banneret/agents.md) and any reviewed extra tools.
 import { DELEGATED_RELEASE_TOOL, type RelayCapability } from "@t3tools/contracts";
 
 import type { CompanySource } from "./ownership.ts";
@@ -57,10 +57,21 @@ export const capabilityOfTool = (name: string, prefix: string) =>
  * Whether a thread may see a source's tool. A tool of a capability the source does not own here is
  * hidden. A tool of no capability passes through.
  */
-export const offeredToThread = (name: string, source: Pick<CompanySource, "prefix" | "owns">) => {
+export const offeredToThread = (
+  name: string,
+  source: Pick<CompanySource, "prefix" | "owns" | "managed">,
+) => {
   if (isPersonTool(name)) return false;
   const capability = capabilityOfTool(name, source.prefix);
-  return !capability || source.owns.includes(capability);
+  if (capability && !source.owns.includes(capability)) return false;
+  if (!source.managed) return true;
+  if (source.managed.missingTools?.includes(name)) return false;
+  const contract = contractName(name, source.prefix);
+  return (
+    !!contract &&
+    ((!!capability && REQUIRED[capability].includes(contract)) ||
+      source.managed.tools?.includes(name) === true)
+  );
 };
 
 /** Contract tools that write, whatever a source says of them: each needs write access and approval. */

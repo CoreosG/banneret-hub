@@ -226,6 +226,7 @@ export const wsSafe = [
   "banneret.poolResources",
   "banneretRelay.probe",
   "plugins.approvals",
+  "plugins.view",
   "plugins.list",
   "plugins.levels",
   "server.refreshProviders",

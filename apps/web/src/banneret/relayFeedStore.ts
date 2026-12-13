@@ -179,6 +179,8 @@ export interface EnvironmentFeed {
   readonly live: boolean;
   readonly liveSince: string | null;
   /** False until the relay's capabilities have been read; sections then show until they are. */
+  readonly workspacePlugins?: BanneretFeedState["workspacePlugins"];
+  readonly pluginsStale?: BanneretFeedState["pluginsStale"];
   readonly dashboards?: BanneretFeedState["dashboards"];
   readonly leaseClocks?: BanneretFeedState["leaseClocks"];
   readonly leaseTakeover?: BanneretFeedState["leaseTakeover"];
@@ -513,6 +515,8 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     sectionsKnown: state.sectionsKnown,
     sections: state.sections,
     elsewhere: state.elsewhere,
+    workspacePlugins: state.workspacePlugins,
+    pluginsStale: state.pluginsStale,
     dashboards: state.dashboards,
     leaseClocks: state.leaseClocks,
     leaseTakeover: state.leaseTakeover,

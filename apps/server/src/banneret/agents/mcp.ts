@@ -1,4 +1,5 @@
 import { CallOverrides } from "../callOverrides.ts";
+import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
 import { personaToolVisible } from "../personas/toolAccess.ts";
 import { isPersonaSession } from "../personas/narrowing.ts";
@@ -389,6 +390,7 @@ const joinResource = Layer.effectDiscard(
     const relays = yield* AgentRelays.BanneretAgentRelays;
     const enrolment = yield* BanneretEnrolment;
     const workflowDocuments = yield* WorkflowDocuments;
+    const feed = yield* BanneretRelayFeed;
     const providers = yield* Effect.serviceOption(ProviderRegistry);
     const levelContext = yield* Effect.context<Effect.Services<ReturnType<typeof levelFor>>>();
     /** The agent's handle, registered first if needed, and its channels. Never fails. */
@@ -546,9 +548,25 @@ const joinResource = Layer.effectDiscard(
                 ),
               )
             : undefined;
+        const state =
+          relay && !isOutsideThread(id) && level !== "none"
+            ? Option.getOrUndefined(yield* Stream.runHead(feed.events(relay.relayOrigin)))
+            : undefined;
+        const chatOwner = elsewhere?.chat;
+        const chatTools =
+          state?.live && !state.pluginsStale && chatOwner?.owner === "external"
+            ? state.workspacePlugins?.find((entry) => entry.mcp?.sourceId === chatOwner.source)?.mcp
+            : undefined;
         return [
           relay &&
             joinText({
+              ...(chatTools &&
+                chatTools.contractVersion === 1 &&
+                chatTools.versionStatus !== "unsupported" && {
+                  chatTools: (chatTools.tools ?? []).filter(
+                    (name) => !chatTools.missingTools?.includes(name),
+                  ),
+                }),
               releaseReasons: workflowDocuments.get(relay.relayOrigin)?.releaseReasons,
               sandboxProcedure: sandboxHandoffOf(workflowDocuments.get(relay.relayOrigin))
                 .procedure,

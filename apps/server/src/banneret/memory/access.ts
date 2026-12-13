@@ -60,8 +60,8 @@ const hasPluginCapability = (
   owner: { kind: string; id: string } | undefined,
   capability: "memory" | "skills" | "search" | "tasks" = "memory",
 ) =>
-  owner?.kind === "solo"
-    ? readPlugins(owner.id).pipe(
+  !owner || owner.kind === "solo"
+    ? readPlugins(owner?.id ?? { kind: "default" }).pipe(
         Effect.map((plugins) => plugins.some((p) => p.manifest.capabilities.includes(capability))),
       )
     : Effect.succeed(false);

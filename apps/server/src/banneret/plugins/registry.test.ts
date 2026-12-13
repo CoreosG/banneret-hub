@@ -303,6 +303,24 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
     served = { ...health, contractVersion: 1, homepage: "https://example.org" };
     expect(yield* add).toMatchObject([{ source: "pulse", contractVersion: 1 }]);
 
+    const personal = { kind: "default" } as const;
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: personal })).toEqual([]);
+    const target = {
+      workspaceId: personal,
+      endpoint: `http://127.0.0.1:${address.port}/mcp`,
+      token: Redacted.make(""),
+    };
+    expect(yield* pluginHandlers["plugins.add"](target)).toMatchObject([{ source: "pulse" }]);
+    expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
+      "existing capability owner",
+    );
+    expect(
+      yield* pluginHandlers["plugins.remove"]({ workspaceId: personal, source: "pulse" }),
+    ).toEqual([]);
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId })).toMatchObject([
+      { source: "pulse" },
+    ]);
+
     // What another Hub version may have saved: one without a version, one this Hub does not accept.
     const saved = (source: string, capability: string, extra: object) => ({
       manifest: { ...health, source, capabilities: [capability], ...extra },

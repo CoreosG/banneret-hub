@@ -706,6 +706,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           yield* permitted;
           // Owners may have changed since the call was held.
           if (
+            plugin.company?.revision !== transport.revision ||
             isPersonTool(row.name) ||
             (plugin.company && !offeredToThread(row.name, plugin.company))
           )

@@ -107,6 +107,8 @@ const proxy = Effect.gen(function* () {
   const plugin = workspace?.plugins.find((p) => p.manifest.source === source);
   if (!workspace || !plugin) return HttpServerResponse.empty({ status: 404 });
   const company = plugin.company;
+  if (request.headers["x-banneret-grant"] !== company?.revision)
+    return HttpServerResponse.empty({ status: 404 });
   const lookupGate = plugin.company
     ? sourceGate(plugin, invocation.thread.threadId)
     : Effect.undefined;
@@ -115,7 +117,10 @@ const proxy = Effect.gen(function* () {
   const featureAvailable = Effect.fn("ThreadTools.featureAvailable")(function* (name: string) {
     const current = yield* currentWorkspace;
     const offered = current?.plugins.find(
-      (entry) => entry.manifest.source === source && entry.endpoint === plugin.endpoint,
+      (entry) =>
+        entry.manifest.source === source &&
+        entry.endpoint === plugin.endpoint &&
+        entry.company?.revision === company?.revision,
     );
     return offered !== undefined && (yield* pluginToolAvailable(name, offered, current?.owner));
   });
@@ -142,6 +147,19 @@ const proxy = Effect.gen(function* () {
     requestId = rpc.id;
     unavailable = (message) =>
       rpc.id === undefined ? HttpServerResponse.empty({ status: 202 }) : refuse(message);
+    if (
+      company?.managed &&
+      !company.owns.length &&
+      !["initialize", "notifications/initialized", "ping", "tools/list", "tools/call"].includes(
+        method,
+      )
+    ) {
+      if (method === "resources/list") return reply({ result: { resources: [] } });
+      if (method === "resources/templates/list")
+        return reply({ result: { resourceTemplates: [] } });
+      if (method === "prompts/list") return reply({ result: { prompts: [] } });
+      return refuse(unavailableMessage);
+    }
     const target = rpc.params?.name;
     if (
       rpc.method === "tools/call" &&
@@ -300,7 +318,7 @@ const proxy = Effect.gen(function* () {
           name,
           rpc.params?.arguments,
           kind === "sensitive",
-          storedTransport(web, plugin.endpoint, body!),
+          storedTransport(web, plugin.endpoint, body!, company?.revision),
           kind === "read",
         );
         return reply({ result });

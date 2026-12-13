@@ -13,7 +13,10 @@ const levels = {
   error: Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]),
 };
 
-const workspace = { workspaceId: Schema.NonEmptyString };
+export const DefaultWorkspaceTarget = Schema.Struct({ kind: Schema.Literal("default") });
+const pluginTarget = Schema.Union([Schema.NonEmptyString, DefaultWorkspaceTarget]);
+export type PluginTarget = typeof pluginTarget.Type;
+const workspace = { workspaceId: pluginTarget };
 const summary = Schema.Struct({
   source: Schema.String,
   description: Schema.String,
@@ -156,6 +159,15 @@ export const PLUGIN_RPCS = [
     payload: Schema.Struct({ ...thread, source: Schema.NonEmptyString, level: ToolLevel }),
     ...levels,
   }),
+  Rpc.make("plugins.view", {
+    payload: Schema.Struct({
+      relayOrigin: Schema.NonEmptyString,
+      id: Schema.NonEmptyString,
+      url: Schema.NonEmptyString,
+    }),
+    success: Schema.String,
+    error: levels.error,
+  }),
   Rpc.make("plugins.list", { payload: Schema.Struct(workspace), ...result }),
   Rpc.make("plugins.add", {
     payload: Schema.Struct({
@@ -178,6 +190,7 @@ export const PLUGIN_SCOPES = {
   "plugins.decide": AuthEnvironmentMaintainScope,
   "plugins.levels": AuthEnvironmentMaintainScope,
   "plugins.setLevel": AuthEnvironmentMaintainScope,
+  "plugins.view": AuthEnvironmentMaintainScope,
   "plugins.list": AuthEnvironmentMaintainScope,
   "plugins.add": AuthEnvironmentMaintainScope,
   "plugins.remove": AuthEnvironmentMaintainScope,
@@ -189,6 +202,7 @@ export const PLUGIN_AGGREGATES = {
   "plugins.decide": "banneret-plugins",
   "plugins.levels": "banneret-plugins",
   "plugins.setLevel": "banneret-plugins",
+  "plugins.view": "banneret-plugins",
   "plugins.list": "banneret-plugins",
   "plugins.add": "banneret-plugins",
   "plugins.remove": "banneret-plugins",

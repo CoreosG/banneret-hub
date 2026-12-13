@@ -2144,6 +2144,30 @@ export const rpcHandlers = {
   }, Effect.mapError(memoryRpcError)),
   ...levelHandlers,
   ...pluginHandlers,
+  "plugins.view": Effect.fn("WorkspacePlugins.open")(function* ({
+    relayOrigin,
+    id,
+    url,
+  }: {
+    relayOrigin: string;
+    id: string;
+    url: string;
+  }) {
+    const feed = yield* BanneretRelayFeed;
+    const state = Option.getOrUndefined(yield* Stream.runHead(feed.events(relayOrigin)));
+    if (
+      !state?.joined ||
+      !state.live ||
+      state.pluginsStale ||
+      !(yield* featureEnabled("plugins", relayOrigin)) ||
+      !state.workspacePlugins?.some((plugin) => plugin.id === id && plugin.view?.url === url)
+    )
+      return yield* new TaskLeaseError({
+        reason: "unavailable",
+        detail: "Refresh this workspace before opening the link.",
+      });
+    return url;
+  }),
   "memory.switchNotice": switchNotice,
   ...signInHandlers,
   "memory.summary": Effect.fn("BanneretMemory.summary")(function* ({
@@ -2267,11 +2291,14 @@ const personOnly = (person: Effect.Effect<boolean>) => {
           : Effect.fail(
               new TaskLeaseError({
                 reason: "unavailable",
-                detail: "Only a person can confirm or change memory, from their own device.",
+                detail: "Only the owner can make this change from a confirmed device.",
               }),
             ),
       );
   return {
+    "plugins.signIn": guard(rpcHandlers["plugins.signIn"]),
+    "plugins.add": guard(rpcHandlers["plugins.add"]),
+    "plugins.remove": guard(rpcHandlers["plugins.remove"]),
     "memory.review": guard(rpcHandlers["memory.review"]),
     "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
     "memory.setSetting": guard(rpcHandlers["memory.setSetting"]),

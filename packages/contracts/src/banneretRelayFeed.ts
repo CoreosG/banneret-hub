@@ -11,7 +11,7 @@ import { NeedsLocator } from "./banneretNeedsLocator.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { ElsewhereOwners } from "./banneretCapabilityOwners.ts";
+import { ElsewhereOwners, WorkspacePlugin } from "./banneretCapabilityOwners.ts";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
 import { ThreadIssueKey } from "./issue.ts";
@@ -881,6 +881,8 @@ export const BanneretFeedState = Schema.Struct({
   sections: Schema.Array(Schema.String),
   /** What Banneret does not own; absent for a relay without `owners` or before it is read. */
   elsewhere: Schema.optional(ElsewhereOwners),
+  workspacePlugins: Schema.optionalKey(Schema.Array(WorkspacePlugin)),
+  pluginsStale: Schema.optionalKey(Schema.Boolean),
   /** The open needs-you count from the last `needs.changed`, if one arrived. */
   needsCount: Schema.NullOr(Schema.Number),
   boardChannels: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),

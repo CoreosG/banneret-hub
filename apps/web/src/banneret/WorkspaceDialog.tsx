@@ -1,3 +1,5 @@
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { WorkspacePlugins } from "./SourceSignIns";
 import { SoloPlugins } from "./SoloPlugins";
 // Banneret Hub: create, rename, delete a workspace and choose its projects; the same dialog hosts
 // the Enterprise wizard, the Machines list and Leave.
@@ -42,6 +44,7 @@ import {
   type WorkspaceDialogState,
 } from "./workspacesStore";
 
+const defaultTarget = { kind: "default" } as const;
 const MAX_NAME_LENGTH = 60;
 
 /**
@@ -130,6 +133,7 @@ function WorkspaceEditor(props: {
   readonly onClose: () => void;
 }) {
   const id = useId();
+  const primary = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
   const groups = usePickableProjectGroups();
   const switchWorkspace = useSwitchWorkspace();
@@ -173,6 +177,7 @@ function WorkspaceEditor(props: {
             <p className="text-muted-foreground text-sm">
               You have no named workspaces yet. Every project is in the Default workspace.
             </p>
+            <SoloPlugins workspaceId={defaultTarget} />
             <NotSignedInRows />
           </div>
         </DialogPanel>
@@ -245,8 +250,17 @@ function WorkspaceEditor(props: {
       <DialogPanel>
         <div className="flex flex-col gap-4">
           {editing === null ? <WorkspaceKindChoice kind="solo" /> : null}
+          {editing?.relay && primary && (
+            <WorkspacePlugins environmentId={primary} relayOrigin={editing.relay.origin} />
+          )}
           {editing?.kind === "solo" && <SoloPlugins workspaceId={editing.id} />}
           {editing !== null && <NotSignedInRows />}
+          {editing !== null && (
+            <details>
+              <summary className="cursor-pointer text-sm">Default workspace</summary>
+              <SoloPlugins workspaceId={defaultTarget} />
+            </details>
+          )}
           {editing !== null && workspaces.length > 1 ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspaces">
               {workspaces.map((workspace) => (

@@ -36,6 +36,7 @@ interface JoinInput {
   readonly login: string;
   /** What Banneret does not own; absent or empty when it owns everything. */
   readonly elsewhere?: ElsewhereOwners | null;
+  readonly chatTools?: readonly string[];
   readonly skillProposals?: boolean;
   /** A skill of the workspace's own replaces the default take-a-task, so the page leaves the rules to it. */
   readonly ownTakeRules?: boolean;
@@ -256,6 +257,15 @@ export const joinText = (input: JoinInput): string => {
   const chat = !input.elsewhere?.chat;
   const skills = !input.elsewhere?.skills;
   const owners = [...ownerLines(input), ...missingSource(input)];
+  if (input.elsewhere?.chat?.owner === "external") {
+    if (input.chatTools?.length)
+      owners.push("Declared chat tools: " + input.chatTools.join(", ") + ".");
+    owners.push("Native chat wake, asks, answers, hand-offs and reviews are unavailable.");
+  }
+  if (input.elsewhere?.tasks?.owner === "external")
+    owners.push(
+      "Native hand-offs, Project conversion and status retries are unavailable. The feed and map may omit task state.",
+    );
   // Proposals are Banneret notes: without Banneret's memory there is nothing to submit one to.
   const procedures = skillRules(!input.elsewhere?.memory && input.skillProposals !== false);
   const shared = [chat && chatRules(input), chat && channelRules(input), skills && procedures];

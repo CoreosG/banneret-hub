@@ -41,7 +41,8 @@ export const threadPlugins = Effect.fn("SoloPlugins.thread")(function* (
   const thread = yield* (yield* ProjectionStoreV2).getThread(threadId);
   if (!thread || !offersPlugins(thread)) return null;
   const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
-  const owner = workspace?.owner;
+  if (!workspace || isPersonaSession(threadId) || isOutsideThread(threadId)) return null;
+  const owner = workspace.owner;
   const origin = owner?.relay?.origin;
   const available =
     (yield* featureEnabled("plugins", origin, owner?.id)) &&
@@ -63,7 +64,8 @@ const pluginsForOwner = Effect.fn(function* <E, R>(
   companyServers: (relayOrigin: string) => Effect.Effect<ReadonlyArray<ThreadSource>, E, R>,
 ) {
   if (!(yield* featureEnabled("plugins", owner?.relay?.origin, owner?.id))) return [];
-  if (owner?.kind === "solo") return yield* readPlugins(owner.id);
+  if (!owner) return yield* readPlugins({ kind: "default" });
+  if (owner.kind === "solo") return yield* readPlugins(owner.id);
   if (owner?.relay && (yield* featureEnabled("providerIntegrations", owner.relay.origin)))
     return yield* companyServers(owner.relay.origin);
   return [];
@@ -75,7 +77,8 @@ export const pluginsForThread = Effect.fn(function* (
 ) {
   if (!thread || !offersPlugins(thread)) return [] as ReadonlyArray<ThreadPlugin>;
   const workspace = yield* threadWorkspace(thread.id, thread.projectId, environmentId);
-  const plugins: ReadonlyArray<ThreadPlugin> = yield* pluginsForOwner(workspace?.owner, sourcesFor);
+  if (!workspace || isPersonaSession(thread.id) || isOutsideThread(thread.id)) return [];
+  const plugins: ReadonlyArray<ThreadPlugin> = yield* pluginsForOwner(workspace.owner, sourcesFor);
   return plugins;
 });
 
@@ -128,9 +131,10 @@ const sessionPlugins = Effect.fn(function* <E, R>(
   const company = found === null || found.owner?.kind === "enterprise";
   const relay = found?.owner?.relay;
   if (relay && offersPlugins(thread)) yield* requireCompanyPolicy(relay.origin);
-  const lookup = offersPlugins(thread)
-    ? pluginsForOwner(found?.owner, loadSourcesFor)
-    : Effect.succeed([]);
+  const lookup =
+    found && offersPlugins(thread)
+      ? pluginsForOwner(found?.owner, loadSourcesFor)
+      : Effect.succeed([]);
   // A personal chat goes on without plugins that cannot be read.
   const plugins: ReadonlyArray<ThreadPlugin> = yield* company
     ? lookup
@@ -228,7 +232,10 @@ export const McpSessionRegistry = Effect.gen(function* () {
       if (unchecked) markUnchecked(request.threadId);
       const servers = plugins.map((plugin) => {
         const url = new URL("/banneret/plugins/" + plugin.manifest.source, session.endpoint).href;
-        const headers = { Authorization: session.authorizationHeader };
+        const headers = {
+          Authorization: session.authorizationHeader,
+          ...(plugin.company?.revision && { "x-banneret-grant": plugin.company.revision }),
+        };
         return {
           name: serverName(plugin),
           claude: standingFor(request.threadId, plugin, { type: "http" as const, url, headers }),

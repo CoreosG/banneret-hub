@@ -1,7 +1,7 @@
 import { useFeature } from "./featuresStore";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { PluginTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { useEffect, useRef, useState } from "react";
@@ -34,7 +34,7 @@ function Plugins({
   workspaceId,
   environmentId,
 }: {
-  workspaceId: string;
+  workspaceId: PluginTarget;
   environmentId: EnvironmentId;
 }) {
   const writable = useAtomValue(add.permissionAtom(environmentId));
@@ -171,18 +171,18 @@ function Plugins({
   );
 }
 
-export function SoloPlugins({ workspaceId }: { workspaceId: string }) {
+export function SoloPlugins({ workspaceId }: { workspaceId: PluginTarget }) {
   const id = usePrimaryEnvironmentId();
-  return useFeature(id, workspaceId, "plugins") ? (
+  return useFeature(id, typeof workspaceId === "string" ? workspaceId : null, "plugins") ? (
     <SoloPluginSettings workspaceId={workspaceId} />
   ) : null;
 }
 
-function SoloPluginSettings({ workspaceId }: { workspaceId: string }) {
+function SoloPluginSettings({ workspaceId }: { workspaceId: PluginTarget }) {
   const environmentId = usePrimaryEnvironmentId();
   return environmentId ? (
     <Plugins
-      key={environmentId + workspaceId}
+      key={JSON.stringify([environmentId, workspaceId])}
       environmentId={environmentId}
       workspaceId={workspaceId}
     />

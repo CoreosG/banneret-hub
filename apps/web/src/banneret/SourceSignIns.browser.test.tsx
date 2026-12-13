@@ -3,7 +3,7 @@ import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import { SignInPrompts, SignInSettingsList } from "./SourceSignIns";
+import { PluginCards, SignInPrompts, SignInSettingsList } from "./SourceSignIns";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, forEachViewport, windowRect } from "./test/viewports";
 import "~/index.css";
@@ -60,6 +60,22 @@ const OWN_COPIES: readonly SourceSignIn[] = [
 ];
 
 describe("company sign-ins", () => {
+  it("opens a workspace view only on request and refuses a stale link", async () => {
+    const open = vi.fn();
+    const plugins = [
+      { id: "metrics", title: "Delivery metrics", view: { url: "https://metrics.example.test/" } },
+    ];
+    await using screen = await render(
+      <PluginCards entries={plugins} stale={false} rows={[]} open={open} />,
+    );
+    expect(open).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Open Delivery metrics" }).click();
+    expect(open.mock.calls).toEqual([["metrics", "https://metrics.example.test/"]]);
+    await screen.rerender(<PluginCards entries={plugins} stale rows={[]} open={open} />);
+    await expect
+      .element(page.getByRole("button", { name: "Open Delivery metrics" }))
+      .toBeDisabled();
+  });
   it("says each state and offers only what fits it", async () => {
     await using _view = await render(
       <SignInSettingsList label="this machine" rows={EVERY_STATE} act={vi.fn()} />,

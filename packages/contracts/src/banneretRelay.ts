@@ -15,6 +15,7 @@ export type BanneretSubscriptionTag =
   | "plugins.signIns";
 export {
   ToolLevel,
+  type PluginTarget,
   CallApproval,
   OwnCopy,
   SourceCheck,

@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 // oxlint-disable effecttsgo/node-builtin-import -- hashes the workspace id for a secret-store filename.
 import * as NodeCrypto from "node:crypto";
-import { TaskLeaseError, parseBanneretRelayAddress } from "@t3tools/contracts";
+import { type PluginTarget, TaskLeaseError, parseBanneretRelayAddress } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -86,8 +86,10 @@ const isTaskError = Schema.is(TaskLeaseError);
 const storeFailure = () => failure("Could not access the plugin settings.");
 const unreadable = () =>
   failure("Could not read plugin.json. Check the endpoint and manifest URL.");
-const key = (id: string) =>
-  "solo-plugins-" + NodeCrypto.createHash("sha256").update(id).digest("hex");
+const key = (id: PluginTarget) =>
+  typeof id !== "string"
+    ? "solo-plugins-default"
+    : "solo-plugins-" + NodeCrypto.createHash("sha256").update(id).digest("hex");
 const lock = Semaphore.makeUnsafe(1);
 
 function pluginUrl(input: string) {
@@ -106,7 +108,7 @@ function pluginUrl(input: string) {
 const secretStore = Effect.serviceOption(Secrets.ServerSecretStore).pipe(
   Effect.flatMap(Option.match({ onNone: () => Secrets.make, onSome: Effect.succeed })),
 );
-const readInstalled = Effect.fn("SoloPlugins.read")(function* (id: string) {
+const readInstalled = Effect.fn("SoloPlugins.read")(function* (id: PluginTarget) {
   const secret = yield* (yield* secretStore).get(key(id));
   if (Option.isNone(secret)) return [];
   return yield* Effect.try({
@@ -116,14 +118,15 @@ const readInstalled = Effect.fn("SoloPlugins.read")(function* (id: string) {
 }, Effect.mapError(storeFailure));
 
 /** The installed plugins a thread may use: those whose contract version this Hub still accepts. */
-export const readPlugins = Effect.fn("SoloPlugins.usable")(function* (id: string) {
+export const readPlugins = Effect.fn("SoloPlugins.usable")(function* (id: PluginTarget) {
   const installed = yield* readInstalled(id);
   const today = yield* currentDate;
   return installed.filter((p) => !checkSaved(p.manifest.contractVersion, today).refused);
 });
 
 const checkWorkspace = Effect.fn("SoloPlugins.workspace")(
-  function* (workspaceId: string) {
+  function* (workspaceId: PluginTarget) {
+    if (typeof workspaceId !== "string" && workspaceId?.kind === "default") return;
     const workspaces = yield* readForMemory;
     if (!workspaces.some((w) => w.id === workspaceId && w.kind === "solo" && !w.deleted))
       return yield* failure("Select a Solo workspace.");
@@ -151,8 +154,8 @@ const summary = (items: ReadonlyArray<Installation>, today: string) =>
     endpoint,
     ...versionNotice(manifest.contractVersion, today),
   }));
-const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: string) {
-  if (!(yield* featureEnabled("plugins", undefined, id)))
+const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: PluginTarget) {
+  if (!(yield* featureEnabled("plugins", undefined, typeof id === "string" ? id : undefined)))
     return yield* new TaskLeaseError({
       reason: "feature_unavailable",
       detail: "Plugins are off in this workspace.",
@@ -160,7 +163,7 @@ const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: strin
 });
 
 const change = (
-  id: string,
+  id: PluginTarget,
   update: (items: ReadonlyArray<Installation>) => ReadonlyArray<Installation>,
 ) =>
   lock.withPermits(1)(
@@ -183,14 +186,14 @@ export const pluginHandlers = {
   "plugins.list": Effect.fn("SoloPlugins.list")(function* ({
     workspaceId,
   }: {
-    workspaceId: string;
+    workspaceId: PluginTarget;
   }) {
     yield* checkPluginFeature(workspaceId);
     yield* checkWorkspace(workspaceId);
     return summary(yield* readInstalled(workspaceId), yield* currentDate);
   }),
   "plugins.add": Effect.fn("SoloPlugins.add")(function* (input: {
-    workspaceId: string;
+    workspaceId: PluginTarget;
     endpoint: string;
     manifestUrl?: string | undefined;
     token: Redacted.Redacted<string>;
@@ -237,6 +240,6 @@ export const pluginHandlers = {
       return [...items, { endpoint, manifest, token }];
     });
   }),
-  "plugins.remove": ({ workspaceId, source }: { workspaceId: string; source: string }) =>
+  "plugins.remove": ({ workspaceId, source }: { workspaceId: PluginTarget; source: string }) =>
     change(workspaceId, (items) => items.filter((p) => p.manifest.source !== source)),
 };

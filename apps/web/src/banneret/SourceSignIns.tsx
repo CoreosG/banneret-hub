@@ -1,3 +1,6 @@
+import { T } from "gt-react";
+import { readLocalApi } from "../localApi";
+import { useEnvironmentFeed } from "./relayFeedStore";
 import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: this machine's sign-ins to company servers, in Settings and in a thread that needs one.
 // The machine holds the sign-in. This page sends a pasted token or address once and never gets one back.
@@ -16,6 +19,8 @@ import {
   type SourceCheck,
   type SourceSignIn,
   type ThreadId,
+  type WorkspacePlugin,
+  workspaceViewAllowed,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
@@ -393,6 +398,207 @@ function MachineSignIns({ environmentId, label }: { environmentId: EnvironmentId
   return result._tag === "Success" ? (
     <SignInSettingsList label={label} rows={result.value} act={actOn(environmentId)} />
   ) : null;
+}
+
+const viewCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Open workspace plugin",
+  tag: "plugins.view",
+});
+export function PluginCards({
+  entries,
+  stale,
+  rows,
+  open,
+}: {
+  entries: readonly WorkspacePlugin[];
+  stale: boolean;
+  rows: readonly SourceSignIn[];
+  open: (id: string, url: string) => void;
+}) {
+  return (
+    <ul className="flex flex-col divide-y rounded-md border text-sm">
+      {entries.map(({ id, title, mcp, view, background }) => {
+        const row = rows.find((item) => item.sourceId === mcp?.sourceId);
+        const retired =
+          !!mcp?.removalDate && new Date().toISOString().slice(0, 10) > mcp.removalDate;
+        const unsupported =
+          !!mcp && (mcp.versionStatus === "unsupported" || mcp.contractVersion !== 1 || retired);
+        const offline =
+          stale ||
+          unsupported ||
+          (mcp &&
+            (!row ||
+              row.check?.state === "down" ||
+              row.check?.state === "shape_missing" ||
+              !!mcp.missingTools?.length));
+        return (
+          <li className="flex flex-col gap-1 p-3 wrap-anywhere" key={id}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong>{title}</strong>
+              <span>
+                {offline ? (
+                  <T>Unavailable</T>
+                ) : row && needsPerson(row) ? (
+                  <T>Sign in</T>
+                ) : (
+                  <T>Ready</T>
+                )}
+              </span>
+            </div>
+            {stale && (
+              <p>
+                <T>Reconnect to refresh access.</T>
+              </p>
+            )}
+            {unsupported && (
+              <p>
+                Contract {mcp.contractVersion} · supported {mcp.minVersion ?? 1}–
+                {mcp.maxVersion ?? 1}
+              </p>
+            )}
+            {mcp?.removalDate && (
+              <p>
+                <T>Last supported day</T> · {mcp.removalDate} UTC
+              </p>
+            )}
+            {mcp?.tools?.length ? <p>{mcp.tools.join(", ")}</p> : null}
+            {mcp?.missingTools?.length ? (
+              <p>
+                <T>Missing tools</T> · {mcp.missingTools.join(", ")}
+              </p>
+            ) : null}
+            {row && needsPerson(row) && (
+              <p>
+                <T>Sign in under Settings → Chat → Company servers.</T>
+              </p>
+            )}
+            {background && (
+              <p>
+                <T>Health observer</T> · {background.healthSourceId}
+              </p>
+            )}
+            {view && workspaceViewAllowed(view.url) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-label={`Open ${title}`}
+                disabled={stale}
+                onClick={() => open(id, view.url)}
+              >
+                <T>Open in browser</T> · {new URL(view.url).host}
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function WorkspaceCards({
+  environmentId,
+  relayOrigin,
+  entries,
+  stale,
+}: {
+  environmentId: EnvironmentId;
+  relayOrigin: string;
+  entries: readonly WorkspacePlugin[];
+  stale: boolean;
+}) {
+  const result = useAtomValue(feed({ environmentId, input: {} }));
+  const [error, setError] = useState(false);
+  async function open(id: string, url: string) {
+    setError(false);
+    const allowed = await runAtomCommand(appAtomRegistry, viewCommand, {
+      environmentId,
+      input: { relayOrigin, id, url },
+    });
+    if (allowed._tag !== "Success" || allowed.value !== url || !workspaceViewAllowed(url))
+      return setError(true);
+    try {
+      await readLocalApi()?.shell.openExternal(url);
+    } catch {
+      setError(true);
+    }
+  }
+  return (
+    <>
+      <PluginCards
+        entries={entries}
+        rows={
+          result._tag === "Success"
+            ? result.value.filter((row) => row.relayOrigin === relayOrigin)
+            : []
+        }
+        stale={stale}
+        open={(id, url) => void open(id, url)}
+      />
+      {error && (
+        <p role="alert">
+          <T>Could not open the link. Refresh this workspace and try again.</T>
+        </p>
+      )}
+    </>
+  );
+}
+
+export function WorkspacePlugins({
+  environmentId,
+  relayOrigin,
+}: {
+  environmentId: EnvironmentId;
+  relayOrigin: string;
+}) {
+  const state = useEnvironmentFeed({ environmentId, relayOrigin });
+  const entries = state.workspacePlugins ?? [];
+  const chat = state.elsewhere?.chat;
+  const tasks = state.elsewhere?.tasks;
+  if (!entries.length && !chat && !tasks) return null;
+  const stale = !state.live || !!state.pluginsStale || !!state.unreachable;
+  return (
+    <section className="flex flex-col gap-2 text-sm">
+      <h3 className="font-medium">
+        <T>Company integrations</T>
+      </h3>
+      {chat?.owner === "external" && (
+        <p>
+          {chat.title} ·{" "}
+          <T>
+            Use external chat. Native wake, asks, replies, hand-offs and reviews are unavailable.
+          </T>
+        </p>
+      )}
+      {tasks?.owner === "external" && (
+        <p>
+          {tasks.title} ·{" "}
+          <T>
+            External tasks have no native hand-offs, Project conversion, status retries or
+            guaranteed feed and map updates.
+          </T>
+        </p>
+      )}
+      {chat?.owner === "off" && (
+        <p>
+          <T>Chat is off.</T>
+        </p>
+      )}
+      {tasks?.owner === "off" && (
+        <p>
+          <T>Tasks are off.</T>
+        </p>
+      )}
+      {entries.length > 0 && (
+        <WorkspaceCards
+          environmentId={environmentId}
+          relayOrigin={relayOrigin}
+          entries={entries}
+          stale={stale}
+        />
+      )}
+    </section>
+  );
 }
 
 export function CompanySignInSettings() {

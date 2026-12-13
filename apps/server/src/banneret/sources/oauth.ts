@@ -312,7 +312,8 @@ export const finishSignIn = Effect.fn("BanneretSignIn.finish")(function* (return
     );
     // The company may have moved or dropped the source while the person was signing in.
     const published = yield* findSource(relayOrigin, source.id, "oauth");
-    if (published.url !== source.url) return yield* failure(notWaiting);
+    if (published.url !== source.url || source.revision !== published.revision)
+      return yield* failure(notWaiting);
     const credential = withTokens(
       {
         url: source.url,
@@ -366,6 +367,9 @@ export const saveSourceToken = Effect.fn("BanneretSignIn.token")(function* (
     return yield* failure(`${source.title} refused that token.`);
   }
   if (status < 200 || status >= 300) return yield* failure(unchecked);
+  const current = yield* findSource(relayOrigin, sourceId, "bearer_per_person");
+  if (current.url !== source.url || current.revision !== source.revision)
+    return yield* failure(unchecked);
   yield* applyCredential(relayOrigin, sourceId, {
     type: "signed_in",
     credential: { url: source.url, status: "signed_in", kind: "bearer", token },
