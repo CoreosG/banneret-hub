@@ -34,7 +34,7 @@ import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { MovedTaskNeeds } from "./MovedTaskNeeds";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
-import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
+import { approvalReceiptItems, useEnterpriseFeed, type EnterpriseFeed } from "./useEnterpriseFeed";
 import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
 import { useWorkspaces } from "./workspacesStore";
 
@@ -86,8 +86,22 @@ function NobodyNeedsYou({ title = "Nobody needs you right now." }: { title?: str
   );
 }
 export function NeedsPage() {
-  const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
+  const workspaceId = useActiveWorkspaceId();
+  // An open decision, including the reason typed into a decline dialog, belongs
+  // to the member and permissions that opened it. Never carry it across a switch.
+  const scope = JSON.stringify([
+    workspaceId,
+    enterprise && relayKey(enterprise.target),
+    enterprise?.enrolment.machineId,
+    enterprise?.enrolment.me?.id,
+    enterprise?.feed.personas?.permissions.toSorted(),
+  ]);
+  return <ScopedNeedsPage key={scope} enterprise={enterprise} />;
+}
+
+function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed | null }) {
+  const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const { held, workflowQuestions, count, recipeCount, pendingCards } = useInboxSummary(enterprise);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();

@@ -138,6 +138,14 @@ export function PersonaApprovals(props: {
     ]),
   ];
   if (rows.length === 0) return null;
+  const stillPending =
+    declining &&
+    rows.some(
+      (row) =>
+        row.kind === declining.kind &&
+        row.personaId === declining.personaId &&
+        row.item.id === declining.item.id,
+    );
   const send = async (action: PersonaHubAction) => {
     setBusy(true);
     const result: PersonaHubResult = await personaRpc.run(props.target, action);
@@ -178,7 +186,11 @@ export function PersonaApprovals(props: {
       <ul aria-label="Persona approvals">
         {rows.map((row) => (
           <ApprovalRow
-            key={row.kind + (row.kind === "report" ? row.item.requestId : row.item.id)}
+            key={JSON.stringify([
+              row.personaId,
+              row.kind,
+              row.kind === "report" ? row.item.requestId : row.item.id,
+            ])}
             row={row}
             busy={busy}
             onApprove={() =>
@@ -199,7 +211,7 @@ export function PersonaApprovals(props: {
           />
         ))}
       </ul>
-      {declining && (
+      {declining && stillPending && (
         <ReasonDialog
           title={declining.kind === "grant" ? "Decline grant" : "Decline request"}
           confirm="Decline"

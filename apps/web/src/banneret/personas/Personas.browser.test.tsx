@@ -512,6 +512,36 @@ const withGrant = (action: PersonaHubAction): PersonaHubResult | undefined =>
       }
     : undefined;
 
+it("drops previous approvals and the decline dialog when approval permission changes", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  const hub = await company(resources, { answer: withGrant });
+  await hub.open("/needs");
+  const title = main().getByText("Sign off for an agent");
+  await title.click();
+  await main().getByRole("button", { name: "Decline", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Decline grant" });
+  await expect.element(dialog).toBeVisible();
+  await hub.publishFeed({ revision: 3, personas: { ...ALL, permissions: ["use"] } });
+  await expect.element(title).not.toBeInTheDocument();
+  await expect.element(dialog).not.toBeInTheDocument();
+  const pending = Promise.withResolvers<PersonaHubResult>();
+  vi.mocked(personaRpc.run)
+    .mockClear()
+    .mockImplementation(async (_, action) =>
+      action.kind === "approvals" ? pending.promise : { kind: "unavailable" },
+    );
+  await hub.publishFeed({ revision: 4, personas: ALL });
+  await vi.waitFor(() =>
+    expect(personaRpc.run).toHaveBeenCalledWith(expect.anything(), { kind: "approvals" }),
+  );
+  expect(dialog.elements()).toHaveLength(0);
+  expect(title.elements()).toHaveLength(0);
+  pending.resolve({ kind: "approvals", items: [] });
+  await expect.element(title).not.toBeInTheDocument();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
 it("shows a grant's requester, pull request head, conditions and expiry", async () => {
   await page.viewport(1280, 800);
   await using resources = new AsyncDisposableStack();
