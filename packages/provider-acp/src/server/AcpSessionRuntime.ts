@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- manages cgroup v2 directories and executable probes synchronously, with randomUUID cgroup names
+import { SessionResumeUnsupportedError } from "@t3tools/provider-core/server/failure";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -2527,6 +2528,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
+            cause: new SessionResumeUnsupportedError(),
           });
         }
       } else {

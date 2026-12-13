@@ -20,6 +20,15 @@ import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
 
+export class SessionResumeUnsupportedError extends Schema.TaggedError<SessionResumeUnsupportedError>()(
+  "SessionResumeUnsupportedError",
+  {},
+) {
+  override get message() {
+    return "This provider cannot resume a previous session. Start a new thread and include any context you need from this one.";
+  }
+}
+
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
   {},
@@ -132,6 +141,11 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
+        case "SessionResumeUnsupportedError":
+          return {
+            known: new SessionResumeUnsupportedError().message,
+            category: categoryMessage(),
+          };
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
         case "ContextHandoffBackgroundWorkError":
