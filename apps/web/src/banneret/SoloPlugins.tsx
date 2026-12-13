@@ -17,6 +17,7 @@ import {
   PluginVersionNote,
   PluginVersionRefusedError,
   pluginDate,
+  usePluginDay,
 } from "./PluginVersionNotice";
 
 const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -71,6 +72,16 @@ function Plugins({
       worksUntil?: string;
     }>
   >([]);
+  const today = usePluginDay(plugins.some((p) => !!p.worksUntil));
+  const displayedPlugins = plugins.map((p) =>
+    p.versionStatus === "retiring" && p.worksUntil && today > p.worksUntil
+      ? {
+          ...p,
+          versionStatus: "refused" as const,
+          warning: `Last supported day: ${pluginDate(p.worksUntil)} UTC.`,
+        }
+      : p,
+  );
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [review, setReview] = useState<SoloPluginPreview | null>(null);
@@ -242,7 +253,7 @@ function Plugins({
           {notice}
         </p>
       )}
-      {plugins.map((p) => (
+      {displayedPlugins.map((p) => (
         <div key={p.source} className="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="grid min-w-0 flex-1 gap-0.5">
@@ -282,6 +293,7 @@ function Plugins({
           </p>
           {p.versionStatus ? (
             <PluginVersionNote
+              writable={writable}
               status={p.versionStatus}
               {...(p.worksUntil && { until: pluginDate(p.worksUntil) })}
               serverSentence={p.warning ?? ""}
