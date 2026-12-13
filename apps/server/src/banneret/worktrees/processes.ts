@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the OS process table, which has no Effect service.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the OS process table, which has no Effect service.
 // Banneret Hub: is a running process inside this folder? "Inside" means its working directory, its
 // executable or an open file. Every doubt answers "unknown", and callers keep the worktree.
 // The check only reads. On Windows it is off unless turned on: see `processInside`.

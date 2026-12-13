@@ -116,7 +116,7 @@ jobs:
 
       # The commit hook runs these on staged files; this keeps a --no-verify commit from landing.
       - name: Lint
-        run: vp lint
+        run: node_modules/.bin/effect-tsgo vp lint
 
       - name: Unused exports
         run: vp run knip:check

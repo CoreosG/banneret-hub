@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalTimers:off globalTimersInEffect:off - boots the real server in a child process and calls it over HTTP and WebSocket.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect -- boots the real server in a child process and calls it over HTTP and WebSocket.
 // Banneret Hub: the enrolment service reaches clients only through server.ts's layer wiring. The
 // service is a Context.Reference whose default answers "not running", so a unit test cannot see a
 // dropped provide line; this boots the real server and calls banneretRelay.probe over /ws. The feed

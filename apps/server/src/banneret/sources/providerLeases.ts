@@ -3,7 +3,7 @@ import { VerifiedInputAuthor } from "../messageProvenance.ts";
 // Hub calls its `tasks_claim` and `tasks_release` with the person's own sign-in and reads the answer back.
 // Nothing here writes to GitHub or sends a write to the relay. The write's states are in
 // docs/banneret/agents.md ("Take and Release against a company's tracker").
-// @effect-diagnostics nodeBuiltinImport:off - idempotency keys.
+// oxlint-disable effecttsgo/node-builtin-import -- idempotency keys.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -623,29 +623,27 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
     return { outcome: "lost", detail: losingDetail(source, after), status: current } as const;
   const answer = { outcome: "taken", status: current } as const;
   if (!intent) return after ? answer : ({ outcome: "incomplete", status: current } as const);
-  return yield* Effect.gen(function* () {
-    const confirmed = yield* Effect.result(currentIntent(intent));
-    if (confirmed._tag === "Failure")
-      return {
-        outcome: "incomplete" as const,
-        status: current,
-        detail: "The Hub will retry the handoff when it can confirm your claim.",
-      };
-    if (!confirmed.success) {
-      yield* removeIntent(intent.claim).pipe(Effect.ignore);
-      return {
-        outcome: "lost",
-        detail: "Your claim is no longer current.",
-        status: current,
-      } as const;
-    }
-    const routed = yield* routeTake(intent.input, intent, answer).pipe(
-      Effect.provideService(VerifiedInputAuthor, intent.author ?? "agent"),
-    );
-    if ("destination" in routed || "handoffFailure" in routed)
-      yield* removeIntent(intent.claim).pipe(Effect.ignore);
-    return routed;
-  });
+  const confirmed = yield* Effect.result(currentIntent(intent));
+  if (confirmed._tag === "Failure")
+    return {
+      outcome: "incomplete" as const,
+      status: current,
+      detail: "The Hub will retry the handoff when it can confirm your claim.",
+    };
+  if (!confirmed.success) {
+    yield* removeIntent(intent.claim).pipe(Effect.ignore);
+    return {
+      outcome: "lost",
+      detail: "Your claim is no longer current.",
+      status: current,
+    } as const;
+  }
+  const routed = yield* routeTake(intent.input, intent, answer).pipe(
+    Effect.provideService(VerifiedInputAuthor, intent.author ?? "agent"),
+  );
+  if ("destination" in routed || "handoffFailure" in routed)
+    yield* removeIntent(intent.claim).pipe(Effect.ignore);
+  return routed;
 }, Effect.scoped);
 
 export const takeover = Effect.fn("BanneretProviderLeases.takeover")(function* (

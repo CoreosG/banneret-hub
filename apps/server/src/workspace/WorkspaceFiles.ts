@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- rename, link, streaming zip and exclusive publish are filesystem boundaries missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- rename, link, streaming zip and exclusive publish are filesystem boundaries missing from Effect's API.
 // Banneret Hub: file-explorer operations. Every path goes through WorkspaceFileSystem's write guard
 // (known workspace, inside the real root, never in .git), at signing time and again at use.
 import * as NodeCrypto from "node:crypto";

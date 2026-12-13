@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the shipped sources and runs the installer generator.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the shipped sources and runs the installer generator.
 // Banneret Hub: the build-time identity rewrite in brand.mjs, checked on the real sources the server,
 // desktop and installer builds ship.
 import * as HostProcess from "@t3tools/shared/HostProcess";

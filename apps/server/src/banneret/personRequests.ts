@@ -11,7 +11,7 @@
 //   confirmed, declined, withdrawn and expired are final. A `confirmed` row is reported as such only when
 //   the grant authority holds the receipt of that answer; a row it never recorded goes back to pending.
 //   A pending request is deleted once its link is revoked, or a week after it expired (`pruneEndedLinks`).
-// @effect-diagnostics nodeBuiltinImport:off - a random request id.
+// oxlint-disable effecttsgo/node-builtin-import -- a random request id.
 import * as NodeCrypto from "node:crypto";
 
 import { type GrantSignature, ThreadId } from "@t3tools/contracts";

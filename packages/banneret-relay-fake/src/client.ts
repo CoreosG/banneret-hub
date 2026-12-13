@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalFetch:off - a plain fetch client, so the suite runs against any relay.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- a plain fetch client, so the suite runs against any relay.
 import { type MachineKey, sign } from "./signing.ts";
 
 /**

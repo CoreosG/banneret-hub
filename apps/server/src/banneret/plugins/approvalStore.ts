@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashing and SQLite writes are synchronous within one decision.
+// oxlint-disable effecttsgo/node-builtin-import -- hashing and SQLite writes are synchronous within one decision.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 import { defaultSafeguardExpiryMinutes } from "@t3tools/contracts";

@@ -1,3 +1,4 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { PeerLinkClientPairingRequest, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -96,7 +97,8 @@ export const peerPairingApprovalRoute = HttpRouter.add("POST", peerPairingApprov
     const settings = yield* ServerSettingsService;
     const caller = yield* peerCaller(auth, request);
     if (Option.isNone(caller)) return refused;
-    const { linkedEnvironmentsEnabled } = yield* settings.getSettings;
+    const linkedEnvironmentsEnabled =
+      managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") === undefined;
     const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
     if (!linkedEnvironmentsEnabled || (ceiling !== undefined && ceiling !== "full-access"))
       return refused;

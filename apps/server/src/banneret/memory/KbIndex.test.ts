@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test exercises the on-disk Markdown source.
+// oxlint-disable effecttsgo/node-builtin-import -- test exercises the on-disk Markdown source.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFSP from "node:fs/promises";

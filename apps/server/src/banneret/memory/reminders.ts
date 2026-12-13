@@ -1,5 +1,5 @@
 import { safeMemoryPayload, scanMemory, type MemoryScan } from "./files.ts";
-// @effect-diagnostics nodeBuiltinImport:off - shares the private memory SQLite transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- shares the private memory SQLite transaction.
 import type * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "node:crypto";

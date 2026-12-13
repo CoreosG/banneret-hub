@@ -34,7 +34,7 @@ import {
   RelayPauseCapability,
   ServedSetupState,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
+// oxlint-disable effecttsgo/node-builtin-import -- node:os machine facts and node:crypto seed and digest are synchronous.
 // Banneret Hub: this environment's enrolments in company relays. One enrolment per relay origin, so
 // a machine can join several companies; each relay is its own instance of the machine below, with
 // its own state file (stateDir/banneret/relays/<hash>.json), secrets (suffixed by the same hash),
@@ -903,6 +903,7 @@ const probeRelay = Effect.fn("BanneretEnrolment.probe")(function* (input: string
   ).pipe(Effect.mapError((error) => plainFailure(error, address.origin)));
   const capabilities = yield* decodePublicCapabilities(reply.body).pipe(
     Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- Remote errors can include private URLs and response bodies.
       () => new BanneretRelayError({ message: "That address is not a Banneret relay." }),
     ),
   );
@@ -1069,6 +1070,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     secrets.get(name).pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- Remote errors can include private URLs and response bodies.
           new RelayCallError({
             status: 0,
             code: "credentials_unavailable",

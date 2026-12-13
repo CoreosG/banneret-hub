@@ -4,7 +4,7 @@ import { createDirectories, openDirectory, validate } from "./files.ts";
 import { journalRecord, type JournalRequest } from "./journalRecords.ts";
 import { writableOn } from "./model.ts";
 
-// @effect-diagnostics nodeBuiltinImport:off -- Journal paths are fixed paths beneath server state.
+// oxlint-disable effecttsgo/node-builtin-import -- Journal paths are fixed paths beneath server state.
 import * as NodePath from "node:path";
 
 export function setupJournal(

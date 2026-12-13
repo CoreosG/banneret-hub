@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - signs fixtures with node:crypto, as an admin would.
+// oxlint-disable effecttsgo/node-builtin-import -- signs fixtures with node:crypto, as an admin would.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";

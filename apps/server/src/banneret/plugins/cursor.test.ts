@@ -278,7 +278,10 @@ it.live(
           },
         };
         expect(opened).toEqual(
-          Array(2).fill({ ...expected, local: { settingSources: ["team", "mdm"] } }),
+          Array.from({ length: 2 }, () => ({
+            ...expected,
+            local: { settingSources: ["team", "mdm"] },
+          })),
         );
         expect(sent).toEqual([expected, expected]);
       }).pipe(Effect.provide(guarded)),

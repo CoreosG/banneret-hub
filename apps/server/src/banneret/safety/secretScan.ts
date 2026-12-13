@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Policy fingerprints persist across server restarts.
+// oxlint-disable effecttsgo/node-builtin-import -- Policy fingerprints persist across server restarts.
 import * as NodeCrypto from "node:crypto";
 import { MAX_CHAT_SECRET_PATTERNS, type ChatSecretPattern } from "@t3tools/contracts";
 import { RE2JS } from "re2js";

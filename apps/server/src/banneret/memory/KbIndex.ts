@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this index reads a local checkout and uses Node SQLite.
+// oxlint-disable effecttsgo/node-builtin-import -- this index reads a local checkout and uses Node SQLite.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the shared fixtures from the canonical spec folder.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the shared fixtures from the canonical spec folder.
 import * as NodeFS from "node:fs";
 
 import {

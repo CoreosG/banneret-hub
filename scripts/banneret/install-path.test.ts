@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated shell installer, with and without a terminal.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated shell installer, with and without a terminal.
 // install.sh offers to put the command's folder on PATH. These run the generated script against
 // an already downloaded runtime, with `script` as the terminal.
 import * as HostProcess from "@t3tools/shared/HostProcess";

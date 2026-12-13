@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A retry must match the approved HTTP body byte for byte.
+// oxlint-disable effecttsgo/node-builtin-import -- A retry must match the approved HTTP body byte for byte.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

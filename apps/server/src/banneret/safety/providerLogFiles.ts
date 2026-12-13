@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Serialize archive removal with the scrub's synchronous rename.
+// oxlint-disable effecttsgo/node-builtin-import -- Serialize archive removal with the scrub's synchronous rename.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { OrchestrationV2StoredEvent, ThreadId } from "@t3tools/contracts";

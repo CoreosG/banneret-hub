@@ -2,7 +2,7 @@
 // only; the relay knows its handle (kind `recipe`, a name, this machine) and nothing else. A person saves,
 // changes and deletes it from the Hub: an agent session gets `not_person`, and no tool offers it.
 import { RECIPE_CHECK_PRESETS, RecipeContext, type BanneretRecipe } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off - a stable synchronous hash for a handle made from a recipe id.
+// oxlint-disable effecttsgo/node-builtin-import -- a stable synchronous hash for a handle made from a recipe id.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

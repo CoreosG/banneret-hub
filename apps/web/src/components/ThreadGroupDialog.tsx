@@ -23,6 +23,7 @@ import {
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import {
   Dialog,
   DialogPopup,
@@ -44,22 +45,26 @@ type Request = (
   workspace: WorkspaceBinding;
 };
 
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
+  request: null,
+}));
 export function openThreadGroupDialog(request: Request) {
-  useRequest.setState({ request });
-}
-
-function close() {
-  useRequest.setState({ request: null });
+  useRequest.setState({ request: { ...request, key: randomUUID() } });
 }
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? (
+  if (!request) return null;
+  const close = () => {
+    if (useRequest.getState().request === request) useRequest.setState({ request: null });
+  };
+  return (
     <BoundWorkspaceContext value={request.workspace}>
-      <ThreadGroupDialog request={request} />
+      <DialogWindow key={request.key} onWindowClosed={close}>
+        <ThreadGroupDialog request={request} close={close} />
+      </DialogWindow>
     </BoundWorkspaceContext>
-  ) : null;
+  );
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
@@ -116,7 +121,7 @@ export function useSetThreadGroups() {
   };
 }
 
-function ThreadGroupDialog({ request }: { request: Request }) {
+function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const shells = useWorkspaceScopedThreads(useThreadShells());
   const all = filterVisibleThreadListThreads(shells, {

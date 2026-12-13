@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds expected paths the way the OS writes them.
+// oxlint-disable effecttsgo/node-builtin-import -- builds expected paths the way the OS writes them.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import type { GitCommandError, KeptWorktreeAction } from "@t3tools/contracts";

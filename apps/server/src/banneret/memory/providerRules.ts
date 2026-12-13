@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - bounded, read-only access to provider rule files.
+// oxlint-disable effecttsgo/node-builtin-import -- bounded, read-only access to provider rule files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

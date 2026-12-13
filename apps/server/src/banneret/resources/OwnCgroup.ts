@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Native filesystem statistics, cgroup paths and the injected sampling clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Native filesystem statistics, cgroup paths and the injected sampling clock.
 // All paths are server-selected. There is no API to inspect a different uid or directory.
 // Only what upstream's HostResources does not read: the person's own cgroup quota, process count,
 // inodes, out-of-memory kills and the pool's limits. Host memory, disk and pressure are its.

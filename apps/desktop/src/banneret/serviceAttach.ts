@@ -1,7 +1,6 @@
 // Banneret Hub: when another server already holds this home, the app connects to it as its local
 // server instead of starting a second one, and never stops it. `layer` is the backend pool with
 // a primary that either runs the app's own server or stands for that other one.
-// @effect-diagnostics nodeBuiltinImport:off - Reads the server's native SQLite ownership lock.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import * as NodeSqlite from "node:sqlite";
@@ -395,6 +394,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     const decoded = yield* decodeCredential(stdout.slice(stdout.indexOf("{"))).pipe(
       // The cause would quote the output, which holds the credential.
       Effect.mapError(
+        // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
         () => new ServiceAttachError({ reason: "The server's sign-in answer was not readable." }),
       ),
     );
@@ -423,6 +423,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       );
       const sessions = yield* decodeSessions(stdout.slice(stdout.indexOf("["))).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
           () => new ServiceAttachError({ reason: "The server's sign-in list was not readable." }),
         ),
       );
@@ -493,6 +494,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       const { bearerToken } = saved.value;
       const accepted = yield* checkSession(target, bearerToken).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
           () => new ServiceAttachError({ reason: "Could not check this app's saved sign-in." }),
         ),
       );

@@ -1,6 +1,6 @@
 // A peer link authenticates an environment. A separate credential binds an individual sender to
 // that link. The operator provisions it through the two servers' startup configuration.
-// @effect-diagnostics nodeBuiltinImport:off - read protected startup configuration and compare credentials in constant time.
+// oxlint-disable effecttsgo/node-builtin-import -- read protected startup configuration and compare credentials in constant time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type {

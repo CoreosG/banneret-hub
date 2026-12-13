@@ -1,3 +1,4 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 // Banneret Hub: the restart counts of linked machines, and the HTTP reads of this machine's own.
 // Each machine counts its own processes and sends numbers only. One that does not answer in time is
 // unknown and holds nothing else up.
@@ -89,7 +90,8 @@ export const linkedRestartImpactRoute = Layer.unwrap(
         const request = yield* HttpServerRequest.HttpServerRequest;
         if (request.headers.origin !== undefined) return denied;
         const settings = yield* ServerSettingsService;
-        if (!(yield* settings.getSettings).linkedEnvironmentsEnabled) return denied;
+        if (managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") !== undefined)
+          return denied;
         const caller = yield* (yield* EnvironmentAuth).authenticateMcpClient(request);
         if (!caller.peerLink) return denied;
         const restart = decodeKind(
@@ -131,7 +133,7 @@ export const readLinkedRestartImpact = Effect.fn("BanneretRestartImpact.linked")
     http: HttpClient.HttpClient,
     restart: BanneretRestartKind,
   ) {
-    if (!(yield* peers.enabled)) return [];
+    if (peers.disabled !== undefined) return [];
     return yield* Effect.forEach(
       yield* peers.names,
       ({ environmentId, label }) =>

@@ -60,7 +60,7 @@ import { isForeignOrganizationTarget, orchestratorHandler } from "./agents/threa
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { everyToolAsks } from "./safeguards.testkit.ts";
 
-const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
 
 it.effect(

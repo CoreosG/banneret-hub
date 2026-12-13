@@ -124,15 +124,14 @@ export const pairingSessionLayer = Layer.effect(
             ),
           ),
       verifyWebSocketToken: (ticket) =>
-        sessions
-          .verifyWebSocketToken(ticket)
-          .pipe(
-            Effect.tap(({ subject }) =>
-              requireLocalDesktopRequest(subject).pipe(
-                Effect.mapError(() => new MalformedWebSocketTokenError({})),
-              ),
+        sessions.verifyWebSocketToken(ticket).pipe(
+          Effect.tap(({ subject }) =>
+            requireLocalDesktopRequest(subject).pipe(
+              // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
+              Effect.mapError(() => new MalformedWebSocketTokenError({})),
             ),
           ),
+        ),
       markConnected: (sessionId) => locked(sessions.markConnected(sessionId)),
       markDisconnected: (sessionId) =>
         locked(

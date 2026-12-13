@@ -80,7 +80,7 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
   const id = descriptor.environmentId;
   const context = yield* Layer.build(
     layerRuntime.pipe(
-      Layer.provideMerge(settingsLayer({ linkedEnvironmentsEnabled: true })),
+      Layer.provideMerge(settingsLayer({})),
       Layer.provideMerge(layerTest(process.cwd(), { prefix: `owner-${name}-` })),
       Layer.provideMerge(NodeServices.layer),
       Layer.provideMerge(NodeCrypto.layer),
@@ -127,7 +127,7 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
       : undefined;
   };
   const peers = Layer.mock(PeerLinks)({
-    enabled: Effect.succeed(true),
+    disabled: undefined,
     names: Effect.sync(() =>
       Array.from(links.keys(), (key) => ({
         environmentId: EnvironmentId.make(key),

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - uses the caller's private SQLite transaction.
 import type * as NodeSqlite from "node:sqlite";
 
 const week = 7 * 86400000;

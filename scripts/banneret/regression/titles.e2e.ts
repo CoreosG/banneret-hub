@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Installs a fake codex for title generation.
+// oxlint-disable effecttsgo/node-builtin-import -- Installs a fake codex for title generation.
 // Generated titles never show the folders a title was written in, and keep a leading label
 // such as "UITEST X1" from the first message. The fake codex answers with exactly those names.
 import * as NodePath from "node:path";

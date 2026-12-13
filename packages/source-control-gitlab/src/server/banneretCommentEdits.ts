@@ -86,11 +86,13 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(
+            // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
             () => new BanneretCommentEditsError({ message: "GitLab refused the note read." }),
           ),
         );
       const response = yield* decodeResponse(result.stdout.trim()).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
           () => new BanneretCommentEditsError({ message: "GitLab returned unreadable notes." }),
         ),
       );

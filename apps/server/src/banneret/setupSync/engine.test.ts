@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests use disposable filesystem trees and a deterministic clock.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use disposable filesystem trees and a deterministic clock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

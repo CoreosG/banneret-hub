@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a fake Task Scheduler, and the real runner on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- a fake Task Scheduler, and the real runner on Windows.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

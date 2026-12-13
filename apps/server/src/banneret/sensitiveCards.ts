@@ -1,5 +1,5 @@
 import { approvalWaitMs, toolAsksFirst, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - A fresh approval has a unique, opaque card ID.
+// oxlint-disable effecttsgo/node-builtin-import -- A fresh approval has a unique, opaque card ID.
 import * as NodeCrypto from "node:crypto";
 import { type EnvironmentId, type SafeguardedTool, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

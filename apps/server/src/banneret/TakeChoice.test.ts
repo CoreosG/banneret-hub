@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the new folder is made on a real temporary directory.
+// oxlint-disable effecttsgo/node-builtin-import -- the new folder is made on a real temporary directory.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

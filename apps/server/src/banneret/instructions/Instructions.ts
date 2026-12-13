@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves a project folder before the guarded file reads.
+// oxlint-disable effecttsgo/node-builtin-import -- resolves a project folder before the guarded file reads.
 // Banneret Hub: the "one instructions file" settings of this machine, for the person's own files and
 // for one project's. Files are read when the person opens the settings and written when they ask.
 // The one thing that runs by itself is theirs to switch on: with Keep in step, an ended turn updates

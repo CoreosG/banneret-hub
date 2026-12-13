@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Choose a real temporary path for the receipt fixture.
 import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -887,6 +886,7 @@ it.live.each([true, false])(
               const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
                 Effect.mapError(
                   () =>
+                    // oxlint-disable-next-line t3code/require-error-cause -- Report only the CLI input error without echoing the decoder context or stdin.
                     new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message: "Search could not be completed.",

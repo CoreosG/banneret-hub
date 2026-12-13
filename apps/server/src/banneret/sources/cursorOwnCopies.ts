@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read-only inspection of provider MCP configuration.
+// oxlint-disable effecttsgo/node-builtin-import -- read-only inspection of provider MCP configuration.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -46,6 +46,7 @@ async function projectRoot(cwd: string): Promise<string> {
 export const cursorOwnCopies = (servers: unknown, cwd: string | undefined) =>
   Effect.promise(async () => {
     const root = cwd === undefined ? undefined : await projectRoot(cwd);
+    // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- The config paths come from the fixed list of Cursor settings locations.
     const configs = await Promise.all(
       cursor.mcp.configs.value.map(({ level, path, key }) => {
         if (level === "user") {

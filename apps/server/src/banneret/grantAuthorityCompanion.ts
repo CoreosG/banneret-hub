@@ -1,5 +1,5 @@
 // Runs as the owner of the protected grant state, separately from Hub and its agents.
-// @effect-diagnostics nodeBuiltinImport:off - standalone Node service with a local protected store.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone Node service with a local protected store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

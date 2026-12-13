@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a stand-in for the running server.
+// oxlint-disable effecttsgo/node-builtin-import -- a stand-in for the running server.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";

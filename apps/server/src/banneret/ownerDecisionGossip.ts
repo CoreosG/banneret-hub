@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A fresh epoch invalidates cursors after a restart.
+// oxlint-disable effecttsgo/node-builtin-import -- A fresh epoch invalidates cursors after a restart.
 import * as NodeCrypto from "node:crypto";
 import type { EnvironmentId, SignedOwnerConfirmation } from "@t3tools/contracts";
 import * as Context from "effect/Context";

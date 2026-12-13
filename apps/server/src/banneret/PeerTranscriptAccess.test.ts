@@ -61,7 +61,7 @@ const itemId = TurnItemId.make("fixture-item");
 const fixture = Effect.fnUntraced(function* (access: "full-access" | "read-only" = "full-access") {
   const owner = yield* Ref.make<string | undefined>(undefined);
   const served = yield* Ref.make(0);
-  const disableNextRead = yield* Ref.make(false);
+  const disableNextRead = yield* Ref.make(0);
   const incoming: Array<{ sessionId: string; threadId: ThreadId; digest: string }> = [];
   const transcript = (threadId: ThreadId) =>
     Ref.get(owner).pipe(
@@ -102,18 +102,24 @@ const fixture = Effect.fnUntraced(function* (access: "full-access" | "read-only"
           Effect.map(
             ServerSettingsService,
             (settings) => (handler) =>
-              Effect.provideService(handler, ServerSettingsService, {
-                ...settings,
-                getSettings: settings.getSettings.pipe(
-                  Effect.flatMap((current) =>
-                    Ref.getAndSet(disableNextRead, false).pipe(
-                      Effect.map((disabled) =>
-                        disabled ? { ...current, linkedEnvironmentsEnabled: false } : current,
-                      ),
-                    ),
+              Effect.flatMap(
+                Ref.getAndUpdate(disableNextRead, (left) => Math.max(0, left - 1)),
+                (left) =>
+                  Effect.provideService(
+                    handler,
+                    ServerSettingsService,
+                    left > 0
+                      ? {
+                          ...settings,
+                          managedPolicy: {
+                            organization: "Test",
+                            lockedSettings: [],
+                            limits: { linkedEnvironments: false },
+                          },
+                        }
+                      : settings,
                   ),
-                ),
-              }),
+              ),
           ),
           { global: true },
         ),
@@ -215,7 +221,7 @@ it.effect(
       expect(yield* codes(peer.url, "invalid", {})).toEqual([401, 401, 401]);
       expect(yield* codes(peer.url, token, {})).toEqual(denied);
       // A retry inside the route would see links enabled again.
-      yield* Ref.set(disableNextRead, true);
+      yield* Ref.set(disableNextRead, 1);
       expect(yield* codes(peer.url, token, proof)).toEqual([403, 404, 404]);
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       expect(yield* codes(peer.url, token, proof, ThreadId.make("missing"))).toEqual(denied);
@@ -228,7 +234,7 @@ it.effect(
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       yield* Ref.set(owner, sessionId);
       expect(yield* codes(peer.url, token, {})).toEqual([200, 200, 200]);
-      yield* peer.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      yield* Ref.set(disableNextRead, 3);
       expect(yield* codes(peer.url, token, {})).toEqual([403, 403, 403]);
     }).pipe(
       Effect.scoped,

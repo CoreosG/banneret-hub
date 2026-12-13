@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
 import { editServerTable, parseToml } from "./tomlEdit.ts";
 import { preserveTextStyle, stripBom } from "./textStyle.ts";
 import type { SecretScanner } from "../safety/secretScan.ts";

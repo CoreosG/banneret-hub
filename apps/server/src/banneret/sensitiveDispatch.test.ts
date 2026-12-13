@@ -636,7 +636,7 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
         WorkflowAgentThreads.layer.pipe(
           PeerMcpClient.withWorkflowLink(
             Layer.mock(PeerLinks)({
-              enabled: Effect.succeed(true),
+              disabled: undefined,
               resolve: () =>
                 Effect.succeed({
                   link: {
@@ -863,7 +863,7 @@ it.live("a recovered handoff cannot import the thread without a new approval", (
       Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
       Layer.mock(PeerLinks)({
-        enabled: Effect.succeed(true),
+        disabled: undefined,
         get: () => Effect.succeedNone,
         resolve: () => {
           remoteCalls++;

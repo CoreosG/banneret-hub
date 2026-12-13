@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalDateInEffect:off - the fake tracker writes ISO comment times.
+// oxlint-disable effecttsgo/global-date-in-effect -- the fake tracker writes ISO comment times.
 import { describe, expect, it } from "@effect/vitest";
 import type { TaskLeaseError } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";

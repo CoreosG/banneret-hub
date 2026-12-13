@@ -375,6 +375,7 @@ export const layer = Layer.effect(
             }).pipe(
               Effect.uninterruptible,
               Effect.mapError(
+                // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
                 () => new BanneretFeatureError({ message: "Could not save this feature setting." }),
               ),
             );

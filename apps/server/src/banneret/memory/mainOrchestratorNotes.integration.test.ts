@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 // Banneret Hub: machine memory on, in a throwaway profile. The main orchestrator's next turn carries
 // the person's confirmed notes and standing rules through the real turn-start path, and only the
 // threads whose Memory value reads notes are offered the memory tools (docs/hub/map/memory.md).
@@ -177,7 +178,7 @@ const profile = (baseDir: string) => {
     Layer.provideMerge(providerGateLayer),
     Layer.provideMerge(layerIdentity),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   );
 };
 type Services = Layer.Success<ReturnType<typeof profile>>;

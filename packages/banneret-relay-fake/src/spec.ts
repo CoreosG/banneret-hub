@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a plain Node test double: it reads the canonical spec from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- a plain Node test double: it reads the canonical spec from disk.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeURL from "node:url";

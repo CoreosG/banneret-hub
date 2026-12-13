@@ -72,6 +72,7 @@ export const banneretReleaseService = Effect.gen(function* () {
         Effect.timeout("15 seconds"),
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- Remote errors can include private URLs and response bodies.
             new ServerNpmReleaseError({
               reason: "Could not read Banneret Hub releases from GitHub.",
             }),

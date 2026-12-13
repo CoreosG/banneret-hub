@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - a real HTTP relay (the fake) behind a recording forwarder.
+// oxlint-disable effecttsgo/node-builtin-import -- a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeFS from "node:fs";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

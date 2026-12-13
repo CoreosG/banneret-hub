@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- run ids and the user id come from the host.
+// oxlint-disable effecttsgo/node-builtin-import -- run ids and the user id come from the host.
 // Banneret Hub: jobs on macOS. A job is its own launchd agent in the user's login session, so
 // stopping or restarting the server's agent never signals it. Its plist stays in the jobs folder,
 // outside LaunchAgents, so no later login starts it again.

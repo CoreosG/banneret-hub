@@ -11,7 +11,7 @@ import {
   type PermissionKey,
   type PersonaCommand,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/extends-native-error -- a plain node:http test double with no Effect runtime.
 import {
   chatPolicyTemplates,
   memberSafeguards,

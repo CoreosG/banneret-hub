@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-// @effect-diagnostics nodeBuiltinImport:off - exercise SQLite across closing and reopening a real file.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise SQLite across closing and reopening a real file.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

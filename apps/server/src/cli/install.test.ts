@@ -1,3 +1,4 @@
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -8,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import { installCli, offerCliInstall } from "./install.ts";
@@ -49,7 +49,6 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("t3 install", (it) => {
-  // Needs permission to create symlinks (Windows: Developer Mode).
   it.effect.skipIf(!symlinksSupported)(
     "installs the running runtime, records it, and never replaces another t3",
     () =>
@@ -194,6 +193,17 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
         // A PowerShell command for this window; the saved PATH is left to the user.
         assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
+        // A shim written through a junctioned T3 home is still ours.
+        const olderExe = path.join(runtimeDir, "versions/0.0.1/t3.exe");
+        yield* fs.writeFileString(olderExe, "");
+        const junction = path.join(root, "junction");
+        yield* fs.symlink(path.join(root, ".t3"), junction);
+        yield* fs.writeFileString(
+          shim,
+          `@echo off\r\n"${path.join(junction, "runtime/versions/0.0.1/t3.exe")}" %*`,
+        );
+        yield* windows(installCli());
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
         const unrunnable = yield* windows(
           installCli().pipe(
             Effect.provideService(
@@ -206,7 +216,6 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       }),
   );
 
-  // Skipped on Windows: the Linux flow finds t3 by its executable bit, which Windows files lack.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "asks npx users without a t3 command once per minor release and installs on yes",
     () =>

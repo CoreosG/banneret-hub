@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - walks the worktree and joins binary patch files byte for byte.
+// oxlint-disable effecttsgo/node-builtin-import -- walks the worktree and joins binary patch files byte for byte.
 // Banneret Hub: save a worktree's unpushed commits and uncommitted changes as one patch that
 // `git am` restores. Nothing in the worktree, its index or its branches changes here, and the
 // patch is kept only after replaying it reproduces the saved files exactly.

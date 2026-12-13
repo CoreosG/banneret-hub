@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read bounded SKILL.md files from the calling checkout.
+// oxlint-disable effecttsgo/node-builtin-import -- read bounded SKILL.md files from the calling checkout.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";

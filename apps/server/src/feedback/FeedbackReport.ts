@@ -178,6 +178,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 orchestrator",
   "t3 orchestrator set",
   "t3 orchestrator clear",
+  "t3 thread configure",
   "t3 feedback",
   "t3 feedback list",
   "t3 workflow",

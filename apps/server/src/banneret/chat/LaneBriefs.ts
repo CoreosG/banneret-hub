@@ -175,6 +175,7 @@ export const laneBriefRpcHandlers = Effect.fn("BanneretLane.rpcHandlers")(functi
       const scanner = yield* relay.secretScanner.pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
             new BanneretLaneError({
               code: "secret",
               message: "The secret check is unavailable. Try again.",

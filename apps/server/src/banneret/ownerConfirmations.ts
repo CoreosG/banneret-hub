@@ -1,5 +1,6 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - A fresh challenge binds each signed reply to this request.
+// oxlint-disable effecttsgo/node-builtin-import -- A fresh challenge binds each signed reply to this request.
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,
@@ -102,7 +103,7 @@ const ownerLinkEnabled = Effect.gen(function* () {
   const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
   return (
     (ceiling === undefined || ceiling === "full-access") &&
-    (yield* settings.getSettings).linkedEnvironmentsEnabled
+    managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") === undefined
   );
 });
 

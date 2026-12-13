@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A revision notifies local clients of signed decisions applied here.
+// oxlint-disable effecttsgo/node-builtin-import -- A revision notifies local clients of signed decisions applied here.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthAccessWriteScope,
@@ -194,7 +194,7 @@ export const signShellWithdrawal = Effect.fn("BanneretOwnerConfirmation.shellWit
     const environment = (yield* Effect.serviceOption(ServerEnvironmentIdentity)).valueOrUndefined;
     const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
     if (!environment || !secrets) return;
-    // @effect-diagnostics-next-line globalJsonInEffect:off - these exact bytes are what gets signed.
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- these exact bytes are what gets signed.
     const payload = JSON.stringify({
       origin: yield* environment.getEnvironmentId,
       host: yield* confirmationHost,

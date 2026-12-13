@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- slice names hash the state folder.
+// oxlint-disable effecttsgo/node-builtin-import -- slice names hash the state folder.
 import * as NodeCrypto from "node:crypto";
 
 import * as Effect from "effect/Effect";

@@ -59,7 +59,7 @@ import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 
-const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
 
 const repo = ProjectId.make("repo");

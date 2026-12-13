@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds the file URL an agent reply would hold
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";

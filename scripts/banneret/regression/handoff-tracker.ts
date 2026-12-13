@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- The relay and tracker must agree on when their lease comments landed.
+// oxlint-disable effecttsgo/global-date -- The relay and tracker must agree on when their lease comments landed.
 import * as Effect from "effect/Effect";
 import { serveFakeGitHub } from "../../metrics/core/forge.ts";
 import { FakeForgeReply, type ForgeReply } from "./fakeForgeReply.ts";

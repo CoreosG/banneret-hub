@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the same IPC child and CLI as the service launcher.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the same IPC child and CLI as the service launcher.
 /* oxlint-disable t3code/no-wall-clock-in-tests -- Measure real server readiness against a baseline. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -68,7 +68,7 @@ function startService(baseDir: string, preload?: string) {
     ready: async () => {
       const [, address] = await waitFor(/Connection string: (http:\/\/127\.0\.0\.1:\d+)/);
       // The public descriptor is behind the same command-readiness gate as the API.
-      // @effect-diagnostics-next-line globalFetch:off -- Probe the production HTTP listener from outside Effect.
+      // oxlint-disable-next-line effecttsgo/global-fetch -- Probe the production HTTP listener from outside Effect.
       const response = await fetch(address + "/.well-known/t3/environment");
       expect(response.status).toBe(200);
       await response.json();
@@ -189,7 +189,7 @@ it("cleans up orphan logs before readiness and serves HTTP with hundreds of MiB 
   expect(service.output().indexOf("Provider log scrub started")).toBeGreaterThan(
     service.output().indexOf("Accepting commands"),
   );
-  // @effect-diagnostics-next-line globalConsole:off -- Print measured readiness and lag in the test report.
+  // oxlint-disable-next-line effecttsgo/global-console -- Print measured readiness and lag in the test report.
   console.info("Provider scrub startup", {
     baselineMs,
     readyMs,

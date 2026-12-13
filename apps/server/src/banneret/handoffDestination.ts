@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-// @effect-diagnostics nodeBuiltinImport:off - the id upstream derives is a plain SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- the id upstream derives is a plain SHA-256.
 import * as NodeCrypto from "node:crypto";
 
 import { unavailable } from "../mcp/threadAccess.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs the job's own process, and a real job on macOS.
+// oxlint-disable effecttsgo/node-builtin-import -- runs the job's own process, and a real job on macOS.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 

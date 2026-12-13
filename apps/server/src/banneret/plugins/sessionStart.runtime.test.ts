@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 // What a session started by the real runtime layer gets, under the company's locks and the person's
 // own switches. The harness repeats the one in ThreadMove.runtime.test.ts.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -120,7 +121,7 @@ const layerPlatform = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
     runForThread: () => Effect.succeed({ status: "no-script" }),
   }),
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),

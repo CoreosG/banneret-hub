@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the fake Claude CLI is a Node child stand-in that exits on a timer.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the fake Claude CLI is a Node child stand-in that exits on a timer.
 // A Claude CLI child collects "exit" listeners from Node, the Agent SDK and the adapter, and Node
 // warns above ten (MaxListenersExceededWarning). The SDK holds up to four while a session closes,
 // and each extra wait for a slow exit adds two, so the adapter keeps its own share to one here.

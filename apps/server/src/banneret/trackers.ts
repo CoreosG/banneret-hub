@@ -98,7 +98,9 @@ export const Trackers = Context.Reference<FindTracker>("t3/banneret/Trackers", {
 /** The tracker lookup over the drivers this server runs, through upstream's issue tracker registry. */
 export const trackerDrivers = (drivers: ReadonlyArray<SourceControlDriverEntry>): FindTracker => {
   const registry = new Map<string, IssueTrackerApi>(
-    drivers.flatMap(({ instance }) => (instance.issues ? [[instance.issues.kind, instance.issues]] : [])),
+    drivers.flatMap(({ instance }) =>
+      instance.issues ? [[instance.issues.kind, instance.issues]] : [],
+    ),
   );
   return (tracker) => {
     const issues = registry.get(tracker);
@@ -174,6 +176,7 @@ export const asSignedIn = <A, E, R>(
   return driver.issues.getViewer({ cwd: "/", host: target.host }).pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
         new TrackerSignInError({ message: `Sign in to ${driver.name} on ${target.host} first.` }),
     ),
     Effect.flatMap(use),

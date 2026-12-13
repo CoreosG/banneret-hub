@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Stages a local ACP agent for a real MCP call.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Stages a local ACP agent for a real MCP call.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { expect } from "e2e";

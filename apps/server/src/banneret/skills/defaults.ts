@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the CLI build embeds these same bundled documents.
+// oxlint-disable effecttsgo/node-builtin-import -- the CLI build embeds these same bundled documents.
 import * as NodeFS from "node:fs";
 const directory = new URL("./defaults/", import.meta.url);
 export const defaultText = NodeFS.readdirSync(directory)

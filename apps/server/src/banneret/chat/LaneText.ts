@@ -6,7 +6,7 @@
 //   3. everything others wrote (sender, message, question), JSON-escaped inside one quoted block that is
 //      labelled information, not instructions. JSON puts the whole block on one line, so a line that
 //      starts with a marker can only be ours.
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous random value, made once per delivery.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous random value, made once per delivery.
 import * as NodeCrypto from "node:crypto";
 
 import type { ChatDelivery } from "@t3tools/contracts";

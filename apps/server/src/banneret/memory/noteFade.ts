@@ -1,7 +1,7 @@
 // Banneret Hub: when an unused note fades (docs/hub/prd/PRD-MEM-memory-parity.md, S37). A note not used
 // for a set number of days reads as stale, and after a longer time as archived. The days are the machine's
 // setting, `<state>/banneret/memory-fade.json`; skills have their own pair because they are used less often.
-// @effect-diagnostics nodeBuiltinImport:off - read beside the SQLite file, inside its synchronous open.
+// oxlint-disable effecttsgo/node-builtin-import -- read beside the SQLite file, inside its synchronous open.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Option from "effect/Option";

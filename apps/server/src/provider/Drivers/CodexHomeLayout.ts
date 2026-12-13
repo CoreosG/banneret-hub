@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem.symlink cannot create a Windows junction.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem.symlink cannot create a Windows junction.
 import * as NodeFSP from "node:fs/promises";
 
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";

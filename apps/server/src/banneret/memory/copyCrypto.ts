@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Argon2id and AES-256-GCM come from node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Argon2id and AES-256-GCM come from node:crypto.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import { MEMORY_COPY_VERSION, type MemoryCopyEnvelope } from "@t3tools/contracts";

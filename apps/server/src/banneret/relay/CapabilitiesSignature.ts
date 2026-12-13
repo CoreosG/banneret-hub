@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node implements Ed25519 verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Node implements Ed25519 verification.
 import * as NodeCrypto from "node:crypto";
 
 import {

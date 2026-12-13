@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- verify a root-controlled Ed25519 host record.
+// oxlint-disable effecttsgo/node-builtin-import -- verify a root-controlled Ed25519 host record.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

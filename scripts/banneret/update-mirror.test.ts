@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated shell installer against a fake mirror.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated shell installer against a fake mirror.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

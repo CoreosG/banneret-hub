@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- outside chat keeps its binding and empty cwd in the Hub state directory.
+// oxlint-disable effecttsgo/node-builtin-import -- outside chat keeps its binding and empty cwd in the Hub state directory.
 import { outsideChatProof } from "./OutsideProof.ts";
 export { outsideChatEnabled } from "./OutsideProof.ts";
 export { setupProposalPolicy } from "../setupSync/proposalPolicy.ts";

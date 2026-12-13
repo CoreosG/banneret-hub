@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off globalJsonInEffect:off - a local company MCP server.
 // What the company source tests share: a joined Enterprise thread behind the Hub's plugin proxy. The
 // layers carry no relay feed, as the layer that issues a thread's MCP set carries none in the real server.
 

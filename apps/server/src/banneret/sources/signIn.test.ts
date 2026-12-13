@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalJsonInEffect:off - a local OAuth and MCP server stands in for a company.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect -- a local OAuth and MCP server stands in for a company.
 // A person's sign-in to a company source: OAuth and pasted tokens, refresh, expiry, sign-out, and
 // that a token stays in this machine's secret store.
 import * as NodeFSP from "node:fs/promises";
@@ -269,6 +269,7 @@ const oauthHub = Effect.fn("Test.oauthHub")(function* (threadId: ThreadId, fixtu
 const filesUnder = (directory: string) =>
   Effect.promise(async () => {
     const entries = await NodeFSP.readdir(directory, { recursive: true, withFileTypes: true });
+    // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- The fixture creates a small, known set of files.
     return Promise.all(
       entries
         .filter((entry) => entry.isFile())

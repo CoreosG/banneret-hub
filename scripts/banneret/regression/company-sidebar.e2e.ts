@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Names its company per attempt.
+// oxlint-disable effecttsgo/global-date -- Names its company per attempt.
 // In a company workspace the thread list starts right under the company's rows: no empty band
 // between the last nav row (such as a pinned "general") and Search.
 import { expect } from "e2e";

@@ -1,5 +1,5 @@
 import { ServerConfig } from "../../config.ts";
-// @effect-diagnostics nodeBuiltinImport:off - lists a scratch folder just before it is deleted.
+// oxlint-disable effecttsgo/node-builtin-import -- lists a scratch folder just before it is deleted.
 // Banneret Hub: what automatic cleanup never removes, whatever its settings say. Storage cleanup
 // asks while it picks what to remove, again under the workspace lease, and right before
 // `git clean` or deleting a scratch folder.

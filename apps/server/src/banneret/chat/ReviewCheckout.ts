@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Git prepares a private directory for the review thread.
+// oxlint-disable effecttsgo/node-builtin-import -- Git prepares a private directory for the review thread.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -64,14 +64,13 @@ export const reviewSource = Effect.fn("ReviewCheckout.reviewSource")(function* (
     });
   if (driver.issues === undefined)
     return yield* new ReviewSourceError({ message: `${name} cannot say who is signed in.` });
-  yield* driver.issues
-    .getViewer({ cwd: "/", host: pr.host })
-    .pipe(
-      Effect.mapError(
-        () =>
-          new ReviewSourceError({ message: `Sign in to ${name} on ${pr.host} to review there.` }),
-      ),
-    );
+  yield* driver.issues.getViewer({ cwd: "/", host: pr.host }).pipe(
+    Effect.mapError(
+      () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
+        new ReviewSourceError({ message: `Sign in to ${name} on ${pr.host} to review there.` }),
+    ),
+  );
   return {
     remote: "https://" + pr.host + "/" + pr.repo + ".git",
     ref: headRef(pr.number),

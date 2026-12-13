@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - isolated SQLite fixtures.
+import { FetchHttpClient } from "effect/http";
+// oxlint-disable effecttsgo/node-builtin-import -- isolated SQLite fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -202,7 +203,7 @@ const layers = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "memory-scope-" }),
 ).pipe(
   (base) => TextGenerators.layer.pipe(Layer.provideMerge(base)),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, FetchHttpClient.layer)),
   Layer.provideMerge(NodeCrypto.layer),
 );
 

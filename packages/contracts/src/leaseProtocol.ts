@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - the shared fold formats deadlines from its input timestamps.
+// oxlint-disable effecttsgo/global-date -- the shared fold formats deadlines from its input timestamps.
 import {
   clockState,
   leaseClock,

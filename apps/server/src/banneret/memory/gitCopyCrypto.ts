@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - names sealed files with a key derived from the copy key.
+// oxlint-disable effecttsgo/node-builtin-import -- names sealed files with a key derived from the copy key.
 import * as NodeCrypto from "node:crypto";
 import { MemoryCopyEnvelope } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";

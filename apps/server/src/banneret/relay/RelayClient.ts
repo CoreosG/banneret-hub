@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- one bounded fetch per relay call; redirects, size and time are capped here.
 import {
   ApprovalDecisionInput,
   CAPABILITIES_PATH,

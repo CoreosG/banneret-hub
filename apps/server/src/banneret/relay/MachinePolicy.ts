@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node implements Ed25519 verification and SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- Node implements Ed25519 verification and SHA-256.
 // Banneret Hub: the company's signed machine policy. The admin's public key is stored in the join
 // record at approval and the relay only carries the document, so it cannot forge one. Separate from
 // CapabilitiesSignature.ts, which checks the relay's own key.

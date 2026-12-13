@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a random id names each command.
+// oxlint-disable effecttsgo/node-builtin-import -- a random id names each command.
 // Banneret Hub: one workspace per thread group. A group stays upstream's field on each thread; the Hub
 // only decides which threads may carry the same one. A machine with no workspace set up is unaffected.
 import * as NodeCrypto from "node:crypto";

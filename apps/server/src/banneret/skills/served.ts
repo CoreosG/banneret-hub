@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - digests, and the saved record beside the guarded writes.
+// oxlint-disable effecttsgo/node-builtin-import -- digests, and the saved record beside the guarded writes.
 // Banneret Hub: installs the company's served skills into a machine's provider folders, only after
 // its person opted in, and reports drift (docs/hub/map/skills-and-instructions.md#served-skills-on-a-machine).
 // A file the Hub did not last write is never overwritten. Provider files go through setup sync's

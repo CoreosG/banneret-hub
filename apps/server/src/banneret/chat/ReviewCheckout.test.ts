@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - use a real temporary Git repository for the checkout test.
+// oxlint-disable effecttsgo/node-builtin-import -- use a real temporary Git repository for the checkout test.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

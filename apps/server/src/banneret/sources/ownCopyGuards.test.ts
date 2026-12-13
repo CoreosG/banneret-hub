@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - a stand-in Codex app-server and read-only settings files.
+// oxlint-disable effecttsgo/node-builtin-import -- a stand-in Codex app-server and read-only settings files.
 // A Hub chat's launch, with the person's own copy of a company server in their agent settings.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

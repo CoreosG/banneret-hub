@@ -947,7 +947,7 @@ it("adds a channel member and approves a community join request", async () => {
 });
 
 /** Opens #platform's members panel for a person who has three agents outside it. */
-async function openMyAgents(resources: AsyncDisposableStack, size: null | undefined = undefined) {
+async function openMyAgents(resources: AsyncDisposableStack, size?: null) {
   const channel = await setupChannel(resources, "membership", size);
   await commands.companyChat("membership:myAgents");
   channel.access.noInvite = true;

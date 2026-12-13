@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - statfs and a byte walk work the same on Linux, macOS and Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- statfs and a byte walk work the same on Linux, macOS and Windows.
 // Banneret Hub: free space where worktrees live and what all of them use. Walking every worktree
 // takes a while, so one walk runs at a time in the background and its total is reused.
 //

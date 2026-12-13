@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Receipt reads need non-blocking descriptor opens and lstat identity checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Receipt reads need non-blocking descriptor opens and lstat identity checks.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous Electron will-download callback builds the native dialog path.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous Electron will-download callback builds the native dialog path.
 // Banneret Hub: every download in the main window's session asks where to save, like VS Code:
 // workspace files and folders, a file viewer's blob: save, a remote https file. Preview and browser
 // sessions keep their own handlers (preview/Manager.ts).

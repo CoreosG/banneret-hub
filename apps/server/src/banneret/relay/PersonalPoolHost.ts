@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - POSIX ownership and atomic credential writes for the Linux host kit.
+// oxlint-disable effecttsgo/node-builtin-import -- POSIX ownership and atomic credential writes for the Linux host kit.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

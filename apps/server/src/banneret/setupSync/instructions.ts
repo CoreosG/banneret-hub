@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Instruction comparisons use only the paths the provider profiles name.
+// oxlint-disable effecttsgo/node-builtin-import -- Instruction comparisons use only the paths the provider profiles name.
 import * as NodePath from "node:path";
 import { setupSyncProviders, type SetupSyncView } from "@t3tools/contracts";
 

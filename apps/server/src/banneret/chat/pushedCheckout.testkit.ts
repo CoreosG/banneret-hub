@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - an isolated git repository with a local bare remote.
+// oxlint-disable effecttsgo/node-builtin-import -- an isolated git repository with a local bare remote.
 import * as NodeChildProcess from "node:child_process";
 
 /** A checkout in `root` whose branch `work` is pushed to the task's repository, and its head. */

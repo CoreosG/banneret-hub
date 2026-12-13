@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- hostname and UUID are local thread metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- hostname and UUID are local thread metadata.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - temporary SQLite fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- temporary SQLite fixtures.
 import * as NodeFS from "node:fs";
 import { afterEach, expect, it } from "vite-plus/test";
 import { newCopySalt } from "./copyCrypto.ts";

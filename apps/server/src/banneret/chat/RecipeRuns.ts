@@ -31,7 +31,7 @@ import {
   type ModelSelection,
   type RecipeRunCard,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off - a stable synchronous hash for ids made from a delivery.
+// oxlint-disable effecttsgo/node-builtin-import -- a stable synchronous hash for ids made from a delivery.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

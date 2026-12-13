@@ -1,9 +1,9 @@
-// @effect-diagnostics globalFetch:off - a person's token travels with redirects off, so it only reaches the address it was sent to.
+// oxlint-disable effecttsgo/global-fetch -- a person's token travels with redirects off, so it only reaches the address it was sent to.
 // Banneret Hub: a person's sign-ins to company sources. They live in this machine's secret store and
 // nowhere else. `sourceAccess` is the only way to read a token. The state table is in
 // docs/banneret/agents.md, and `transitionCredential` is its only writer. For a source with
 // `issuer: relay` the person types nothing: the Hub asks the company relay for their token.
-// @effect-diagnostics nodeBuiltinImport:off - hashes the relay and source for a secret-store filename.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes the relay and source for a secret-store filename.
 import * as NodeCrypto from "node:crypto";
 
 import { refreshAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";

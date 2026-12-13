@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { isLinkedThread } from "../linkedThread.ts";
 import { Features, featureEnabled, toolsFeatureEnabled } from "../Features.ts";
 import { readPlugins } from "../plugins/registry.ts";
-// @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes a private store name.
 import * as NodeCrypto from "node:crypto";
 import {
   isPersonaChatThread,

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- format the arguments exactly once before the console writes.
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";

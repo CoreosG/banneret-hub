@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off nodeBuiltinImport:off - in-memory relay protocol fixture.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- in-memory relay protocol fixture.
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { poolControlModes } from "@t3tools/contracts";

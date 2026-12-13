@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - replaces the child process call to see its environment.
+// oxlint-disable effecttsgo/node-builtin-import -- replaces the child process call to see its environment.
 import type * as NodeChildProcess from "node:child_process";
 
 import { afterEach, assert, it, vi } from "vite-plus/test";

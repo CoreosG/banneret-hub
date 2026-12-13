@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:crypto random ids and digest are synchronous.
+// oxlint-disable effecttsgo/node-builtin-import -- node:crypto random ids and digest are synchronous.
 // Banneret Hub: what the heartbeat (POST /facts) reports besides the machine itself. Activity facts
 // come only from threads in projects of this relay's Enterprise workspace (P1-18, §7.4); usage only
 // from this machine's own provider logins (P2-11). Every field is built one by one from upstream

@@ -10,9 +10,8 @@ export function trackConfirmationAbort<T extends { resolve: (confirmed: boolean)
     const index = queue.indexOf(pending);
     if (index >= 0) {
       queue.splice(index, 1);
+      if (index === 0) respond(false);
       pending.resolve(false);
-    } else {
-      respond(false);
     }
   };
   pending.resolve = (confirmed) => {

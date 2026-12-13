@@ -1,6 +1,7 @@
 import { memorySteer, promptReminders } from "../banneret/memory/promptHook.ts";
 import { NOT_KEPT_FAILURE, notKept, SentMessages } from "../banneret/safety/sentMessages.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
   type ModelSelection,
@@ -31,16 +32,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 /** How long a Stop may stay pending before Force stop is offered, and before Pause forces it. */
 export const STOP_GRACE_MS = 30 * 1000;
 
-const yieldToRuntime = Effect.yieldNow.pipe(
-  Effect.andThen(
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          setImmediate(resolve);
-        }),
-    ),
-  ),
-);
+const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -227,6 +219,7 @@ export const layer: Layer.Layer<
       return { context, providerThread: interruptProviderThread, providerTurn, session };
     });
 
+    const quiescence = yield* Quiescence;
     const isSettled = (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
@@ -246,14 +239,16 @@ export const layer: Layer.Layer<
     ) {
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled(threadId, target)) return;
-      yield* eventSink.stream({ threadId, afterSequence }).pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+      yield* quiescence.waiting(
+        eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+          ),
+          Stream.mapEffect(() => isSettled(threadId, target)),
+          Stream.takeUntil((settled) => settled),
+          Stream.runDrain,
         ),
-        Stream.mapEffect(() => isSettled(threadId, target)),
-        Stream.takeUntil((settled) => settled),
-        Stream.runDrain,
       );
     });
 
@@ -350,7 +345,9 @@ export const layer: Layer.Layer<
           };
           if (running && unanswered === undefined) {
             // Let native terminal ingestion finalize the attempt before the Stop follow-up repairs it.
-            yield* awaitSettled(input.threadId, target).pipe(Effect.timeoutOption("2 seconds"));
+            yield* awaitSettled(input.threadId, target).pipe(
+              Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT),
+            );
           }
           // Accepting Stop does not end the turn. It is over once the provider ends it or its
           // session closes. A settled turn has nothing to watch, so only silence keeps it pending.
@@ -425,26 +422,12 @@ export const layer: Layer.Layer<
             providerTurnId: loaded.providerTurn.id,
           });
 
-          for (let remaining = 1_000; remaining > 0; remaining -= 1) {
-            const { providerTurn, attempt } = yield* projections.getProviderControlContext(
-              input.threadId,
-              {
-                providerThreadId: input.providerThreadId,
-                providerTurnId: input.providerTurnId,
-                attemptId: input.interruptedAttemptId,
-              },
-            );
-            if (
-              providerTurn !== undefined &&
-              providerTurn.status !== "running" &&
-              attempt !== undefined &&
-              attempt.status !== "running"
-            ) {
-              return;
-            }
-            // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.
-            yield* yieldToRuntime;
-          }
+          const settled = yield* awaitSettled(input.threadId, {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            attemptId: input.interruptedAttemptId,
+          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
+          if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "restart",

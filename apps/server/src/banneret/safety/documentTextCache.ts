@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the sidecar is replaced within its own directory.
+// oxlint-disable effecttsgo/node-builtin-import -- the sidecar is replaced within its own directory.
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as EffectFileSystem from "effect/FileSystem";

@@ -28,7 +28,7 @@ import {
 } from "./Personas.ts";
 import { runTeamPerson, teamPersonOffer } from "./TeamPerson.ts";
 import { Features } from "../Features.ts";
-// @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
 // One feed per relay this environment has an enrolment with, each with its own event stream and
 // snapshot cache, open only while that relay's enrolment is `configured`; an environment that has

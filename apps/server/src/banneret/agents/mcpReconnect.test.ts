@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bind the isolated HTTP server to the same loopback port after restart.
+// oxlint-disable effecttsgo/node-builtin-import -- Bind the isolated HTTP server to the same loopback port after restart.
 import * as NodeHttp from "node:http";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

@@ -1,6 +1,6 @@
 import projectBoard from "../../../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import * as FeatureSettings from "../Features.ts";
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeOS from "node:os";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

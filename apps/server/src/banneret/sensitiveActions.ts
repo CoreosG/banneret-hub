@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bind approvals to canonical, server-decoded arguments.
+// oxlint-disable effecttsgo/node-builtin-import -- Bind approvals to canonical, server-decoded arguments.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Yield between chunks and commit closed files without an async gap.
+// oxlint-disable effecttsgo/node-builtin-import -- Yield between chunks and commit closed files without an async gap.
 import * as NodeFS from "node:fs";
 import * as NodeTimersPromises from "node:timers/promises";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";

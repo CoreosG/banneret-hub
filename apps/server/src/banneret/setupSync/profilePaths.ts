@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Provider paths are resolved before the asynchronous filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Provider paths are resolved before the asynchronous filesystem boundary.
 // Where each provider's setup files are, from its profile in the plugin kit. Setup sync names no
 // provider folder of its own. A path a profile leaves unknown comes back as null, and the caller skips
 // that part of the provider: it must never read null as a file that is missing, or a copy would delete

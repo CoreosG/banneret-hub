@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a plain Node CLI for manual runs of the fake relay.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a plain Node CLI for manual runs of the fake relay.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local provider adapters run in their own processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Local provider adapters run in their own processes.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import type { SetupSyncView } from "@t3tools/contracts";

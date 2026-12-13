@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalJsonInEffect:off - a local company MCP server and the fake relay.
+// oxlint-disable effecttsgo/node-builtin-import -- a local company MCP server and the fake relay.
 // Relay-issued tokens: the Hub gets, renews, re-issues and ends a person's token for a company server
 // without asking them for anything.
 import * as NodeHttp from "node:http";

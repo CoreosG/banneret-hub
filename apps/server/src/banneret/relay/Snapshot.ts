@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:crypto digest is synchronous.
+// oxlint-disable effecttsgo/node-builtin-import -- node:crypto digest is synchronous.
 // Banneret Hub: the relay's snapshot (relay-v1 "Snapshot"): a head naming content-addressed files.
 // The head is read with If-None-Match; a file is fetched only when its hash is new, checked against
 // that hash, and kept in memory while the current head names it. A file that answers 404 has aged

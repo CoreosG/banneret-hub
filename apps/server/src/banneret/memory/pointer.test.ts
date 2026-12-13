@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - both fixtures are local throwaway files.
+// oxlint-disable effecttsgo/node-builtin-import -- both fixtures are local throwaway files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

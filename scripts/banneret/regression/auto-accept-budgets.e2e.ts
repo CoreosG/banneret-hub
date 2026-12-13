@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reproduce the relay handle ID for a fixture-owned delivery device.
+// oxlint-disable effecttsgo/node-builtin-import -- Reproduce the relay handle ID for a fixture-owned delivery device.
 import * as NodeCrypto from "node:crypto";
 import {
   ChatAsk,

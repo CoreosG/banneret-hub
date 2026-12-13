@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The worker pins a Darwin directory with its process cwd.
+// oxlint-disable effecttsgo/node-builtin-import -- The worker pins a Darwin directory with its process cwd.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";

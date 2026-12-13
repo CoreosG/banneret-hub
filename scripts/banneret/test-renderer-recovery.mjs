@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off
 // Run against the unpackaged desktop bundle made by vp run build:desktop:bundle.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A per-server capability is shared with the host's desktop app.
+// oxlint-disable effecttsgo/node-builtin-import -- A per-server capability is shared with the host's desktop app.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import * as NodeProcess from "node:process";
@@ -79,14 +79,13 @@ export const localBootstrapGrants = Layer.effect(
   Effect.map(PairingGrantStore.PairingGrantStore, (grants) => ({
     ...grants,
     consume: (credential, input) =>
-      grants
-        .consume(credential, input)
-        .pipe(
-          Effect.tap(({ subject }) =>
-            requireLocalDesktopRequest(subject).pipe(
-              Effect.mapError(() => new PairingGrantStore.UnknownBootstrapCredentialError({})),
-            ),
+      grants.consume(credential, input).pipe(
+        Effect.tap(({ subject }) =>
+          requireLocalDesktopRequest(subject).pipe(
+            // oxlint-disable-next-line t3code/require-error-cause -- The client gets a fixed sign-in error without the original credential or response.
+            Effect.mapError(() => new PairingGrantStore.UnknownBootstrapCredentialError({})),
           ),
         ),
+      ),
   })),
 ).pipe(Layer.provide(PairingGrantStore.layer), Layer.provide(protectDesktopBootstrap));

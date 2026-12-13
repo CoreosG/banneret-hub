@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous record operations run against a pinned parent.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous record operations run against a pinned parent.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

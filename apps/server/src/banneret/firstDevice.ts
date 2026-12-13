@@ -1,5 +1,5 @@
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - generates the local confirmation challenge.
+// oxlint-disable effecttsgo/node-builtin-import -- generates the local confirmation challenge.
 import * as NodeCrypto from "node:crypto";
 import { AuthAccessReadScope, type AuthClientSession } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

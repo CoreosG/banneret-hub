@@ -83,7 +83,6 @@ vi.mock("../state/entities", () => ({
 const base = buildThreadActionMenuItems({
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,

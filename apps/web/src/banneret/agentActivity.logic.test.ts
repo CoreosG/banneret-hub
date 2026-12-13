@@ -1,3 +1,4 @@
+import { AsyncResult } from "effect/reactivity";
 import {
   PrimaryConnectionTarget,
   type EnvironmentConnectionPhase,
@@ -251,6 +252,8 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
     Atom.make<OrchestrationV2ShellSnapshot | null>(null),
   );
   const shells = createEnvironmentThreadShellAtoms({
+    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+    threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     threadGroupsEnabledAtom: () => Atom.make(false),
     catalogValueAtom: Atom.make({
       isReady: true,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Watch the server's runtime state with synchronous registration.
+// oxlint-disable effecttsgo/node-builtin-import -- Watch the server's runtime state with synchronous registration.
 import * as NodeFS from "node:fs";
 import { assert, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -229,7 +229,7 @@ const api = HttpApi.make(EnvironmentHttpApi.identifier)
 const testServices = Layer.mergeAll(
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
   Layer.succeed(HostProcess.Hostname, "Fixture Mac"),
-  ServerSettingsService.layerTest({ linkedEnvironmentsEnabled: true }),
+  ServerSettingsService.layerTest({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "http-dispatch-" }),
   Layer.succeed(HttpRouter.RouterConfig, { caseSensitive: false }),
   NodeHttpPlatform.layer,

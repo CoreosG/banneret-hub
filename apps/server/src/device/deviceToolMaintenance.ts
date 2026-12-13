@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off - JSON string literals safely embed paths and arguments in generated JavaScript.
+// oxlint-disable effecttsgo/global-json-in-effect -- JSON string literals safely embed paths and arguments in generated JavaScript.
 import { POWERSHELL_MODULE_PATH_VARIABLE } from "@t3tools/shared/windowsSystem";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";

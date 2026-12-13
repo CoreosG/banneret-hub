@@ -267,7 +267,7 @@ const linkedOrganizationFrom = Effect.fn("BanneretLinkedOrganization.forward")(f
   );
   const links = Option.getOrUndefined(yield* Effect.serviceOption(PeerLinks));
   const peer = Option.getOrUndefined(yield* Effect.serviceOption(PeerMcpClient));
-  if (!links || !peer || scope.linkedEnvironments === false || !(yield* links.enabled))
+  if (!links || !peer || scope.linkedEnvironments === false || links.disabled !== undefined)
     return yield* linkedEnvironmentsOff;
   return yield* peer
     .call({

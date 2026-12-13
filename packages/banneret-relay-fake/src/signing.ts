@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Ed25519 comes from node:crypto; this package has no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Ed25519 comes from node:crypto; this package has no Effect runtime.
 import * as NodeCrypto from "node:crypto";
 
 /** Request signing as docs/banneret/relay-v1/README.md specifies it. */

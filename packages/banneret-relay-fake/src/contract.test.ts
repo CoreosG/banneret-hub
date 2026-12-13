@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the canonical README and signs with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the canonical README and signs with node:crypto.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

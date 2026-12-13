@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - these statements share the local note transaction.
 import type * as NodeSqlite from "node:sqlite";
 
 /**
