@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off - exercises local manifest and MCP servers.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises local manifest and MCP servers.
 import { NodeHttpServer } from "@effect/platform-node";
 import { HttpRouter, HttpClient, HttpBody } from "effect/http";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";

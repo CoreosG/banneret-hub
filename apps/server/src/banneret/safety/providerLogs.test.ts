@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Measure the live Node event loop during the scrub.
 import * as NodePerfHooks from "node:perf_hooks";
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";

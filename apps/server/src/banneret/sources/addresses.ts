@@ -1,5 +1,4 @@
 // Banneret Hub: which addresses a company source, and a person's sign-in to it, may use.
-// @effect-diagnostics nodeBuiltinImport:off - node:net classifies a source's literal IP address.
 import * as NodeNet from "node:net";
 
 // The relay-v1 source rules, checked again here: the Hub later sends a person's credential to this URL.

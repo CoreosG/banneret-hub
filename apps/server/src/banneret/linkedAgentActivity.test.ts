@@ -53,7 +53,7 @@ it.effect("shares one sample across subscribers and retains an unreachable host 
     const hosts = ["builder", "orchestrator", "unavailable"].map((id) => EnvironmentId.make(id));
     const seen: EnvironmentId[] = [];
     const peers = Layer.mock(PeerLinks)({
-      enabled: Effect.succeed(true),
+      disabled: undefined,
       names: Effect.succeed(
         hosts.map((environmentId) => ({ environmentId, label: environmentId })),
       ),

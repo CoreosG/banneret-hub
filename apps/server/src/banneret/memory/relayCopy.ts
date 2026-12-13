@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes note content for the per-note baseline.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes note content for the per-note baseline.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import type { MemoryCopyCall, MemoryCopyEnvelope } from "@t3tools/contracts";

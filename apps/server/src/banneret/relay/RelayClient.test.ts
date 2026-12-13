@@ -1,4 +1,3 @@
-// @effect-diagnostics globalFetch:off - the test counts calls to a stubbed global fetch.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

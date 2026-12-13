@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:crypto hashes the fetched pattern document.
+// oxlint-disable effecttsgo/node-builtin-import -- node:crypto hashes the fetched pattern document.
 import * as NodeCrypto from "node:crypto";
 
 import {

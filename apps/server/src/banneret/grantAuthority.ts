@@ -1,6 +1,6 @@
 // The Hub stores proposals and display rows in its own SQLite database. Only the companion,
 // running under a separate account, owns the device pins and the current approval revision.
-// @effect-diagnostics nodeBuiltinImport:off - the companion is reached through a Unix socket.
+// oxlint-disable effecttsgo/node-builtin-import -- the companion is reached through a Unix socket.
 import * as NodeHttp from "node:http";
 import type { ApprovalChallenge, SignedCrossWorkspaceApproval, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";

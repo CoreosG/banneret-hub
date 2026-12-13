@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import type { OrchestratorV2ScenarioResult } from "../../orchestration-v2/testkit/OrchestratorScenario.ts";
 import { AcpRegistryOrchestratorReplayHarness } from "../../orchestration-v2/Adapters/AcpRegistryAdapterV2.testkit.ts";
@@ -60,7 +61,7 @@ it.effect.each(["banneret_agent_answer", "banneret_chat_progress", "banneret_mem
           }),
         }),
       });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
 );
 
 it("withholds chat inputs for Codex MCP and dynamic-tool names", () => {
@@ -129,7 +130,7 @@ it.effect.each(["banneret_chat_progress", "banneret_memory_propose"])(
           }),
         }),
       });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
 );
 
 it.effect.each(["banneret_chat_reply", "banneret_chat_progress", "banneret_memory_propose"])(
@@ -173,5 +174,5 @@ it.effect.each(["banneret_chat_reply", "banneret_chat_progress", "banneret_memor
           }),
         }),
       });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
 );

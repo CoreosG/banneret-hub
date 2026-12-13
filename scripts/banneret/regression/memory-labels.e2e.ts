@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Turns Banneret memory on in the scenario home.
+// oxlint-disable effecttsgo/node-builtin-import -- Turns Banneret memory on in the scenario home.
 // The memory boxes each kind of thread starts with: an ordinary chat ticks This chat only and its agent
 // gets no memory tools; a project orchestrator ticks This chat, Project and Personal; the main
 // orchestrator ticks This chat, Workspace and Personal.

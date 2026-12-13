@@ -57,6 +57,7 @@ export const openItemRpcHandlers = Effect.fn("BanneretOpenItems.rpcHandlers")(fu
           : featureEnabled("orchestrators", scope.relayOrigin),
       ),
       Effect.mapError(
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
         () => new OpenItemError({ code: "not_found", message: "Could not read the workspaces." }),
       ),
     );

@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
@@ -20,6 +21,7 @@ it.effect("serve rejects the auto-bootstrap flag", () =>
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
+        FetchHttpClient.layer,
         NetService.layer,
         ConfigProvider.layer(ConfigProvider.fromUnknown({})),
       ),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Native filesystem statistics, cgroup paths and the injected sampling clock.
+// oxlint-disable effecttsgo/node-builtin-import -- Native filesystem statistics, cgroup paths and the injected sampling clock.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

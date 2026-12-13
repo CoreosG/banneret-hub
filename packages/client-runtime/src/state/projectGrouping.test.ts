@@ -368,7 +368,7 @@ describe("a folder with an archived project and a fresh one", () => {
   it("shows the one in use", () => {
     const [group] = buildProjectGroups({
       projects: [archived, fresh],
-      settings: { sidebarProjectGroupingMode: "separate" },
+      settings: { sidebarProjectGroupingMode: "separate", sidebarProjectGroupingOverrides: {} },
     });
     expect(group?.archived).toBe(false);
     expect(group?.members.map(({ project }) => project.id)).toEqual([fresh.id]);

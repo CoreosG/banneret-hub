@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated installers against a local HTTP mirror.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated installers against a local HTTP mirror.
 // install.sh runs here on Linux and macOS; install.ps1 on Windows, under PowerShell 5.1 and 7.
 // A second local server stands in for GitHub, so a request to it shows up in the test.
 import { updateFeedFileName } from "@t3tools/shared/cliRelease";

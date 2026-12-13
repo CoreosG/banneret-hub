@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the raw SQLite files the test wrote.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the raw SQLite files the test wrote.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";

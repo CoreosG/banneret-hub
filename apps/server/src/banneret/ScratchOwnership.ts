@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous hash fingerprints the previewed file; a random id names each temp file.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash fingerprints the previewed file; a random id names each temp file.
 import * as NodeCrypto from "node:crypto";
 import {
   BANNERET_WORKSPACES_WS_METHODS,

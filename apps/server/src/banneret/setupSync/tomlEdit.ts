@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Semantic equality checks the result of a source-preserving edit.
 import * as NodeUtil from "node:util";
 import { parse, stringify } from "smol-toml";
 import { lineEnding, preserveTextEdges, stripBom } from "./textStyle.ts";

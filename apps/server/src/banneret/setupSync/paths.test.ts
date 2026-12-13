@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable trees stand in for a person's home and project.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable trees stand in for a person's home and project.
 // Every provider file setup sync reads or writes. Claude Code's and Codex's must not move.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

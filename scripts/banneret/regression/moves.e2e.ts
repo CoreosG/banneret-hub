@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Names its company per attempt.
+// oxlint-disable effecttsgo/global-date -- Names its company per attempt.
 // A person moving their own thread with the Move to… picker is never asked to approve it: moving a
 // project thread to No project, or into another workspace on the same machine, shows no approval
 // card and adds nothing to Needs you.

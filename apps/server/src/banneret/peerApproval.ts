@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Sign single-use approvals issued by this Hub.
+// oxlint-disable effecttsgo/node-builtin-import -- Sign single-use approvals issued by this Hub.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - isolated git repositories and an SSH transport fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated git repositories and an SSH transport fixture.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

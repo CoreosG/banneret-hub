@@ -1,6 +1,6 @@
 import projectBoard from "../../../docs/banneret/relay-v1/examples/snapshot-project-board.json" with { type: "json" };
 import transfer from "../../../docs/banneret/relay-v1/fixtures/lease-fold/takeover-transfer.json" with { type: "json" };
-// @effect-diagnostics nodeBuiltinImport:off - the suite makes random ids with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- the suite makes random ids with node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import type {

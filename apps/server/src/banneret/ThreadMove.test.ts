@@ -98,8 +98,8 @@ const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   deviceConfirmation: true,
 }));
 
-const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
-  selectOrchestrator(input, asker, session, expectedHolder);
+const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
+  selectOrchestrator(input, asker ?? "person", session, expectedHolder);
 
 const moveSession = { scopes: [AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope] };
 const personMoveSession = { ...moveSession, verifiedPerson: Effect.succeed(true) };

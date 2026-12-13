@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - the fake relay's duty clock is a plain number.
+// oxlint-disable effecttsgo/global-date -- the fake relay's duty clock is a plain number.
 import { describe, expect, it } from "@effect/vitest";
 import type {
   PersonaHubAction,

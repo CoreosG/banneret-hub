@@ -1,8 +1,8 @@
 import { featureEnabled } from "../Features.ts";
-// @effect-diagnostics globalFetch:off - manifest discovery rejects redirects and never sends the plugin credential.
+// oxlint-disable effecttsgo/global-fetch -- manifest discovery rejects redirects and never sends the plugin credential.
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
-// @effect-diagnostics nodeBuiltinImport:off - hashes the workspace id for a secret-store filename.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes the workspace id for a secret-store filename.
 import * as NodeCrypto from "node:crypto";
 import { TaskLeaseError, parseBanneretRelayAddress } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

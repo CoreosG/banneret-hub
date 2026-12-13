@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the CLI and server share one atomic confirmation file.
+// oxlint-disable effecttsgo/node-builtin-import -- the CLI and server share one atomic confirmation file.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - stable id keeps a report single across reconciliation retries.
+// oxlint-disable effecttsgo/node-builtin-import -- stable id keeps a report single across reconciliation retries.
 import * as NodeCrypto from "node:crypto";
 import { ProjectId, type RecipeContext } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

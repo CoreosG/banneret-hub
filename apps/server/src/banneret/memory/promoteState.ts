@@ -1,7 +1,7 @@
 // Banneret Hub: what a notes store keeps about moving notes about the person to Personal
 // (docs/hub/map/memory.md#notes-about-you): whether the person chose to keep them, and which left, so
 // Undo moves back only those. A move is the same durable record Change uses (noteMoves.ts).
-// @effect-diagnostics nodeBuiltinImport:off - names a move and digests a note's text.
+// oxlint-disable effecttsgo/node-builtin-import -- names a move and digests a note's text.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 import type { MemoryPersonalCandidate } from "@t3tools/contracts";

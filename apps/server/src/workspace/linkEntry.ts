@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect's `symlink` cannot ask for a junction.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's `symlink` cannot ask for a junction.
 // Banneret Hub: links into a task folder that stands in for a plain folder. Windows lets only
 // administrators and Developer Mode make symlinks. Where it refuses, a folder gets a junction and
 // a file gets a hard link, or a copy when the task folder is on another drive.

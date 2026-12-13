@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off globalJsonInEffect:off globalDate:off - a local company tracker.
+// oxlint-disable effecttsgo/node-builtin-import -- a local company tracker.
 // Take, Release and thread linking against a company's task source, with a fake tracker that behaves as the
 // plugin template's does (its task ids are its own) and remembers idempotency keys.
 import * as NodeHttp from "node:http";

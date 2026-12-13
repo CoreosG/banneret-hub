@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the booking connection needs the verified TLS leaf and Ed25519 key.
+// oxlint-disable effecttsgo/node-builtin-import -- the booking connection needs the verified TLS leaf and Ed25519 key.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttps from "node:https";
 import * as NodeTls from "node:tls";

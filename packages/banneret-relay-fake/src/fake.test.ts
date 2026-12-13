@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises startup through the Node CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises startup through the Node CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

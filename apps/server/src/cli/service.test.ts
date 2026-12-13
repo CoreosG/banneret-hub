@@ -7,6 +7,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
@@ -63,7 +64,12 @@ function makeTestService(
   return { service, installOptions, restarts, uninstalls };
 }
 
-const layerTest = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerTest = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 
 it.layer(layerTest)("service commands", (it) => {
   it.effect.each(

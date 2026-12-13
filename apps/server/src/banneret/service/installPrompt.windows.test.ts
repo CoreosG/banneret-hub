@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated Windows installer at a real console.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated Windows installer at a real console.
 // The PATH question `install.ps1` asks, on Windows PowerShell 5.1 and PowerShell 7. The installer
 // finds an already downloaded version, and its copy here reads and writes a throwaway registry
 // key in place of `HKCU\Environment`, so the user's PATH is never touched.

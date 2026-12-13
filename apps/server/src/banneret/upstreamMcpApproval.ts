@@ -1,5 +1,5 @@
 import { workspacePolicyFor } from "./workspacePolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - Hash the exact bytes that the gateway forwards.
+// oxlint-disable effecttsgo/node-builtin-import -- Hash the exact bytes that the gateway forwards.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -20,7 +20,11 @@ net.Socket.prototype.connect = function (...args) {
     const host = options.host || "localhost";
     log("tcp://" + (host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host));
     if (!["127.0.0.1", "localhost", "::1"].includes(host)) {
-      throw new Error("Offline egress test intercepted " + host);
+      // Match net.connect's asynchronous failure so callers can attach their error handler.
+      // Never call the real connect for a blocked destination.
+      const error = new Error("Offline egress test intercepted " + host);
+      process.nextTick(() => this.destroy(error));
+      return this;
     }
   }
   return connect.apply(this, args);

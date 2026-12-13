@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - git plumbing uses a temporary object database; the credential lookup pins GitHub and refuses redirects.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- git plumbing uses a temporary object database; the credential lookup pins GitHub and refuses redirects.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

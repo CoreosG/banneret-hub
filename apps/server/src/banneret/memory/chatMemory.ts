@@ -1,6 +1,6 @@
 // Banneret Hub: per-chat memory (docs/hub/map/memory.md#chat-memory). One short summary of a chat's
 // working state, in a machine-local file apart from the notes stores, so no memory copy ever reads it.
-// @effect-diagnostics nodeBuiltinImport:off - the local file uses Node's synchronous SQLite API.
+// oxlint-disable effecttsgo/node-builtin-import -- the local file uses Node's synchronous SQLite API.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

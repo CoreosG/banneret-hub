@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - both Windows and POSIX provider paths are accepted.
+// oxlint-disable effecttsgo/node-builtin-import -- both Windows and POSIX provider paths are accepted.
 import * as NodePath from "node:path";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 

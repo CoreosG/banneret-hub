@@ -1,6 +1,6 @@
 import type { FileStamp } from "./adapters.ts";
 import { comparableText } from "./textStyle.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
+// oxlint-disable effecttsgo/node-builtin-import -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import { setupSyncProviders, type SetupSyncProvider } from "@t3tools/contracts";

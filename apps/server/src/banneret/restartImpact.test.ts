@@ -180,7 +180,7 @@ it.effect("reports an unreachable or silent linked machine as unknown within 3 s
     const ids = ["answers", "unreachable", "silent"].map((id) => EnvironmentId.make(id));
     const impact = { replies: 1, terminalCommands: 0, otherProcesses: 0, threads: 1, keptJobs: 2 };
     const peers = Layer.mock(PeerLinks)({
-      enabled: Effect.succeed(true),
+      disabled: undefined,
       names: Effect.succeed(ids.map((environmentId) => ({ environmentId, label: environmentId }))),
       resolve: (environmentId) => {
         if (environmentId === "unreachable") {

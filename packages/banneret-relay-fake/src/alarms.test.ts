@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercise the relay's database across a real close and reopen.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise the relay's database across a real close and reopen.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

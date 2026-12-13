@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fake systemd binaries, and real units where systemd runs.
+// oxlint-disable effecttsgo/node-builtin-import -- fake systemd binaries, and real units where systemd runs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

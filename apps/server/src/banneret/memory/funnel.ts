@@ -7,7 +7,7 @@ import {
   OrchestratorMcpFailure,
   ThreadId,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off - names a key for a note.
+// oxlint-disable effecttsgo/node-builtin-import -- names a key for a note.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

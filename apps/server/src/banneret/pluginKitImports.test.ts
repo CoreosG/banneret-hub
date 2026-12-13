@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads source files to follow their imports.
+// oxlint-disable effecttsgo/node-builtin-import -- reads source files to follow their imports.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { parseSync } from "vite-plus";

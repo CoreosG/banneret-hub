@@ -1,6 +1,6 @@
 import { installStoredWorkspacePolicy } from "./safeguards.ts";
 import { anyWorkspacePolicy } from "./workspacePolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - confirms ownership of the local state before opening the database.
+// oxlint-disable effecttsgo/node-builtin-import -- confirms ownership of the local state before opening the database.
 import * as NodeFS from "node:fs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";

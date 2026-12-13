@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - plugin calls preserve the MCP session and disable redirects.
+// oxlint-disable effecttsgo/global-fetch -- plugin calls preserve the MCP session and disable redirects.
 export async function forward(
   request: Request,
   endpoint: string,

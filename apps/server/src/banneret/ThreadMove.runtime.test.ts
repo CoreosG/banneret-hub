@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 // Moving a thread against the real orchestrator: the commands a move is made of, with nothing
 // about the thread's own commands mocked. The harness repeats the one in runtimeLayer.test.ts.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -54,7 +55,7 @@ const layerPlatform = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
     runForThread: () => Effect.succeed({ status: "no-script" }),
   }),
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),

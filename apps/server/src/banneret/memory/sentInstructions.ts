@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - bounded, read-only access to instruction files.
+// oxlint-disable effecttsgo/node-builtin-import -- bounded, read-only access to instruction files.
 // Banneret Hub: the instruction files the Hub sends itself, for a provider whose session reads none in a
 // company workspace (docs/hub/map/skills-and-instructions.md#what-this-chat-follows). Which files, and
 // how much of each, is what "What this chat follows" lists as read.

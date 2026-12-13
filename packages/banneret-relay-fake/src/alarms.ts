@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - the reference relay owns its SQLite database.
 import * as NodeSqlite from "node:sqlite";
 
 export interface Alarm {

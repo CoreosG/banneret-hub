@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - one id for the batch an import is confirmed as.
+// oxlint-disable effecttsgo/node-builtin-import -- one id for the batch an import is confirmed as.
 // Banneret Hub: `memory.providerFiles`, the person's side of provider files: what each file already
 // has, and notes imported by link (docs/hub/map/memory.md#provider-files). Words go from a file into a
 // note only when the person asks for those exact words, and provider files are never written.
@@ -361,6 +361,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
     ),
   );
   const links = yield* Effect.promise(() =>
+    // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- Read the fixed set of provider memory layers together.
     Promise.all(
       linked.map(async ({ layer, link, version, text, elsewhere }) => {
         const project = elsewhere ? otherProjects.get(elsewhere) : undefined;

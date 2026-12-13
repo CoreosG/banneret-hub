@@ -1,7 +1,7 @@
 // Banneret Hub: the usage guard service. It re-reads the provider usage T3 already holds, applies
 // the rules in evaluate.ts, keeps what it decided in one JSON file under the state dir (no
 // migration), and answers "is new work for this account held in this workspace?".
-// @effect-diagnostics nodeBuiltinImport:off - stable random id for each persisted switch application.
+// oxlint-disable effecttsgo/node-builtin-import -- stable random id for each persisted switch application.
 import * as NodeCrypto from "node:crypto";
 import {
   ModelSelection,

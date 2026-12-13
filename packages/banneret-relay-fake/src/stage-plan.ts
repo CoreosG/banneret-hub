@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the canonical schema from disk, like spec.ts.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the canonical schema from disk, like spec.ts.
 import * as NodeFS from "node:fs";
 
 import { Ajv2020 } from "ajv/dist/2020.js";

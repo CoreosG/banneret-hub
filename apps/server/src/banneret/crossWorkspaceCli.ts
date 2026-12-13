@@ -124,6 +124,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
+    // oxlint-disable-next-line t3code/require-error-cause -- Report only the CLI input error without echoing the decoder context or stdin.
     Effect.mapError(() => new CrossWorkspaceError({ detail: `'${value}' is not a thread id.` })),
   );
 const decodeEnvironmentIdValue = Schema.decodeUnknownEffect(EnvironmentId);
@@ -133,6 +134,7 @@ const decodeFrom = (from: Option.Option<string>) =>
     onSome: (value) =>
       decodeEnvironmentIdValue(value.trim()).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- Report only the CLI input error without echoing the decoder context or stdin.
           () => new CrossWorkspaceError({ detail: `'${value}' is not an environment id.` }),
         ),
       ),
@@ -241,6 +243,7 @@ const readReceipt = Effect.fn("Banneret.readWithdrawalReceipt")(function* (
   return yield* readWithdrawalInput(stdin).pipe(
     Effect.map((value) => ({ value, source: null })),
     Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- Report only the CLI input error without echoing the decoder context or stdin.
       () => new CrossWorkspaceError({ detail: "Could not read the receipt from stdin." }),
     ),
   );

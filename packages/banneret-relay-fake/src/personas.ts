@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Node-only relay conformance fixture.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Node-only relay conformance fixture.
 import * as NodeCrypto from "node:crypto";
 import type { PersonaCommand, PersonaResult } from "@t3tools/contracts";
 

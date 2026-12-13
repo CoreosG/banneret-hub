@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read a bounded file inside the recipe's own workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- read a bounded file inside the recipe's own workspace.
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "node:path";
@@ -86,25 +86,24 @@ export const loadRecipeRunContext = Effect.fn("RecipeRuns.loadContext")(function
     ? (yield* skillCatalog(thread, environment)).skills
     : new Map();
   const { skills, notes } = selectRecipeSkills(context.skills, catalog);
-  const files = context.files.length
-    ? yield* Effect.gen(function* () {
-        const platform = yield* HostProcess.Platform;
-        const projectShell = yield* (yield* ProjectService).getShell(project);
-        if (Option.isNone(projectShell))
-          return yield* new RecipeReferenceError({ message: "The recipe project is unavailable." });
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const root = await NodeFSP.realpath(projectShell.value.workspaceRoot);
-            const files = [];
-            for (const name of context.files)
-              files.push(await readRecipeFile(root, name, makeMemoryScan(scanner), platform));
-            return files;
-          },
-          catch: () =>
-            new RecipeReferenceError({ message: "A selected file is unavailable or unsafe." }),
-        });
-      })
-    : [];
+  const loadFiles = Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    const projectShell = yield* (yield* ProjectService).getShell(project);
+    if (Option.isNone(projectShell))
+      return yield* new RecipeReferenceError({ message: "The recipe project is unavailable." });
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const root = await NodeFSP.realpath(projectShell.value.workspaceRoot);
+        const files = [];
+        for (const name of context.files)
+          files.push(await readRecipeFile(root, name, makeMemoryScan(scanner), platform));
+        return files;
+      },
+      catch: () =>
+        new RecipeReferenceError({ message: "A selected file is unavailable or unsafe." }),
+    });
+  });
+  const files = context.files.length ? yield* loadFiles : [];
   const references = { skills, files, ...(notes.length ? { notes } : {}) };
   const text = yield* encodeReferences(references);
   if (Buffer.byteLength(text) > MAX_REFERENCE_BYTES || scanner.has({ text })) {

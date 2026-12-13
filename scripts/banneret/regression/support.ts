@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Edits the scenario home's settings and workspace records.
+// oxlint-disable effecttsgo/node-builtin-import -- Edits the scenario home's settings and workspace records.
 // Shared setup for the regression suite: server settings on the scenario home, the Banneret
 // workspace records, and joining a fake company relay through the server's own RPC.
 import * as NodeFSP from "node:fs/promises";

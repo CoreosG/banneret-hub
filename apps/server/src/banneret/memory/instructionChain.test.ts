@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds instruction files in a temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- builds instruction files in a temporary folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

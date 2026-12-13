@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the saved record and the backups beside the guarded writes.
+// oxlint-disable effecttsgo/node-builtin-import -- the saved record and the backups beside the guarded writes.
 // Banneret Hub: keeps a machine's personal instructions in ~/AGENTS.md, or one project's in the
 // AGENTS.md of each folder, with each provider's file following it, only after a preview and an apply
 // (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec). A file edited since the Hub

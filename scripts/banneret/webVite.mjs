@@ -10,6 +10,11 @@ export function defineConfig(makeConfig) {
     return {
       ...config,
       plugins: [banneretBrandPlugin({ vite: true }), ...(config.plugins ?? [])],
+      // Vite builds each worker in a separate plugin pipeline, including its lazy preview chunks.
+      worker: {
+        ...config.worker,
+        plugins: () => [banneretBrandPlugin({ vite: true }), ...(config.worker?.plugins?.() ?? [])],
+      },
       test: {
         ...config.test,
         projects: config.test?.projects?.map((project) => {

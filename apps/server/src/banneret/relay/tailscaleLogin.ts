@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads this host's Tailscale CLI on demand.
+// oxlint-disable effecttsgo/node-builtin-import -- reads this host's Tailscale CLI on demand.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";

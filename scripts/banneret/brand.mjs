@@ -267,7 +267,7 @@ export function banneretBrandPlugin({ vite = false, cli = false } = {}) {
         }
       : {}),
     load(id) {
-      const file = id.split("?")[0];
+      const file = id.split("?")[0].replaceAll("\\", "/");
       if (cli && file.endsWith("/banneret/skills/defaults.ts")) {
         const dir = NodePath.join(NodePath.dirname(file), "defaults");
         const texts = NodeFS.readdirSync(dir)

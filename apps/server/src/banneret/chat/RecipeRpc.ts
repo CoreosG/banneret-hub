@@ -13,7 +13,7 @@ import {
   type BanneretRecipeSaveInput,
   type BanneretRecipesInput,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off - random bytes for a recipe id, made once when it is saved.
+// oxlint-disable effecttsgo/node-builtin-import -- random bytes for a recipe id, made once when it is saved.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -58,8 +58,8 @@ import { isVerifiedPersonSession } from "./personSession.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
-const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
-  selectOrchestrator(input, asker, session, expectedHolder);
+const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
+  selectOrchestrator(input, asker ?? "person", session, expectedHolder);
 
 const { relayOrigin } = ref;
 const scratch = ProjectId.make("scratch");

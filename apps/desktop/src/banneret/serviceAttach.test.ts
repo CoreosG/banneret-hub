@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Holds the real ownership lock a running server holds.
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

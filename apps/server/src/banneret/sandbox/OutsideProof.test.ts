@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- test the host signature and file ownership using real files.
+// oxlint-disable effecttsgo/node-builtin-import -- test the host signature and file ownership using real files.
 import packageJson from "../../../package.json" with { type: "json" };
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a real process that holds a real file open.
+// oxlint-disable effecttsgo/node-builtin-import -- a real process that holds a real file open.
 // macOS deletes a file that is open, so only the process check keeps a worktree in use.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

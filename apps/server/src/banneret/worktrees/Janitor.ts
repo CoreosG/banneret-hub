@@ -3,7 +3,7 @@ import { Features, machineFeatureEnabled } from "../Features.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { ownerOf, ownersByKey } from "../relay/Facts.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-// @effect-diagnostics nodeBuiltinImport:off - deletes exactly the files a saved patch holds.
+// oxlint-disable effecttsgo/node-builtin-import -- deletes exactly the files a saved patch holds.
 // Banneret Hub: the part of worktree cleanup upstream does not have. It turns the shipped cleanup
 // rules on once, writes every automatic removal to the server log, asks the owner about idle
 // worktrees that hold unsaved work, and measures the disk worktrees use. Removal rules stay in
@@ -582,10 +582,10 @@ export const make = Effect.gen(function* () {
           return yield* refuse("A file changed while the patch was saved.");
         yield* run(aside, ["reset", "--hard", "--quiet", "HEAD"]);
         yield* Effect.tryPromise({
-          try: () =>
-            Promise.all(
-              untracked.map((file) => NodeFSP.rm(NodePath.join(aside, file), { force: true })),
-            ),
+          try: async () => {
+            for (const file of untracked)
+              await NodeFSP.rm(NodePath.join(aside, file), { force: true });
+          },
           catch: (cause) =>
             refuse(cause instanceof Error ? cause.message : "A saved file could not be deleted"),
         });

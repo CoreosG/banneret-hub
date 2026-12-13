@@ -25,6 +25,10 @@ const previous = process.env;
 process.env = {
   PATH: NodePath.resolve(dir, "empty-path"),
   TMPDIR: dir,
+  // Windows resolves os.tmpdir() from TEMP or TMP.
+  TEMP: dir,
+  TMP: dir,
+  USERPROFILE: dir,
   NODE_OPTIONS: "--require=" + probe,
   EGRESS_LOG: log,
 };
@@ -56,7 +60,10 @@ try {
   const { startFakeRelay } = await import("../../../packages/banneret-relay-fake/src/fake.ts");
   fake = await startFakeRelay({ port: 0 });
   const switcher = page.getByRole("button", { name: "Switch workspace" });
-  await page.getByRole("button", { name: "Start without an agent" }).click();
+  // A machine with a detected agent shows Start instead. Leave project import untouched.
+  await page
+    .getByRole("button", { name: /^Start(?: without an agent)?$/, disabled: false })
+    .click();
   await switcher.click();
   await page.getByText("New workspace…", { exact: true }).click();
   await page.getByRole("button", { name: "Enterprise", exact: true }).click();

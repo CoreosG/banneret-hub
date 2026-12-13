@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node implements Ed25519 signing.
+// oxlint-disable effecttsgo/node-builtin-import -- Node implements Ed25519 signing.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";

@@ -10,7 +10,7 @@ import { render } from "../../test/render";
 import { HandoffRequestCard } from "../components/chat/HandoffRequestCard";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { openThreadHandoffDialog, threadHandoffDialogThreadAtom } from "../state/threadHandoff";
+import { openThreadHandoffDialog, threadHandoffDialog } from "../state/threadHandoff";
 import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
 import "~/index.css";
 
@@ -87,7 +87,7 @@ function open(option: ThreadHandoffOption) {
     threadId: ThreadId.make("t1"),
   });
   return {
-    [Symbol.dispose]: () => appAtomRegistry.set(threadHandoffDialogThreadAtom, null),
+    [Symbol.dispose]: () => appAtomRegistry.set(threadHandoffDialog.atom, null),
   };
 }
 

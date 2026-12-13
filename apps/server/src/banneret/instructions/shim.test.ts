@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - disposable home and state folders.
+// oxlint-disable effecttsgo/node-builtin-import -- disposable home and state folders.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

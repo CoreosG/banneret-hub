@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - bounded, read-only access to provider memory files.
+// oxlint-disable effecttsgo/node-builtin-import -- bounded, read-only access to provider memory files.
 // Banneret Hub: the instruction and memory files Claude and Codex keep, split into rules with line
 // numbers (docs/hub/map/memory.md#provider-files). Memory only reads them and never writes them.
 import * as NodeCrypto from "node:crypto";

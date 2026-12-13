@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off globalJsonInEffect:off - a local company MCP server.
+// oxlint-disable effecttsgo/node-builtin-import -- a local company MCP server.
 // A company source through the Hub's plugin proxy.
 import * as NodeHttp from "node:http";
 

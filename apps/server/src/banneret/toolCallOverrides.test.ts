@@ -240,7 +240,7 @@ const makeServices = ({ member = true }: { readonly member?: boolean } = {}) => 
         })) as PeerForwarding["Service"]["call"],
     }),
     MilestoneHubLive.layer,
-    ServerSettings.layerTest({ linkedEnvironmentsEnabled: true, threadGroupsEnabled: true }),
+    ServerSettings.layerTest({ threadGroupsEnabled: true }),
     NodeCrypto.layer,
   );
   return { layer, ran, forwarded, dispatched, changed };

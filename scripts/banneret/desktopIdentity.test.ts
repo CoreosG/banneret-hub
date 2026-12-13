@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the build script to check its hook.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the build script to check its hook.
 // Banneret Hub: what the packaged desktop app says about itself, on upstream's real build config.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

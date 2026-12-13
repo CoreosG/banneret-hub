@@ -278,6 +278,9 @@ export function useHeldProviderSend(
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(target);
     const draftThread = store.getDraftThread(target);
+    // Older hosts resolve prompt suggestions from true to false on first config.
+    // That display preference changes neither the draft nor how it is sent.
+    const { promptSuggestionsEnabled: _, ...sendSettings } = props.settings;
     return JSON.stringify([
       props.routeKind,
       props.routeThreadRef,
@@ -303,7 +306,7 @@ export function useHeldProviderSend(
       props.activeProjectDefaultModelSelection,
       props.runtimeMode,
       draft?.interactionMode ?? null,
-      props.settings,
+      sendSettings,
       props.keepFullHistory,
       props.activeProjectId,
       props.gitCwd,

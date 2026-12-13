@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the local memory file uses Node's synchronous SQLite API.
+// oxlint-disable effecttsgo/node-builtin-import -- the local memory file uses Node's synchronous SQLite API.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";

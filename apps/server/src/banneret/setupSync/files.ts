@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exclusive publication and no-follow descriptor reads require native file handles.
+// oxlint-disable effecttsgo/node-builtin-import -- Exclusive publication and no-follow descriptor reads require native file handles.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

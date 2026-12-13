@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read the operator's local CLI config without invoking its auth probe.
+// oxlint-disable effecttsgo/node-builtin-import -- read the operator's local CLI config without invoking its auth probe.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

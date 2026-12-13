@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 // Banneret Hub: machine memory on, in a throwaway profile. The main orchestrator's next turn carries
 // the person's confirmed notes and standing rules through the real turn-start path, and only the
 // threads whose Memory value reads notes are offered the memory tools (docs/hub/map/memory.md).
@@ -177,7 +178,7 @@ const profile = (baseDir: string) => {
     Layer.provideMerge(providerGateLayer),
     Layer.provideMerge(layerIdentity),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   );
 };
 type Services = Layer.Success<ReturnType<typeof profile>>;
@@ -266,7 +267,7 @@ const nextTurn = Effect.fnUntraced(function* (shell: OrchestrationV2ThreadShell)
 });
 const has = (text: string, key: string) => text.includes(`"key":"${key}"`);
 
-it.effect("delivers notes to the main orchestrator's next turn when machine memory is on", () =>
+it.effect("delivers only in-scope notes after reopening a profile with machine memory on", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "main-notes-" });
@@ -323,6 +324,12 @@ it.effect("delivers notes to the main orchestrator's next turn when machine memo
         undefined,
         false,
       );
+    }).pipe(Effect.scoped, Effect.provide(profile(baseDir)));
+
+    // Reopen the same home with fresh services so an in-memory cache cannot satisfy this check.
+    yield* Effect.gen(function* () {
+      const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+      expect(yield* rpcHandlers["memory.getSetting"]()).toBe(true);
       yield* setupWatcher;
       yield* setupMemoryMode;
 

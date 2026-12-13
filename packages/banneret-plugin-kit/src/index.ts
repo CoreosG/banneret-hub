@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- The kit and its bundled checker run without Effect.
+// oxlint-disable effecttsgo/global-date -- The kit and its bundled checker run without Effect.
 import { z } from "zod";
 import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";

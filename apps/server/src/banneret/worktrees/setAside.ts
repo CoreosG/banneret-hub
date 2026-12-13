@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - looks for folders and renames them back, never over anything.
+// oxlint-disable effecttsgo/node-builtin-import -- looks for folders and renames them back, never over anything.
 // Banneret Hub: Archive and Delete work on the worktree moved aside, so nothing that opens it by
 // its path can write into it while it is saved and removed. A server that stops there leaves it
 // aside. So did an earlier build's Windows process check, which renamed a worktree and back.

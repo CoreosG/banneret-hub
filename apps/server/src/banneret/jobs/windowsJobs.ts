@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- run ids come from the host.
+// oxlint-disable effecttsgo/node-builtin-import -- run ids come from the host.
 // Banneret Hub: on Windows a job is a one-run scheduled task. Task Scheduler starts it, so it is
 // no part of the service's task, and stopping or restarting the service leaves it running. A
 // headless console hosts it, so no window opens.

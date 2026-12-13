@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The journal needs durable file and directory handles before starting provider writes.
+// oxlint-disable effecttsgo/node-builtin-import -- The journal needs durable file and directory handles before starting provider writes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

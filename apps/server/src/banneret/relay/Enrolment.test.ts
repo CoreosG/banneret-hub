@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalTimersInEffect:off globalJsonInEffect:off globalTimers:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-fetch-in-effect -- a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import memoryCopyExample from "../../../../../docs/banneret/relay-v1/examples/memory-copy-note.json" with { type: "json" };

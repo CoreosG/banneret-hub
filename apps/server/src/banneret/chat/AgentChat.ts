@@ -1,7 +1,7 @@
 import { CHAT_SECRET_NOTICE, SECRET_DETECTED } from "@t3tools/contracts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { noteMaskedText, WITHHELD_NOTICE } from "../safety/localSecretPolicy.ts";
-// @effect-diagnostics nodeBuiltinImport:off - stable synchronous SHA-256 identifiers shared with delivery receipt validation.
+// oxlint-disable effecttsgo/node-builtin-import -- stable synchronous SHA-256 identifiers shared with delivery receipt validation.
 import * as NodeCrypto from "node:crypto";
 import {
   ChatConversations,

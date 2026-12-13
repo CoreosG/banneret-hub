@@ -44,7 +44,7 @@ function projectResources(adapter: Adapter): Adapter {
           ),
         ];
       });
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- the public protocol adapter erases its installation requirements.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the public protocol adapter erases its installation requirements.
       return adapter.installHandlers(
         { ...core, resources: { ...core.resources, list } },
         lifecycle,

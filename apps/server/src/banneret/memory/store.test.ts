@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - opens and cleans up an isolated SQLite file.
+// oxlint-disable effecttsgo/node-builtin-import -- opens and cleans up an isolated SQLite file.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

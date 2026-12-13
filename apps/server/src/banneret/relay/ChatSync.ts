@@ -110,6 +110,7 @@ export const catchUpChat = Effect.fn("ChatSync.catchUp")(function* (
     const { page, received } = yield* readChanges(reply.body).pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- Remote errors can include private URLs and response bodies.
           new RelayCallError({
             status: 0,
             code: "bad_response",

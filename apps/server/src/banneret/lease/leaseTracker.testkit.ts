@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off globalDateInEffect:off - the fake tracker writes ISO comment times.
-// @effect-diagnostics nodeBuiltinImport:off - a snapshot file is named by its hash.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect -- the fake tracker writes ISO comment times.
+// oxlint-disable effecttsgo/node-builtin-import -- a snapshot file is named by its hash.
 import * as NodeCrypto from "node:crypto";
 
 import {

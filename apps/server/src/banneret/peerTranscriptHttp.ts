@@ -1,3 +1,4 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 import {
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2LinkedSender,
@@ -76,16 +77,14 @@ const admitLink = Effect.gen(function* () {
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
   const auth = yield* EnvironmentAuth;
   const settings = yield* ServerSettingsService;
-  const linksEnabled = settings.getSettings.pipe(
-    Effect.map((current) => current.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const linksEnabled =
+    managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") === undefined;
   // Verifying renews the link's session, as each `/mcp` call does.
   const verify = auth.authenticateMcpClient(request).pipe(Effect.option);
   const client = yield* verify;
   if (client._tag === "None") return refusal(401, "unauthorized");
   if (!client.value.peerLink) return refusal(403, "not_a_link_session");
-  if (!(yield* linksEnabled)) return refusal(403, "linked_environments_off");
+  if (!linksEnabled) return refusal(403, "linked_environments_off");
   const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
   const target = params.get("thread");
   if (!target) return refusal(400, "invalid_request");
@@ -135,7 +134,7 @@ const admitLink = Effect.gen(function* () {
       current.value.peerLink &&
       current.value.sessionId === link.sessionId &&
       current.value.access === link.access &&
-      (yield* linksEnabled) &&
+      linksEnabled &&
       !(yield* withheld) &&
       (yield* allowed(current.value.access, true))
     );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - expected paths use the platform separator, like the module under test.
+// oxlint-disable effecttsgo/node-builtin-import -- expected paths use the platform separator, like the module under test.
 import * as NodeEvents from "node:events";
 import * as NodePath from "node:path";
 

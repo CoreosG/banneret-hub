@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a plain Node script that writes image files.
+// oxlint-disable effecttsgo/node-builtin-import -- a plain Node script that writes image files.
 // Screenshots every mockup state into <output>, with a review page. With the mockup server running
 // (`T3CODE_MOCKUPS=1 vp dev --port 5791 --strictPort` in apps/web):
 //   node mockups/capture.ts <output folder> [screen id …]

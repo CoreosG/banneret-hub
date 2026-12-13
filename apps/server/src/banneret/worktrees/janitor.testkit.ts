@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalJsonInEffect:off - real processes, and thread times set against the real clock cleanup reads.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-json-in-effect -- real processes, and thread times set against the real clock cleanup reads.
 // Banneret Hub: real Git, real storage cleanup with its real guard, and the real janitor over
 // temporary repositories. Threads, settings and the database are stand-ins. Nothing here reads
 // or writes outside the test's own temporary folders.

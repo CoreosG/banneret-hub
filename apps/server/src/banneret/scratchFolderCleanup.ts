@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - rmdir removes only an empty folder; Effect's remove cannot.
+// oxlint-disable effecttsgo/node-builtin-import -- rmdir removes only an empty folder; Effect's remove cannot.
 import * as NodeFSP from "node:fs/promises";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";

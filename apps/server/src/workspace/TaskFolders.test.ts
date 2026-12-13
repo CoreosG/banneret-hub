@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect cannot create a junction.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect cannot create a junction.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

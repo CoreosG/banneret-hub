@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - joins provider paths outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- joins provider paths outside any Effect.
 // Banneret Hub: which file each provider gets so it follows the shared AGENTS.md. Decided from the
 // provider's profile alone (docs/hub/prd/PRD-MEM-canonical-instructions-and-shim.md#shim-spec).
 import * as NodePath from "node:path";

@@ -47,7 +47,7 @@ import { hubServes, memoryAccess } from "../memory/access.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { readSavedOwnership, writeSavedOwnership } from "../sources/ownership.ts";
 import { sourcesFor } from "../sources/ThreadSources.ts";
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off globalTimersInEffect:off globalFetch:off globalFetchInEffect:off - a real HTTP relay (the fake) behind a recording forwarder.
+// oxlint-disable effecttsgo/global-fetch-in-effect -- a real HTTP relay (the fake) behind a recording forwarder.
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -965,7 +965,12 @@ describe("agent toolkit listing", () => {
         ),
       ).pipe(
         Layer.provide(
-          ServerSettings.layerTest({ linkedEnvironmentsEnabled: options.linked !== undefined }),
+          ServerSettings.layerTest(
+            {},
+            options.linked === undefined
+              ? { organization: "Test", lockedSettings: [], limits: { linkedEnvironments: false } }
+              : undefined,
+          ),
         ),
         Layer.provide(options.linked ?? Layer.empty),
         Layer.provide(
@@ -1089,7 +1094,7 @@ describe("agent toolkit listing", () => {
             readonly person?: boolean;
             readonly chat?: unknown;
             readonly links?: {
-              readonly enabled: Effect.Effect<boolean>;
+              readonly disabled: string | undefined;
               readonly get: (environmentId: string) => Effect.Effect<Option.Option<never>>;
             };
           } = {},
@@ -4023,7 +4028,7 @@ describe("agent toolkit listing", () => {
             const far = question("t", "far-env");
             const linkedTo = (...environments: Array<string>) => ({
               links: {
-                enabled: Effect.succeed(true),
+                disabled: undefined,
                 get: (environmentId: string) =>
                   Effect.succeed(
                     environments.includes(environmentId) ? Option.some({} as never) : Option.none(),
@@ -4034,7 +4039,7 @@ describe("agent toolkit listing", () => {
             expect(yield* resolveNeeds("ent-company", far)).toMatchObject(notAvailable);
             expect(
               yield* resolveNeeds("ent-company", far, {
-                links: { enabled: Effect.succeed(false), get: () => Effect.succeedNone },
+                links: { disabled: "disabled", get: () => Effect.succeedNone },
               }),
             ).toMatchObject(notAvailable);
             expect(yield* resolveNeeds("ent-company", far, linkedTo("other-env"))).toMatchObject(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Turns Banneret memory on in the scenario home.
+// oxlint-disable effecttsgo/node-builtin-import -- Turns Banneret memory on in the scenario home.
 // The memory funnel, on the real server: a chat proposes a note, its orchestrator forwards it, and only the
 // person confirms it. A proposal the orchestrator drops stays in Dropped until the person restores it.
 import * as NodeFSP from "node:fs/promises";

@@ -1,3 +1,4 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 import {
   BanneretActiveThreads,
   BANNERET_RELAY_FEED_WS_METHODS,
@@ -80,7 +81,8 @@ export const linkedAgentActivityRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.headers.origin !== undefined) return denied;
     const settings = yield* ServerSettingsService;
-    if (!(yield* settings.getSettings).linkedEnvironmentsEnabled) return denied;
+    if (managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") !== undefined)
+      return denied;
     const caller = yield* (yield* EnvironmentAuth).authenticateMcpClient(request);
     if (!caller.peerLink) return denied;
     const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
@@ -167,7 +169,7 @@ export const makeLinkedAgentActivity = Effect.gen(function* () {
   const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
   const knownHosts = yield* Ref.make<BanneretLinkedAgentActivity>([]);
   const snapshot = Effect.gen(function* () {
-    if (!peers || !http || !(yield* peers.enabled)) return [];
+    if (!peers || !http || peers.disabled !== undefined) return [];
     const links = yield* peers.names;
     yield* Ref.set(
       knownHosts,

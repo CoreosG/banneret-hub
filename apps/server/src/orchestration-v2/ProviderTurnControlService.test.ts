@@ -217,6 +217,7 @@ function layerSessions(
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
+      holdForTurnStart: (_input, effect) => effect,
       shutdown: Effect.void,
       checkCompatible: () => Effect.void,
       open: () => Effect.die("unused open"),
@@ -339,7 +340,7 @@ it.effect(
           Layer.mergeAll(
             layerProjection,
             layerSessionManager,
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
             McpAppModelContext.layerEmpty,
           ),
         ),
@@ -440,7 +441,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
             }),
           ),
           layerSessions(sessionId, runtime),
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () =>
               Effect.succeed([
@@ -537,7 +538,7 @@ it.effect.each([
             }),
           ),
           layerSessions(sessionId, runtime),
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
           Layer.mock(McpAppModelContext.McpAppModelContext)({
             forThread: () => Effect.succeed([]),
           }),

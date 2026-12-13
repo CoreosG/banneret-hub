@@ -168,6 +168,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
   const drain = store.drain(threads, threadRelay).pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
         new PauseError({
           code: "held_delivery_failed",
           message: "Could not send held messages.",

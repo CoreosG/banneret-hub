@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a bounded, read-only walk of one project folder.
+// oxlint-disable effecttsgo/node-builtin-import -- a bounded, read-only walk of one project folder.
 // Banneret Hub: the folders below a project's root that hold a provider's own instructions file, so
 // the project merge covers them too (docs/hub/map/skills-and-instructions.md#a-projects-files).
 import * as NodeChildProcess from "node:child_process";

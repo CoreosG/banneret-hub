@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - a real HTTP relay (the fake) behind a recording forwarder.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeZlib from "node:zlib";
 import * as NodeHttp from "node:http";
 

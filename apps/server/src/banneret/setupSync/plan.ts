@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The planner assembles paths without performing filesystem I/O.
+// oxlint-disable effecttsgo/node-builtin-import -- The planner assembles paths without performing filesystem I/O.
 import * as NodePath from "node:path";
 import type { SetupSyncView } from "@t3tools/contracts";
 import {

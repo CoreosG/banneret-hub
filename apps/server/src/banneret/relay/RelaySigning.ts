@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Ed25519 signing is synchronous node:crypto; Effect has no Ed25519.
+// oxlint-disable effecttsgo/node-builtin-import -- Ed25519 signing is synchronous node:crypto; Effect has no Ed25519.
 import * as NodeCrypto from "node:crypto";
 
 import * as DateTime from "effect/DateTime";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Finds the system temp folder for the suite home.
+// oxlint-disable effecttsgo/node-builtin-import -- Finds the system temp folder for the suite home.
 // `test` for the regression suite: the upstream scenario fixture, on a home outside the checkout.
 // The upstream scenario home sits inside the repository, where the server turns No project chats
 // off, and most manual checks start in a No project chat.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- run ids and RAM size come from the host.
+// oxlint-disable effecttsgo/node-builtin-import -- run ids and RAM size come from the host.
 // Banneret Hub: a job is a command that outlives the server. On Linux it is its own systemd user
 // service in the shared agents slice, which no server start or stop signals. macOS and Windows have
 // their own files, launchdJobs.ts and windowsJobs.ts.

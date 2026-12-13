@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node signs the narrowly scoped peer attestation with Ed25519.
+// oxlint-disable effecttsgo/node-builtin-import -- Node signs the narrowly scoped peer attestation with Ed25519.
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,

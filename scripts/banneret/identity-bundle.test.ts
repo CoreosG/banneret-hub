@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds the server with the brand plugin and runs it.
+// oxlint-disable effecttsgo/node-builtin-import -- builds the server with the brand plugin and runs it.
 // Banneret Hub: the identity a built server ships. Source keeps upstream's names (t3, t3code://,
 // T3CODE_HOME, T3_BOOT_SERVICE_UNIT); brand.mjs renames them at build time. This builds the real
 // server entry and the shared app-link modules with that plugin, as the release does, then runs the

@@ -120,6 +120,7 @@ const layer = Layer.effect(
           ? null
           : yield* projects.getShell(projectId).pipe(
               Effect.map(Option.getOrNull),
+              // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
               Effect.mapError(() => new SetupSyncError({ reason: "unavailable" })),
             );
       if (projectId !== null && (!project || project.archivedAt != null)) {

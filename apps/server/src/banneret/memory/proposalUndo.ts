@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - undo receipts share the local note transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- undo receipts share the local note transaction.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 

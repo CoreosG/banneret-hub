@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- recursive filesystem operations preserve entry and symlink boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- recursive filesystem operations preserve entry and symlink boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -40,6 +40,7 @@ const accessFor = (leavesHost: boolean) =>
     const ownersFor = yield* (yield* DirectoryProjects).owners(paths).pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
           new WorkspaceFilesError({
             failure: "outside_workspace",
             message: "Cannot resolve the workspace for this path.",

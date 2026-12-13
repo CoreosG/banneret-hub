@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the host credential from the temporary scenario home.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the host credential from the temporary scenario home.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

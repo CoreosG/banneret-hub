@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Preload for the isolated personal-host fixture.
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

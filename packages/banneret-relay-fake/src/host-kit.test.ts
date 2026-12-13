@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the Linux kit is an external CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- the Linux kit is an external CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";

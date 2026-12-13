@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - checks the permissions and mtime of a real read-only fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- checks the permissions and mtime of a real read-only fixture.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

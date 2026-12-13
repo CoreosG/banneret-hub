@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:crypto computes the expected digest.
+// oxlint-disable effecttsgo/node-builtin-import -- node:crypto computes the expected digest.
 import * as NodeCrypto from "node:crypto";
 
 import { expect, it } from "@effect/vitest";

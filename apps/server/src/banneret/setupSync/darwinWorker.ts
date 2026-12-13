@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Directory-relative operations pin the destination in the worker.
+// oxlint-disable effecttsgo/node-builtin-import -- Directory-relative operations pin the destination in the worker.
 // macOS and Windows write through this process. Its working directory is the destination folder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

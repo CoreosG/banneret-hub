@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - git checks the exact branch in the registered checkout and its remote.
+// oxlint-disable effecttsgo/node-builtin-import -- git checks the exact branch in the registered checkout and its remote.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";

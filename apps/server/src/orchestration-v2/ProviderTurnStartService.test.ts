@@ -1,3 +1,4 @@
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -109,6 +110,7 @@ const layerWorktreeLocation = (worktreesDir?: string) =>
   Layer.mergeAll(
     worktreesDir === undefined ? Path.layer : NodePath.layer,
     NodeCrypto.layer,
+    BackgroundCompactionService.layer,
     Layer.mock(ServerConfig.ServerConfig)({
       worktreesDir: worktreesDir ?? managedWorktreesDir,
       stateDir: "/tmp/provider-turn-start-state",
@@ -198,7 +200,7 @@ function startWithMissingWorktree(
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         FileSystem.layerNoop({
           exists: () => Effect.succeed(worktreeExists),
@@ -264,7 +266,9 @@ function startWithMissingWorktree(
           },
           getThread: () => Effect.succeed(projection.thread),
         }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          holdForTurnStart: (_input, effect) => effect,
+        }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
           tryHandlePromptCommand: () => Effect.succeed(false),
         }),
@@ -278,10 +282,10 @@ function startWithMissingWorktree(
     return yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2)
       .start({ threadId, runId, willRetry: true })
       .pipe(Effect.flip);
-  }).pipe(Effect.provide(layer), Effect.runPromise);
+  }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(NodeCrypto.layer))), Effect.runPromise);
   const startOnce = Effect.gen(function* () {
     return yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
-  }).pipe(Effect.provide(layer), Effect.runPromiseExit);
+  }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(NodeCrypto.layer))), Effect.runPromiseExit);
   return {
     start,
     startOnce,
@@ -516,6 +520,7 @@ it.each([
             } as never),
             Path.layer,
             NodeCrypto.layer,
+            BackgroundCompactionService.layer,
             Layer.mock(ServerConfig.ServerConfig)({
               baseDir: "/tmp/t3-home",
               worktreesDir: managedWorktreesDir,
@@ -1453,7 +1458,7 @@ function makeLocalCommandHarness(input: {
               return [];
             }),
         }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
@@ -1512,6 +1517,7 @@ function makeLocalCommandHarness(input: {
                 ),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          holdForTurnStart: (_input, effect) => effect,
           open,
           get: () =>
             Effect.succeed(
@@ -1573,14 +1579,14 @@ function makeLocalCommandHarness(input: {
     projection: () => projection,
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(NodeCrypto.layer)))),
     startWithRetry: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({
         threadId,
         runId,
         willRetry: true,
       });
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(NodeCrypto.layer)))),
   };
 }
 
@@ -1592,7 +1598,9 @@ function layerStartEffectWorker(
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          holdForTurnStart: (_input, effect) => effect,
+        }),
         Layer.mock(ProviderTurnControlService.ProviderTurnControlServiceV2)(control),
         Layer.mock(RunFinalizationService.RunFinalizationService)({}),
         Layer.mock(CheckpointRollbackService.CheckpointRollbackServiceV2)({}),
@@ -1693,7 +1701,9 @@ effectIt.effect(
       expect(harness.open).not.toHaveBeenCalled();
       expect(harness.startRootRun).not.toHaveBeenCalled();
       expect(harness.projection().providerTurns).toEqual([externalTurn]);
-    }).pipe(Effect.provide(layerStartEffectWorker(harness)));
+    }).pipe(
+      Effect.provide(layerStartEffectWorker(harness).pipe(Layer.provideMerge(NodeCrypto.layer))),
+    );
   },
 );
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the committed listing.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the committed listing.
 import * as NodeFSP from "node:fs/promises";
 
 import { describe, expect, it } from "vite-plus/test";

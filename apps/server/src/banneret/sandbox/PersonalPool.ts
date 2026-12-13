@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the Linux Pool kit runs as this Hub's OS owner.
+// oxlint-disable effecttsgo/node-builtin-import -- the Linux Pool kit runs as this Hub's OS owner.
 import * as NodeChildProcess from "node:child_process";
 import {
   BANNERET_RELAY_WS_METHODS,

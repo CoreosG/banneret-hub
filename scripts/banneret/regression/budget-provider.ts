@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fake CLI and its provider home live inside the disposable scenario home.
+// oxlint-disable effecttsgo/node-builtin-import -- The fake CLI and its provider home live inside the disposable scenario home.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { ProviderInstanceId } from "@t3tools/contracts";

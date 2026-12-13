@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Holds the real Windows launcher lock.
+import { FetchHttpClient } from "effect/http";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -162,246 +162,246 @@ const changing = (commands: ReadonlyArray<string>) =>
       ),
   );
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestConsole.layer, NetService.layer))(
-  "service stop and start",
-  (it) => {
-    it.effect("systemd: stops without disabling, reports stopped, and starts again", () =>
+it.layer(
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    FetchHttpClient.layer,
+    TestConsole.layer,
+    NetService.layer,
+  ),
+)("service stop and start", (it) => {
+  it.effect("systemd: stops without disabling, reports stopped, and starts again", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux");
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), ["systemctl --user stop banneret-hub.service"]);
+      const stopped = yield* report.pipe(Effect.provide(harness.layer));
+      assert.include(stopped, "Status: stopped · installed t3@1.2.3");
+      assert.include(stopped, "service start`");
+      assert.notInclude(stopped, "repair");
+      assert.notInclude(stopped, "[service-stopped]");
+      // Twice is not a fault.
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+
+      harness.commands.length = 0;
+      yield* control("start").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), [
+        "systemctl --user reset-failed banneret-hub.service",
+        "systemctl --user start banneret-hub.service",
+      ]);
+      assert.include(yield* harness.output, "UPSTREAM STATUS");
+      yield* control("start").pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("systemd: a failed unit is a fault, not a stopped service", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux");
+      harness.manager.activeState = "failed";
+      assert.equal(yield* report.pipe(Effect.provide(harness.layer)), "UPSTREAM STATUS");
+    }),
+  );
+
+  it.effect("systemd: from inside the service, queues the stop and says how to start", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux", {
+        env: { [SERVICE_UNIT_ENV]: "banneret-hub.service" },
+      });
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), [
+        "systemctl --user stop --no-block banneret-hub.service",
+      ]);
+      assert.include(yield* harness.output, "This session runs inside it");
+    }),
+  );
+
+  it.effect("launchd: unloads the agent, keeps its plist, and bootstraps it again", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("darwin");
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), [
+        "launchctl bootout --wait gui/501/com.coreosg.banneret-hub.service",
+      ]);
+      assert.include(yield* report.pipe(Effect.provide(harness.layer)), "Status: stopped");
+
+      harness.commands.length = 0;
+      yield* control("start").pipe(Effect.provide(harness.layer));
+      yield* control("start").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), [
+        "launchctl enable gui/501/com.coreosg.banneret-hub.service",
+        `launchctl bootstrap gui/501 ${harness.unitPath}`,
+        "launchctl kickstart gui/501/com.coreosg.banneret-hub.service",
+      ]);
+    }),
+  );
+
+  it.effect("Windows: disables and ends the task, and enables it again at the next sign-in", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("win32");
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      const changes = changing(harness.commands);
+      assert.isTrue(changes[0]!.startsWith(`${REG} add ${WINDOWS_RUN_ONCE_KEY} /v `));
+      assert.include(changes[0], WINDOWS_RUN_ONCE_VALUE);
+      assert.deepEqual(changes.slice(1), [
+        `${SCHTASKS} /Change /TN ${TASK} /DISABLE`,
+        `${SCHTASKS} /End /TN ${TASK}`,
+      ]);
+      assert.equal(
+        harness.manager.runOnce,
+        `"C:\\Windows\\System32\\conhost.exe" --headless "${SCHTASKS}" /Change /TN "${TASK}" /ENABLE`,
+      );
+      // Windows ignores a RunOnce command longer than this.
+      assert.isBelow(harness.manager.runOnce!.length, 260);
+      const stopped = yield* report.pipe(Effect.provide(harness.layer));
+      assert.include(stopped, "Status: stopped");
+      assert.notInclude(stopped, "[service-disabled]");
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+
+      harness.commands.length = 0;
+      yield* control("start").pipe(Effect.provide(harness.layer));
+      assert.deepEqual(changing(harness.commands), [
+        `${SCHTASKS} /Change /TN ${TASK} /ENABLE`,
+        `${REG} delete ${WINDOWS_RUN_ONCE_KEY} /v ${WINDOWS_RUN_ONCE_VALUE} /f`,
+        `${SCHTASKS} /Run /TN ${TASK}`,
+      ]);
+      assert.isUndefined(harness.manager.runOnce);
+    }),
+  );
+
+  it.effect("Windows: promises a start at sign-in only while the entry exists", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("win32");
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      const promised = yield* report.pipe(Effect.provide(harness.layer));
+      assert.include(promised, "It also starts at your next login or boot.");
+      // Windows deleted the entry, then turning the task on failed.
+      harness.manager.runOnce = undefined;
+      const stranded = yield* report.pipe(Effect.provide(harness.layer));
+      assert.include(stranded, "Status: stopped");
+      assert.match(stranded, /Next: Run `[^`]*service start`\.$/m);
+      assert.notInclude(stranded, "also starts");
+    }),
+  );
+
+  it.effect("Windows: leaves the task enabled when the sign-in entry cannot be written", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("win32", {
+        failCommand: (command) => command.startsWith(`${REG} add`),
+      });
+      const error = yield* control("stop").pipe(Effect.provide(harness.layer), Effect.flip);
+      assert.include(error.message, "next sign-in");
+      assert.isTrue(harness.manager.taskEnabled);
+      assert.deepEqual(changing(harness.commands).length, 1);
+    }),
+  );
+
+  it.effect("Windows: stop returns only once the launcher has released its lock", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("win32");
+      const lock = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(harness.baseDir));
+      lock.exec("BEGIN EXCLUSIVE");
+      const error = yield* control("stop").pipe(
+        Effect.provide(harness.layer),
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("121 seconds");
+      assert.include((yield* Fiber.join(error)).message, "did not stop");
+      lock.close();
+    }),
+  );
+
+  it.effect("without a service, stop is a no-op and start says to install one", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux", { installed: false });
+      yield* control("stop").pipe(Effect.provide(harness.layer));
+      const error = yield* control("start").pipe(Effect.provide(harness.layer), Effect.flip);
+      assert.include(error.message, "service install");
+      assert.deepEqual(harness.commands, []);
+    }),
+  );
+
+  it.effect("changes nothing when the stop is declined", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux");
+      yield* controlService("stop", format, Option.none(), Effect.succeed(false)).pipe(
+        Effect.provide(harness.layer),
+      );
+      assert.deepEqual(changing(harness.commands), []);
+      assert.include(yield* harness.output, "Left running.");
+    }),
+  );
+
+  it.effect("leaves a service that serves another home alone", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux", { otherBaseDir: "/home/me/other" });
+      for (const action of ["stop", "start"] as const) {
+        const error = yield* control(action).pipe(Effect.provide(harness.layer), Effect.flip);
+        assert.include(error.message, "/home/me/other");
+      }
+      assert.deepEqual(harness.commands, []);
+    }),
+  );
+
+  it.effect(
+    "while another server owns the home, no second server starts and none is reported",
+    () =>
       Effect.gen(function* () {
         const harness = yield* setup("linux");
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          "systemctl --user stop banneret-hub.service",
-        ]);
-        const stopped = yield* report.pipe(Effect.provide(harness.layer));
-        assert.include(stopped, "Status: stopped · installed t3@1.2.3");
-        assert.include(stopped, "service start`");
-        assert.notInclude(stopped, "repair");
-        assert.notInclude(stopped, "[service-stopped]");
-        // Twice is not a fault.
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-
-        harness.commands.length = 0;
-        yield* control("start").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          "systemctl --user reset-failed banneret-hub.service",
-          "systemctl --user start banneret-hub.service",
-        ]);
-        assert.include(yield* harness.output, "UPSTREAM STATUS");
-        yield* control("start").pipe(Effect.provide(harness.layer));
-      }),
-    );
-
-    it.effect("systemd: a failed unit is a fault, not a stopped service", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux");
-        harness.manager.activeState = "failed";
-        assert.equal(yield* report.pipe(Effect.provide(harness.layer)), "UPSTREAM STATUS");
-      }),
-    );
-
-    it.effect("systemd: from inside the service, queues the stop and says how to start", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux", {
-          env: { [SERVICE_UNIT_ENV]: "banneret-hub.service" },
-        });
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          "systemctl --user stop --no-block banneret-hub.service",
-        ]);
-        assert.include(yield* harness.output, "This session runs inside it");
-      }),
-    );
-
-    it.effect("launchd: unloads the agent, keeps its plist, and bootstraps it again", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("darwin");
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          "launchctl bootout --wait gui/501/com.coreosg.banneret-hub.service",
-        ]);
-        assert.include(yield* report.pipe(Effect.provide(harness.layer)), "Status: stopped");
-
-        harness.commands.length = 0;
-        yield* control("start").pipe(Effect.provide(harness.layer));
-        yield* control("start").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          "launchctl enable gui/501/com.coreosg.banneret-hub.service",
-          `launchctl bootstrap gui/501 ${harness.unitPath}`,
-          "launchctl kickstart gui/501/com.coreosg.banneret-hub.service",
-        ]);
-      }),
-    );
-
-    it.effect("Windows: disables and ends the task, and enables it again at the next sign-in", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("win32");
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        const changes = changing(harness.commands);
-        assert.isTrue(changes[0]!.startsWith(`${REG} add ${WINDOWS_RUN_ONCE_KEY} /v `));
-        assert.include(changes[0], WINDOWS_RUN_ONCE_VALUE);
-        assert.deepEqual(changes.slice(1), [
-          `${SCHTASKS} /Change /TN ${TASK} /DISABLE`,
-          `${SCHTASKS} /End /TN ${TASK}`,
-        ]);
-        assert.equal(
-          harness.manager.runOnce,
-          `"C:\\Windows\\System32\\conhost.exe" --headless "${SCHTASKS}" /Change /TN "${TASK}" /ENABLE`,
-        );
-        // Windows ignores a RunOnce command longer than this.
-        assert.isBelow(harness.manager.runOnce!.length, 260);
-        const stopped = yield* report.pipe(Effect.provide(harness.layer));
-        assert.include(stopped, "Status: stopped");
-        assert.notInclude(stopped, "[service-disabled]");
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-
-        harness.commands.length = 0;
-        yield* control("start").pipe(Effect.provide(harness.layer));
-        assert.deepEqual(changing(harness.commands), [
-          `${SCHTASKS} /Change /TN ${TASK} /ENABLE`,
-          `${REG} delete ${WINDOWS_RUN_ONCE_KEY} /v ${WINDOWS_RUN_ONCE_VALUE} /f`,
-          `${SCHTASKS} /Run /TN ${TASK}`,
-        ]);
-        assert.isUndefined(harness.manager.runOnce);
-      }),
-    );
-
-    it.effect("Windows: promises a start at sign-in only while the entry exists", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("win32");
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        const promised = yield* report.pipe(Effect.provide(harness.layer));
-        assert.include(promised, "It also starts at your next login or boot.");
-        // Windows deleted the entry, then turning the task on failed.
-        harness.manager.runOnce = undefined;
-        const stranded = yield* report.pipe(Effect.provide(harness.layer));
-        assert.include(stranded, "Status: stopped");
-        assert.match(stranded, /Next: Run `[^`]*service start`\.$/m);
-        assert.notInclude(stranded, "also starts");
-      }),
-    );
-
-    it.effect("Windows: leaves the task enabled when the sign-in entry cannot be written", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("win32", {
-          failCommand: (command) => command.startsWith(`${REG} add`),
-        });
-        const error = yield* control("stop").pipe(Effect.provide(harness.layer), Effect.flip);
-        assert.include(error.message, "next sign-in");
-        assert.isTrue(harness.manager.taskEnabled);
-        assert.deepEqual(changing(harness.commands).length, 1);
-      }),
-    );
-
-    it.effect("Windows: stop returns only once the launcher has released its lock", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("win32");
-        const lock = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(harness.baseDir));
-        lock.exec("BEGIN EXCLUSIVE");
-        const error = yield* control("stop").pipe(
-          Effect.provide(harness.layer),
-          Effect.flip,
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust("121 seconds");
-        assert.include((yield* Fiber.join(error)).message, "did not stop");
-        lock.close();
-      }),
-    );
-
-    it.effect("without a service, stop is a no-op and start says to install one", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux", { installed: false });
-        yield* control("stop").pipe(Effect.provide(harness.layer));
-        const error = yield* control("start").pipe(Effect.provide(harness.layer), Effect.flip);
-        assert.include(error.message, "service install");
-        assert.deepEqual(harness.commands, []);
-      }),
-    );
-
-    it.effect("changes nothing when the stop is declined", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux");
-        yield* controlService("stop", format, Option.none(), Effect.succeed(false)).pipe(
-          Effect.provide(harness.layer),
-        );
-        assert.deepEqual(changing(harness.commands), []);
-        assert.include(yield* harness.output, "Left running.");
-      }),
-    );
-
-    it.effect("leaves a service that serves another home alone", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux", { otherBaseDir: "/home/me/other" });
-        for (const action of ["stop", "start"] as const) {
-          const error = yield* control(action).pipe(Effect.provide(harness.layer), Effect.flip);
-          assert.include(error.message, "/home/me/other");
-        }
-        assert.deepEqual(harness.commands, []);
-      }),
-    );
-
-    it.effect(
-      "while another server owns the home, no second server starts and none is reported",
-      () =>
-        Effect.gen(function* () {
-          const harness = yield* setup("linux");
-          const statePath = harness.config.serverRuntimeStatePath;
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              yield* ServerOwnership.holdServerOwnershipLock(statePath);
-              yield* harness.writeRuntimeRecord(false);
-              // The lock every server takes first refuses a second one on this home.
-              const second = yield* Effect.scoped(
-                ServerOwnership.holdServerOwnershipLock(statePath),
-              ).pipe(Effect.flip);
-              assert.equal(second._tag, "ServerAlreadyRunningError");
-
-              harness.manager.activeState = "inactive";
-              yield* control("start").pipe(Effect.provide(harness.layer));
-              const output = yield* harness.output;
-              assert.include(
-                output,
-                `another server uses this home (PID ${process.pid}, port 3793)`,
-              );
-              assert.notInclude(output, "Server: running");
-              // Nothing but the service manager was asked to do anything.
-              assert.deepEqual(changing(harness.commands), [
-                "systemctl --user reset-failed banneret-hub.service",
-                "systemctl --user start banneret-hub.service",
-              ]);
-            }),
-          );
-        }),
-    );
-
-    it.effect("names the running service's process and port, only while it holds the home", () =>
-      Effect.gen(function* () {
-        const harness = yield* setup("linux");
-        yield* harness.writeRuntimeRecord(true);
-        // A record without a held lock may name a reused PID.
-        assert.equal(yield* report.pipe(Effect.provide(harness.layer)), "UPSTREAM STATUS");
+        const statePath = harness.config.serverRuntimeStatePath;
         yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* ServerOwnership.holdServerOwnershipLock(harness.config.serverRuntimeStatePath);
-            assert.equal(
-              yield* report.pipe(Effect.provide(harness.layer)),
-              `UPSTREAM STATUS\n  Server: running (PID ${process.pid}, port 3793)`,
-            );
+            yield* ServerOwnership.holdServerOwnershipLock(statePath);
+            yield* harness.writeRuntimeRecord(false);
+            // The lock every server takes first refuses a second one on this home.
+            const second = yield* Effect.scoped(
+              ServerOwnership.holdServerOwnershipLock(statePath),
+            ).pipe(Effect.flip);
+            assert.equal(second._tag, "ServerAlreadyRunningError");
+
+            harness.manager.activeState = "inactive";
+            yield* control("start").pipe(Effect.provide(harness.layer));
+            const output = yield* harness.output;
+            assert.include(output, `another server uses this home (PID ${process.pid}, port 3793)`);
+            assert.notInclude(output, "Server: running");
+            // Nothing but the service manager was asked to do anything.
+            assert.deepEqual(changing(harness.commands), [
+              "systemctl --user reset-failed banneret-hub.service",
+              "systemctl --user start banneret-hub.service",
+            ]);
           }),
         );
       }),
-    );
+  );
 
-    it.effect("is wired into `service` with upstream's commands", () =>
-      Effect.gen(function* () {
-        // Help only: the real command would reach this machine's service manager.
-        yield* Command.runWith(serviceCommand, { version: "0.0.0" })(["--help"]);
-        const help = (yield* TestConsole.logLines).join("\n");
-        for (const name of ["install", "restart", "stop", "start", "status", "uninstall"]) {
-          assert.match(help, new RegExp(`\\b${name}\\b`));
-        }
-      }),
-    );
-  },
-);
+  it.effect("names the running service's process and port, only while it holds the home", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup("linux");
+      yield* harness.writeRuntimeRecord(true);
+      // A record without a held lock may name a reused PID.
+      assert.equal(yield* report.pipe(Effect.provide(harness.layer)), "UPSTREAM STATUS");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* ServerOwnership.holdServerOwnershipLock(harness.config.serverRuntimeStatePath);
+          assert.equal(
+            yield* report.pipe(Effect.provide(harness.layer)),
+            `UPSTREAM STATUS\n  Server: running (PID ${process.pid}, port 3793)`,
+          );
+        }),
+      );
+    }),
+  );
+
+  it.effect("is wired into `service` with upstream's commands", () =>
+    Effect.gen(function* () {
+      // Help only: the real command would reach this machine's service manager.
+      yield* Command.runWith(serviceCommand, { version: "0.0.0" })(["--help"]);
+      const help = (yield* TestConsole.logLines).join("\n");
+      for (const name of ["install", "restart", "stop", "start", "status", "uninstall"]) {
+        assert.match(help, new RegExp(`\\b${name}\\b`));
+      }
+    }),
+  );
+});

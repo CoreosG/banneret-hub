@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real processes that hold real files open.
+// oxlint-disable effecttsgo/node-builtin-import -- real processes that hold real files open.
 // What Windows itself does to a worktree in use: it refuses to delete an open file, and to move
 // a folder that holds one. The running-process check is off by default, and never looks at open
 // files.

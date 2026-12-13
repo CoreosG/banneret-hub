@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the guard reads the Banneret source tree.
+// oxlint-disable effecttsgo/node-builtin-import -- the guard reads the Banneret source tree.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";

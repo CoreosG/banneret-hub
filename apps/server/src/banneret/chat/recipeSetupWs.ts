@@ -179,9 +179,7 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
       Rpc.wrapMap(handle(input, options), (response) =>
         isStream(response)
           ? response
-          : Effect.flatMap(author, (who) =>
-              response.pipe(Effect.provideService(VerifiedInputAuthor, who)),
-            ),
+          : response.pipe(Effect.provideServiceEffect(VerifiedInputAuthor, author)),
       );
   }
 });

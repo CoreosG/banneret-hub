@@ -2,7 +2,6 @@ import { knownDispatch, sensitiveAction } from "../sensitiveActions.ts";
 import { toolAsksFirst } from "../workspacePolicy.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { Features, unavailableMessage } from "../Features.ts";
-// @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { pluginOffer, pluginResourceAvailable, pluginToolAvailable } from "./features.ts";

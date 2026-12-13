@@ -25,16 +25,15 @@ export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
   const actor = isVerifiedPersonSession(session, auth).pipe(Effect.map(inputAuthor));
   return {
     asCaller: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.flatMap(actor, (createdBy) =>
-        effect.pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
-      ),
+      effect.pipe(Effect.provideServiceEffect(VerifiedInputAuthor, actor)),
     dispatchCommand: (...[command, sender]: DispatchArgs) => {
       return Effect.flatMap(actor, (createdBy) =>
         intake
           .dispatchCommand(
             withCreationProvenance(command, {
               createdBy,
-              creationSource: "creationSource" in command ? command.creationSource : "web",
+              creationSource:
+                "creationSource" in command ? (command.creationSource ?? "web") : "web",
             }),
             sender,
           )

@@ -267,7 +267,7 @@ it.effect("a path edit during workspace prep revokes the run before the backgrou
       person,
       Effect.forkChild,
     );
-    yield* Effect.gen(function* () {
+    {
       const worker = yield* release;
       const before = yield* w.get(run);
       expect(run.status).toBe("preparing");
@@ -284,7 +284,7 @@ it.effect("a path edit during workspace prep revokes the run before the backgrou
       const after = yield* w.get(run);
       expect(after).toMatchObject({ personVerified: false });
       expect(after!.revision).toBeGreaterThan(before!.revision);
-    });
+    }
   }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 

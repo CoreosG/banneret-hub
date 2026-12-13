@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Resolve provider log paths on the host filesystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

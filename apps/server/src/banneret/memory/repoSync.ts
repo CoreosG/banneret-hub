@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - names the key's secret by hash and mints pending ids.
+// oxlint-disable effecttsgo/node-builtin-import -- names the key's secret by hash and mints pending ids.
 import * as NodeCrypto from "node:crypto";
 import {
   MEMORY_PHRASE_REFUSED,

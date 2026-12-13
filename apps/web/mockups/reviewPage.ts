@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - part of the capture script, which runs under plain Node.
+// oxlint-disable effecttsgo/node-builtin-import -- part of the capture script, which runs under plain Node.
 // The review page: every screen with its recommendation, its screenshots and its known gaps. Plain
 // static HTML that reads only the images beside it. `capture.ts` writes it after a run.
 import * as NodeFS from "node:fs";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Names the workspace per attempt.
+// oxlint-disable effecttsgo/global-date -- Names the workspace per attempt.
 import { BANNERET_RELAY_WS_METHODS, ChatThread, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";

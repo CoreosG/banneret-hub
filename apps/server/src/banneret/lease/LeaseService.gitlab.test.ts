@@ -1,5 +1,5 @@
 import { builtInSecrets } from "../safety/secretScan.ts";
-// @effect-diagnostics globalDate:off globalDateInEffect:off - the stubbed GitLab writes ISO note times.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect -- the stubbed GitLab writes ISO note times.
 // Take, Release and Post review through the real GitLab driver, with `glab` stubbed at the process boundary.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

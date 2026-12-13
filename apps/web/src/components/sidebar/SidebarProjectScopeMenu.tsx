@@ -23,6 +23,7 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { useProjectRowMenu } from "../../banneret/moveToWorkspaceMenu";
 import { OwnershipUnclearMark } from "../../banneret/OwnershipUnclearMark";
+import { textDirection } from "~/textDirection";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -415,7 +416,12 @@ export function SidebarProjectScopeMenu({
                     <FolderIcon className="size-4 shrink-0" />
                   )}
                 </ProjectScopeRowIcon>
-                <span className="min-w-0 truncate text-sm">{label}</span>
+                <span
+                  className="min-w-0 truncate text-sm"
+                  dir={project ? textDirection(label) : undefined}
+                >
+                  {label}
+                </span>
                 {project ? <OwnershipUnclearMark group={project} /> : null}
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge

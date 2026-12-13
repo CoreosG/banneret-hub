@@ -1,7 +1,7 @@
 import { WorkspacePolicyContext } from "../workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { outsideChatEnabled } from "../sandbox/OutsideThread.ts";
-// @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
+// oxlint-disable effecttsgo/node-builtin-import -- creates unique tracker claim and notice IDs.
 import { agentAccess, agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
 import { forwardCandidate, newNoteKey, recoverForwards, roleKey } from "../memory/funnel.ts";
@@ -1782,6 +1782,7 @@ export const rpcHandlers = {
       return [...targets];
     },
     Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
       () => new TaskLeaseError({ reason: "unavailable", detail: "Could not load orchestrators." }),
     ),
   ),
@@ -2290,8 +2291,8 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.providerFiles": guard(rpcHandlers["memory.providerFiles"]),
     // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
     "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
-      Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>
-        Effect.map(person, (ok) => (summary ? { ...summary, person: ok } : summary)),
+      Effect.zipWith(rpcHandlers["memory.summary"](input), person, (summary, ok) =>
+        summary ? { ...summary, person: ok } : summary,
       ),
   };
 };
@@ -2344,6 +2345,7 @@ export const sessionHandlers = (
         const sessions = yield* auth.listClientSessions(session.sessionId).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- Keep the underlying failure out of the public error sent to the client.
               new TaskLeaseError({
                 reason: "unavailable",
                 detail: "Could not verify chat permission.",

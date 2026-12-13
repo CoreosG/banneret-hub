@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - looks for instruction files; reads none of them.
+// oxlint-disable effecttsgo/node-builtin-import -- looks for instruction files; reads none of them.
 // Banneret Hub: the last way to bring a provider to AGENTS.md, for one the Hub has no profile of, so
 // nothing says it reads the file and no setting is known: a note on the chat's first message that
 // names the files. It carries their paths, never their text

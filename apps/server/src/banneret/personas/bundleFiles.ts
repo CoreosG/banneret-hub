@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - symlink-safe writes need lstat and exclusive create.
+// oxlint-disable effecttsgo/node-builtin-import -- symlink-safe writes need lstat and exclusive create.
 // Banneret Hub: a persona's approved bundle as the files every agent harness already reads, inside the
 // persona chat's own folder. They are rewritten before each turn, so an edit made in the chat does not
 // last. The folder is agent-writable, so no write follows a link out of it.

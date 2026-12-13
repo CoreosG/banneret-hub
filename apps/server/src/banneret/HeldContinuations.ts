@@ -8,7 +8,7 @@
 //   held --never assigned--> held (inert; the thread stays hidden and nothing offers it)
 //
 // A thread that is gone has its entry removed when Continue or a read finds it missing.
-// @effect-diagnostics nodeBuiltinImport:off - a random id names each temp file, as the ownership file does; a hash digests the text.
+// oxlint-disable effecttsgo/node-builtin-import -- a random id names each temp file, as the ownership file does; a hash digests the text.
 import * as NodeCrypto from "node:crypto";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

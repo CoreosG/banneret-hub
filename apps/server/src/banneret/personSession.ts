@@ -4,7 +4,7 @@ import {
   WorkspacePolicyContext,
 } from "./workspacePolicy.ts";
 // A paired session counts after confirmation by a counted device or the local first-device command.
-// @effect-diagnostics nodeBuiltinImport:off - Each confirmation change has a unique revision.
+// oxlint-disable effecttsgo/node-builtin-import -- Each confirmation change has a unique revision.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthAccessWriteScope,

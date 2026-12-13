@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the file handle bounds the read before decoding.
+// oxlint-disable effecttsgo/node-builtin-import -- the file handle bounds the read before decoding.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

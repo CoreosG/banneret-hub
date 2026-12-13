@@ -1,7 +1,7 @@
 // Banneret Hub: the Hub's own calls to a company source, for a person's button press and to read back what an
 // agent claimed. They use the person's sign-in and the proxy's transport (no redirects), and never go
 // through the relay. Each `open` is one MCP session. Nothing is kept.
-// @effect-diagnostics nodeBuiltinImport:off - request ids.
+// oxlint-disable effecttsgo/node-builtin-import -- request ids.
 import * as NodeCrypto from "node:crypto";
 
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - a local MCP server stands in for a company plugin.
+// oxlint-disable effecttsgo/node-builtin-import -- a local MCP server stands in for a company plugin.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
