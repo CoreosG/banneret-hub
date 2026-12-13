@@ -86,7 +86,7 @@ export const chooseReason = (form: ReleaseForm, reason: LeaseReasonEntry): Relea
 });
 
 /** Plain lines, no markup: the relay and the Hub show the note as written. */
-function releaseNote(form: Pick<ReleaseForm, "goal" | "done" | "next">): string {
+export function releaseNote(form: Pick<ReleaseForm, "goal" | "done" | "next">): string {
   return [
     ["Goal", form.goal],
     ["Done", form.done],
