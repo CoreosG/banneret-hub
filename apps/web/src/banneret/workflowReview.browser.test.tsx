@@ -222,7 +222,7 @@ it("neither hints nor offers the command when the company's memory belongs elsew
 });
 
 function ReviewBadge() {
-  return <output>{usePendingWorkflow(true) ? "Review waiting" : "All reviewed"}</output>;
+  return <output>{usePendingWorkflow(true).ref ? "Review waiting" : "All reviewed"}</output>;
 }
 
 it("shares one weekly review with the badge and clears it after Mark reviewed", async () => {
@@ -291,4 +291,19 @@ it("never shows the previous workspace's weekly review while switching", async (
   await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
   await expect.element(screen.getByText("All reviewed")).toBeVisible();
   reply.resolve({ _tag: "Success", value: null });
+});
+
+it("distinguishes an unavailable review from an empty inbox and retries", async () => {
+  show(company.id);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  respond
+    .mockReset()
+    .mockResolvedValueOnce({ _tag: "Failure" })
+    .mockResolvedValueOnce({ _tag: "Success", value: null });
+  await using screen = await render(<WorkflowNeeds />);
+  const retry = screen.getByRole("button", { name: "Retry workflow review" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+  await expect.element(retry).not.toBeInTheDocument();
 });
