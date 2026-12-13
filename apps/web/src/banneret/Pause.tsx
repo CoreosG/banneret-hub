@@ -5,7 +5,7 @@ import { PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { create } from "zustand";
 import { Button } from "../components/ui/button";
-import { StopMachineDialog } from "./chat/StopMachineDialog";
+import { StopMachineDialog, stopQuestion } from "./chat/StopMachineDialog";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -176,6 +176,14 @@ function resumeAction(status: PauseStatus | undefined, origin: string | undefine
     : { kind: "resume", ...(origin !== undefined && { relayOrigin: origin }) };
 }
 
+export function pauseDescription(status: PauseStatus, origin: string | undefined, label: string) {
+  if (status.waiting) return status.waiting;
+  const target = status.targets?.find((entry) => entry.relayOrigin === origin);
+  return target?.paused && target.supported
+    ? "Automatic work is paused on all your machines in this company. Messages you send still run."
+    : `Automatic work on ${label} waits until you resume.`;
+}
+
 export function usePauseActions(id: EnvironmentId) {
   const origin = useSelectedRelay();
   const workspaceId = useActiveWorkspaceId();
@@ -257,7 +265,7 @@ export function PauseBanner({
         <PauseIcon className="size-5 text-warning" />
         <div className="grow">
           <strong>{status.waiting ? "Automatic work is waiting" : "Your agents are paused"}</strong>
-          <p>{status.waiting ?? `Automatic work on ${label} waits until you resume.`}</p>
+          <p>{pauseDescription(status, origin, label)}</p>
           {target?.supported === false && <p>{unsupportedPause}</p>}
         </div>
         {!hideResume && (
@@ -300,6 +308,7 @@ export function PauseBanner({
         </div>
       ))}
       <StopMachineDialog
+        company={origin !== undefined}
         open={confirming}
         onClose={() => setConfirming(false)}
         finalFocus={() => stopTrigger.current}
@@ -555,11 +564,7 @@ function EnabledPauseControls({
           aria-label="Confirm stop all"
           className="flex flex-wrap items-center gap-2"
         >
-          <span>
-            {selected === undefined
-              ? "Pause new work and interrupt every running turn on this machine?"
-              : "Pause automatic work on all your machines in this company and interrupt every running turn on this machine?"}
-          </span>
+          <span>{stopQuestion(selected !== undefined)}</span>
           <Button
             variant="destructive"
             size={size}
