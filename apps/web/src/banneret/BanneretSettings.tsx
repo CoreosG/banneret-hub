@@ -479,7 +479,14 @@ const sectionHeader = "px-1.5 pt-1 pb-0.5 font-medium text-muted-foreground text
 
 function RelaySection(props: PaneProps) {
   const row = props.state.rows.find((candidate) => candidate.id === "relay");
-  if (!row) return null;
+  if (!row)
+    return props.state.warning ? null : (
+      <p className="px-1.5 py-1 text-muted-foreground text-xs leading-5">
+        {props.target === null
+          ? "Relay defaults appear when a workspace requires approval for tool calls."
+          : "Relay settings appear when your workspace requires approval for tool calls."}
+      </p>
+    );
   const locked = row.source === "lock" || row.source === "unavailable";
   return (
     <div data-banneret-section="relay">
@@ -541,7 +548,10 @@ function GroupHeader(props: PaneProps & { group: SettingGroup }) {
   );
 }
 
-const toolsLegend = "Tools that write · Auto runs, Ask shows a card, Off blocks";
+const toolsLegend = (state: BanneretSettingsState) =>
+  state.rows.some((row) => row.id !== "relay")
+    ? "Tools that write · Auto runs, Ask shows a card, Off blocks"
+    : "Tools";
 
 function ToolsSection(props: PaneProps & { query: string; header?: boolean }) {
   const tools = props.state.rows.filter((row) => row.id !== "relay");
@@ -561,8 +571,17 @@ function ToolsSection(props: PaneProps & { query: string; header?: boolean }) {
     <div data-banneret-section="tools">
       {props.header !== false && (
         <div className={sectionHeader}>
-          {props.query ? `Tools · ${shown.length} of ${tools.length}` : toolsLegend}
+          {props.query ? `Tools · ${shown.length} of ${tools.length}` : toolsLegend(props.state)}
         </div>
+      )}
+      {shown.length === 0 && !props.state.warning && (
+        <p className="px-1.5 py-1 text-muted-foreground text-xs leading-5">
+          {props.query
+            ? "No tools match your search."
+            : props.target === null
+              ? "No tools have approval defaults you can change."
+              : "No tools in this chat have individual approval settings."}
+        </p>
       )}
       {groups.map((group) => {
         const rows = shown.filter((row) => row.group === group.id);
@@ -577,11 +596,14 @@ function ToolsSection(props: PaneProps & { query: string; header?: boolean }) {
             {rows.map((row) => (
               <ToolRow key={row.id} {...props} row={row} groupOff={!group.on} />
             ))}
-            {!props.query && rows.length === 0 && group.id !== "banneret" && (
-              <p className="px-1.5 pb-1 text-muted-foreground text-xs">
-                Its tools show here once an agent has used them.
-              </p>
-            )}
+            {!props.query &&
+              props.state.rows.length > 0 &&
+              rows.length === 0 &&
+              group.id !== "banneret" && (
+                <p className="px-1.5 pb-1 text-muted-foreground text-xs">
+                  Its tools show here once an agent has used them.
+                </p>
+              )}
           </div>
         );
       })}
@@ -703,7 +725,7 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
             ) : (
               <>
                 <div className={sectionHeader}>
-                  {section === "tools" ? toolsLegend : sections[index]!.label}
+                  {section === "tools" ? toolsLegend(props.state) : sections[index]!.label}
                 </div>
                 {section === "relay" ? (
                   <RelaySection {...props} />
@@ -841,14 +863,18 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
         {wrap(
           <>
             <SettingsWarning state={result.value} />
-            <p className="px-1.5 text-muted-foreground text-xs">
-              What your own threads start with.
-            </p>
+            {result.value.rows.some((row) => row.id === "relay") && (
+              <p className="px-1.5 text-muted-foreground text-xs">
+                What your own threads start with.
+              </p>
+            )}
             <RelaySection {...pane} />
           </>,
         )}
       </SettingsSection>
-      <SettingsSection title="Tools">{wrap(<ToolsSection {...pane} query="" />)}</SettingsSection>
+      <SettingsSection title="Tools">
+        {wrap(<ToolsSection {...pane} query="" header={result.value.rows.length > 0} />)}
+      </SettingsSection>
       <SettingsSection title="Memory per thread">
         {wrap(
           <>
