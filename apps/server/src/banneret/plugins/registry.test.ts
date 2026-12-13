@@ -245,7 +245,7 @@ it.effect("expires saved held calls on startup and as their deadlines pass witho
 it("accepts a deprecated contract version until its removal date, then refuses it", () => {
   const versions = [{ version: 1, removalDate: "2027-06-30" }, { version: 2 }];
   expect(checkContractVersion(1, "2027-06-30", versions).warning).toContain("2027-06-30");
-  expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("2 to 2");
+  expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("accepts version 2.");
   expect(checkContractVersion(2, "2027-07-01", versions)).toEqual({});
   expect(versionNotice(1, "2027-06-30", versions)).toMatchObject({
     versionStatus: "retiring",
@@ -258,9 +258,14 @@ it("accepts a deprecated contract version until its removal date, then refuses i
 it.live("checks a Solo plugin's contract version when it is added and when it is read", () =>
   Effect.gen(function* () {
     let served: object = {};
+    let mode = "ok";
     const fixture = yield* Effect.acquireDisposable(
       Effect.promise(async () => {
-        const server = NodeHttp.createServer((_, response) => response.end(JSON.stringify(served)));
+        const server = NodeHttp.createServer((_, response) => {
+          if (mode === "missing") response.statusCode = 404;
+          if (mode === "down") response.statusCode = 503;
+          response.end(mode === "invalid" ? "not json" : JSON.stringify(served));
+        });
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
         return server;
       }),
@@ -274,6 +279,21 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
           id: workspaceId,
           name: "Versions",
           kind: "solo",
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: [],
+        },
+        {
+          id: "second",
+          name: "Second",
+          kind: "solo",
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: [],
+        },
+        {
+          id: "ent-company",
+          name: "Company",
+          kind: "enterprise",
+          relay: { origin: "https://company.example.test", displayName: "Company" },
           updatedAt: "2026-01-01T00:00:00Z",
           projectKeys: [],
         },
@@ -291,10 +311,19 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
       capabilities: ["health"],
     };
 
+    for (const [problem, expected] of [
+      ["missing", "Manifest not found"],
+      ["down", "server is unavailable"],
+      ["invalid", "not valid JSON"],
+    ] as const) {
+      mode = problem;
+      expect((yield* Effect.flip(add)).message).toContain(expected);
+    }
+    mode = "ok";
     served = { ...health, contractVersion: 2 };
     expect(yield* Effect.flip(add)).toMatchObject({
       reason: "plugin_version",
-      detail: "This plugin uses contract version 2. This Hub accepts versions 1 to 1.",
+      detail: "This plugin uses contract version 2. This Hub accepts version 1.",
     });
     served = health;
     expect((yield* Effect.flip(add)).message).toContain("plugin.json needs contractVersion");
@@ -302,6 +331,64 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
     expect((yield* Effect.flip(add)).message).toContain("cannot start with co-");
     served = { ...health, contractVersion: 1, homepage: "https://example.org" };
     expect(yield* add).toMatchObject([{ source: "pulse", contractVersion: 1 }]);
+
+    const personal = { kind: "default" } as const;
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: personal })).toEqual([]);
+    const target = {
+      workspaceId: personal,
+      endpoint: `http://127.0.0.1:${address.port}/mcp`,
+      token: Redacted.make(""),
+    };
+    const link = { workspaceId: personal, endpoint: target.endpoint };
+    const preview = yield* pluginHandlers["plugins.preview"](link);
+    expect(preview).toMatchObject({ source: "pulse", capabilities: ["health"], auth: "service" });
+    expect(yield* pluginHandlers["plugins.list"](link)).toEqual([]);
+    expect(
+      yield* Effect.isFailure(
+        pluginHandlers["plugins.preview"]({ ...link, workspaceId: "ent-company" }),
+      ),
+    ).toBe(true);
+    const reviewed = { ...target, reviewId: preview.reviewId };
+    expect(
+      yield* Effect.isFailure(
+        pluginHandlers["plugins.add"]({ ...reviewed, workspaceId: "second" }),
+      ),
+    ).toBe(true);
+    served = { ...health, contractVersion: 1, description: "Changed" };
+    expect((yield* Effect.flip(pluginHandlers["plugins.add"](reviewed))).message).toContain(
+      "details changed",
+    );
+    expect(yield* pluginHandlers["plugins.list"](link)).toEqual([]);
+    served = { ...health, contractVersion: 1 };
+    expect(yield* pluginHandlers["plugins.add"](reviewed)).toMatchObject([{ source: "pulse" }]);
+    expect(yield* Effect.isFailure(pluginHandlers["plugins.preview"](link))).toBe(true);
+    expect(
+      yield* pluginHandlers["plugins.add"]({ ...target, workspaceId: "second" }),
+    ).toMatchObject([{ source: "pulse" }]);
+    expect(
+      yield* Effect.isFailure(
+        pluginHandlers["plugins.add"]({ ...target, workspaceId: "ent-company" }),
+      ),
+    ).toBe(true);
+    expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
+      'The plugin "pulse" is already installed in this workspace.',
+    );
+    served = { ...health, source: "other", contractVersion: 1 };
+    expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
+      'The plugin "pulse" already provides health',
+    );
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: personal })).toMatchObject([
+      { source: "pulse" },
+    ]);
+    expect(
+      yield* pluginHandlers["plugins.remove"]({ workspaceId: personal, source: "pulse" }),
+    ).toEqual([]);
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId })).toMatchObject([
+      { source: "pulse" },
+    ]);
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: "second" })).toMatchObject([
+      { source: "pulse" },
+    ]);
 
     // What another Hub version may have saved: one without a version, one this Hub does not accept.
     const saved = (source: string, capability: string, extra: object) => ({

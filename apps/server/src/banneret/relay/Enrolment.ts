@@ -4,6 +4,7 @@ import { bookingControl, companyControl, isSandboxRuntime } from "../sandbox/con
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
+import { WorkspaceAccounts } from "../accounts/Gate.ts";
 import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
 import type { ApprovalDecisionInput, PersonaCommand } from "@t3tools/contracts";
 import type { SecretScanner } from "../safety/secretScan.ts";
@@ -323,6 +324,29 @@ const readStoredJoins = Effect.fn("Banneret.readStoredJoins")(function* (stateDi
         .pipe(Effect.flatMap(decodePersisted), Effect.option, Effect.map(Option.getOrUndefined)),
   );
 });
+
+/** The lower provider layer cannot depend on the running relay (which collects provider facts). */
+export const accountJoin = Effect.fn("Banneret.accountJoin")(
+  function* (stateDir: string, origin: string) {
+    const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
+    const row = yield* decodePersisted(
+      yield* fs.readFileString(
+        path.join(stateDir, "banneret", "relays", relayHash(origin) + ".json"),
+      ),
+    );
+    return row.state === "configured" &&
+      !row.unverified &&
+      !row.refused &&
+      row.relayOrigin === origin &&
+      "id" in row.me &&
+      row.me.admission === "member" &&
+      row.me.id
+      ? { origin, member: row.me.id, enrolment: row.machineId }
+      : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 /** What each saved join last said about safeguards, for the CLI, which runs no enrolment. */
 export const readStoredSafeguards = Effect.fn("Banneret.readStoredSafeguards")(function* (
@@ -930,6 +954,7 @@ interface RelayShared {
   readonly facts: BanneretFacts["Service"];
   readonly context: Context.Context<ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path>;
   readonly clock: Clock.Clock;
+  readonly accounts: typeof WorkspaceAccounts.Service;
   readonly relaysDir: string;
   /** The layer's scope: a relay added by a `start` call must outlive that call. */
   readonly scope: Scope.Scope;
@@ -1161,6 +1186,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
     health = undefined;
     unreachableSince = undefined;
+    if (shared.accounts) yield* shared.accounts.forget(origin);
     yield* removeSecrets;
     yield* notify;
   });
@@ -1195,6 +1221,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     });
     health = undefined;
     unreachableSince = undefined;
+    if (shared.accounts) yield* shared.accounts.forget(origin);
     yield* removeSecrets;
     yield* notify;
   });
@@ -2975,6 +3002,7 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
   });
 
   const shared: RelayShared = {
+    accounts: yield* WorkspaceAccounts,
     options,
     fs,
     path,

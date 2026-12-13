@@ -1,3 +1,7 @@
+import { FolderIcon, PlugIcon, UserRoundIcon } from "lucide-react";
+import { WorkspaceAccount } from "./WorkspaceAccount";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { WorkspacePlugins } from "./SourceSignIns";
 import { SoloPlugins } from "./SoloPlugins";
 // Banneret Hub: create, rename, delete a workspace and choose its projects; the same dialog hosts
 // the Enterprise wizard, the Machines list and Leave.
@@ -42,6 +46,7 @@ import {
   type WorkspaceDialogState,
 } from "./workspacesStore";
 
+const defaultTarget = { kind: "default" } as const;
 const MAX_NAME_LENGTH = 60;
 
 /**
@@ -130,17 +135,19 @@ function WorkspaceEditor(props: {
   readonly onClose: () => void;
 }) {
   const id = useId();
+  const primary = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
   const groups = usePickableProjectGroups();
   const switchWorkspace = useSwitchWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(
-    props.dialog.kind === "manage" ? (props.dialog.workspaceId ?? workspaces[0]?.id ?? null) : null,
+    props.dialog.kind === "manage" ? (props.dialog.workspaceId ?? null) : null,
   );
   const editing =
     props.dialog.kind === "manage"
       ? (workspaces.find((workspace) => workspace.id === selectedId) ?? null)
       : null;
-  const [name, setName] = useState(editing?.name ?? "");
+  const [draftName, setName] = useState<string | null>(null);
+  const name = draftName ?? editing?.name ?? "";
   // Only the rows the person touched: the rest follow the workspaces, also when they load late.
   const [changes, setChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
   /** Rows the person chose to share with this company. */
@@ -154,41 +161,26 @@ function WorkspaceEditor(props: {
   );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
-  const selectWorkspace = (workspace: BanneretWorkspace) => {
-    setSelectedId(workspace.id);
-    setName(workspace.name);
+  const managing = props.dialog.kind === "manage";
+  const [section, setSection] = useState<"General" | "Plugins" | "Claude">("General");
+  const missing = managing && selectedId !== null && !editing;
+  const dirty =
+    editing !== null &&
+    (name !== editing.name ||
+      groups.some((group) => selection.has(group.projectKey) !== held(group)) ||
+      shared.size > 0);
+  const selectWorkspace = (workspace?: BanneretWorkspace) => {
+    setSelectedId(workspace?.id ?? null);
+    setName(null);
     setChanges(new Map());
     setShared(new Set());
     setConfirmingDelete(false);
   };
 
-  if (props.dialog.kind === "manage" && editing === null) {
-    return (
-      <>
-        <DialogHeader>
-          <DialogTitle>Manage workspaces</DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="flex flex-col gap-4">
-            <p className="text-muted-foreground text-sm">
-              You have no named workspaces yet. Every project is in the Default workspace.
-            </p>
-            <NotSignedInRows />
-          </div>
-        </DialogPanel>
-        <DialogFooter>
-          <Button variant="outline" onClick={props.onClose}>
-            Close
-          </Button>
-          <Button onClick={() => openWorkspaceDialog({ kind: "create" })}>New workspace…</Button>
-        </DialogFooter>
-      </>
-    );
-  }
-
+  const [saving, setSaving] = useState(false);
   const trimmedName = name.trim();
   const save = async () => {
-    if (trimmedName.length === 0) return;
+    if (trimmedName.length === 0 || (managing && (!editing || section !== "General"))) return;
     const now = new Date().toISOString();
     const workspace: BanneretWorkspace = editing ?? {
       id: randomUUID(),
@@ -207,7 +199,8 @@ function WorkspaceEditor(props: {
     });
     const chosen = chosenRows(changes, shared);
     if (!(await confirmUnaskedShares({ workspaces, changed, groups, chosen }))) return;
-    void saveWorkspaces(changed);
+    setSaving(true);
+    await saveWorkspaces(changed);
     // A new workspace becomes active. An edit can take the open chat's project out of the active
     // one, and switching to it again leaves that chat.
     switchWorkspace(
@@ -221,7 +214,8 @@ function WorkspaceEditor(props: {
     if (editing === null) return;
     const changed = deleteWorkspace(editing, currentWorkspaces(), new Date().toISOString());
     if (!(await confirmUnaskedShares({ workspaces, changed, groups, chosen: new Set() }))) return;
-    void saveWorkspaces(changed);
+    setSaving(true);
+    await saveWorkspaces(changed);
     switchWorkspace(
       effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces()),
     );
@@ -231,84 +225,176 @@ function WorkspaceEditor(props: {
   return (
     <form
       className="flex min-h-0 flex-col"
+      aria-busy={saving}
       onSubmit={(event) => {
         event.preventDefault();
-        void save();
+        if (!saving) void save();
       }}
     >
       <DialogHeader>
-        <DialogTitle>{editing === null ? "New workspace" : "Manage workspaces"}</DialogTitle>
-        <DialogDescription>
-          Choose the projects to show here. Unassigned projects appear in the Default workspace.
-        </DialogDescription>
-      </DialogHeader>
-      <DialogPanel>
-        <div className="flex flex-col gap-4">
-          {editing === null ? <WorkspaceKindChoice kind="solo" /> : null}
-          {editing?.kind === "solo" && <SoloPlugins workspaceId={editing.id} />}
-          {editing !== null && <NotSignedInRows />}
-          {editing !== null && workspaces.length > 1 ? (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspaces">
-              {workspaces.map((workspace) => (
-                <Button
-                  key={workspace.id}
-                  size="xs"
+        <DialogTitle>{managing ? "Manage workspaces" : "New workspace"}</DialogTitle>
+        {managing ? (
+          <>
+            <select
+              aria-label="Workspace"
+              className="w-full rounded-lg border bg-background px-2 py-2 text-sm font-medium"
+              value={selectedId ?? ""}
+              disabled={dirty || saving}
+              onChange={(event) =>
+                selectWorkspace(workspaces.find((w) => w.id === event.target.value))
+              }
+            >
+              {missing && (
+                <option disabled value={selectedId}>
+                  Workspace unavailable
+                </option>
+              )}
+              <option value="">Default</option>
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            {dirty && (
+              <p className="text-xs text-muted-foreground">
+                Save or cancel edits before switching sections or workspaces.
+              </p>
+            )}
+            <div
+              role="group"
+              aria-label="Workspace settings"
+              className="flex rounded-lg bg-muted p-1"
+            >
+              {(
+                [
+                  ["General", FolderIcon],
+                  ["Plugins", PlugIcon],
+                  ["Claude", UserRoundIcon],
+                ] as const
+              ).map(([key, Icon]) => (
+                <button
+                  key={key}
                   type="button"
-                  variant={workspace.id === editing.id ? "secondary" : "ghost"}
-                  aria-pressed={workspace.id === editing.id}
-                  onClick={() => selectWorkspace(workspace)}
+                  disabled={saving || dirty}
+                  aria-pressed={section === key}
+                  onClick={() => {
+                    setSection(key);
+                    setConfirmingDelete(false);
+                  }}
+                  className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
                 >
-                  {workspace.name}
-                </Button>
+                  <Icon className="size-3.5 max-[360px]:hidden" />
+                  {key}
+                </button>
               ))}
             </div>
-          ) : null}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-name`}>Name</Label>
-            <Input
-              id={`${id}-name`}
-              value={name}
-              maxLength={MAX_NAME_LENGTH}
-              autoComplete="off"
-              autoFocus
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium text-sm">Projects</span>
-            <ProjectChecklist
-              groups={groups}
-              workspaces={workspaces}
-              editingId={editing?.id ?? null}
-              selection={selection}
-              onToggle={(projectKey, checked) =>
-                setChanges((previous) => new Map(previous).set(projectKey, checked))
-              }
-              shared={shared}
-              onShare={(projectKey, share) =>
-                setShared((previous) => withRow(previous, projectKey, share))
-              }
-            />
-          </div>
+          </>
+        ) : (
+          <DialogDescription>
+            Choose projects for this workspace. Unassigned projects stay in Default.
+          </DialogDescription>
+        )}
+      </DialogHeader>
+      <DialogPanel key={JSON.stringify([editing?.id, section])}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {missing ? (
+            <p role="status">
+              This workspace is unavailable. Choose another workspace or check your connection.
+            </p>
+          ) : section === "Claude" ? (
+            <WorkspaceAccount workspaceId={editing?.id ?? defaultTarget} />
+          ) : section === "Plugins" ? (
+            editing?.relay ? (
+              primary ? (
+                <WorkspacePlugins environmentId={primary} relayOrigin={editing.relay.origin} />
+              ) : (
+                <p>Connect to this machine to see company integrations.</p>
+              )
+            ) : (
+              <SoloPlugins workspaceId={editing?.id ?? defaultTarget} />
+            )
+          ) : managing && !editing ? (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Default shows projects outside your named workspaces. Choose another workspace above
+                to change its projects.
+              </p>
+              <NotSignedInRows />
+              {workspaces.length === 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => openWorkspaceDialog({ kind: "create" })}
+                >
+                  New workspace…
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {!managing && <WorkspaceKindChoice kind="solo" />}
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${id}-name`}>Name</Label>
+                <Input
+                  id={`${id}-name`}
+                  value={name}
+                  maxLength={MAX_NAME_LENGTH}
+                  autoComplete="off"
+                  disabled={saving}
+                  autoFocus={!managing}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="font-medium text-sm">Projects</span>
+                <ProjectChecklist
+                  groups={groups}
+                  workspaces={workspaces}
+                  editingId={editing?.id ?? null}
+                  selection={selection}
+                  onToggle={(projectKey, checked) =>
+                    setChanges((previous) => new Map(previous).set(projectKey, checked))
+                  }
+                  shared={shared}
+                  onShare={(projectKey, share) =>
+                    setShared((previous) => withRow(previous, projectKey, share))
+                  }
+                />
+              </div>
+
+              {editing && <NotSignedInRows />}
+              {editing !== null ? (
+                <Button
+                  className="self-start h-auto whitespace-normal"
+                  size="sm"
+                  type="button"
+                  variant={confirmingDelete ? "destructive" : "destructive-outline"}
+                  disabled={saving}
+                  onClick={() => (confirmingDelete ? void remove() : setConfirmingDelete(true))}
+                >
+                  {confirmingDelete ? "Delete and return projects to Default" : "Delete workspace"}
+                </Button>
+              ) : null}
+            </>
+          )}
         </div>
       </DialogPanel>
-      <DialogFooter>
-        {editing !== null ? (
-          <Button
-            className="sm:mr-auto"
-            type="button"
-            variant={confirmingDelete ? "destructive" : "destructive-outline"}
-            onClick={() => (confirmingDelete ? void remove() : setConfirmingDelete(true))}
-          >
-            {confirmingDelete ? "Delete and return projects to Default" : "Delete workspace"}
-          </Button>
-        ) : null}
-        <Button type="button" variant="outline" onClick={props.onClose}>
-          Cancel
+      <DialogFooter className="max-sm:flex-row max-sm:justify-end">
+        <Button type="button" variant="outline" disabled={saving} onClick={props.onClose}>
+          {managing && !dirty ? "Done" : "Cancel"}
         </Button>
-        <Button type="submit" disabled={trimmedName.length === 0}>
-          {editing === null ? "Create workspace" : "Save"}
-        </Button>
+        {saving ? (
+          <span role="status" className="self-center text-sm">
+            Saving…
+          </span>
+        ) : (
+          (!managing || (dirty && section === "General")) && (
+            <Button type="submit" disabled={saving || trimmedName.length === 0}>
+              {managing ? "Save" : "Create workspace"}
+            </Button>
+          )
+        )}
       </DialogFooter>
     </form>
   );

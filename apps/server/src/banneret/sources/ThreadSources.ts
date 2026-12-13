@@ -72,7 +72,7 @@ export const makeSourceStates = () => {
     credentialPresent: boolean,
   ): SourceSlot => {
     const key = JSON.stringify([threadId, source.id]);
-    const identity = JSON.stringify([run, source.url, source.owns]);
+    const identity = JSON.stringify([run, source.url, source.owns, source.revision]);
     let entry = states.get(key);
     if (!entry || entry.identity !== identity) {
       const state = entry ? transition(entry.state, { type: "turn_changed" }) : configured;

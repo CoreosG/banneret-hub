@@ -37,7 +37,17 @@ function transportHeaders(request: Request) {
   }
   return headers;
 }
-export function storedTransport(request: Request, endpoint: string, body: string) {
-  return { endpoint, body, headers: Object.fromEntries(transportHeaders(request)) };
+export function storedTransport(
+  request: Request,
+  endpoint: string,
+  body: string,
+  revision?: string,
+) {
+  return {
+    endpoint,
+    body,
+    ...(revision && { revision }),
+    headers: Object.fromEntries(transportHeaders(request)),
+  };
 }
 export type StoredTransport = ReturnType<typeof storedTransport>;

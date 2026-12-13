@@ -772,6 +772,8 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  /** The destination must confirm its own Claude binding. Never carry the source home or login. */
+  claudeWorkspace: Schema.optionalKey(TrimmedNonEmptyString),
   group: Schema.optional(ThreadGroup),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({

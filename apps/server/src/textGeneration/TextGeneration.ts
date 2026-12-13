@@ -1,7 +1,14 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
+import { remedies } from "../banneret/accounts/selection.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type ModelSelection,
+  type ProjectId,
+  ProviderInstanceId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -42,6 +49,11 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
+// Keep the local scratch owner lookup out of the provider and its prompt.
+export const TitleThread = Context.Reference<ThreadId | undefined>("Banneret/TitleThread", {
+  defaultValue: () => undefined,
+});
+
 type TextGenerationOp =
   | "generateCommitMessage"
   | "generatePrContent"
@@ -70,6 +82,7 @@ const resolveInstance = (
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -85,6 +98,21 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     // Banneret Hub: a company's signed policy may limit who reads this project's code.
+    const threadId = operation === "generateThreadTitle" ? yield* TitleThread : undefined;
+    const account = yield* (
+      accounts?.resolve({
+        projectId,
+        threadId,
+        implicit: threadId !== undefined,
+        instanceId: selection.instanceId,
+        model: selection.model,
+      }) ?? Effect.undefined
+    );
+    if (account && "hold" in account)
+      return yield* new TextGenerationError({ operation, detail: remedies[account.hold] });
+    if (account && account.id !== selection.instanceId) {
+      selection = { ...selection, instanceId: ProviderInstanceId.make(account.id) };
+    }
     const refused = yield* machinePolicyTextRefusal(projectId);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
@@ -123,6 +151,8 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      if (account?.workspace !== undefined)
+        return yield* new TextGenerationError({ operation, detail: remedies.account_unavailable });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -140,6 +170,7 @@ export const make = Effect.gen(function* () {
           (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
+              (!accounts || provider?.driver !== "claudeAgent") &&
               !refused(instanceId) &&
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&

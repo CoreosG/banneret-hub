@@ -1,3 +1,4 @@
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -56,7 +57,9 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
               {
                 ...workspace,
                 updatedAt: DateTime.formatIso(yield* DateTime.now),
-                projectKeys: [`path:${yield* environmentId(origin)}:${project}`],
+                projectKeys: [
+                  `path:${yield* environmentId(origin)}:${normalizeProjectPathForComparison(project)}`,
+                ],
               },
             ],
           });

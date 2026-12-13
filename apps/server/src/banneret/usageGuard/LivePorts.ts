@@ -36,6 +36,21 @@ export const makeLivePorts = Effect.gen(function* () {
       Effect.Services<ReturnType<typeof loadScopes> | typeof readDesignations>
     >();
 
+  // Include previous selections when applying a saved switch or undoing one after a restart.
+  const switchable = Effect.fn("UsageGuard.switchable")(
+    function* (from: ModelSelection | null | undefined, to: ModelSelection | null | undefined) {
+      const catalog = yield* providers.getProviders;
+      const config = yield* settings.getSettings;
+      return [from, to].every(
+        (value) =>
+          !value ||
+          (value.instanceId !== "claudeAgent" &&
+            config.providerInstances[value.instanceId]?.driver !== "claudeAgent" &&
+            !catalog.some((p) => p.instanceId === value.instanceId && p.driver === "claudeAgent")),
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
   const scopeOf = (workspaceId: string) =>
     loadScopes().pipe(
       Effect.map((scopes) => scopes.find((scope) => scope.key === workspaceId)),
@@ -138,6 +153,7 @@ export const makeLivePorts = Effect.gen(function* () {
         const origin = (yield* scopeOf(input.workspaceId))?.relayOrigin;
         if (
           !origin ||
+          !(yield* switchable(input.before, input.after)) ||
           !(yield* projectsOf(input.workspaceId)).some((project) => project.id === input.projectId)
         )
           return false;
@@ -146,35 +162,57 @@ export const makeLivePorts = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     ),
     threads: threadsOf,
-    setProjectDefault: (projectId, value, key) =>
-      projects
-        .update({
-          commandId: CommandId.make(`${key}:project:${projectId}`),
-          projectId: projectId as ProjectId,
-          defaultModelSelection: value,
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.catchCause(() => Effect.succeed(false)),
-        ),
-    switchThread: (threadId, value, key) =>
-      threads
-        .dispatch({
-          type: "provider.switch",
-          commandId: CommandId.make(`${key}:thread:${threadId}`),
-          threadId: threadId as ThreadId,
-          modelSelection: value,
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.catchCause(() => Effect.succeed(false)),
-        ),
+    setProjectDefault: Effect.fn("UsageGuard.ports.setProjectDefault")(
+      function* (projectId: string, value: ModelSelection | null, key: string) {
+        const id = projectId as ProjectId;
+        const config = yield* settings.getSettings;
+        const shell = yield* projects.getShell(id);
+        if (
+          shell._tag === "None" ||
+          !(yield* switchable(
+            resolveProjectSettings(config, id, shell.value).settings.defaultModelSelection,
+            value,
+          ))
+        )
+          return false;
+        return yield* projects
+          .update({
+            commandId: CommandId.make(`${key}:project:${projectId}`),
+            projectId: projectId as ProjectId,
+            defaultModelSelection: value,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+      },
+      Effect.orElseSucceed(() => false),
+    ),
+    switchThread: Effect.fn("UsageGuard.ports.switchThread")(
+      function* (threadId: string, value: ModelSelection, key: string) {
+        const current = yield* threads.getThreadShell(threadId as ThreadId);
+        if (!current || !(yield* switchable(current.modelSelection, value))) return false;
+        return yield* threads
+          .dispatch({
+            type: "provider.switch",
+            commandId: CommandId.make(`${key}:thread:${threadId}`),
+            threadId: threadId as ThreadId,
+            modelSelection: value,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     usable: Effect.fn("UsageGuard.ports.usable")(function* (value: ModelSelection) {
       const provider = (yield* providers.getProviders).find(
         (entry) => entry.instanceId === value.instanceId,
       );
       return (
         provider !== undefined &&
+        provider.driver !== "claudeAgent" &&
         provider.enabled &&
         provider.installed &&
         provider.auth.status !== "unauthenticated" &&

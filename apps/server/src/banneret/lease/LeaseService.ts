@@ -2144,6 +2144,30 @@ export const rpcHandlers = {
   }, Effect.mapError(memoryRpcError)),
   ...levelHandlers,
   ...pluginHandlers,
+  "plugins.view": Effect.fn("WorkspacePlugins.open")(function* ({
+    relayOrigin,
+    id,
+    url,
+  }: {
+    relayOrigin: string;
+    id: string;
+    url: string;
+  }) {
+    const feed = yield* BanneretRelayFeed;
+    const state = Option.getOrUndefined(yield* Stream.runHead(feed.events(relayOrigin)));
+    if (
+      !state?.joined ||
+      !state.live ||
+      state.pluginsStale ||
+      !(yield* featureEnabled("plugins", relayOrigin)) ||
+      !state.workspacePlugins?.some((plugin) => plugin.id === id && plugin.view?.url === url)
+    )
+      return yield* new TaskLeaseError({
+        reason: "unavailable",
+        detail: "Refresh this workspace before opening the link.",
+      });
+    return url;
+  }),
   "memory.switchNotice": switchNotice,
   ...signInHandlers,
   "memory.summary": Effect.fn("BanneretMemory.summary")(function* ({
@@ -2254,12 +2278,16 @@ export const rpcHandlers = {
 };
 
 /**
- * Only a person's session confirms, edits, dismisses or restores memory. An agent's session, which the CLI
+ * Only a person manages plugins and memory. An agent's session, which the CLI
  * and MCP clients carry as a bot, is refused whatever scopes it holds.
  */
 const personOnly = (person: Effect.Effect<boolean>) => {
+  const pluginAccess = "Only a person at a confirmed device can manage or open plugins.";
   const guard =
-    <I, A, E, R>(handler: (input: I) => Effect.Effect<A, E, R>) =>
+    <I, A, E, R>(
+      handler: (input: I) => Effect.Effect<A, E, R>,
+      detail = "Only a person can confirm or change memory, from their own device.",
+    ) =>
     (input: I) =>
       Effect.flatMap(person, (ok): Effect.Effect<A, E | TaskLeaseError, R> =>
         ok
@@ -2267,11 +2295,16 @@ const personOnly = (person: Effect.Effect<boolean>) => {
           : Effect.fail(
               new TaskLeaseError({
                 reason: "unavailable",
-                detail: "Only a person can confirm or change memory, from their own device.",
+                detail,
               }),
             ),
       );
   return {
+    "plugins.view": guard(rpcHandlers["plugins.view"], pluginAccess),
+    "plugins.preview": guard(rpcHandlers["plugins.preview"], pluginAccess),
+    "plugins.signIn": guard(rpcHandlers["plugins.signIn"], pluginAccess),
+    "plugins.add": guard(rpcHandlers["plugins.add"], pluginAccess),
+    "plugins.remove": guard(rpcHandlers["plugins.remove"], pluginAccess),
     "memory.review": guard(rpcHandlers["memory.review"]),
     "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
     "memory.setSetting": guard(rpcHandlers["memory.setSetting"]),

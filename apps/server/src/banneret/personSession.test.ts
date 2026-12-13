@@ -691,6 +691,16 @@ it.effect("every person-only action refuses a session that is not the person's",
     expect(
       (yield* refusal(lease["leases.take"]({ choice: { kind: "claim_only" } } as never))).detail,
     ).toContain("Only the person at the app");
+    for (const action of [
+      "plugins.view",
+      "plugins.preview",
+      "plugins.signIn",
+      "plugins.add",
+      "plugins.remove",
+    ] as const)
+      expect((yield* refusal(lease[action]({} as never))).detail).toContain(
+        "Only a person at a confirmed device",
+      );
     expect((yield* refusal(lease["memory.confirmProposals"]({} as never))).detail).toContain(
       "Only a person can confirm or change memory",
     );

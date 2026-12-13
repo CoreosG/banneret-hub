@@ -2,7 +2,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { FakeRelay } from "@t3tools/banneret-relay-fake";
+import examplePlugins from "../../../../../docs/banneret/relay-v1/examples/capabilities-workspace-plugins.json" with { type: "json" };
+import { readSavedOwnership, companySources } from "../sources/ownership.ts";
+import type { FakeRelay, FakeRelayOptions } from "@t3tools/banneret-relay-fake";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
   CAPABILITIES_PATH,
@@ -1113,6 +1115,84 @@ describe("reshapeToday shipped", () => {
     expect(shipped({ ...base, pr: { number: 41, url: pr.url } })).toEqual([]);
     expect(shipped({ ...base, pr, ref: { ...ref, url: undefined } })).toEqual([{ ...kept, pr }]);
   });
+
+  it.live(
+    "provisions the same reviewed source IDs independently across connections, restart and removal",
+    () => {
+      const options = (name: string): FakeRelayOptions => ({
+        ...(examplePlugins as FakeRelayOptions),
+        healthSources: [{ id: "ci-watch", kind: "check" }],
+        sources: (examplePlugins as FakeRelayOptions).sources!.map((s) =>
+          s.id === "library" ? { ...s, url: "https://" + name + ".example.test/mcp" } : s,
+        ),
+      });
+      return withFake(
+        (a, first) =>
+          withFake(
+            (b, second) =>
+              Effect.gen(function* () {
+                const base = yield* makeBaseDir;
+                const check = Effect.fn("Test.catalog")(function* (relay: Forwarder, name: string) {
+                  const client = yield* subscribeTo(relay.origin);
+                  const live = yield* client.next(
+                    (event) =>
+                      isLive(event) && event.workspacePlugins?.length === 4 && !event.pluginsStale,
+                    name + " catalog",
+                  );
+                  expect(live.workspacePlugins).toHaveLength(4);
+                  const saved = yield* readSavedOwnership(relay.origin);
+                  expect(
+                    saved &&
+                      companySources(saved)
+                        .map((s) => s.url)
+                        .toSorted(),
+                  ).toEqual(
+                    [
+                      "https://" + name + ".example.test/mcp",
+                      "https://mcp.example.test/jira",
+                    ].toSorted(),
+                  );
+                  return client;
+                });
+                yield* onHub(base)(
+                  Effect.gen(function* () {
+                    yield* join(a, first);
+                    yield* check(first, "first");
+                    yield* join(b, second);
+                    yield* check(second, "second");
+                  }),
+                );
+                yield* onHub(base)(
+                  Effect.gen(function* () {
+                    const client = yield* check(first, "first");
+                    yield* check(second, "second");
+                    a.setOwnership({
+                      owners: {
+                        ...options("first").owners!,
+                        tasks: { owner: "banneret", leases: "banneret" },
+                      },
+                      sources: [],
+                      workspacePlugins: [],
+                    });
+                    yield* client.next(
+                      (event) => event.workspacePlugins?.length === 0 && !event.pluginsStale,
+                      "withdrawn by heartbeat",
+                    );
+                    expect(companySources((yield* readSavedOwnership(first.origin))!)).toHaveLength(
+                      0,
+                    );
+                    expect(
+                      companySources((yield* readSavedOwnership(second.origin))!),
+                    ).toHaveLength(2);
+                  }),
+                );
+              }),
+            options("second"),
+          ),
+        options("first"),
+      );
+    },
+  );
 
   it.live("follows each joined relay on its own: two companies' data never mix", () =>
     withFake((fakeA, relayA) =>

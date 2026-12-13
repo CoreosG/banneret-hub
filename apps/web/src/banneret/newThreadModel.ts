@@ -86,11 +86,18 @@ export function resolveNewThreadModelWithFallback(input: NewThreadModelInput) {
   const { projectId, now } = input;
   const { settings } = resolveProjectSettings(input.settings, projectId, input.project);
   const providers = usableProviders(input.providers, settings, projectId);
-  const saved = providers.some(
-    (provider) => provider.instanceId === settings.defaultModelSelection?.instanceId,
-  )
-    ? settings.defaultModelSelection
-    : null;
+  const configured = settings.defaultModelSelection?.instanceId;
+  const claude =
+    configured &&
+    (configured === "claudeAgent" ||
+      settings.providerInstances[configured]?.driver === "claudeAgent" ||
+      input.providers.some((p) => p.instanceId === configured && p.driver === "claudeAgent"));
+  // Keep Claude intent for the workspace binding, but an empty usable catalog cannot start work.
+  const saved =
+    (claude && providers.length > 0) ||
+    providers.some((provider) => provider.instanceId === settings.defaultModelSelection?.instanceId)
+      ? settings.defaultModelSelection
+      : null;
   const defaultSelection = saved ?? automaticModel(providers, settings, projectId);
   return {
     ...resolveNewThreadModelSelection({

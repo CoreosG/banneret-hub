@@ -74,7 +74,6 @@ import {
   OfficeDirectory,
   type BanneretTeamRead,
   type ElsewhereOwners,
-  elsewhereOwners,
   type RelayCapability,
   isRelayCapability,
 } from "@t3tools/contracts";
@@ -93,7 +92,7 @@ import * as Queue from "effect/Queue";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -114,7 +113,8 @@ import { catchUpChat, channelAction, chatUnavailable } from "./ChatSync.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./Enrolment.ts";
 import {
-  ownedSources,
+  ownershipSnapshot,
+  suspendWorkspacePlugins,
   readSavedOwnership,
   writeSavedOwnership,
   type SavedOwnership,
@@ -840,6 +840,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
   interface Joined {
+    readonly memberId: string | undefined;
     readonly key: string;
     readonly displayName: string;
     readonly label: string | undefined;
@@ -861,6 +862,16 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
+  let pluginsStale = true;
+  const savedLock = yield* Semaphore.make(1);
+  const suspendPlugins = Effect.gen(function* () {
+    pluginsStale = true;
+    if (ownership?.workspacePlugins)
+      yield* suspendWorkspacePlugins(enrolment.origin).pipe(
+        Effect.provideContext(files),
+        savedLock.withPermits(1),
+      );
+  });
   // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
   // read again the shipped reasons apply and a release adds no pause label. The pool rule alone is
   // saved with the enrolment and shown from `savedPool` until then.
@@ -870,7 +881,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     workflow = next;
     workflowDocuments.set(enrolment.origin, next);
   };
-  const savedLock = yield* Semaphore.make(1);
+  yield* Scope.addFinalizer(layerScope, suspendPlugins);
   // Writes whatever is current when its turn comes, so two reads finishing out of order cannot leave
   // the older one on disk.
   const saveOwnership = savedLock
@@ -947,6 +958,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     view.state === "configured" && view.relayOrigin !== undefined && view.machineId !== undefined
       ? {
           key: `${view.relayOrigin} ${view.machineId}`,
+          memberId: view.me?.id,
           displayName: view.displayName ?? view.relayOrigin,
           label: view.label,
         }
@@ -1016,6 +1028,24 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   });
   const visibleSnapshot = Effect.gen(function* () {
     const current = snapshot();
+    const plugins = ownership?.workspacePlugins;
+    if (plugins && (yield* enabled("plugins"))) {
+      const integrations = yield* enabled("providerIntegrations");
+      const health = yield* enabled("health");
+      const chat = yield* enabled("teamChat");
+      const chatOwner = elsewhere?.chat;
+      const workspacePlugins = plugins.flatMap(({ id, title, mcp, background, view }) => {
+        if (!chat && mcp && chatOwner?.owner === "external" && chatOwner.source === mcp.sourceId)
+          return [];
+        const parts = {
+          ...(integrations && mcp && { mcp }),
+          ...(health && background && { background }),
+          ...(view && { view }),
+        };
+        return Object.keys(parts).length ? [{ id, title, ...parts }] : [];
+      });
+      Object.assign(current, { workspacePlugins, pluginsStale });
+    }
     const approvals = yield* approvalRequestsEnabled;
     const trackerActions =
       (yield* enabled("reviewRequests")) && (yield* enabled("providerIntegrations"));
@@ -1224,14 +1254,17 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             (stamp && stamp.revision < (sectionsStamp?.revision ?? 0))
           )
             return;
-          elsewhere = elsewhereOwners(reply.body);
+          const next = ownershipSnapshot(reply.body, key, ownership, joined?.memberId);
+          if (next === undefined) {
+            yield* suspendPlugins;
+            yield* publishSnapshot;
+            return;
+          }
+          ownership = next;
+          pluginsStale = false;
+          elsewhere = next?.owners ?? null;
           const workflow = readWorkflow(reply.body);
           setWorkflow(workflow);
-          ownership = elsewhere && {
-            key,
-            owners: elsewhere,
-            sources: ownedSources(reply.body, elsewhere),
-          };
           const hidden = hiddenSections(elsewhere);
           const body = fields(reply.body);
           const advertised = {
@@ -1327,7 +1360,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           yield* saveOwnership.pipe(Effect.andThen(publishSnapshot));
         }),
       ),
-      Effect.ignore,
+      Effect.catch(() =>
+        Effect.gen(function* () {
+          if (stillJoined(key) && read === workflowRead) {
+            yield* suspendPlugins;
+            yield* publishSnapshot;
+          }
+        }),
+      ),
     );
   });
 
@@ -2074,11 +2114,17 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           yield* servedSkills.notice(enrolment.origin);
           connections += 1;
           delay = 0;
+          if (pluginsStale && ownership?.workspacePlugins) yield* refreshSections(key);
           yield* setLive(key, true);
           // Without a resume id the relay cannot replay what a reconnect missed.
           if (connections > 1) yield* bump;
         }),
       ).pipe(Effect.result);
+      if (stillJoined(key) && ownership?.workspacePlugins) {
+        invalidateSandboxPolicy();
+        yield* suspendPlugins;
+        yield* publishSnapshot;
+      }
       yield* setLive(key, false);
       const error = Result.isFailure(outcome) ? outcome.failure : undefined;
       // A refusal (revoked, clock) is settled by the enrolment's own health check; wait long.
@@ -2098,7 +2144,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const adopt = (next: Joined | null) =>
     adoptLock.withPermits(1)(
       Effect.gen(function* () {
-        if (next?.key === joined?.key) return;
+        if (next?.key === joined?.key && next?.memberId === joined?.memberId) return;
+        yield* suspendPlugins;
         snapshotWake = undefined;
         if (snapshotRetry !== undefined) Deferred.doneUnsafe(snapshotRetry, Effect.succeed(false));
         snapshotRetry = undefined;
@@ -2133,6 +2180,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* personaDesk.reset;
         chatPinSuggestions = undefined;
         joined = next;
+        pluginsStale = true;
         lastEventId = undefined;
         live = false;
         since = null;
@@ -2160,9 +2208,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           const saved = yield* readSavedOwnership(enrolment.origin).pipe(
             Effect.provideContext(files),
           );
-          if (saved?.key === next.key) {
+          if (saved?.key === next.key && (!saved.memberId || saved.memberId === next.memberId)) {
             ownership = saved;
             elsewhere = saved.owners;
+            yield* suspendPlugins;
           }
         }
         // Leaving, or another machine id, removes what was saved.

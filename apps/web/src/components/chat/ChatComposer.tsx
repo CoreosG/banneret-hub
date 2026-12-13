@@ -1157,7 +1157,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    claudeHold,
   } = useComposerProviderModel({
+    environmentId,
     providerStatuses,
     settings,
     activeProjectId,
@@ -1240,7 +1242,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? attachmentBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
+        (multipleModelSelections === null ? (claudeHold ?? providerSendBlockReason) : null)));
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
@@ -2344,6 +2346,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentDraftTarget,
     noProviderAvailable,
     sendDisabledReason,
+    inlineBlockReason: claudeHold,
     attachmentBlockReason,
     pendingAction: pendingPrimaryAction,
   });
@@ -3161,6 +3164,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+      {claudeHold && (
+        <p role="status" className="px-2 text-xs text-muted-foreground">
+          {claudeHold}
+        </p>
+      )}
       <ComposerControlsBar
         environmentId={environmentId}
         workspaceCwd={gitCwd}

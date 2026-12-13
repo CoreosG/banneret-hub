@@ -7347,6 +7347,59 @@ components:
           type: object
           propertyNames: {$ref: '#/components/schemas/RelayCapability'}
           additionalProperties: {$ref: '#/components/schemas/SourceToolShape'}
+    WorkspacePluginTools:
+      type: array
+      uniqueItems: true
+      maxItems: 64
+      items: {type: string, pattern: '^[a-zA-Z0-9_.-]{1,128}$'}
+    WorkspacePluginMcp:
+      type: object
+      additionalProperties: false
+      required: [sourceId, contractVersion]
+      properties:
+        sourceId: {$ref: '#/components/schemas/SourceId'}
+        contractVersion: {type: integer, minimum: 1}
+        tools: {$ref: '#/components/schemas/WorkspacePluginTools'}
+        missingTools:
+          allOf: [{$ref: '#/components/schemas/WorkspacePluginTools'}]
+          minItems: 1
+        versionStatus: {enum: [retiring, unsupported]}
+        removalDate: {type: string, format: date}
+        minVersion: {type: integer, minimum: 1}
+        maxVersion: {type: integer, minimum: 1}
+      oneOf:
+        - not: {anyOf: [{required: [versionStatus]}, {required: [removalDate]}, {required: [minVersion]}, {required: [maxVersion]}]}
+        - required: [versionStatus, removalDate]
+          properties: {versionStatus: {const: retiring}}
+          not: {anyOf: [{required: [minVersion]}, {required: [maxVersion]}]}
+        - required: [versionStatus, minVersion, maxVersion]
+          properties: {versionStatus: {const: unsupported}}
+          not: {required: [removalDate]}
+    WorkspacePlugins:
+      type: array
+      maxItems: 32
+      description: Enrolled member references only. IDs and MCP references are unique. See Workspace plugins for cross-field checks.
+      items:
+        type: object
+        additionalProperties: false
+        required: [id, title]
+        anyOf: [{required: [mcp]}, {required: [view]}, {required: [background]}]
+        properties:
+          id: {$ref: '#/components/schemas/SourceId', maxLength: 48}
+          title: {type: string, minLength: 1, maxLength: 80, pattern: '^(?=.*\S)[^\x00-\x1f\x7f\u2028\u2029]+$'}
+          mcp: {$ref: '#/components/schemas/WorkspacePluginMcp'}
+          view:
+            type: object
+            additionalProperties: false
+            required: [url]
+            properties:
+              url: {type: string, format: uri, maxLength: 2048, pattern: '^https://[^/@\\\s?#{}]+(?:/[^\\\s?#{}]*)?$'}
+          background:
+            type: object
+            additionalProperties: false
+            required: [healthSourceId]
+            properties:
+              healthSourceId: {type: string, minLength: 1, maxLength: 80, pattern: '^[a-zA-Z0-9_-]+$'}
     CapabilitySource:
       type: object
       additionalProperties: false
@@ -7356,7 +7409,7 @@ components:
         title: {type: string, minLength: 1}
         url: {type: string, format: uri, pattern: '^https?://', x-sourceUrl: true}
         prefix: {type: string, pattern: '^[a-z0-9_]{0,31}_$'}
-        provides: {type: array, uniqueItems: true, minItems: 1, items: {$ref: '#/components/schemas/RelayCapability'}}
+        provides: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/RelayCapability'}}
         auth: {$ref: '#/components/schemas/SourceAuth'}
         check: {$ref: '#/components/schemas/SourceCheck'}
     MemoryCopyCapability:
@@ -7467,7 +7520,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me], machinePolicy: [me]}
+      dependentRequired: {owners: [me], sources: [me], workspacePlugins: [me, owners], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me], machinePolicy: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -7518,6 +7571,7 @@ components:
                 default_control:
                   $ref: '#/components/schemas/PoolControlMode'
                   description: The control mode for this caller's bookings while they have saved none. A relay may vary it by person.
+        workspacePlugins: {$ref: '#/components/schemas/WorkspacePlugins'}
         owners: {$ref: '#/components/schemas/CapabilityOwners'}
         sources: {type: array, items: {$ref: '#/components/schemas/CapabilitySource'}}
         pauseResource:

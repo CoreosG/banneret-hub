@@ -1,10 +1,12 @@
+import { PluginDirectory } from "./PluginDirectory";
+import { pluginAddressError } from "./pluginAddress";
 import { useFeature } from "./featuresStore";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { type SoloPluginPreview, type PluginTarget, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -21,6 +23,10 @@ const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "List Solo plugins",
   tag: "plugins.list",
 });
+const preview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Review workspace plugin",
+  tag: "plugins.preview",
+});
 const add = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Add Solo plugin",
   tag: "plugins.add",
@@ -30,17 +36,33 @@ const remove = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "plugins.remove",
 });
 
+const capabilityNames = new Map([
+  ["tasks", "Tasks"],
+  ["skills", "Skills"],
+  ["chat", "Chat"],
+  ["search", "Search"],
+  ["memory", "Memory"],
+  ["health", "Health checks"],
+]);
+
+function showNotice(node: HTMLParagraphElement | null) {
+  node?.scrollIntoView({ block: "nearest" });
+}
+
 function Plugins({
+  reload,
   workspaceId,
   environmentId,
 }: {
-  workspaceId: string;
+  reload: () => void;
+  workspaceId: PluginTarget;
   environmentId: EnvironmentId;
 }) {
   const writable = useAtomValue(add.permissionAtom(environmentId));
   const [plugins, setPlugins] = useState<
     ReadonlyArray<{
       source: string;
+      endpoint: string;
       description: string;
       auth: string;
       capabilities: readonly string[];
@@ -49,9 +71,23 @@ function Plugins({
       worksUntil?: string;
     }>
   >([]);
-  const [busy, setBusy] = useState(true);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [review, setReview] = useState<SoloPluginPreview | null>(null);
+  const [pending, setPending] = useState<"load" | "preview" | "add" | "remove" | null>("load");
+  const busy = pending !== null;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const id = useId();
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const [invalid, setInvalid] = useState<"plugin" | "manifest" | null>(null);
+  function clearFeedback() {
+    setInvalid(null);
+    setError("");
+    setVersionRefused("");
+    setNotice("");
+  }
   const [error, setError] = useState("");
-  const [versionRefused, setVersionRefused] = useState(false);
+  const [versionRefused, setVersionRefused] = useState("");
   const endpoint = useRef<HTMLInputElement>(null);
   const manifest = useRef<HTMLInputElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -62,8 +98,14 @@ function Plugins({
       (result) => {
         if (!active) return;
         if (result._tag === "Success") setPlugins(result.value);
-        else setError("Could not load plugins.");
-        setBusy(false);
+        else setLoadFailed(true);
+        setPending(null);
+      },
+      () => {
+        if (active) {
+          setLoadFailed(true);
+          setPending(null);
+        }
       },
     );
     return () => {
@@ -71,54 +113,114 @@ function Plugins({
     };
   }, [environmentId, workspaceId]);
   async function save(source?: string) {
-    setBusy(true);
-    setError("");
-    setVersionRefused(false);
+    if (busy || !writable) return;
+    clearFeedback();
+    if (!source) {
+      for (const field of ["plugin", "manifest"] as const) {
+        const input = field === "plugin" ? endpoint.current : manifest.current;
+        const message = pluginAddressError(input?.value ?? "", field);
+        if (message) {
+          if (field === "manifest" && advanced.current) advanced.current.open = true;
+          setError(message);
+          setInvalid(field);
+          input?.focus();
+          return;
+        }
+      }
+    }
+    const link = {
+      workspaceId,
+      endpoint: endpoint.current?.value.trim() ?? "",
+      manifestUrl: manifest.current?.value.trim(),
+    };
+    if (!source && review?.auth === "per-user-token" && !token.current?.value.trim()) {
+      setError("Enter the access token from your plugin provider.");
+      token.current?.focus();
+      return;
+    }
+    setPending(source ? "remove" : review ? "add" : "preview");
     try {
-      const result = source
-        ? await runAtomCommand(appAtomRegistry, remove, {
-            environmentId,
-            input: { workspaceId, source },
-          })
-        : await runAtomCommand(appAtomRegistry, add, {
-            environmentId,
-            input: {
-              workspaceId,
-              endpoint: endpoint.current?.value ?? "",
-              manifestUrl: manifest.current?.value,
-              token: Redacted.make(token.current?.value ?? ""),
-            },
-          });
-      if (result._tag === "Success") setPlugins(result.value);
-      else {
-        const error = Cause.squash(result.cause);
-        if (
-          typeof error === "object" &&
-          error !== null &&
-          "reason" in error &&
-          error.reason === "plugin_version"
-        )
-          setVersionRefused(true);
-        else
-          setError(
-            typeof error === "object" &&
-              error !== null &&
-              "detail" in error &&
-              typeof error.detail === "string"
-              ? error.detail
-              : "Could not update plugins.",
-          );
+      if (!source && !review) {
+        const checked = await runAtomCommand(appAtomRegistry, preview, {
+          environmentId,
+          input: link,
+        });
+        if (checked._tag === "Success") {
+          setReview(checked.value);
+          setConfirmRemove(null);
+        } else showProblem(Cause.squash(checked.cause));
+      } else {
+        const result = source
+          ? await runAtomCommand(appAtomRegistry, remove, {
+              environmentId,
+              input: { workspaceId, source },
+            })
+          : await runAtomCommand(appAtomRegistry, add, {
+              environmentId,
+              input: {
+                ...link,
+                reviewId: review?.reviewId,
+                token: Redacted.make(token.current?.value ?? ""),
+              },
+            });
+        if (result._tag === "Success") {
+          setPlugins(result.value);
+          setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
+          setConfirmRemove(null);
+          if (!source) {
+            setReview(null);
+            if (advanced.current) advanced.current.open = false;
+            if (endpoint.current) endpoint.current.value = "";
+            if (manifest.current) manifest.current.value = "";
+          }
+        } else {
+          if (!source) setReview(null);
+          showProblem(Cause.squash(result.cause));
+        }
       }
     } catch {
       setError("Could not reach this machine.");
     }
-    if (token.current) token.current.value = "";
-    setBusy(false);
+    if (!source && token.current) token.current.value = "";
+    setPending(null);
   }
+  function showProblem(error: unknown) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "reason" in error &&
+      error.reason === "plugin_version"
+    )
+      setVersionRefused(
+        "detail" in error && typeof error.detail === "string"
+          ? error.detail
+          : "Unsupported plugin version.",
+      );
+    else
+      setError(
+        typeof error === "object" &&
+          error !== null &&
+          "detail" in error &&
+          typeof error.detail === "string"
+          ? error.detail
+          : "Could not update plugins.",
+      );
+  }
+  if (loadFailed)
+    return (
+      <div className="grid gap-2 text-sm">
+        <p role="alert">
+          Could not load plugins on this machine. Check the connection and try again.
+        </p>
+        <Button type="button" variant="outline" onClick={reload}>
+          Retry
+        </Button>
+      </div>
+    );
   return (
     <fieldset
       disabled={!writable || busy}
-      className="grid gap-2"
+      className="grid min-w-0 gap-3 text-sm wrap-anywhere"
       onKeyDown={(event) => {
         if (
           event.key === "Enter" &&
@@ -126,17 +228,57 @@ function Plugins({
           !event.nativeEvent.isComposing
         ) {
           event.preventDefault();
-          void save();
+          if (event.target === endpoint.current || event.target === manifest.current) void save();
         }
       }}
     >
-      <legend>Solo plugins</legend>
+      <legend className="font-semibold">Workspace plugins</legend>
+      <p className="text-muted-foreground">Changes apply immediately to this workspace only.</p>
+      {!writable && <p role="status">You have read-only access on this machine.</p>}
+      {pending === "load" && <p role="status">Loading plugins…</p>}
+
+      {notice && (
+        <p role="status" className="rounded-md bg-success/10 p-2" ref={showNotice}>
+          {notice}
+        </p>
+      )}
       {plugins.map((p) => (
-        <div key={p.source}>
-          <strong>{p.source}</strong>
-          {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null} {p.description}
-          <p>
-            {p.capabilities.join(", ")} · {p.auth}
+        <div key={p.source} className="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <strong>{p.source}</strong>
+              {URL.canParse(p.endpoint) && (
+                <span className="text-xs text-muted-foreground" dir="ltr">
+                  {new URL(p.endpoint).origin}
+                </span>
+              )}
+            </div>
+            {writable && !review && confirmRemove !== p.source && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={`Remove ${p.source}`}
+                onClick={() => {
+                  clearFeedback();
+                  setConfirmRemove(p.source);
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+          {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null}
+          {p.description.toLowerCase() !== p.source.toLowerCase() && <p>{p.description}</p>}
+          <div className="flex flex-wrap gap-1">
+            {Array.from(new Set(p.capabilities)).map((c) => (
+              <span className="rounded-md bg-muted px-2 py-1 text-xs" key={c}>
+                {capabilityNames.get(c) ?? c}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {p.auth === "per-user-token" ? "Personal access token" : "Service account"}
           </p>
           {p.versionStatus ? (
             <PluginVersionNote
@@ -145,46 +287,175 @@ function Plugins({
               serverSentence={p.warning ?? ""}
             />
           ) : null}
-          <Button type="button" variant="outline" onClick={() => void save(p.source)}>
-            Remove {p.source}
-          </Button>
+          {writable && !review && confirmRemove === p.source && (
+            <div className="grid gap-2 border-t pt-2">
+              <p>
+                Remove <strong>{p.source}</strong> from this workspace? Other workspaces keep their
+                plugins.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setConfirmRemove(null)}
+                >
+                  Keep plugin
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => void save(p.source)}
+                >
+                  {pending === "remove" ? "Removing…" : "Confirm removal"}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       ))}
-      <label>
-        MCP endpoint
-        <Input ref={endpoint} placeholder="http://127.0.0.1:8787/mcp" />
-      </label>
-      <label>
-        Manifest URL (optional)
-        <Input ref={manifest} placeholder="Defaults to plugin.json beside the endpoint" />
-      </label>
-      <label>
-        Access token
-        <Input ref={token} type="password" autoComplete="new-password" />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      {versionRefused ? <PluginVersionRefusedError /> : null}
-      <Button type="button" onClick={() => void save()}>
-        Add a plugin by URL
-      </Button>
+      {writable && !review && pending !== "load" && <PluginDirectory />}
+      {writable && pending !== "load" && (
+        <div className="grid min-w-0 gap-3 rounded-xl border p-3" onInput={clearFeedback}>
+          <div className={review ? "hidden" : "grid min-w-0 gap-3"}>
+            <label className="grid min-w-0 gap-1.5 font-medium">
+              Plugin link
+              <Input
+                ref={endpoint}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={invalid === "plugin"}
+                aria-describedby={invalid === "plugin" ? id : undefined}
+                placeholder="https://example.com/mcp"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Paste the MCP endpoint from your plugin provider. Use HTTPS or a local server.
+            </p>
+            <details ref={advanced} className="min-w-0">
+              <summary className="cursor-pointer font-medium">Custom manifest</summary>
+              <div className="grid min-w-0 gap-3 pt-3">
+                <label className="grid min-w-0 gap-1.5">
+                  Manifest URL (optional)
+                  <Input
+                    ref={manifest}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={invalid === "manifest"}
+                    aria-describedby={invalid === "manifest" ? id : undefined}
+                    placeholder="https://example.com/plugin.json"
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Leave blank to look for plugin.json beside the endpoint.
+                </p>
+              </div>
+            </details>
+          </div>
+          {review && (
+            <>
+              <div className="grid min-w-0 gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-xs font-medium text-muted-foreground" ref={showNotice}>
+                    Review plugin
+                  </p>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      clearFeedback();
+                      setReview(null);
+                    }}
+                  >
+                    Back to link
+                  </Button>
+                </div>
+                <strong className="text-base">{review.source}</strong>
+                <p>{review.description}</p>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {Array.from(new Set(review.capabilities)).map((c) => (
+                  <span key={c} className="rounded-md bg-muted px-2 py-1 text-xs">
+                    {capabilityNames.get(c) ?? c}
+                  </span>
+                ))}
+              </div>
+              <dl className="grid min-w-0 gap-1 text-xs">
+                <dt className="text-muted-foreground">Plugin server</dt>
+                <dd dir="ltr">{review.endpoint}</dd>
+                {new URL(review.manifestUrl).href !==
+                  new URL("plugin.json", review.endpoint).href && (
+                  <>
+                    <dt className="text-muted-foreground">Custom manifest</dt>
+                    <dd dir="ltr">{review.manifestUrl}</dd>
+                  </>
+                )}
+              </dl>
+              {review.warning && <p role="status">{review.warning}</p>}
+              {review.auth === "per-user-token" ? (
+                <label className="grid min-w-0 gap-1.5">
+                  Access token
+                  <Input ref={token} type="password" autoComplete="new-password" />
+                </label>
+              ) : (
+                <details>
+                  <summary className="cursor-pointer">Service account · optional token</summary>
+                  <label className="grid min-w-0 gap-1.5 pt-2">
+                    Access token
+                    <Input ref={token} type="password" autoComplete="new-password" />
+                  </label>
+                </details>
+              )}
+              <p className="text-xs text-muted-foreground">
+                These details come from the provider. Only install plugins you trust.
+              </p>
+            </>
+          )}
+          {error && (
+            <p id={id} className="text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+          {versionRefused ? <PluginVersionRefusedError detail={versionRefused} /> : null}
+          <Button type="button" onClick={() => void save()}>
+            {pending === "preview"
+              ? "Checking…"
+              : pending === "add"
+                ? "Adding plugin…"
+                : review
+                  ? "Install plugin"
+                  : "Review plugin"}
+          </Button>
+        </div>
+      )}
     </fieldset>
   );
 }
 
-export function SoloPlugins({ workspaceId }: { workspaceId: string }) {
+export function SoloPlugins({ workspaceId }: { workspaceId: PluginTarget }) {
   const id = usePrimaryEnvironmentId();
-  return useFeature(id, workspaceId, "plugins") ? (
+  return useFeature(id, typeof workspaceId === "string" ? workspaceId : null, "plugins") ? (
     <SoloPluginSettings workspaceId={workspaceId} />
-  ) : null;
+  ) : (
+    <p>Plugins are off for this workspace.</p>
+  );
 }
 
-function SoloPluginSettings({ workspaceId }: { workspaceId: string }) {
+function SoloPluginSettings({ workspaceId }: { workspaceId: PluginTarget }) {
   const environmentId = usePrimaryEnvironmentId();
+  const [retry, setRetry] = useState(0);
   return environmentId ? (
     <Plugins
-      key={environmentId + workspaceId}
+      key={JSON.stringify([environmentId, workspaceId, retry])}
+      reload={() => setRetry((n) => n + 1)}
       environmentId={environmentId}
       workspaceId={workspaceId}
     />
-  ) : null;
+  ) : (
+    <p>Connect a machine to manage plugins.</p>
+  );
 }

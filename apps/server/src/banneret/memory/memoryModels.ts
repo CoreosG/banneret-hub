@@ -86,6 +86,7 @@ export interface MemoryModelAccess {
   readonly ask: <A>(
     entry: MemoryModelInput,
     request: { readonly prompt: string; readonly schema: Schema.Codec<A> },
+    threadId?: ThreadId,
   ) => Effect.Effect<A, TaskLeaseError>;
 }
 
@@ -356,7 +357,11 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
     if (placement.status !== "active" && placement.status !== "standby") continue;
     if (!access) break;
     if (options.hold && (yield* options.hold(entry))) return undefined;
-    const attempt = yield* use(access.ask, entry, {
+    const current = access;
+    const info = yield* current.info(entry);
+    // Optional summaries never fall through from a held Claude subscription to a second driver.
+    if (info.driver === "claudeAgent" && !thread) return undefined;
+    const attempt = yield* use((model, request) => current.ask(model, request, thread), entry, {
       sameProviderOnly: list.sameProviderOnly,
       driver,
     }).pipe(Effect.result);
@@ -364,6 +369,7 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
       result = { value: attempt.success, entry };
       break;
     }
+    if (info.driver === "claudeAgent") break;
     failures.set(placement.id, "It did not answer.");
   }
   const kept = yield* record(list, shipped, entries, placed, failures, result?.entry).pipe(

@@ -1,3 +1,4 @@
+import { WorkspaceAccounts, type Request } from "../banneret/accounts/Gate.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -133,6 +134,59 @@ const layerDispatchChokepointTest =
       Layer.provide(settingsLayer),
       Layer.provideMerge(layerReceiptsTest),
     );
+
+it.effect("rejects a background send and a direct provider override on a workspace hold", () => {
+  const dispatched: string[] = [],
+    checked: Request[] = [];
+  const account = Layer.succeed(WorkspaceAccounts, {
+    resolve: (request) =>
+      Effect.sync(() => {
+        checked.push(request);
+        return { hold: "selection_conflict" as const };
+      }),
+    manage: () => Effect.die("no settings access"),
+    eligible: () => Effect.undefined,
+    observeStops: () => Effect.succeed(() => {}),
+    forget: () => Effect.void,
+  });
+  const testLayer = layerDispatchChokepointTest(ServerSettings.layerTest())(dispatched).pipe(
+    Layer.provide(account),
+  );
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadId = ThreadId.make("thread:thread-management:chokepoint");
+    const modelSelection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" };
+    const commands = [
+      {
+        type: "message.dispatch",
+        commandId: CommandId.make("account-background"),
+        threadId,
+        modelSelection,
+        messageId: MessageId.make("account-background"),
+        text: "Work ready",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      {
+        type: "provider.switch",
+        commandId: CommandId.make("account-switch"),
+        threadId,
+        modelSelection,
+      },
+    ] as const;
+    for (const command of commands)
+      expect(yield* Effect.flip(threads.dispatch(command))).toMatchObject({
+        hold: expect.stringContaining("selection_conflict"),
+      });
+    expect(checked.map((r) => [r.threadId, r.model])).toEqual([
+      [threadId, "sonnet"],
+      [threadId, "sonnet"],
+    ]);
+    expect(dispatched).toEqual([]);
+  }).pipe(Effect.provide(testLayer));
+});
 
 it.effect(
   "the dispatch chokepoint refuses a continuation message.dispatch on a project-disabled instance before reaching the orchestrator",

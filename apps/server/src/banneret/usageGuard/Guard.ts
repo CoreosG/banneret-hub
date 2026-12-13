@@ -51,6 +51,7 @@ export interface UsageGuardService {
     project: string,
     instanceId: string,
     model: string,
+    workspace?: string,
   ) => Effect.Effect<string | undefined>;
   /** `blocked` for a model selection. */
   readonly holds: (

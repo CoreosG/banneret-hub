@@ -135,6 +135,17 @@ describe("resolveNewThreadModel with a saved default", () => {
       now: 0,
     });
 
+  it("refuses a saved Claude model when no provider can run", () => {
+    const patch = { defaultModelSelection: saved("claudeAgent", "claude-a") };
+    expect(resolve(patch, [])).toBeNull();
+    expect(resolve(patch, [{ ...claude, ...signedOut }])).toBeNull();
+  });
+
+  it("preserves Claude intent for workspace account resolution instead of switching drivers", () => {
+    const selection = saved("claudeAgent", "claude-a");
+    expect(resolve({ defaultModelSelection: selection }, [codex])).toEqual(selection);
+  });
+
   it.each<[string, Partial<UnifiedSettings>, Partial<ServerProvider>]>([
     ["is signed out", {}, { ...signedOut, status: "error" }],
     ["is signed out and reports only a warning", {}, { ...signedOut, status: "warning" }],

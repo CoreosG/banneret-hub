@@ -571,8 +571,15 @@ export function resolveComposerProviderSelection(input: {
     input.lockedProvider === "antigravity" &&
     input.lockedInstanceId != null &&
     lockedContinuationGroupKey === null;
+  const claudeId =
+    input.lockedProvider === "claudeAgent"
+      ? input.lockedInstanceId
+      : requestedDriverKind === "claudeAgent"
+        ? requestedInstanceId
+        : null;
   const compatibleEntries = input.entries.filter(
     (entry) =>
+      (!claudeId || entry.instanceId === claudeId) &&
       (!input.lockedProvider || entry.driverKind === input.lockedProvider) &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),

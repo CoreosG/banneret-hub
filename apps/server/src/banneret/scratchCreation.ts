@@ -1,3 +1,4 @@
+import { LaunchWorkspace } from "./launchWorkspace.ts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { sendWithDispatchingTurn } from "./dispatchingTurns.ts";
 import {
@@ -31,12 +32,7 @@ import {
 } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
-export const LaunchWorkspace = Context.Reference<string | null | undefined>(
-  "Banneret/ScratchLaunchWorkspace",
-  {
-    defaultValue: () => undefined,
-  },
-);
+export { LaunchWorkspace };
 
 export const withScratchWorkspace =
   (workspaceId: string | null) =>

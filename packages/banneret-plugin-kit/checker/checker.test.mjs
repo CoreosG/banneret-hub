@@ -7,7 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
 import { test } from "vite-plus/test";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { tools } from "../src/index.ts";
+import { tools, companyManifestSchema, manifestSchema } from "../src/index.ts";
 import { skillsServer } from "./skills-server.fixture.mjs";
 import { check } from "./checks.mjs";
 
@@ -19,6 +19,26 @@ const manifest = {
   toolPrefix: "fixture_",
   capabilities: ["skills"],
 };
+test("only the company variant accepts an additive tool and the checker verifies its exact catalog name", async () => {
+  const additive = { ...manifest, capabilities: [], tools: ["fixture_lookup"] };
+  NodeAssert.equal(manifestSchema.safeParse(additive).success, false);
+  const reviewed = companyManifestSchema.parse(additive);
+  for (const name of [
+    "fixture_tasks_claim",
+    "lookup",
+    "fixture_banneret_lease_take",
+    "fixture_memory_person_write",
+  ]) {
+    NodeAssert.equal(
+      companyManifestSchema.safeParse({ ...additive, tools: [name] }).success,
+      false,
+    );
+  }
+  const client = (name) => ({ listTools: async () => ({ tools: [{ name }] }) });
+  NodeAssert.equal((await check(reviewed, client("lookup"))).passed, false);
+  NodeAssert.equal((await check(reviewed, client("fixture_lookup"))).passed, true);
+});
+
 test("reference skills over stdio and HTTP, including broken resource hint", async (t) => {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-check-"));
   t.onTestFinished(() => NodeFSP.rm(dir, { recursive: true, force: true }));

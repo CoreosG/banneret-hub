@@ -1,3 +1,4 @@
+import { LaunchWorkspace } from "../banneret/scratchCreation.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -1544,6 +1545,11 @@ const make = Effect.gen(function* () {
 
       const launchReceipt = yield* readReceipt(input, input.commandId);
       yield* threads.assertProviderInstanceEnabled({
+        threadId: input.threadId,
+        model: input.modelSelection.model,
+        launchWorkspace: input.reuseExistingThread
+          ? undefined
+          : ((yield* LaunchWorkspace) ?? "personal"),
         projectId: input.projectId,
         commandId: input.commandId,
         instanceId: input.modelSelection.instanceId,

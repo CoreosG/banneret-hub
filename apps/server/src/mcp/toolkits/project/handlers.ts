@@ -1,3 +1,6 @@
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { WorkspaceAccounts } from "../../../banneret/accounts/Gate.ts";
+import { remedies } from "../../../banneret/accounts/selection.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -556,7 +559,7 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      const modelSelection =
+      let modelSelection =
         launchedModel ??
         validatedModelSelection ??
         caller?.modelSelection ??
@@ -579,6 +582,23 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      const ThreadMessageIntake = yield* prepareMcpThreadLaunch(caller, scope, projectId);
+      const accounts = yield* WorkspaceAccounts;
+      if (!replaying && accounts && !caller && !launchedModel && !validatedModelSelection) {
+        const result = yield* accounts.resolve({
+          projectId,
+          launchWorkspace: ThreadMessageIntake.workspaceId,
+          instanceId: modelSelection.instanceId,
+          model: modelSelection.model,
+          implicit: true,
+        });
+        if ("hold" in result)
+          return yield* new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: remedies[result.hold],
+          });
+        modelSelection = { ...modelSelection, instanceId: ProviderInstanceId.make(result.id) };
+      }
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
@@ -594,7 +614,6 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const ThreadMessageIntake = yield* prepareMcpThreadLaunch(caller, scope, projectId);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -743,6 +762,35 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         const projects = yield* access;
         const project = yield* handoffDestination(projects, input);
+        const accounts = yield* WorkspaceAccounts;
+        if (input.claudeWorkspace && !accounts)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: remedies.account_required,
+          });
+        if (accounts) {
+          const local = yield* accounts.resolve({
+            projectId: input.projectId,
+            instanceId: input.modelSelection.instanceId,
+            model: input.modelSelection.model,
+            transferred: true,
+            requiredWorkspace: input.claudeWorkspace,
+            implicit: !!input.claudeWorkspace,
+          });
+          if ("hold" in local)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: remedies[local.hold],
+            });
+          if (local.workspace !== undefined)
+            input = {
+              ...input,
+              modelSelection: {
+                ...input.modelSelection,
+                instanceId: ProviderInstanceId.make(local.id),
+              },
+            };
+        }
         if (input.subagentBranches?.length && input.bundle === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

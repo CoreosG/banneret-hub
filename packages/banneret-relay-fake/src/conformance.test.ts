@@ -767,6 +767,85 @@ it.skipIf(!!external)("scopes project repositories and draft conversion by track
 );
 
 describe("capabilities", () => {
+  it.skipIf(external)(
+    "provisions reviewed workspace references only after join and withdraws them together",
+    async () => {
+      const example = readExample("capabilities-workspace-plugins.json") as FakeRelayOptions;
+      const relay = await startFakeRelay({
+        ...example,
+        healthSources: [{ id: "ci-watch", kind: "check" }],
+      });
+      try {
+        const local = new RelayClient(relay.url);
+        const key = generateMachineKey();
+        const path = "/relay/v1/capabilities";
+        const anonymous = await local.send(key, "GET", path, {});
+        expect(anonymous.body).not.toHaveProperty("workspacePlugins");
+        expect(anonymous.body).not.toHaveProperty("sources");
+        const start = await local.send(key, "POST", "/relay/v1/enroll/start", {
+          body: { publicKey: key.publicKey, machine: machineFacts("env_" + randomText(12)) },
+        });
+        const poll = await local.send(key, "POST", "/relay/v1/enroll/poll", {
+          body: { pairingId: (start.body as { pairingId: string }).pairingId },
+        });
+        const { token, machineId } = poll.body as { token: string; machineId: string };
+        const read = () => local.send(key, "GET", path, { token, device: machineId });
+        const first = await read();
+        expectSchema("Capabilities", first.body);
+        expect(first.body).toMatchObject({
+          workspacePlugins: example.workspacePlugins,
+          sources: example.sources,
+        });
+        expect(() =>
+          relay.setOwnership({ workspacePlugins: [], sources: example.sources!.slice(0, 1) }),
+        ).toThrow(/managed/i);
+        relay.setOwnership({
+          owners: { ...example.owners!, tasks: { owner: "banneret", leases: "banneret" } },
+          sources: [],
+          workspacePlugins: [],
+        });
+        expect((await read()).body).toMatchObject({ sources: [], workspacePlugins: [] });
+      } finally {
+        await relay.close();
+      }
+    },
+  );
+
+  it.skipIf(external)(
+    "limits plugin references to current members and enabled features",
+    async () => {
+      const example = readExample("capabilities-workspace-plugins.json") as FakeRelayOptions;
+      await onOwnFake(
+        { ...example, healthSources: [{ id: "ci-watch", kind: "check" }] },
+        async (relay) => {
+          const first = await enrol();
+          const second = await enrol();
+          const outside = await enrol({ admission: "outside" });
+          const read = (who: Enrolled) => call(who, "GET", "/relay/v1/capabilities");
+          for (const machine of [first, second]) {
+            expect((await read(machine)).body).toMatchObject({
+              workspacePlugins: example.workspacePlugins,
+            });
+          }
+          const restricted = await read(outside);
+          expect(restricted.status).toBe(200);
+          expect(restricted.body).not.toHaveProperty("workspacePlugins");
+          expect(restricted.body).not.toHaveProperty("sources");
+          expect(
+            (await call(first, "DELETE", `/relay/v1/machines/${first.machineId}`)).status,
+          ).toBe(204);
+          expectError(await read(first), 401, "token_revoked");
+          relay.setFeatureLocks({ health: { enabled: false } });
+          expect((await read(second)).body).toMatchObject({
+            workspacePlugins: example.workspacePlugins!.filter((plugin) => !plugin.background),
+          });
+          relay.setFeatureLocks({ plugins: { enabled: false } });
+          expect((await read(second)).body).toMatchObject({ workspacePlugins: [], sources: [] });
+        },
+      );
+    },
+  );
+
   it("decodes the enrolled response served before capability ownership", () => {
     const legacy = readExample("capabilities.json");
     expect(legacy).toHaveProperty("me");

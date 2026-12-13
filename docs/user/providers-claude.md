@@ -26,6 +26,23 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
+## Choose a Claude account for a workspace
+
+Open **Manage workspaces** and choose the workspace, including **Default workspace** for unassigned
+projects. Find the machine that will run the work, choose **Choose Claude account**, check the login
+and select **Use this account**. Sharing one login across workspaces requires an explicit confirmation.
+Choose **Clear selection** to hold new Claude work until you choose again.
+
+Each machine keeps its own selection. Company membership and plugin sign-in are separate. Choose an
+account again on a linked machine before handing work to it. Use a new thread after changing the
+login or Claude home. A conflicting model choice, an unverified login or an exhausted usage window
+holds the work. Refresh the provider in **Settings → Providers**, check the workspace selection and
+retry once the cause is resolved. If a submission may already have reached Claude, check its result first.
+
+The workspace selector needs a verifiable subscription identity. An API key or custom endpoint
+alone cannot establish one. Agent setup sync still uses its configured setup location. Choosing an
+account does not copy setup files or install company content in another Claude home.
+
 ## Compact long conversations
 
 - **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.

@@ -192,7 +192,7 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
-        yield* refuseHeld(shell.projectId, shell.modelSelection);
+        yield* refuseHeld(shell.projectId, shell.modelSelection, threadId);
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,
@@ -218,7 +218,7 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
-      const modelSelection: ModelSelection | undefined =
+      const selected: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
@@ -233,12 +233,17 @@ const make = Effect.gen(function* () {
               model: input.model.model,
               ...(input.model.options === undefined ? {} : { options: input.model.options }),
             };
-      if (modelSelection === undefined) {
+      if (selected === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
-      yield* refuseHeld(input.project, modelSelection);
+      const modelSelection = yield* refuseHeld(
+        projectId,
+        selected,
+        undefined,
+        input.model === undefined,
+      );
       const launched = yield* launches
         .launch({
           commandId,

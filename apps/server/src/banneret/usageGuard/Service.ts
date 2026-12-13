@@ -1,3 +1,4 @@
+import { WorkspaceAccounts } from "../accounts/Gate.ts";
 // Banneret Hub: the usage guard service. It re-reads the provider usage T3 already holds, applies
 // the rules in evaluate.ts, keeps what it decided in one JSON file under the state dir (no
 // migration), and answers "is new work for this account held in this workspace?".
@@ -34,7 +35,7 @@ import { ServerConfig } from "../../config.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { loadScopes, PERSONAL_KEY } from "../OrchestratorScope.ts";
+import { loadScopes, loadUsageScopes, PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { PauseWorkspace } from "../PauseWorkspace.ts";
 import { makeLivePorts } from "./LivePorts.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -253,6 +254,9 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
       workspaceId,
       settings: settingsOf(data, workspaceId),
       accountInstances: instancesOf(evaluation, accountKey),
+      pinned: evaluation.accounts.some(
+        (a) => a.accountKey === accountKey && a.driver === "claudeAgent",
+      ),
       held: (selection) =>
         Effect.succeed(
           heldIn(evaluation, data, workspaceId, selection.instanceId, selection.model).held,
@@ -679,13 +683,14 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     project: string,
     instanceId: string,
     model: string,
+    owner?: string,
   ) {
     const evaluation = yield* Ref.get(last);
     const data = yield* Ref.get(held);
     // A thread no stop mentions needs no workspace.
     const anyStop = Object.keys(data.stops).length > 0;
     if (!anyStop) return undefined;
-    const workspace = yield* deps.workspaceOf(project);
+    const workspace = owner ?? (yield* deps.workspaceOf(project));
     const mapped = heldIn(evaluation, data, workspace ?? "", instanceId, model);
     if (mapped.accountKey === undefined || data.stops[mapped.accountKey] === undefined)
       return undefined;
@@ -738,6 +743,7 @@ const fileStorage = Effect.gen(function* () {
 
 /** Provider and project facts, as the guard's inputs. */
 const liveInputs = Effect.gen(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const registry = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
   const projects = yield* ProjectService;
@@ -748,8 +754,14 @@ const liveInputs = Effect.gen(function* () {
       registry.getProviders,
       settings.getSettings.pipe(Effect.orDie),
       projects.listShells().pipe(Effect.orElseSucceed(() => [])),
-      loadScopes().pipe(Effect.provideContext(context)),
+      loadUsageScopes().pipe(Effect.provideContext(context)),
     ]);
+    const allowed = yield* Effect.forEach(
+      scopes,
+      (scope) =>
+        accounts?.eligible(scope.key === PERSONAL_KEY ? null : scope.key, scope.relayOrigin) ??
+        Effect.undefined,
+    );
     const policies = Object.fromEntries(
       yield* Effect.forEach(scopes, (scope) =>
         Effect.map(policyOf(scope), (policy) => [scope.key, policy] as const),
@@ -758,10 +770,16 @@ const liveInputs = Effect.gen(function* () {
     return {
       providers,
       policies,
-      scopes: scopes.map((scope) => ({
+      scopes: scopes.map((scope, i) => ({
         key: scope.key,
         name: scope.name,
         uses: (instanceId: string) => {
+          if (
+            accounts &&
+            providers.some((p) => p.instanceId === instanceId && p.driver === "claudeAgent")
+          )
+            return allowed[i] === instanceId;
+          if (scope.key !== PERSONAL_KEY && !scope.relayOrigin) return false;
           const id = instanceId as Parameters<typeof resolveProjectProviderInstanceEnabled>[2];
           return (
             (scope.key === PERSONAL_KEY &&
@@ -799,6 +817,11 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => undefined),
       ),
     });
+    const accounts = yield* WorkspaceAccounts;
+    if (accounts) {
+      const unregister = yield* accounts.observeStops(service.blocked);
+      yield* Effect.addFinalizer(() => Effect.sync(unregister));
+    }
     // A running chat that waited for its turn switches when the turn ends.
     const threads = yield* ThreadManagementService;
     yield* Effect.forkScoped(

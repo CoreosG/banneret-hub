@@ -68,6 +68,7 @@ import {
   ORIGIN,
   shellOf,
 } from "./company.testkit.ts";
+import { writeSavedOwnership } from "./ownership.ts";
 import * as ProviderLeases from "./providerLeases.ts";
 import { offeredToThread, REQUIRED } from "./filters.ts";
 import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
@@ -1197,6 +1198,45 @@ describe("linking a thread to the task its agent claimed", () => {
     const row = yield* nextApproval(approvals);
     yield* approvals.decide(row.id, "once", "Member A", "");
   });
+
+  it.live("shares one approved claim and reference between a combined tracker and the Hub", () =>
+    run(
+      "combined-provider",
+      Effect.gen(function* () {
+        const { t, links, company, signIn } = yield* setUp("combined-provider");
+        const url = company.state.cards[0]!.task.ref.url;
+        yield* writeSavedOwnership(ORIGIN, {
+          key: ORIGIN + " m_1",
+          memberId: "member-a",
+          owners: { tasks: external(t.source.id) },
+          sources: [{ ...t.source, provides: ["tasks"] }],
+          workspacePlugins: [
+            {
+              id: "tracker",
+              title: "Shared tracker",
+              view: { url },
+              mcp: { sourceId: t.source.id, contractVersion: 1 },
+            },
+          ],
+        });
+        yield* signIn("member-a-token");
+        yield* t.issue;
+        expect(yield* t.names).toContain("fixture_tasks_claim");
+        expect(company.writes()).toHaveLength(0);
+        const attempt = yield* t
+          .call("fixture_tasks_claim", { taskId: "T1", idempotencyKey: "combined-1" })
+          .pipe(Effect.forkChild);
+        yield* approveNext;
+        expect((yield* Fiber.join(attempt)).text).toContain("claimed");
+        expect(links).toMatchObject([{ key: "PLAT-1", url, source: "agent" }]);
+        expect(yield* rpc.check("r1")).toMatchObject({ lease: { holder: "member-a" } });
+        expect(company.state.cards[0]!.lease).toMatchObject({ holder: { login: "member-a" } });
+        expect(company.state.claimsApplied).toBe(1);
+        expect(company.writes()).toHaveLength(1);
+      }),
+      "named",
+    ).pipe(withCompanyPolicy),
+  );
 
   it.live("cancels the remote write when a work edit revokes authority during task lookup", () =>
     run(

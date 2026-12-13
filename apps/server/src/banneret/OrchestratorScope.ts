@@ -19,7 +19,7 @@ export interface DesignationScope {
   readonly contains: (project: FactsProject) => boolean;
 }
 
-export const loadScopes = Effect.fn("BanneretOrchestrator.loadScopes")(function* () {
+const scopes = Effect.fn("BanneretOrchestrator.loadScopes")(function* (withSolo: boolean) {
   const { workspaces } = yield* Workspaces.list();
   const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
   const owners = ownersByKey(workspaces);
@@ -43,5 +43,17 @@ export const loadScopes = Effect.fn("BanneretOrchestrator.loadScopes")(function*
           },
         ],
   );
-  return [personal, ...companies];
+  if (!withSolo) return [personal, ...companies];
+  const solo = workspaces
+    .filter((w) => !w.deleted && w.kind === "solo")
+    .map((w): DesignationScope => ({
+      key: w.id,
+      name: w.name,
+      relayOrigin: undefined,
+      contains: (project) => ownerOf(owners, project, environmentId)?.id === w.id,
+    }));
+  return [personal, ...companies, ...solo];
 });
+// Named Solo workspaces can bind an account but cannot designate orchestrators.
+export const loadScopes = () => scopes(false);
+export const loadUsageScopes = () => scopes(true);

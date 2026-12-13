@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "../../banneret/accounts/Gate.ts";
+import { remedies } from "../../banneret/accounts/selection.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -192,6 +194,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 };
 
 const make = Effect.gen(function* () {
+  const accounts = yield* WorkspaceAccounts;
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -661,6 +664,19 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      const account = yield* (
+        accounts?.resolve({
+          projectId: thread.projectId,
+          threadId,
+          instanceId: thread.modelSelection.instanceId,
+          model: thread.modelSelection.model,
+        }) ?? Effect.undefined
+      );
+      if (account && "hold" in account)
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: remedies[account.hold],
+        });
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -782,6 +798,7 @@ const make = Effect.gen(function* () {
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
       const importArgs = {
+        ...(account?.workspace && { claudeWorkspace: account.workspace }),
         source: {
           environmentId: hereId,
           threadId,

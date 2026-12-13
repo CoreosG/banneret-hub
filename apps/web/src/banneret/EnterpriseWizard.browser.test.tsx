@@ -628,8 +628,11 @@ describe("EnterpriseWizard", () => {
     const save = () => userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
     await manage();
     await expect.element(notice).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+    await userEvent.fill(page.getByLabelText("Name", { exact: true }), "Renamed company");
     await save();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(useWorkspacesStore.getState().local[0]?.name).toBe("Renamed company");
     expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([
       "repo:github.com/example-org/alpha",
     ]);
@@ -963,9 +966,7 @@ describe("EnterpriseWizard", () => {
       await expect.element(chooser.getByRole("button", { name: "Enterprise" })).toBeVisible();
       await userEvent.click(chooser.getByRole("button", { name: "Solo (no company)" }));
       await expect
-        .element(
-          page.getByText("Unassigned projects appear in the Default workspace.", { exact: false }),
-        )
+        .element(page.getByText("Unassigned projects stay in Default.", { exact: false }))
         .toBeVisible();
       await userEvent.fill(page.getByLabelText("Name"), "Client work");
       await userEvent.click(page.getByRole("button", { name: "Create workspace" }));
@@ -1303,7 +1304,10 @@ describe("Not signed in workspaces", () => {
     await openManage();
     await expect.element(list().getByText("Example Company · Not signed in")).toBeVisible();
     expect(rows().elements()).toHaveLength(1);
-    await expect.element(page.getByText(/You have no named workspaces yet/)).toBeVisible();
+    const picker = page.getByRole("combobox", { name: "Workspace", exact: true });
+    await expect.element(picker).toHaveValue("");
+    expect(picker.getByRole("option").elements()).toHaveLength(1);
+    await expect.element(page.getByRole("button", { name: "New workspace…" })).toBeVisible();
 
     await userEvent.click(rows().getByRole("button", { name: "Sign in" }));
     await expect.element(page.getByLabelText("Relay address")).toHaveValue(ORIGIN);
@@ -1328,7 +1332,10 @@ describe("Not signed in workspaces", () => {
     vi.spyOn(enrolmentRpc, "status").mockReturnValue(new Promise(() => {}));
     await using _screen = await render(<Harness />);
     await openManage(false);
-    // Until then the entry still counts as joined, so it is the workspace being managed.
+    // Until then the entry still counts as joined and can be selected from Default.
+    await page
+      .getByRole("combobox", { name: "Workspace", exact: true })
+      .selectOptions(WORKSPACE_ID);
     await expect.element(page.getByLabelText("Name")).toHaveValue("Example Company");
     expect(list().elements()).toHaveLength(0);
   });

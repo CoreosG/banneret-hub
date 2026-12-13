@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { WorkspaceAccounts, type Request } from "../../../banneret/accounts/Gate.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -937,6 +938,87 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "a linked Claude move waits for the local binding and imports once with the destination instance",
+  () =>
+    Effect.gen(function* () {
+      const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        linked: true,
+        launched: [],
+      });
+      const checked: Request[] = [];
+      const imported: ModelSelection[] = [];
+      let selected = false;
+      const account = Layer.succeed(WorkspaceAccounts, {
+        resolve: (request) =>
+          Effect.sync(() => {
+            checked.push(request);
+            return selected
+              ? { id: "local-claude", workspace: "company-a" }
+              : { hold: "account_required" as const };
+          }),
+        manage: () => Effect.die("no settings access"),
+        eligible: () => Effect.undefined,
+        observeStops: () => Effect.succeed(() => {}),
+        forget: () => Effect.void,
+      });
+      const live = Layer.mergeAll(
+        dependencies,
+        account,
+        Layer.mock(ThreadImportService.ThreadImportService)({
+          importThread: (input) => {
+            imported.push(input.modelSelection);
+            return Effect.succeed({
+              threadId: ThreadId.make("thread:import:local"),
+              projectId,
+              created: true,
+              runId: null,
+            });
+          },
+        }),
+        Layer.mock(HandoffImport.HandoffImport)({}),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(live)),
+        ),
+      );
+      const move = () =>
+        toolkit
+          .handle("t3_thread_import", {
+            source: {
+              environmentId: EnvironmentId.make("elsewhere"),
+              threadId: ThreadId.make("thread-there"),
+              handoffId: "handoff-local",
+            },
+            projectId,
+            title: "Moved",
+            modelSelection,
+            messages: [],
+            claudeWorkspace: "company-a",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(live));
+      expect((yield* move()).at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Choose a Claude account"),
+      });
+      expect(imported).toEqual([]);
+      selected = true;
+      expect((yield* move()).at(-1)?.result).toMatchObject({ projectId, created: true });
+      expect(checked).toHaveLength(2);
+      for (const input of checked)
+        expect(input).toMatchObject({
+          projectId,
+          instanceId: modelSelection.instanceId,
+          implicit: true,
+          transferred: true,
+          requiredWorkspace: "company-a",
+        });
+      expect(imported).toEqual([{ ...modelSelection, instanceId: "local-claude" }]);
+    }),
+);
+
 it.effect("a client that is not a linked environment cannot import a thread", () =>
   Effect.gen(function* () {
     const { modelSelection, dependencies } = clientLaunchHarness({
@@ -975,53 +1057,65 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   }),
 );
 
-it.effect("a client launches with the fallback for an exhausted default", () =>
-  Effect.gen(function* () {
-    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
-    const fallbackModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
-    const providers: ServerProvider[] = ["claudeAgent", "codex"].map((driver) => ({
-      instanceId: ProviderInstanceId.make(driver),
-      driver: ProviderDriverKind.make(driver),
-      enabled: true,
-      installed: true,
-      status: "ready",
-      version: null,
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00Z",
-      models: [],
-      slashCommands: [],
-      skills: [],
-      ...(driver === "claudeAgent"
-        ? {
-            usageLimits: {
-              checkedAt: "2026-01-01T00:00:00Z",
-              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-            },
-          }
-        : {}),
-    }));
-    const { projectId, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      launched,
-      fallbackModel,
-      providers,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const result = yield* toolkit
-      .handle("t3_thread_launch", {
-        projectId,
-        title: "Fallback",
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(result.at(-1)?.result).toMatchObject({
-      modelSelection: fallbackModel,
-    });
-    expect(launched[0]?.modelSelection).toEqual(fallbackModel);
-  }),
+it.effect.each([
+  { driverId: "codex", model: "gpt-6.1-sol", expectedDriver: "claudeAgent" },
+  { driverId: "claudeAgent", model: "claude-opus", expectedDriver: "claudeAgent" },
+])(
+  "an exhausted $driverId project default reaches the launch gate as $expectedDriver",
+  ({ driverId, model, expectedDriver }) =>
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const fallbackId = driverId === "codex" ? "claudeAgent" : "codex";
+      const fallbackModel = {
+        instanceId: ProviderInstanceId.make(fallbackId),
+        model: fallbackId === "codex" ? "gpt-6.1-sol" : "claude-opus",
+      };
+      const defaultModel = { instanceId: ProviderInstanceId.make(driverId), model };
+      const providers: ServerProvider[] = [driverId, fallbackId].map((driver) => ({
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        ...(driver === driverId
+          ? {
+              usageLimits: {
+                checkedAt: "2026-01-01T00:00:00Z",
+                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            }
+          : {}),
+      }));
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        fallbackModel,
+        overrideModel: defaultModel,
+        providers,
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const result = yield* toolkit
+        .handle("t3_thread_launch", {
+          projectId,
+          title: "Fallback",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      const expected = expectedDriver === driverId ? defaultModel : fallbackModel;
+      expect(result.at(-1)?.result).toMatchObject({ modelSelection: expected });
+      expect(launched[0]?.modelSelection).toEqual(expected);
+    }),
 );
 
 const deletedProject = (id: ProjectId) => ({

@@ -83,6 +83,15 @@ Rules for assigning owners and filtering tools
 - A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:57-99].
 - The built-in memory and skills switches under Settings → Chat do not hide a company's memory or skills [docs/banneret/agents.md:90-91].
 
+### Managed workspace plugins
+
+The enrolled capability response can carry a member-specific catalog. A tool grant is valid only
+after a current, checked response for that enrollment. The proxy checks its revision again on use
+and approval. Additive tools require an exact allowlist. An external view and an independently
+hosted health observer confer no tool rights. Default has its own local registration target,
+separate from all named Solo registrations. See [company integrations](../../banneret/plugins.md#company-integrations)
+and [the relay contract](../../banneret/relay-v1/README.md#workspace-plugins).
+
 ### Saved owners (per relay, persistent file)
 
 The Hub saves the owners and the sources they name, with each source's last check, in

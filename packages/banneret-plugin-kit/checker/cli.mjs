@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { manifestSchema, parseWorkflow } from "../src/index.ts";
+import { companyManifestSchema, manifestSchema, parseWorkflow } from "../src/index.ts";
 import {
   checkProviderProfile,
   providerProfile,
@@ -12,7 +12,7 @@ import {
 } from "../src/providerProfile/index.ts";
 import { check } from "./checks.mjs";
 
-const usage = `node banneret-plugin-check.mjs --manifest FILE [--json] [--task-id ID] [--person-id ID] [--workflow FILE]
+const usage = `node banneret-plugin-check.mjs --manifest FILE [--company] [--json] [--task-id ID] [--person-id ID] [--workflow FILE]
   (--url URL | -- COMMAND [ARG ...])
 For tasks, set BANNERET_CHECK_TOKEN and BANNERET_CHECK_PEER_TOKEN to distinct test credentials.
 For changes, --task-id names a task with an open change request.
@@ -33,6 +33,7 @@ try {
   const { values, positionals } = NodeUtil.parseArgs({
     allowPositionals: true,
     options: {
+      company: { type: "boolean" },
       manifest: { type: "string" },
       url: { type: "string" },
       "task-id": { type: "string" },
@@ -67,7 +68,7 @@ try {
   } else {
     if (!values.manifest || Boolean(values.url) === Boolean(positionals.length))
       throw new Error(usage);
-    const manifest = manifestSchema.parse(
+    const manifest = (values.company ? companyManifestSchema : manifestSchema).parse(
       JSON.parse(await NodeFSP.readFile(values.manifest, "utf8")),
     );
     async function connect(token) {

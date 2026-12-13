@@ -6,6 +6,8 @@ import * as NodeURL from "node:url";
 import {
   PROVIDER_TASK_TOOLS,
   capabilityContradictsName,
+  workspacePluginError,
+  elsewhereOwners,
   mcpToolCapability,
 } from "@t3tools/contracts";
 import type { RelayOwners, RelayOwnershipFields, RelayCapability } from "@t3tools/contracts";
@@ -116,6 +118,7 @@ export type SchemaName =
   | "ApprovalRequest"
   | "ApprovalRequestPage"
   | "CapabilityOwners"
+  | "WorkspacePlugins"
   | "CapabilitySource"
   | "SourceTokenRequest"
   | "SourceToken"
@@ -265,13 +268,23 @@ export function offersOwnedTool(
 export function ownershipError({
   owners,
   sources = [],
+  workspacePlugins,
   mcpTools = [],
 }: RelayOwnershipFields & {
   mcpTools?: readonly { name: string; capability?: RelayCapability }[];
 }): string | null {
   const byId = new Map(sources.map((source) => [source.id, source]));
   if (byId.size !== sources.length) return "Each source needs a unique id.";
-  if (!owners) return null;
+  if (!owners)
+    return workspacePlugins || sources.some((source) => !source.provides.length)
+      ? "Plugins need owners."
+      : null;
+  const problem = workspacePluginError(
+    workspacePlugins ?? [],
+    sources,
+    elsewhereOwners({ owners, sources }) ?? {},
+  );
+  if (problem) return problem;
   for (const capability of Object.keys(owners) as RelayCapability[]) {
     const owner = owners[capability];
     if (owner.owner === "external" && !byId.get(owner.source)?.provides.includes(capability))
@@ -418,6 +431,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "approval-head-changed.json": "Error",
   "capabilities-public.json": "Capabilities",
   "source-missing-tools.json": "CapabilitySource",
+  "capabilities-workspace-plugins.json": "Capabilities",
   "capabilities-external.json": "Capabilities",
   "capabilities-feature-locks.json": "Capabilities",
   "capabilities.json": "Capabilities",

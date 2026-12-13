@@ -1,9 +1,14 @@
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
-import { AuthEnvironmentMaintainScope, EnvironmentAuthorizationError } from "./auth.ts";
+import {
+  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
+  AuthEnvironmentMaintainScope,
+  EnvironmentAuthorizationError,
+} from "./auth.ts";
 import { TaskLeaseError } from "./taskLeases.ts";
 
-import { ThreadId } from "./baseSchemas.ts";
+import { ThreadId, ProjectId } from "./baseSchemas.ts";
 import { NeedsLocator } from "./banneretNeedsLocator.ts";
 export const ToolLevel = Schema.Literals(["none", "read", "read_write"]);
 export type ToolLevel = typeof ToolLevel.Type;
@@ -13,7 +18,10 @@ const levels = {
   error: Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]),
 };
 
-const workspace = { workspaceId: Schema.NonEmptyString };
+export const DefaultWorkspaceTarget = Schema.Struct({ kind: Schema.Literal("default") });
+const pluginTarget = Schema.Union([Schema.NonEmptyString, DefaultWorkspaceTarget]);
+export type PluginTarget = typeof pluginTarget.Type;
+const workspace = { workspaceId: pluginTarget };
 const summary = Schema.Struct({
   source: Schema.String,
   description: Schema.String,
@@ -28,6 +36,12 @@ const summary = Schema.Struct({
   /** For `retiring`: the last day the version is accepted, as YYYY-MM-DD. */
   worksUntil: Schema.optionalKey(Schema.String),
 });
+const preview = Schema.Struct({
+  ...summary.fields,
+  reviewId: Schema.String,
+  manifestUrl: Schema.String,
+});
+export type SoloPluginPreview = typeof preview.Type;
 const result = {
   success: Schema.Array(summary),
   error: Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]),
@@ -120,7 +134,58 @@ export const SignInAction = Schema.Union([
 ]);
 export type SignInAction = typeof SignInAction.Type;
 
+export const WorkspaceAccountInput = Schema.Struct({
+  workspaceId: pluginTarget,
+  change: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("choose"),
+        instanceId: Schema.NonEmptyString,
+        share: Schema.Boolean,
+        confirmation: Schema.NonEmptyString,
+      }),
+      Schema.Struct({ kind: Schema.Literal("clear") }),
+    ]),
+  ),
+});
+export type WorkspaceAccountInput = typeof WorkspaceAccountInput.Type;
+export const WorkspaceAccountView = Schema.Struct({
+  selected: Schema.NullOr(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  choices: Schema.Array(
+    Schema.Struct({
+      instanceId: Schema.String,
+      label: Schema.String,
+      login: Schema.optionalKey(Schema.String),
+      confirmation: Schema.optionalKey(Schema.String),
+      shared: Schema.Boolean,
+    }),
+  ),
+});
+export type WorkspaceAccountView = typeof WorkspaceAccountView.Type;
+export const WorkspaceClaudePreview = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+  launchWorkspace: Schema.optionalKey(Schema.NonEmptyString),
+  instanceId: Schema.NonEmptyString,
+  model: Schema.optionalKey(Schema.NonEmptyString),
+  implicit: Schema.Boolean,
+});
+export type WorkspaceClaudePreview = typeof WorkspaceClaudePreview.Type;
 export const PLUGIN_RPCS = [
+  Rpc.make("banneretWorkspaces.claudePreview", {
+    payload: WorkspaceClaudePreview,
+    success: Schema.Struct({
+      instanceId: Schema.optionalKey(Schema.String),
+      hold: Schema.optionalKey(Schema.String),
+    }),
+    error: levels.error,
+  }),
+  Rpc.make("banneretWorkspaces.claudeAccount", {
+    payload: WorkspaceAccountInput,
+    success: WorkspaceAccountView,
+    error: levels.error,
+  }),
   Rpc.make("plugins.signIns", {
     stream: true,
     payload: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
@@ -156,13 +221,32 @@ export const PLUGIN_RPCS = [
     payload: Schema.Struct({ ...thread, source: Schema.NonEmptyString, level: ToolLevel }),
     ...levels,
   }),
+  Rpc.make("plugins.view", {
+    payload: Schema.Struct({
+      relayOrigin: Schema.NonEmptyString,
+      id: Schema.NonEmptyString,
+      url: Schema.NonEmptyString,
+    }),
+    success: Schema.String,
+    error: levels.error,
+  }),
   Rpc.make("plugins.list", { payload: Schema.Struct(workspace), ...result }),
+  Rpc.make("plugins.preview", {
+    payload: Schema.Struct({
+      ...workspace,
+      endpoint: Schema.NonEmptyString,
+      manifestUrl: Schema.optional(Schema.String),
+    }),
+    success: preview,
+    error: result.error,
+  }),
   Rpc.make("plugins.add", {
     payload: Schema.Struct({
       ...workspace,
       endpoint: Schema.NonEmptyString,
       manifestUrl: Schema.optional(Schema.String),
       token: Schema.RedactedFromValue(Schema.String),
+      reviewId: Schema.optional(Schema.String),
     }),
     ...result,
   }),
@@ -172,24 +256,32 @@ export const PLUGIN_RPCS = [
   }),
 ] as const;
 export const PLUGIN_SCOPES = {
+  "banneretWorkspaces.claudeAccount": AuthProvidersManageScope,
+  "banneretWorkspaces.claudePreview": AuthOrchestrationReadScope,
   "plugins.signIns": AuthEnvironmentMaintainScope,
   "plugins.signIn": AuthEnvironmentMaintainScope,
   "plugins.approvals": AuthEnvironmentMaintainScope,
   "plugins.decide": AuthEnvironmentMaintainScope,
   "plugins.levels": AuthEnvironmentMaintainScope,
   "plugins.setLevel": AuthEnvironmentMaintainScope,
+  "plugins.view": AuthEnvironmentMaintainScope,
   "plugins.list": AuthEnvironmentMaintainScope,
+  "plugins.preview": AuthEnvironmentMaintainScope,
   "plugins.add": AuthEnvironmentMaintainScope,
   "plugins.remove": AuthEnvironmentMaintainScope,
 } as const;
 export const PLUGIN_AGGREGATES = {
+  "banneretWorkspaces.claudeAccount": "banneret-plugins",
+  "banneretWorkspaces.claudePreview": "banneret-plugins",
   "plugins.signIns": "banneret-plugins",
   "plugins.signIn": "banneret-plugins",
   "plugins.approvals": "banneret-plugins",
   "plugins.decide": "banneret-plugins",
   "plugins.levels": "banneret-plugins",
   "plugins.setLevel": "banneret-plugins",
+  "plugins.view": "banneret-plugins",
   "plugins.list": "banneret-plugins",
+  "plugins.preview": "banneret-plugins",
   "plugins.add": "banneret-plugins",
   "plugins.remove": "banneret-plugins",
 } as const;

@@ -32,7 +32,15 @@ import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { remedies } from "./accounts/selection.ts";
+import { WorkspaceAccounts } from "./accounts/Gate.ts";
+import {
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  TaskLeaseError,
+  type WorkspaceAccountInput,
+  type WorkspaceClaudePreview,
+} from "@t3tools/contracts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import {
@@ -87,6 +95,7 @@ export const handlers = Effect.fnUntraced(function* (
   const person = isVerifiedPersonSession(session, serverAuth).pipe(
     Effect.provideContext(personContext),
   );
+  const accounts = yield* WorkspaceAccounts;
   const sessions = Option.getOrUndefined(yield* Effect.serviceOption(SessionStore));
   const laneAccess = yield* makeLaneAccess;
   const recipeAccess = yield* makeRecipeAccess;
@@ -100,6 +109,39 @@ export const handlers = Effect.fnUntraced(function* (
       ),
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
+    "banneretWorkspaces.claudePreview": Effect.fn("WorkspaceAccount.preview")(function* (
+      input: WorkspaceClaudePreview,
+    ) {
+      // No binding material, catalog or account details cross the read-only API.
+      if (!accounts || !(yield* person)) return {};
+      const result = yield* accounts.resolve({
+        projectId: input.projectId,
+        threadId: input.threadId,
+        launchWorkspace: input.threadId ? undefined : input.launchWorkspace,
+        instanceId: input.instanceId,
+        model: input.model,
+        implicit: input.implicit,
+      });
+      return "hold" in result ? { hold: remedies[result.hold] } : { instanceId: result.id };
+    }),
+    "banneretWorkspaces.claudeAccount": Effect.fn("WorkspaceAccount.person")(function* (
+      input: WorkspaceAccountInput,
+    ) {
+      if (
+        !accounts ||
+        !session.scopes.includes(AuthProvidersManageScope) ||
+        !session.scopes.includes(AuthSettingsWriteScope) ||
+        !(yield* isVerifiedPersonSession(session, serverAuth, AuthProvidersManageScope).pipe(
+          Effect.provideContext(personContext),
+        ))
+      ) {
+        return yield* new TaskLeaseError({
+          reason: "unavailable",
+          detail: "Manage Claude accounts from a verified personal device.",
+        });
+      }
+      return yield* accounts.manage(input);
+    }),
     ...scratchOwnershipRpcHandlers(person),
     ...scratchContinueRpcHandlers(person),
     ...BanneretFeatures.rpcHandlers,

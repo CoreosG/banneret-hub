@@ -343,6 +343,34 @@ it.effect("includes the orchestrator only when asked", () =>
   }),
 );
 
+it.effect(
+  "keeps a Claude subscription in place even with Without asking and a healthy fallback",
+  () =>
+    Effect.gen(function* () {
+      const subscription = (percent: number) =>
+        provider("claude", "claudeAgent", limits(percent, RESET));
+      const w = yield* world([subscription(10), codex, cursor]);
+      yield* w.guard.evaluate;
+      yield* w.guard.set({ accountKey: "claude", enabled: true, thresholds: { switch: 90 } });
+      yield* w.guard.setWorkspace({
+        workspaceId: PERSONAL,
+        fallbacks: [pick("codex")],
+        options: options({
+          withoutAsking: true,
+          runningChats: true,
+          orchestrator: true,
+          switchBack: true,
+        }),
+      });
+      yield* w.setProviders([subscription(95), codex, cursor]);
+      yield* w.guard.evaluate;
+      yield* w.guard.runEnded("t-running");
+      assert.deepStrictEqual(w.calls, []);
+      assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "claude");
+      assert.strictEqual(switchOf(yield* w.guard.status)?.switch?.status, "unavailable");
+    }),
+);
+
 it.effect("applies without a card when Without asking is on", () =>
   Effect.gen(function* () {
     const w = yield* world();

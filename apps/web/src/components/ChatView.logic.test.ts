@@ -351,6 +351,20 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe(sessionEntry.driverKind);
   });
 
+  it("holds a missing or disabled Claude selection without choosing a second login", () => {
+    const pinned = entry("claudeAgent", "studio", { enabled: false });
+    const other = entry("claudeAgent", "other");
+    for (const entries of [[pinned, other, entry("codex")], [other]]) {
+      const result = resolveComposerProviderSelection({
+        entries,
+        candidateInstanceIds: [pinned.instanceId, other.instanceId],
+        lockedProvider: pinned.driverKind,
+        lockedInstanceId: pinned.instanceId,
+      });
+      expect(result.selectedProviderEntry).toBeUndefined();
+      expect(result.unavailableProviderInstanceId).toBe(pinned.instanceId);
+    }
+  });
   it("keeps a signed-out selection instead of silently switching providers", () => {
     const signedOutEntry = entry("antigravity", "google_work", {
       status: "error",

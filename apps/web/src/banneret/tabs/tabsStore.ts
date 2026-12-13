@@ -72,6 +72,16 @@ export function observeRoute(target: TabTarget | null) {
   update((state) => observeTarget(state, target, Date.now(), newTabId));
 }
 
+// The router creates the preview before workspace confirmation. A declined link
+// must not leave that thread in the strip or select a neighboring tab on the way home.
+export function discardThreadPreview(pathname: string) {
+  update((state) => {
+    const active = state.tabs.find((tab) => tab.id === state.activeId);
+    if (active?.kind !== "thread" || active.kept || active.href !== pathname) return state;
+    return { ...state, tabs: state.tabs.filter((tab) => tab !== active), activeId: null };
+  });
+}
+
 export function beginActivation(tab: Tab) {
   useTabsStore.setState({ activating: tabKey(tab) });
 }

@@ -80,6 +80,13 @@ export async function check(
       }
     }
   });
+  if (manifest.tools?.length) {
+    await run("declared company tools (discovery only)", async () => {
+      for (const name of manifest.tools) {
+        requireResult(names.has(name), "Advertise " + name + " in tools/list.");
+      }
+    });
+  }
   if (manifest.capabilities.includes("skills")) {
     await run("skills discovery, resources and frontmatter", async () => {
       const { skills } = await call("skills_list", {});

@@ -1,3 +1,6 @@
+import { T } from "gt-react";
+import { useOpenPluginView } from "./useOpenPluginView";
+import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: this machine's sign-ins to company servers, in Settings and in a thread that needs one.
 // The machine holds the sign-in. This page sends a pasted token or address once and never gets one back.
@@ -16,11 +19,13 @@ import {
   type SourceCheck,
   type SourceSignIn,
   type ThreadId,
+  type WorkspacePlugin,
+  workspaceViewAllowed,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { SettingsSection } from "../components/settings/settingsLayout";
@@ -393,6 +398,222 @@ function MachineSignIns({ environmentId, label }: { environmentId: EnvironmentId
   return result._tag === "Success" ? (
     <SignInSettingsList label={label} rows={result.value} act={actOn(environmentId)} />
   ) : null;
+}
+
+export function PluginCards({
+  entries,
+  stale,
+  rows,
+  open,
+}: {
+  entries: readonly WorkspacePlugin[];
+  stale: boolean;
+  rows: readonly SourceSignIn[];
+  open: (id: string, url: string) => void;
+}) {
+  return (
+    <ul className="flex flex-col divide-y rounded-md border text-sm">
+      {entries.map(({ id, title, mcp, view, background }) => {
+        const row = rows.find((item) => item.sourceId === mcp?.sourceId);
+        const retired =
+          !!mcp?.removalDate && new Date().toISOString().slice(0, 10) > mcp.removalDate;
+        const unsupported =
+          !!mcp && (mcp.versionStatus === "unsupported" || mcp.contractVersion !== 1 || retired);
+        const offline =
+          stale ||
+          unsupported ||
+          (mcp &&
+            (!row ||
+              row.check?.state === "down" ||
+              row.check?.state === "shape_missing" ||
+              !!mcp.missingTools?.length));
+        return (
+          <li className="flex flex-col gap-1 p-3 wrap-anywhere" key={id}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="min-w-0">{title}</strong>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${offline ? "bg-muted text-muted-foreground" : row && needsPerson(row) ? "bg-warning/15 text-foreground" : "bg-success/15 text-foreground"}`}
+              >
+                {offline ? (
+                  <T>Unavailable</T>
+                ) : row && needsPerson(row) ? (
+                  <T>Sign in</T>
+                ) : (
+                  <T>Ready</T>
+                )}
+              </span>
+            </div>
+            {stale && (
+              <p>
+                <T>Reconnect to refresh access.</T>
+              </p>
+            )}
+            {unsupported && (
+              <p>
+                Contract {mcp.contractVersion} · supported {mcp.minVersion ?? 1}–
+                {mcp.maxVersion ?? 1}
+              </p>
+            )}
+            {mcp?.removalDate && (
+              <p>
+                <T>Last supported day</T> · {mcp.removalDate} UTC
+              </p>
+            )}
+            {mcp?.tools?.length ? (
+              <p className="font-mono text-xs text-muted-foreground">{mcp.tools.join(", ")}</p>
+            ) : null}
+            {mcp?.missingTools?.length ? (
+              <p>
+                <T>Missing tools</T> · {mcp.missingTools.join(", ")}
+              </p>
+            ) : null}
+            {row && needsPerson(row) && !offline && (
+              <p className="text-muted-foreground">
+                <T>Sign in under Settings → Chat → Company servers.</T>
+              </p>
+            )}
+            {background && (
+              <p>
+                <T>Health observer</T> · {background.healthSourceId}
+              </p>
+            )}
+            {view && workspaceViewAllowed(view.url) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="h-auto min-h-7 max-w-full self-start whitespace-normal wrap-anywhere"
+                aria-label={`Open ${title}`}
+                disabled={stale}
+                onClick={() => open(id, view.url)}
+              >
+                <T>Open in browser</T> · {new URL(view.url).host}
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function WorkspaceCards({
+  environmentId,
+  relayOrigin,
+  entries,
+  stale,
+  rows = [],
+}: {
+  rows?: readonly SourceSignIn[];
+  environmentId: EnvironmentId;
+  relayOrigin: string;
+  entries: readonly WorkspacePlugin[];
+  stale: boolean;
+}) {
+  const { open, error } = useOpenPluginView({ environmentId, relayOrigin }, stale);
+  return (
+    <>
+      <PluginCards
+        entries={entries}
+        rows={rows}
+        stale={stale}
+        open={(id, url) => void open(id, url)}
+      />
+      {error && (
+        <p role="alert">
+          <T>Could not open the link. Refresh this workspace and try again.</T>
+        </p>
+      )}
+    </>
+  );
+}
+
+function ConnectedCards(props: Parameters<typeof WorkspaceCards>[0]) {
+  const result = useAtomValue(feed({ environmentId: props.environmentId, input: {} }));
+  if (result._tag === "Initial")
+    return (
+      <p role="status" className="text-muted-foreground">
+        Checking company sign-ins…
+      </p>
+    );
+  return (
+    <WorkspaceCards
+      {...props}
+      rows={
+        result._tag === "Success"
+          ? result.value.filter((row) => row.relayOrigin === props.relayOrigin)
+          : []
+      }
+    />
+  );
+}
+
+export function WorkspacePlugins({
+  environmentId,
+  relayOrigin,
+}: {
+  environmentId: EnvironmentId;
+  relayOrigin: string;
+}) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hold a relay subscription while the dialog shows a company, even without an active tab after choosing Later
+  useEffect(() => watchFeed({ environmentId, relayOrigin }), [environmentId, relayOrigin]);
+  const state = useEnvironmentFeed({ environmentId, relayOrigin });
+  const entries = state.workspacePlugins ?? [];
+  const chat = state.elsewhere?.chat;
+  const tasks = state.elsewhere?.tasks;
+  if (!entries.length && !chat && !tasks)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {state.live
+          ? "Your company has no integrations configured."
+          : "Waiting for company integrations. Check your connection and company sign-in."}
+      </p>
+    );
+  const stale = !state.live || !!state.pluginsStale || !!state.unreachable;
+  const Cards = entries.some((entry) => !!entry.mcp) && !stale ? ConnectedCards : WorkspaceCards;
+  return (
+    <section className="flex flex-col gap-2 text-sm">
+      <h3 className="font-medium">
+        <T>Company integrations</T> · {entries.length}
+      </h3>
+      <p className="text-muted-foreground">Your company manages this list.</p>
+      {chat?.owner === "external" && (
+        <p>
+          {chat.title} ·{" "}
+          <T>
+            Use external chat. Native wake, asks, replies, hand-offs and reviews are unavailable.
+          </T>
+        </p>
+      )}
+      {tasks?.owner === "external" && (
+        <p>
+          {tasks.title} ·{" "}
+          <T>
+            External tasks have no native hand-offs, Project conversion, status retries or
+            guaranteed feed and map updates.
+          </T>
+        </p>
+      )}
+      {chat?.owner === "off" && (
+        <p>
+          <T>Chat is off.</T>
+        </p>
+      )}
+      {tasks?.owner === "off" && (
+        <p>
+          <T>Tasks are off.</T>
+        </p>
+      )}
+      {entries.length > 0 && (
+        <Cards
+          environmentId={environmentId}
+          relayOrigin={relayOrigin}
+          entries={entries}
+          stale={stale}
+        />
+      )}
+    </section>
+  );
 }
 
 export function CompanySignInSettings() {

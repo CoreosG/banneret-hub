@@ -1,3 +1,5 @@
+import { WorkspaceAccounts } from "./accounts/Gate.ts";
+import { remedies } from "./accounts/selection.ts";
 import { featureEnabled } from "./Features.ts";
 import {
   ChatDelivery,
@@ -56,6 +58,25 @@ export const makePauseStore = Effect.gen(function* () {
   const enrolment = yield* BanneretEnrolment;
   const projectScope = yield* PauseWorkspace;
   const guard = yield* UsageGuard;
+  const accounts = yield* WorkspaceAccounts;
+  const blocked = Effect.fn("Pause.accountHold")(function* (
+    projectId: string,
+    instanceId: string,
+    model: string,
+    threadId?: ThreadId | null,
+  ) {
+    if (accounts) {
+      const result = yield* accounts.resolve({
+        projectId,
+        instanceId,
+        model,
+        threadId: threadId ?? undefined,
+      });
+      if ("hold" in result) return remedies[result.hold];
+      if (result.workspace !== undefined) return undefined;
+    }
+    return yield* guard.blocked(projectId, instanceId, model);
+  });
   yield* sql`CREATE TABLE IF NOT EXISTS banneret_pause (singleton INTEGER PRIMARY KEY)`.pipe(
     Effect.orDie,
   );
@@ -237,7 +258,7 @@ export const makePauseStore = Effect.gen(function* () {
         }
         if (deferred.has(origin)) continue;
         const { instanceId, model } = target.modelSelection;
-        if ((yield* guard.blocked(target.projectId, instanceId, model)) !== undefined) continue;
+        if ((yield* blocked(target.projectId, instanceId, model, threadId)) !== undefined) continue;
         const relay = current === undefined ? undefined : yield* enrolment.relay(origin);
         if (!relay || (yield* admissionState(relay)).kind !== "running") {
           deferred.add(origin);
@@ -295,10 +316,16 @@ export const makePauseStore = Effect.gen(function* () {
   const reason = "Automatic work is paused.";
   /** Why a new turn on this thread's own model is held by the usage guard, if it is. */
   const guardHeld = (thread: {
+    readonly id?: ThreadId;
     readonly projectId: ProjectId | string;
     readonly modelSelection: { readonly instanceId: string; readonly model: string };
   }) =>
-    guard.blocked(thread.projectId, thread.modelSelection.instanceId, thread.modelSelection.model);
+    blocked(
+      thread.projectId,
+      thread.modelSelection.instanceId,
+      thread.modelSelection.model,
+      thread.id,
+    );
   const workflowStart =
     <Args extends ReadonlyArray<unknown>, A, E, R>(
       project: string | null,
@@ -328,6 +355,7 @@ export const makePauseStore = Effect.gen(function* () {
   const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
     project: string | null,
     selection?: { readonly instanceId: string; readonly model: string },
+    threadId?: ThreadId | null,
   ): Effect.fn.Return<Admission> {
     const scope = project === null ? null : yield* projectScope(project);
     if (scope !== undefined) {
@@ -335,7 +363,7 @@ export const makePauseStore = Effect.gen(function* () {
       // The usage guard holds new work on one stopped account; work on other accounts goes on.
       const stopped =
         state.kind === "running" && project !== null && selection !== undefined
-          ? yield* guard.blocked(project, selection.instanceId, selection.model)
+          ? yield* blocked(project, selection.instanceId, selection.model, threadId)
           : undefined;
       return stopped === undefined ? state : { kind: "waiting", reason: stopped };
     }
@@ -351,6 +379,7 @@ export const makePauseStore = Effect.gen(function* () {
     E,
     R,
     T extends {
+      readonly threadId?: ThreadId | null;
       readonly projectId: ProjectId;
       readonly modelSelection?: { readonly instanceId: string; readonly model: string };
     },
@@ -365,7 +394,7 @@ export const makePauseStore = Effect.gen(function* () {
       ? run
       : dispatch(
           Effect.flatMap(
-            automaticAdmission(task.projectId, task.modelSelection),
+            automaticAdmission(task.projectId, task.modelSelection, task.threadId),
             (
               state,
             ): Effect.Effect<A | { task: T; threadId: null; dispatchFailed: false }, E | F, R> =>

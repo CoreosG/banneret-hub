@@ -215,6 +215,17 @@ it("keeps Decide later open and moves a dismissed item to Closed", async () => {
   await expect.element(page.getByText("Closed · 1")).toBeVisible();
 });
 
+it("keeps the stopped audit from Default out of company work and its stuck count", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  places.set("audit", "other");
+  setUp({ agents: [agent("audit", "interrupted"), agent("here", "running")] });
+  await using screen = await mount();
+  await expect.element(screen.getByText("Thread here")).toBeVisible();
+  await expect.element(screen.getByText("Thread audit")).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/1 stuck/)).not.toBeInTheDocument();
+});
+
 it("lists agents and chats with status words, stuck first, and project orchestrators with their own icon", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();

@@ -2,6 +2,7 @@
 // Launches a packaged desktop app against a seeded T3 home, opens a thread, and checks its
 // messages render. Release jobs run it so a build whose backend or bundle cannot start fails
 // before it is published.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -35,6 +36,9 @@ const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
+// This upgrade fixture has already handled first launch. A temporary HOME alone
+// cannot isolate Windows user PATH changes or the macOS user's shell profile.
+NodeFS.writeFileSync(NodePath.join(t3Home, "userdata/cli-command-first-launch"), "");
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
@@ -88,6 +92,18 @@ try {
       // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
       env: {
         ...process.env,
+        // A check launched from another Electron app may inherit Node mode.
+        ELECTRON_RUN_AS_NODE: undefined,
+        // On Windows the single-instance lock and renderer storage follow APPDATA,
+        // separately from the backend database. Never use the installed app's profile.
+        ...(HostProcess.Platform.defaultValue() === "win32"
+          ? {
+              APPDATA: NodePath.join(home, "Roaming"),
+              LOCALAPPDATA: NodePath.join(home, "Local"),
+              USERPROFILE: home,
+              HOME: home,
+            }
+          : {}),
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
         BANNERET_HOME: t3Home,
@@ -112,6 +128,9 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (NodeFS.existsSync(NodePath.join(t3Home, "userdata/cli-command-path-entry"))) {
+      throw new Error("Desktop smoke test unexpectedly installed a shell PATH entry.");
+    }
   } catch (error) {
     try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
@@ -149,5 +168,5 @@ try {
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
     child.kill("SIGKILL");
   }
-  NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

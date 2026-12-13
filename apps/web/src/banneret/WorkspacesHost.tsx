@@ -1,5 +1,6 @@
 // Banneret Hub: keeps workspaces loaded from every connected environment, switches to the workspace
 // of a thread or draft opened from elsewhere, and hosts the workspace, Task and `/` search dialogs.
+import { discardThreadPreview } from "./tabs/tabsStore";
 import { FeaturesHost } from "./featuresStore";
 import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
@@ -206,7 +207,10 @@ function useWorkspaceSwitchConfirmation() {
       // A view from another workspace would only ask again, and so would this one.
       const back = previous.current;
       const href = back.activeId === activeId && back.href !== current ? back.href : "/";
-      if (href !== current) void router.navigate({ href, replace: true });
+      if (href !== current) {
+        discardThreadPreview(router.state.location.pathname);
+        void router.navigate({ href, replace: true });
+      }
     });
     return () => pending.abort();
   }, [

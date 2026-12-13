@@ -1,9 +1,10 @@
-import type { SignInAction, SourceSignIn } from "@t3tools/contracts";
+import { ClaudeChoices } from "./WorkspaceAccount";
+import { EnvironmentId, type SignInAction, type SourceSignIn } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import { SignInPrompts, SignInSettingsList } from "./SourceSignIns";
+import { PluginCards, SignInPrompts, SignInSettingsList, WorkspacePlugins } from "./SourceSignIns";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, forEachViewport, windowRect } from "./test/viewports";
 import "~/index.css";
@@ -59,7 +60,156 @@ const OWN_COPIES: readonly SourceSignIn[] = [
   row({ sourceId: "wiki", state: "signed_out", ownCopy: { settings: "Claude", off: false } }),
 ];
 
+const follow = vi.hoisted(() => vi.fn<() => () => void>());
+vi.mock(import("./relayFeedStore"), async (original) => ({
+  ...(await original()),
+  watchFeed: follow,
+}));
+
+it("follows an inactive company's integrations while Manage workspaces is open", async () => {
+  const stop = vi.fn();
+  follow.mockReturnValue(stop);
+  const target = {
+    environmentId: EnvironmentId.make("local"),
+    relayOrigin: "https://relay.example.test",
+  };
+  {
+    await using _view = await render(<WorkspacePlugins {...target} />);
+    expect(follow).toHaveBeenCalledWith(target);
+    expect(follow.mock.calls.length - stop.mock.calls.length).toBe(1);
+  }
+  expect(stop.mock.calls.length).toBe(follow.mock.calls.length);
+});
+
 describe("company sign-ins", () => {
+  it("requires an explicit share and passes only the verified selection to the machine", async () => {
+    const change = vi.fn();
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: "current",
+          choices: [
+            {
+              instanceId: "other",
+              label: "Another",
+              shared: true,
+              login: "member@example.invalid",
+              confirmation: "fresh",
+            },
+          ],
+        }}
+        change={change}
+        busy={false}
+      />,
+    );
+    const use = page.getByRole("button", { name: "Use this account" });
+    await expect.element(use).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Share this login with another workspace" }).click();
+    await use.click();
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    expect(change.mock.calls).toEqual([
+      [{ kind: "choose", instanceId: "other", share: true, confirmation: "fresh" }],
+      [{ kind: "clear" }],
+    ]);
+  });
+  it("keeps Clear selection with the chosen login when another profile is unavailable", async () => {
+    const change = vi.fn();
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: "work",
+          choices: [
+            { instanceId: "other", label: "Other", shared: false },
+            {
+              instanceId: "work",
+              label: "Work",
+              shared: false,
+              login: "work@example.invalid",
+              confirmation: "fresh",
+            },
+          ],
+        }}
+        change={change}
+        busy={false}
+      />,
+    );
+    const work = page.getByRole("group", { name: "Work", exact: true });
+    await expect.element(work.getByText("Selected")).toBeVisible();
+    await work.getByRole("button", { name: "Clear selection" }).click();
+    expect(change).toHaveBeenCalledWith({ kind: "clear" });
+  });
+
+  it("does not label a changed login as selected before reconfirmation", async () => {
+    const change = vi.fn();
+    await using screen = await render(
+      <ClaudeChoices
+        view={{
+          selected: "work",
+          reason:
+            "The Claude login or home changed. Confirm the account again in Manage workspaces.",
+          choices: [
+            {
+              instanceId: "work",
+              label: "Work",
+              login: "new@example.invalid",
+              confirmation: "new-profile",
+              shared: true,
+            },
+          ],
+        }}
+        busy={false}
+        change={change}
+      />,
+    );
+    await expect.element(screen.getByRole("status")).toBeVisible();
+    await expect.element(screen.getByText("Selected", { exact: true })).not.toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Confirm this account" });
+    await expect.element(confirm).toBeDisabled();
+    await screen.getByRole("checkbox").click();
+    await confirm.click();
+    expect(change).toHaveBeenCalledWith({
+      kind: "choose",
+      instanceId: "work",
+      confirmation: "new-profile",
+      share: true,
+    });
+    await expect.element(confirm).toBeDisabled();
+  });
+
+  it("explains how to recover when no local Claude login is available", async () => {
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: null,
+          choices: [{ instanceId: "local", label: "Local Claude", shared: false }],
+          reason: "Choose a Claude account in Manage workspaces on the executing machine.",
+        }}
+        busy={false}
+        change={vi.fn()}
+      />,
+    );
+    await expect.element(page.getByText(/Sign in to Claude under Manage providers/)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Use this account" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens a workspace view only on request and refuses a stale link", async () => {
+    const open = vi.fn();
+    const plugins = [
+      { id: "metrics", title: "Delivery metrics", view: { url: "https://metrics.example.test/" } },
+    ];
+    await using screen = await render(
+      <PluginCards entries={plugins} stale={false} rows={[]} open={open} />,
+    );
+    expect(open).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Open Delivery metrics" }).click();
+    expect(open.mock.calls).toEqual([["metrics", "https://metrics.example.test/"]]);
+    await screen.rerender(<PluginCards entries={plugins} stale rows={[]} open={open} />);
+    await expect
+      .element(page.getByRole("button", { name: "Open Delivery metrics" }))
+      .toBeDisabled();
+  });
   it("says each state and offers only what fits it", async () => {
     await using _view = await render(
       <SignInSettingsList label="this machine" rows={EVERY_STATE} act={vi.fn()} />,
