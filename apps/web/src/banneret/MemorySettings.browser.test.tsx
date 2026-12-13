@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type BanneretFeedState } from "@t3tools/contracts";
+import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { MemoryImportSetting } from "./MemoryTransfer";
 import { useFeatureChoices } from "./featuresStore";
 import { act, render } from "../../test/render";
@@ -69,10 +70,14 @@ it("changes only the selected environment and preserves its switch on a failed w
   await using screen = await render(<MemoryPreferences />);
   const remote = screen.getByRole("switch", { name: "Use Banneret memory on Remote" });
   const local = screen.getByRole("switch", { name: "Use Banneret memory on Local" });
+  const manage = screen.getByRole("button", { name: "Manage memory and workflow reviews" });
   await expect.element(remote).toBeEnabled();
+  expect(manage.elements()).toHaveLength(0);
   await remote.click();
   await expect.element(remote).toBeChecked();
   await expect.element(local).not.toBeChecked();
+  await expect.element(manage).toBeVisible();
+  expect(manage.elements()).toHaveLength(1);
   expect(
     respond.mock.calls.findLast(([, command]) => command.tag === "memory.setSetting")?.[2],
   ).toEqual({ environmentId: "remote", input: { enabled: true } });
@@ -80,6 +85,11 @@ it("changes only the selected environment and preserves its switch on a failed w
   await remote.click();
   await expect.element(screen.getByText("Could not save memory setting.")).toBeVisible();
   await expect.element(remote).toBeChecked();
+  await expect.element(manage).toBeVisible();
+  failWrite = false;
+  await remote.click();
+  await expect.element(remote).not.toBeChecked();
+  await expect.element(manage).not.toBeInTheDocument();
 });
 
 it("shows the active company's memory, skills, and search ownership in Settings", async () => {
@@ -226,28 +236,34 @@ for (const theme of ["light", "dark"]) {
     });
     root.classList.toggle("dark", theme === "dark");
     root.classList.toggle("light", theme === "light");
-    respond.mockImplementation(async (_registry, { tag }) => ({
-      _tag: "Success",
-      value:
-        tag === "memory.targets"
-          ? [ThreadId.make("orchestrator")]
-          : tag === "memory.workflow"
-            ? { weekly: true }
-            : tag === "memory.repoSetting"
-              ? { url: "", enterprise: true }
-              : tag === "memory.gitCopyKey"
-                ? { state: "off", status: "" }
-                : tag === "memory.getSetting"
-                  ? false
+    respond.mockImplementation(async (_registry, { tag }, { environmentId }) => {
+      if (tag === "memory.getSetting") return { _tag: "Success", value: environmentId === "local" };
+      if (tag === "server.banneretMemoryModels") return { _tag: "Success", value: models() };
+      if (tag === "server.banneretMemoryRoundup")
+        return { _tag: "Success", value: roundup({ learning: learning() }) };
+      if (tag === "memory.personalNotes")
+        return { _tag: "Success", value: { person: true, notes: [], deleted: null } };
+      return {
+        _tag: "Success",
+        value:
+          tag === "memory.targets"
+            ? [ThreadId.make("orchestrator")]
+            : tag === "memory.workflow"
+              ? { weekly: true }
+              : tag === "memory.repoSetting"
+                ? { url: "", enterprise: true }
+                : tag === "memory.gitCopyKey"
+                  ? { state: "off", status: "" }
                   : null,
-    }));
+      };
+    });
     await using screen = await render(
       <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-        <aside className="w-56 shrink-0 border-r p-4">Settings</aside>
+        <aside className="w-60 shrink-0 border-r max-md:w-14" />
         <main className="min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto max-w-3xl p-4">
+          <WorkspacePageContainer>
             <MemoryPreferences />
-          </div>
+          </WorkspacePageContainer>
         </main>
       </div>,
     );
@@ -266,6 +282,10 @@ for (const theme of ["light", "dark"]) {
       folder: screen.getByRole("button", { name: "Import memory folder" }).element(),
       files: screen.getByRole("button", { name: "Import provider notes" }).element(),
     };
+    const scroll = screen.container.querySelector("main")!;
+    expect(scroll.scrollWidth, "No horizontal settings scroll").toBeLessThanOrEqual(
+      scroll.clientWidth + 1,
+    );
     expect(controls.title.getBoundingClientRect().height).toBeLessThan(42);
     expectNoOverlap(controls);
     for (const [label, element] of Object.entries(controls)) expectUnclipped(element, label, "x");
