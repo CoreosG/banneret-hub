@@ -3,7 +3,7 @@ import { EnvironmentId, type SignInAction, type SourceSignIn } from "@t3tools/co
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
 import { PluginCards, SignInPrompts, SignInSettingsList, WorkspacePlugins } from "./SourceSignIns";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, forEachViewport, windowRect } from "./test/viewports";
@@ -564,4 +564,32 @@ it("does not describe a retired tool contract as supported", async () => {
   await expect.element(screen.getByText("Unavailable")).toBeVisible();
   await expect.element(screen.getByText(/Last supported day/)).toBeVisible();
   await expect.element(screen.getByText(/supported 1–1/)).not.toBeInTheDocument();
+});
+
+it("stops showing a retiring plugin as ready after its last UTC day without reopening the dialog", async () => {
+  using _timers = fakeTimers({ now: Date.parse("2027-06-30T23:59:30Z"), shouldAdvanceTime: true });
+  const entries = [
+    {
+      id: "docs",
+      title: "Team docs",
+      mcp: {
+        sourceId: "docs",
+        contractVersion: 1,
+        versionStatus: "retiring" as const,
+        removalDate: "2027-06-30",
+      },
+    },
+  ];
+  await using screen = await render(
+    <PluginCards
+      entries={entries}
+      stale={false}
+      rows={[row({ sourceId: "docs", state: "signed_in", check: { state: "ok" } })]}
+      open={vi.fn()}
+    />,
+  );
+  await expect.element(screen.getByText("Ready")).toBeVisible();
+  await vi.advanceTimersByTimeAsync(31000);
+  expect(screen.getByText("Ready").query()).toBeNull();
+  await expect.element(screen.getByText("Unavailable")).toBeVisible();
 });

@@ -1,4 +1,5 @@
 import { T } from "gt-react";
+import { usePluginDay } from "./PluginVersionNotice";
 import { useOpenPluginView } from "./useOpenPluginView";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { useActiveFeature } from "./featuresStore";
@@ -411,12 +412,12 @@ export function PluginCards({
   rows: readonly SourceSignIn[];
   open: (id: string, url: string) => void;
 }) {
+  const today = usePluginDay(entries.some((entry) => !!entry.mcp?.removalDate));
   return (
     <ul className="flex flex-col divide-y rounded-md border text-sm">
       {entries.map(({ id, title, mcp, view, background }) => {
         const row = rows.find((item) => item.sourceId === mcp?.sourceId);
-        const retired =
-          !!mcp?.removalDate && new Date().toISOString().slice(0, 10) > mcp.removalDate;
+        const retired = !!mcp?.removalDate && today > mcp.removalDate;
         const unsupported =
           !!mcp && (mcp.versionStatus === "unsupported" || mcp.contractVersion !== 1 || retired);
         const check = row?.check ?? { state: "unchecked" as const };
