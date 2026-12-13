@@ -329,9 +329,12 @@ export async function retrySnapshot(target: RelayTarget) {
 }
 
 /** Reads the first page of Needs you, replacing any pages loaded before. */
-async function refreshNeeds(target: RelayTarget) {
+export async function refreshNeeds(target: RelayTarget, retry = false) {
   if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
+  const before = useRelayFeedStore.getState().feeds[relayKey(target)];
   const read = await feedRpc.needs(target);
+  const latest = useRelayFeedStore.getState().feeds[relayKey(target)];
+  if (retry && latest?.needs !== before?.needs) return;
   if (!readRelayFeature(target.environmentId, target.relayOrigin, "needsYou")) return;
   if (read === null) {
     update(target, { unreachable: true });
@@ -344,6 +347,10 @@ async function refreshNeeds(target: RelayTarget) {
     ...(read.value === null
       ? {}
       : {
+          // A successful manual retry can precede the relay’s next count event.
+          ...(retry &&
+            !read.problem &&
+            before?.revision === latest?.revision && { needsCount: null }),
           needs: read.value.items,
           needsNextCursor: read.value.nextCursor,
           needsFetchedAt: read.fetchedAt,

@@ -27,7 +27,7 @@ import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { Button } from "../components/ui/button";
 import { FeedStatus } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
-import { loadMoreNeeds } from "./relayFeedStore";
+import { loadMoreNeeds, refreshNeeds } from "./relayFeedStore";
 import { useInboxSummary } from "./useInboxSummary";
 import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
@@ -244,6 +244,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         company={workspace.name}
         fetchedAt={feed.needsFetchedAt}
         problem={feed.needsProblem}
+        retry={() => refreshNeeds(target, true)}
       />
       <ToggleGroup
         aria-label="Needs you filters"
@@ -269,7 +270,9 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         ) : null
       ) : items.length === 0 &&
         receipts.length === 0 &&
-        ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
+        (feed.unreachable ||
+          feed.needsProblem !== null ||
+          (held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
           (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
           ((recipeCount > 0 || pendingCards.length > 0) && filter === "All") ||
           (hasPersonaSection && (filter === "All" || filter === "Approvals"))) ? null : (

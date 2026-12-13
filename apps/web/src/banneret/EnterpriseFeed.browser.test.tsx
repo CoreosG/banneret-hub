@@ -839,6 +839,70 @@ describe("Enterprise Today and Needs you", () => {
     expect(useWorkspacesStore.getState().activeId).toBe(WORKSPACE_ID);
   });
 
+  it("retries a stale empty inbox without promising nobody needs you", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    const healthy = server.needs!;
+    server.needs = {
+      ...healthy,
+      value: { items: [], nextCursor: null },
+      problem: { message: "Cannot reach Example Company.", since: "2026-11-26T10:05:00.000Z" },
+    };
+    await using screen = await render(<RouterProvider router={createFeedRouter("/needs")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByText(/Cannot reach Example Company/)).toBeVisible();
+    expect(screen.getByText("Nobody needs you right now.").elements()).toHaveLength(0);
+    server.needs = healthy;
+    await screen.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect.element(screen.getByText("Should invites expire?")).toBeVisible();
+    expect(screen.getByText(/Cannot reach Example Company/).elements()).toHaveLength(0);
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("4");
+  });
+
+  it("keeps cached requests and ignores a retry overtaken by a newer inbox", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server, spies } = setup();
+    const healthy = server.needs!;
+    server.needs = {
+      ...healthy,
+      problem: { message: "Cannot reach Example Company.", since: "2026-11-26T10:05:00.000Z" },
+    };
+    await using screen = await render(<RouterProvider router={createFeedRouter("/needs")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 4));
+    await expect.element(screen.getByText("Should invites expire?")).toBeVisible();
+    const slow = Promise.withResolvers<BanneretFeedNeedsRead | null>();
+    spies.needs.mockImplementationOnce(() => slow.promise);
+    const calls = spies.needs.mock.calls.length;
+    await screen.getByRole("button", { name: "Retry", exact: true }).click();
+    await vi.waitFor(() => expect(spies.needs.mock.calls.length).toBeGreaterThan(calls));
+    server.needs = {
+      ...healthy,
+      value: {
+        items: [
+          item("new", "thread_question", "New request", {
+            deepLink: { environmentId: "local", threadId: "th_1", machineLabel: "Ada laptop" },
+          }),
+        ],
+        nextCursor: null,
+      },
+    };
+    await emit(snapshot(["today", "needs"], 1, 2));
+    await expect.element(screen.getByText("New request")).toBeVisible();
+    await act(async () => {
+      slow.resolve(healthy);
+      await slow.promise;
+    });
+    await expect.element(screen.getByText("New request")).toBeVisible();
+    expect(screen.getByText("Should invites expire?").elements()).toHaveLength(0);
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("1");
+  });
+
   it("explains the two repository approval items", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
@@ -1260,6 +1324,43 @@ describe("Enterprise Today and Needs you", () => {
     await expect.element(filter).toHaveValue("product");
   });
 
+  it("avoids live all-clears on a cached Today and restores them after retry", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    const emptyToday = {
+      ...TODAY,
+      needsYou: { ...TODAY.needsYou, items: [] },
+      stuck: { ...TODAY.stuck, items: [] },
+      shipped: { ...TODAY.shipped, state: "ok", notMeasured: [] },
+    };
+    const healthy = { ...server.today!, value: emptyToday };
+    server.today = {
+      ...healthy,
+      problem: { message: "Cannot reach Example Company.", since: "2026-11-26T10:05:00.000Z" },
+    };
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    const retrySnapshot = vi.spyOn(feedRpc, "retrySnapshot").mockResolvedValue({ refreshed: true });
+    stack.defer(() => retrySnapshot.mockRestore());
+    await using screen = await render(<RouterProvider router={createFeedRouter("/today")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    const retry = screen.getByRole("button", { name: "Retry", exact: true });
+    await expect.element(retry).toBeVisible();
+    await expect.element(screen.getByText("No requests in the last update.")).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Open inbox" })).toBeVisible();
+    const claims = [
+      "No company requests right now.",
+      "No agent is working right now.",
+      "Nothing is stuck.",
+      "Nothing shipped yet.",
+    ];
+    for (const claim of claims) expect(screen.getByText(claim).elements()).toHaveLength(0);
+    server.today = healthy;
+    await retry.click();
+    for (const claim of claims) await expect.element(screen.getByText(claim)).toBeVisible();
+  });
   it("keeps showing the last-known data with its age when the relay is away", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

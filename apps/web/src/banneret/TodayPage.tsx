@@ -147,6 +147,7 @@ const stuckKey = (item: BanneretFeedToday["stuck"]["items"][number]) =>
 function StuckBlock(props: {
   readonly stuck: BanneretFeedToday["stuck"];
   readonly boards: BanneretBoards | null;
+  readonly cached: boolean;
 }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -188,7 +189,11 @@ function StuckBlock(props: {
       }
     >
       {shown.length === 0 ? (
-        <p className={`${TYPE.meta} px-2.5 py-2`}>Nothing is stuck on this board.</p>
+        <p className={`${TYPE.meta} px-2.5 py-2`}>
+          {props.cached
+            ? "No stuck items on this board in the last update."
+            : "Nothing is stuck on this board."}
+        </p>
       ) : (
         <>
           <ul aria-label="Stuck items">
@@ -318,7 +323,11 @@ export function TodayPage() {
     today?.working.items ?? [],
     allBoardCards(feed.board?.value).map(({ task }) => task),
   );
-  const workingBlock = <WorkingNowBlock rows={working} source={today?.working} />;
+  const cached = feed.unreachable || feed.todayProblem !== null;
+  const workingBlock =
+    !cached || working.length > 0 ? (
+      <WorkingNowBlock rows={working} source={today?.working} />
+    ) : null;
   const counts = todayCounts(today, needs, feed.sinceVisit);
   const health = feed.sections.includes("health") ? today?.health : undefined;
   const healthItems = health?.items.filter(({ state }) => state !== "not_measured") ?? [];
@@ -383,7 +392,9 @@ export function TodayPage() {
                 state={today.needsYou.state}
                 notMeasured={today.needsYou.notMeasured}
                 empty={{
-                  fact: checkNotice ?? "No company requests right now.",
+                  fact:
+                    checkNotice ??
+                    (cached ? "No requests in the last update." : "No company requests right now."),
                   hint: offersSection(feed, "needs") ? (
                     <Link to="/needs" className="inline-block text-primary hover:underline">
                       Open inbox
@@ -473,37 +484,42 @@ export function TodayPage() {
                 ) : null}
               </Block>
             ) : null}
-            <StuckBlock stuck={today.stuck} boards={feed.board?.value ?? null} />
+            {(!cached || today.stuck.items.length > 0) && (
+              <StuckBlock cached={cached} stuck={today.stuck} boards={feed.board?.value ?? null} />
+            )}
           </div>
           <div>
             {workingBlock}
-            <Block
-              title="Shipped"
-              icon={PullRequestGlyph.merged}
-              items={today.shipped.items}
-              state={today.shipped.state}
-              notMeasured={today.shipped.notMeasured}
-              empty={
-                !feed.sinceVisit
-                  ? { fact: "Nothing shipped yet.", hint: "Merged pull requests show here." }
-                  : {
-                      fact: "Nothing shipped since your last visit.",
-                      hint: "Merged pull requests show here.",
-                    }
-              }
-            >
-              <ul aria-label="Shipped items">
-                {today.shipped.items.map((item) => (
-                  <ShippedRow key={`${item.pr.url}:${item.mergedAt}`} item={item} />
-                ))}
-              </ul>
-            </Block>
+            {(!cached || today.shipped.items.length > 0) && (
+              <Block
+                title="Shipped"
+                icon={PullRequestGlyph.merged}
+                items={today.shipped.items}
+                state={today.shipped.state}
+                notMeasured={today.shipped.notMeasured}
+                empty={
+                  !feed.sinceVisit
+                    ? { fact: "Nothing shipped yet.", hint: "Merged pull requests show here." }
+                    : {
+                        fact: "Nothing shipped since your last visit.",
+                        hint: "Merged pull requests show here.",
+                      }
+                }
+              >
+                <ul aria-label="Shipped items">
+                  {today.shipped.items.map((item) => (
+                    <ShippedRow key={`${item.pr.url}:${item.mergedAt}`} item={item} />
+                  ))}
+                </ul>
+              </Block>
+            )}
           </div>
         </div>
         {!health ? (
           <OwnedElsewhere capabilities={["health"]} />
         ) : healthTiles.length === 0 &&
-          (health.notMeasured.length > 0 ||
+          (cached ||
+            health.notMeasured.length > 0 ||
             unchecked.length > 0 ||
             health.state === "not_measured") ? null : healthTiles.length === 0 ? (
           <QuietLine
