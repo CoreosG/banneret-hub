@@ -25,6 +25,7 @@ import {
 } from "./test/viewports";
 import { worktreeDiskRpc } from "./WorktreeDiskLine";
 import { WorktreeNeedCard, worktreeRpc } from "./WorktreeNeeds";
+import { useInboxSummary } from "./useInboxSummary";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -169,6 +170,31 @@ it("waits for the machine and retries a failed worktree check before showing an 
   expect(needs).toHaveBeenCalledTimes(2);
 });
 
+function Count() {
+  const { worktreeCount } = useInboxSummary(null);
+  return <output>{worktreeCount} pending worktrees</output>;
+}
+
+it("does not count a late reply from the previous workspace", async () => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  const pending = Promise.withResolvers<readonly KeptWorktree[]>();
+  const needs = stack
+    .use(vi.spyOn(worktreeRpc, "needs"))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue([]);
+  await using screen = await render(<Count />);
+  await vi.waitFor(() => expect(needs).toHaveBeenCalledWith(LOCAL, "personal"));
+  useWorkspacesStore.setState({
+    local: [{ id: "solo", name: "Workshop", kind: "solo", projectKeys: [] }] as never,
+    activeId: "solo",
+  });
+  await vi.waitFor(() => expect(needs).toHaveBeenCalledWith(LOCAL, "solo"));
+  pending.resolve([ITEM]);
+  await pending.promise;
+  await expect.element(screen.getByText("0 pending worktrees")).toBeVisible();
+});
+
 it("retries only the unavailable machine without resetting a decision on another", async () => {
   using stack = new DisposableStack();
   prepare(stack);
@@ -180,23 +206,27 @@ it("retries only the unavailable machine without resetting a decision on another
   ] as never);
   const needs = stack
     .use(vi.spyOn(worktreeRpc, "needs"))
-    .mockImplementation(async (id) => (id === LOCAL ? [ITEM] : null));
+    .mockResolvedValueOnce([ITEM])
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue([]);
   stack
     .use(vi.spyOn(worktreeRpc, "resolve"))
     .mockResolvedValue({ archivePath: null, deletedBranch: null });
   await using screen = await render(
     <SidebarProvider>
+      <Count />
       <NeedsPage />
     </SidebarProvider>,
   );
+  await expect.element(screen.getByText("1 pending worktrees")).toBeVisible();
   await screen.getByRole("button", { name: "Keep" }).click();
   const kept = screen.getByText("Kept. You will be asked again if it changes.");
   await expect.element(kept).toBeVisible();
-  needs.mockResolvedValueOnce([]);
+  await expect.element(screen.getByText("0 pending worktrees")).toBeVisible();
   const retry = screen.getByRole("button", { name: "Retry worktree check on Office" });
   await retry.click();
   await expect.element(retry).not.toBeInTheDocument();
-  expect(needs.mock.calls.map(([id]) => id)).toEqual([LOCAL, remote, remote]);
+  expect(needs.mock.calls.map(([id]) => id)).toEqual([LOCAL, remote, LOCAL, remote]);
   await expect.element(kept).toBeVisible();
 });
 

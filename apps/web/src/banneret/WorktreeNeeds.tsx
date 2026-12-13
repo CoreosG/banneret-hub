@@ -8,6 +8,11 @@ import {
   type KeptWorktreeAction,
   type KeptWorktreeResult,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import { Atom, AsyncResult } from "effect/reactivity";
+
+import { useEnvironmentQuery } from "../state/query";
 import * as Cause from "effect/Cause";
 import { FolderGit2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -176,8 +181,33 @@ export function WorktreeNeedCard(props: {
   );
 }
 
-function readWorktreeNeeds(environmentId: EnvironmentId, workspaceId: string) {
-  return worktreeRpc.needs(environmentId, workspaceId).catch(() => null);
+// Inspecting kept worktrees can run Git. Share one inspection per machine and
+// workspace without polling each checkout for the lifetime of the sidebar.
+const inspection = Atom.family((key: string) => {
+  const [workspaceId, environmentId] = JSON.parse(key) as [string, EnvironmentId];
+  return Atom.make(
+    Effect.promise(() => worktreeRpc.needs(environmentId, workspaceId).catch(() => null)),
+  ).pipe(Atom.setIdleTTL(0));
+});
+
+const inspections = Atom.family((key: string) => {
+  const [workspaceId, ids] = JSON.parse(key) as [string, EnvironmentId[]];
+  return Atom.make((get) =>
+    ids.map((id) => get(inspection(JSON.stringify([workspaceId, id])))),
+  ).pipe(Atom.setIdleTTL(0));
+});
+
+export function useWorktreeCount(enabled: boolean) {
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
+  const allowed = useActiveFeature("worktreeHousekeeping");
+  const ids = useConnectedEnvironmentIds();
+  const results = useAtomValue(
+    inspections(JSON.stringify([workspaceId, enabled && allowed ? ids : []])),
+  );
+  return results.reduce(
+    (sum, result) => sum + (AsyncResult.getOrElse(result, () => null)?.length ?? 0),
+    0,
+  );
 }
 
 function MachineWorktreeNeeds(props: {
@@ -186,49 +216,58 @@ function MachineWorktreeNeeds(props: {
   readonly machine: string | null;
 }) {
   const { environmentId, workspaceId } = props;
-  // Only an answered, empty list can let the inbox show its all-clear.
-  const [items, setItems] = useState<ReadonlyArray<KeptWorktree> | null>();
-  const show = (reply: ReadonlyArray<KeptWorktree> | null) => {
-    if (reply !== null) setItems(reply);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine when its cards open
+  const {
+    data: items,
+    dataUpdatedAt,
+    refresh,
+    isPending,
+  } = useEnvironmentQuery(inspection(JSON.stringify([workspaceId, environmentId])));
+  const [receipts, setReceipts] = useState<readonly KeptWorktree[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh stale inspections when the open inbox regains window focus
   useEffect(() => {
-    let current = true;
-    void readWorktreeNeeds(environmentId, workspaceId).then((reply) => {
-      if (current) setItems(reply);
-    });
-    return () => {
-      current = false;
+    const check = () => {
+      if (!isPending && dataUpdatedAt && Date.now() - dataUpdatedAt > 30000) refresh();
     };
-  }, [environmentId, workspaceId]);
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [dataUpdatedAt, isPending, refresh]);
   const machine = props.machine ?? "a connected machine";
-  if (items === undefined) return <InboxCheck machine={machine} subject="worktrees" />;
-  if (items === null) {
-    return (
-      <InboxCheck
-        machine={machine}
-        subject="worktrees"
-        retry={() => {
-          setItems(undefined);
-          void readWorktreeNeeds(environmentId, workspaceId).then(setItems);
-        }}
-      />
-    );
-  }
-  return items.map((item) => (
-    <WorktreeNeedCard
-      key={item.path}
-      item={item}
-      machine={props.machine}
-      resolve={(action) =>
-        worktreeRpc.resolve(environmentId, item, action).catch((error: unknown) => {
-          // The worktree may have changed: read it again so the next decision sees it.
-          void readWorktreeNeeds(environmentId, workspaceId).then(show);
-          throw error;
-        })
-      }
-    />
-  ));
+
+  // Keep the confirmation (including the archive path) visible after the
+  // shared count refreshes. A changed fingerprint requires a new decision.
+  const cards = [
+    ...(items ?? []),
+    ...receipts.filter((receipt) => !items?.some((item) => item.path === receipt.path)),
+  ];
+  return (
+    <>
+      {items === null && (
+        <InboxCheck machine={machine} subject="worktrees" retry={isPending ? undefined : refresh} />
+      )}
+      {cards.map((item) => (
+        <WorktreeNeedCard
+          key={JSON.stringify([item.path, item.fingerprint])}
+          item={item}
+          machine={props.machine}
+          resolve={async (action) => {
+            const result = await worktreeRpc
+              .resolve(environmentId, item, action)
+              .catch((error: unknown) => {
+                refresh();
+                throw error;
+              });
+            setReceipts((previous) => [
+              ...previous.filter((entry) => entry.path !== item.path),
+              item,
+            ]);
+            refresh();
+            return result;
+          }}
+        />
+      ))}
+    </>
+  );
 }
 
 export function LocalWorktreeNeeds() {

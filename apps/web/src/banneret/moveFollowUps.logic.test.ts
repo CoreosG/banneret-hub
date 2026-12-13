@@ -1,7 +1,13 @@
 import { EnvironmentId, ProjectId, ThreadId, type ScheduledTask } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { movedThread, newlyMoved, recreatedTask, tasksLeftBehind } from "./moveFollowUps.logic";
+import {
+  movedScheduleCount,
+  movedThread,
+  newlyMoved,
+  recreatedTask,
+  tasksLeftBehind,
+} from "./moveFollowUps.logic";
 
 const here = EnvironmentId.make("here");
 const laptop = EnvironmentId.make("laptop");
@@ -68,6 +74,15 @@ describe("tasks left behind", () => {
   it("are those that send to the thread, without webhooks", () => {
     const tasks = [task("a", old), task("b", moved), task("c", null), task("d", old, "webhook")];
     expect(tasksLeftBehind(tasks, old).map((one) => one.id)).toEqual(["a"]);
+  });
+
+  it("counts only the original machine's actionable schedules until removed", () => {
+    const thread = movedThread(shell("departed") as never)!;
+    const tasks = [task("a", old), task("b", moved), task("c", null), task("d", old, "webhook")];
+    expect(movedScheduleCount([thread], laptop, tasks)).toBe(0);
+    expect(movedScheduleCount([], here, tasks)).toBe(0);
+    expect(movedScheduleCount([thread], here, tasks)).toBe(1);
+    expect(movedScheduleCount([thread], here, tasks.slice(1))).toBe(0);
   });
 
   it("preserves a gate only on a supporting destination and waits for review", () => {

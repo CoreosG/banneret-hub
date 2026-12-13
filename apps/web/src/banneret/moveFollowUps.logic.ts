@@ -46,8 +46,30 @@ export const movedThread = (shell: Shell): MovedThread | null =>
  * The tasks that still send to a thread. A webhook task is left to its settings page: making it again
  * would give it another address and lose its secret.
  */
-export const tasksLeftBehind = (tasks: ReadonlyArray<ScheduledTask>, thread: ThreadId) =>
-  tasks.filter((task) => task.threadId === thread && task.schedule.type !== "webhook");
+export const tasksLeftBehind = (
+  tasks: ReadonlyArray<ScheduledTask>,
+  thread: ThreadId | ReadonlySet<ThreadId>,
+) =>
+  tasks.filter(
+    (task) =>
+      task.schedule.type !== "webhook" &&
+      task.threadId != null &&
+      (typeof thread === "string" ? task.threadId === thread : thread.has(task.threadId)),
+  );
+
+/** A schedule belongs to the original machine even if another machine has the same thread id. */
+export function movedScheduleCount(
+  moved: readonly MovedThread[],
+  environmentId: EnvironmentId,
+  tasks: readonly ScheduledTask[],
+) {
+  const ids = new Set(
+    moved
+      .filter((thread) => thread.environmentId === environmentId)
+      .map((thread) => thread.threadId),
+  );
+  return tasksLeftBehind(tasks, ids).length;
+}
 
 /** The same task, sending to the thread where it continues. Never turn a gated task into an unconditional one. */
 export function recreatedTask(

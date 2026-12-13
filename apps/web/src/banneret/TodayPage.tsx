@@ -252,7 +252,14 @@ function WorkingNowBlock(props: {
 export function TodayPage() {
   const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
-  const { held, workflowQuestions, recipeCount, count: needs } = useInboxSummary(enterprise);
+  const {
+    held,
+    workflowQuestions,
+    recipeCount,
+    worktreeCount,
+    scheduleCount,
+    count: needs,
+  } = useInboxSummary(enterprise);
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
   const activeAgents = useAgentActivity(
@@ -410,6 +417,20 @@ export function TodayPage() {
                     {held === 1
                       ? "1 tool call needs your approval."
                       : `${held} tool calls need your approval.`}
+                  </p>
+                ) : null}
+                {worktreeCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {worktreeCount === 1
+                      ? "1 worktree needs your review."
+                      : `${worktreeCount} worktrees need your review.`}
+                  </p>
+                ) : null}
+                {scheduleCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {scheduleCount === 1
+                      ? "1 schedule still points to a moved thread."
+                      : `${scheduleCount} schedules still point to moved threads.`}
                   </p>
                 ) : null}
                 {recipeCount > 0 ? (
