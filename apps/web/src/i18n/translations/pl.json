@@ -25084,7 +25084,6 @@
   "07a3f43ad1401851": "Zadania zewnętrzne nie obsługują wbudowanego przekazywania, konwersji w Projects ani ponawiania zmiany stanu. Aktualizacja kanału i mapy nie jest gwarantowana.",
   "b95cd4a5989a9b45": "Czat jest wyłączony.",
   "ecf0497f41fe66b6": "Zadania są wyłączone.",
-  "8a76e42f6a249403": "Dodaj subskrypcję Claude w sekcji Ustawienia → Dostawcy na tym komputerze.",
   "1008240682a35e1a": "Logowanie niedostępne",
   "6474635a0401ffc9": "Udostępnij to konto innemu obszarowi roboczemu",
   "73bcdc43b7e33b6f": "Użyj tego konta",
@@ -25092,5 +25091,7 @@
   "d6ece67daeed8245": "Wybierz konto Claude",
   "bad0a1bec8e5e376": "Sprawdź obszar roboczy i logowanie na tym komputerze, a następnie spróbuj ponownie.",
   "cad6bdfa85fa1bc3": "Konto Claude",
-  "27bf2e7b4714e40d": "Wybierz konto na każdym komputerze, który wykonuje tu pracę. Zmiana konta lub katalogu domowego wymaga nowego wątku."
+  "0ce717a2a31031c8": "Zaloguj się do Claude w sekcji Zarządzaj dostawcami na tym urządzeniu, a następnie odśwież listę.",
+  "a91554ae06c947c1": "Zarządzaj dostawcami",
+  "4f27cc83ac18580a": "Wybierz konto Claude dla tego obszaru roboczego na każdym urządzeniu. Zmiany są stosowane natychmiast. Po zmianie konta lub profilu rozpocznij nowy wątek."
 }

@@ -434,8 +434,10 @@ export function PluginCards({
         return (
           <li className="flex flex-col gap-1 p-3 wrap-anywhere" key={id}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong>{title}</strong>
-              <span>
+              <strong className="min-w-0">{title}</strong>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${offline ? "bg-muted text-muted-foreground" : row && needsPerson(row) ? "bg-warning/15 text-foreground" : "bg-success/15 text-foreground"}`}
+              >
                 {offline ? (
                   <T>Unavailable</T>
                 ) : row && needsPerson(row) ? (
@@ -461,14 +463,16 @@ export function PluginCards({
                 <T>Last supported day</T> · {mcp.removalDate} UTC
               </p>
             )}
-            {mcp?.tools?.length ? <p>{mcp.tools.join(", ")}</p> : null}
+            {mcp?.tools?.length ? (
+              <p className="font-mono text-xs text-muted-foreground">{mcp.tools.join(", ")}</p>
+            ) : null}
             {mcp?.missingTools?.length ? (
               <p>
                 <T>Missing tools</T> · {mcp.missingTools.join(", ")}
               </p>
             ) : null}
-            {row && needsPerson(row) && (
-              <p>
+            {row && needsPerson(row) && !offline && (
+              <p className="text-muted-foreground">
                 <T>Sign in under Settings → Chat → Company servers.</T>
               </p>
             )}
@@ -482,6 +486,7 @@ export function PluginCards({
                 type="button"
                 variant="outline"
                 size="xs"
+                className="h-auto min-h-7 max-w-full self-start whitespace-normal wrap-anywhere"
                 aria-label={`Open ${title}`}
                 disabled={stale}
                 onClick={() => open(id, view.url)}
@@ -543,6 +548,12 @@ function WorkspaceCards({
 
 function ConnectedCards(props: Parameters<typeof WorkspaceCards>[0]) {
   const result = useAtomValue(feed({ environmentId: props.environmentId, input: {} }));
+  if (result._tag === "Initial")
+    return (
+      <p role="status" className="text-muted-foreground">
+        Checking company sign-ins…
+      </p>
+    );
   return (
     <WorkspaceCards
       {...props}
@@ -568,14 +579,22 @@ export function WorkspacePlugins({
   const entries = state.workspacePlugins ?? [];
   const chat = state.elsewhere?.chat;
   const tasks = state.elsewhere?.tasks;
-  if (!entries.length && !chat && !tasks) return null;
+  if (!entries.length && !chat && !tasks)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {state.live
+          ? "Your company has no integrations configured."
+          : "Waiting for company integrations. Check your connection and company sign-in."}
+      </p>
+    );
   const stale = !state.live || !!state.pluginsStale || !!state.unreachable;
   const Cards = entries.some((entry) => !!entry.mcp) && !stale ? ConnectedCards : WorkspaceCards;
   return (
     <section className="flex flex-col gap-2 text-sm">
       <h3 className="font-medium">
-        <T>Company integrations</T>
+        <T>Company integrations</T> · {entries.length}
       </h3>
+      <p className="text-muted-foreground">Your company manages this list.</p>
       {chat?.owner === "external" && (
         <p>
           {chat.title} ·{" "}

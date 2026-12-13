@@ -23438,7 +23438,6 @@
   "07a3f43ad1401851": "Las tareas externas no admiten traspasos integrados, conversión en Projects ni reintentos de estado. La actualización de la actividad y del mapa no está garantizada.",
   "b95cd4a5989a9b45": "El chat está desactivado.",
   "ecf0497f41fe66b6": "Las tareas están desactivadas.",
-  "8a76e42f6a249403": "Añade una suscripción a Claude en Configuración → Proveedores en este equipo.",
   "1008240682a35e1a": "Inicio de sesión no disponible",
   "6474635a0401ffc9": "Compartir esta cuenta con otro espacio de trabajo",
   "73bcdc43b7e33b6f": "Usar esta cuenta",
@@ -23446,5 +23445,7 @@
   "d6ece67daeed8245": "Elegir cuenta de Claude",
   "bad0a1bec8e5e376": "Comprueba el espacio de trabajo y la sesión en este equipo e inténtalo de nuevo.",
   "cad6bdfa85fa1bc3": "Cuenta de Claude",
-  "27bf2e7b4714e40d": "Elige una cuenta en cada equipo que ejecute trabajo aquí. Si cambia la cuenta o el directorio de Claude, inicia un hilo nuevo."
+  "0ce717a2a31031c8": "Inicia sesión en Claude en Gestionar proveedores en este equipo y actualiza la lista.",
+  "a91554ae06c947c1": "Gestionar proveedores",
+  "4f27cc83ac18580a": "Elige la cuenta de Claude que usará este espacio de trabajo en cada equipo. Los cambios se aplican de inmediato. Inicia un hilo nuevo si cambias de cuenta o de perfil."
 }

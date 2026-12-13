@@ -32,10 +32,12 @@ export function ClaudeChoices({
   const [share, setShare] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-2">
-      {view.reason && <p role="status">{view.reason}</p>}
-      {!view.choices.length && (
+      {view.reason && (view.selected || view.choices.some((row) => row.confirmation)) && (
+        <p role="status">{view.reason}</p>
+      )}
+      {!view.choices.some((row) => row.confirmation || row.instanceId === view.selected) && (
         <p>
-          <T>Add a Claude subscription in Settings → Providers on this machine.</T>
+          <T>Sign in to Claude under Manage providers on this machine, then refresh this list.</T>
         </p>
       )}
       {view.choices.map((row) => {
@@ -43,7 +45,7 @@ export function ClaudeChoices({
         const confirmation = row.confirmation;
         return (
           <div key={row.instanceId} className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 break-words">
+            <span className="min-w-0 basis-40 grow wrap-anywhere">
               {row.label} · {row.login ?? <T>Sign-in unavailable</T>}
             </span>
             {selected && (
@@ -52,7 +54,7 @@ export function ClaudeChoices({
               </strong>
             )}
             {row.shared && confirmation && (!selected || view.reason) && (
-              <label className="flex items-center gap-1">
+              <label className="flex min-w-0 items-center gap-1">
                 <input
                   type="checkbox"
                   disabled={busy}
@@ -136,9 +138,9 @@ function MachineAccount({
     }
   }
   return (
-    <div className="flex flex-col gap-2 border-t pt-2">
-      <div className="flex items-center justify-between gap-2">
-        <strong className="break-words">{label}</strong>
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong className="min-w-0 wrap-anywhere">{label}</strong>
         <Button
           type="button"
           variant="outline"
@@ -146,7 +148,7 @@ function MachineAccount({
           disabled={busy}
           onClick={() => void update()}
         >
-          {view ? <T>Refresh</T> : <T>Choose Claude account</T>}
+          {busy ? <T>Checking…</T> : view ? <T>Refresh</T> : <T>Choose Claude account</T>}
         </Button>
       </div>
       {failed && (
@@ -155,11 +157,11 @@ function MachineAccount({
         </p>
       )}
       <Link
-        className="self-start text-xs underline"
+        className="self-start text-sm underline underline-offset-2"
         to="/settings/providers"
         search={{ environmentId }}
       >
-        <T>Providers</T>
+        <T>Manage providers</T>
       </Link>
       {view && <ClaudeChoices view={view} busy={busy} change={(change) => void update(change)} />}
     </div>
@@ -169,7 +171,7 @@ function MachineAccount({
 export function WorkspaceAccount({ workspaceId }: { workspaceId: PluginTarget }) {
   const connected = useConnectedEnvironmentIds();
   const identities = useEnvironmentIdentities();
-  if (!connected.length) return null;
+  if (!connected.length) return <p>Connect a machine to choose a Claude account.</p>;
   return (
     <section className="flex flex-col gap-2 text-sm">
       <h3 className="font-medium">
@@ -177,8 +179,8 @@ export function WorkspaceAccount({ workspaceId }: { workspaceId: PluginTarget })
       </h3>
       <p className="text-muted-foreground">
         <T>
-          Choose a login on each machine that runs work here. A different login or home needs a new
-          thread.
+          Choose which Claude login this workspace uses on each machine. Changes apply immediately.
+          Start a new thread after changing accounts or profiles.
         </T>
       </p>
       {connected.map((environmentId) => (

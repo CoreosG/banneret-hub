@@ -112,6 +112,24 @@ describe("company sign-ins", () => {
       [{ kind: "clear" }],
     ]);
   });
+  it("explains how to recover when no local Claude login is available", async () => {
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: null,
+          choices: [{ instanceId: "local", label: "Local Claude", shared: false }],
+          reason: "Choose a Claude account in Manage workspaces on the executing machine.",
+        }}
+        busy={false}
+        change={vi.fn()}
+      />,
+    );
+    await expect.element(page.getByText(/Sign in to Claude under Manage providers/)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Use this account" }))
+      .not.toBeInTheDocument();
+  });
+
   it("opens a workspace view only on request and refuses a stale link", async () => {
     const open = vi.fn();
     const plugins = [

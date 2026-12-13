@@ -49,6 +49,8 @@ function Plugins({
       worksUntil?: string;
     }>
   >([]);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [versionRefused, setVersionRefused] = useState(false);
@@ -65,12 +67,25 @@ function Plugins({
         else setError("Could not load plugins.");
         setBusy(false);
       },
+      () => {
+        if (active) {
+          setError("Could not reach this machine.");
+          setBusy(false);
+        }
+      },
     );
     return () => {
       active = false;
     };
   }, [environmentId, workspaceId]);
   async function save(source?: string) {
+    if (busy || !writable) return;
+    setNotice("");
+    if (!source && !endpoint.current?.value.trim()) {
+      setError("Enter the MCP endpoint for this plugin.");
+      endpoint.current?.focus();
+      return;
+    }
     setBusy(true);
     setError("");
     setVersionRefused(false);
@@ -84,13 +99,20 @@ function Plugins({
             environmentId,
             input: {
               workspaceId,
-              endpoint: endpoint.current?.value ?? "",
-              manifestUrl: manifest.current?.value,
+              endpoint: endpoint.current?.value.trim() ?? "",
+              manifestUrl: manifest.current?.value.trim(),
               token: Redacted.make(token.current?.value ?? ""),
             },
           });
-      if (result._tag === "Success") setPlugins(result.value);
-      else {
+      if (result._tag === "Success") {
+        setPlugins(result.value);
+        setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
+        setConfirmRemove(null);
+        if (!source) {
+          if (endpoint.current) endpoint.current.value = "";
+          if (manifest.current) manifest.current.value = "";
+        }
+      } else {
         const error = Cause.squash(result.cause);
         if (
           typeof error === "object" &&
@@ -118,7 +140,7 @@ function Plugins({
   return (
     <fieldset
       disabled={!writable || busy}
-      className="grid gap-2"
+      className="grid min-w-0 gap-3 text-sm wrap-anywhere"
       onKeyDown={(event) => {
         if (
           event.key === "Enter" &&
@@ -130,9 +152,14 @@ function Plugins({
         }
       }}
     >
-      <legend>Solo plugins</legend>
+      <legend className="font-semibold">Solo plugins</legend>
+      <p className="text-muted-foreground">Changes apply immediately to this workspace only.</p>
+      {!writable && <p role="status">You have read-only access on this machine.</p>}
+      {busy && <p role="status">Loading plugins…</p>}
+      {!busy && !plugins.length && !error && <p>No plugins installed.</p>}
+      {notice && <p role="status">{notice}</p>}
       {plugins.map((p) => (
-        <div key={p.source}>
+        <div key={p.source} className="grid min-w-0 gap-1 rounded-lg border p-3">
           <strong>{p.source}</strong>
           {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null} {p.description}
           <p>
@@ -145,24 +172,60 @@ function Plugins({
               serverSentence={p.warning ?? ""}
             />
           ) : null}
-          <Button type="button" variant="outline" onClick={() => void save(p.source)}>
-            Remove {p.source}
-          </Button>
+          {confirmRemove === p.source ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => void save(p.source)}
+              >
+                Confirm removal
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setConfirmRemove(null)}
+              >
+                Keep plugin
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              className="w-fit"
+              size="sm"
+              variant="outline"
+              aria-label={`Remove ${p.source}`}
+              onClick={() => setConfirmRemove(p.source)}
+            >
+              Remove
+            </Button>
+          )}
         </div>
       ))}
-      <label>
+      <label className="grid min-w-0 gap-1.5">
         MCP endpoint
         <Input ref={endpoint} placeholder="http://127.0.0.1:8787/mcp" />
       </label>
-      <label>
+      <p className="text-xs text-muted-foreground">
+        Use HTTPS or a local server. Leave the manifest blank to use plugin.json beside the
+        endpoint.
+      </p>
+      <label className="grid min-w-0 gap-1.5">
         Manifest URL (optional)
-        <Input ref={manifest} placeholder="Defaults to plugin.json beside the endpoint" />
+        <Input ref={manifest} placeholder="Optional" />
       </label>
-      <label>
-        Access token
+      <label className="grid min-w-0 gap-1.5">
+        Access token (if required)
         <Input ref={token} type="password" autoComplete="new-password" />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      )}
       {versionRefused ? <PluginVersionRefusedError /> : null}
       <Button type="button" onClick={() => void save()}>
         Add a plugin by URL
@@ -175,7 +238,9 @@ export function SoloPlugins({ workspaceId }: { workspaceId: PluginTarget }) {
   const id = usePrimaryEnvironmentId();
   return useFeature(id, typeof workspaceId === "string" ? workspaceId : null, "plugins") ? (
     <SoloPluginSettings workspaceId={workspaceId} />
-  ) : null;
+  ) : (
+    <p>Plugins are off for this workspace.</p>
+  );
 }
 
 function SoloPluginSettings({ workspaceId }: { workspaceId: PluginTarget }) {
@@ -186,5 +251,7 @@ function SoloPluginSettings({ workspaceId }: { workspaceId: PluginTarget }) {
       environmentId={environmentId}
       workspaceId={workspaceId}
     />
-  ) : null;
+  ) : (
+    <p>Connect a machine to manage plugins.</p>
+  );
 }

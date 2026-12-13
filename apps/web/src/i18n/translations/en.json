@@ -23138,7 +23138,6 @@
   "07a3f43ad1401851": "External tasks have no native hand-offs, Project conversion, status retries or guaranteed feed and map updates.",
   "b95cd4a5989a9b45": "Chat is off.",
   "ecf0497f41fe66b6": "Tasks are off.",
-  "8a76e42f6a249403": "Add a Claude subscription in Settings → Providers on this machine.",
   "1008240682a35e1a": "Sign-in unavailable",
   "6474635a0401ffc9": "Share this login with another workspace",
   "73bcdc43b7e33b6f": "Use this account",
@@ -23146,5 +23145,7 @@
   "d6ece67daeed8245": "Choose Claude account",
   "bad0a1bec8e5e376": "Check the workspace and sign-in on this machine, then try again.",
   "cad6bdfa85fa1bc3": "Claude account",
-  "27bf2e7b4714e40d": "Choose a login on each machine that runs work here. A different login or home needs a new thread."
+  "0ce717a2a31031c8": "Sign in to Claude under Manage providers on this machine, then refresh this list.",
+  "a91554ae06c947c1": "Manage providers",
+  "4f27cc83ac18580a": "Choose which Claude login this workspace uses on each machine. Changes apply immediately. Start a new thread after changing accounts or profiles."
 }

@@ -23508,7 +23508,6 @@
   "07a3f43ad1401851": "Externe Aufgaben unterstützen keine integrierten Übergaben, Projektumwandlungen oder erneuten Statusversuche. Feed und Karte werden eventuell nicht aktualisiert.",
   "b95cd4a5989a9b45": "Chat ist deaktiviert.",
   "ecf0497f41fe66b6": "Aufgaben sind deaktiviert.",
-  "8a76e42f6a249403": "Füge auf diesem Rechner unter Einstellungen → Anbieter ein Claude-Abo hinzu.",
   "1008240682a35e1a": "Anmeldung nicht verfügbar",
   "6474635a0401ffc9": "Diese Anmeldung mit einem weiteren Arbeitsbereich teilen",
   "73bcdc43b7e33b6f": "Dieses Konto verwenden",
@@ -23516,5 +23515,7 @@
   "d6ece67daeed8245": "Claude-Konto auswählen",
   "bad0a1bec8e5e376": "Überprüfe den Arbeitsbereich und die Anmeldung auf diesem Rechner und versuche es erneut.",
   "cad6bdfa85fa1bc3": "Claude-Konto",
-  "27bf2e7b4714e40d": "Wähle eine Anmeldung auf jedem Rechner, der hier Aufgaben ausführt. Eine andere Anmeldung oder ein anderes Home-Verzeichnis erfordert einen neuen Thread."
+  "0ce717a2a31031c8": "Melde dich auf diesem Gerät unter „Anbieter verwalten“ bei Claude an und aktualisiere dann diese Liste.",
+  "a91554ae06c947c1": "Anbieter verwalten",
+  "4f27cc83ac18580a": "Wähle für jedes Gerät das Claude-Konto für diesen Arbeitsbereich. Änderungen gelten sofort. Starte nach einem Konto- oder Profilwechsel einen neuen Thread."
 }
