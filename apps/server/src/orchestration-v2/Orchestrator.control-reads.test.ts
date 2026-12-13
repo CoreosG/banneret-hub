@@ -24,6 +24,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { VerifiedInputAuthor } from "../banneret/messageProvenance.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -3124,15 +3125,18 @@ it.effect("keeps a live question's answer after the provider reports it resolved
       payload: pendingItem,
     });
     const answers = { colour: "Green" };
-    yield* orchestrator.dispatch({
-      type: "runtime-request.respond",
-      commandId: CommandId.make("respond-live-answer-kept"),
-      threadId,
-      requestId,
-      answers,
-      createdBy: "user",
-      creationSource: "web",
-    });
+    // Direct dispatch skips the web handler that supplies the verified answer author.
+    yield* orchestrator
+      .dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("respond-live-answer-kept"),
+        threadId,
+        requestId,
+        answers,
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
 
     // A live adapter (Pi) reports the resolution from its own copy of the request and item.
     yield* eventSink.write({
