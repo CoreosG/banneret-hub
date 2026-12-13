@@ -3,7 +3,6 @@
 // duty reports for their holder to post or discard. The relay's generic Needs item for the same
 // request is left out, so each approval shows once.
 import type {
-  PersonaFeature,
   PersonaHubAction,
   PersonaHubApprovals,
   PersonaHubGrant,
@@ -13,11 +12,16 @@ import type {
   PersonaHubResult,
 } from "@t3tools/contracts";
 import { BotIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
+import { useEnvironmentQuery } from "../../state/query";
+import type { EnterpriseFeed } from "../useEnterpriseFeed";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import type { RelayTarget } from "../enrolmentStore";
+import { QuietLine } from "../ui/QuietLine";
 import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
 import { ReasonDialog } from "./PersonaDialogs";
@@ -42,61 +46,56 @@ export interface PersonaApprovalsState {
   readonly readAt: number;
   /** The request ids shown here, to leave out of the generic Needs you list. */
   readonly ids: ReadonlySet<string>;
-  readonly reload: () => void;
+  readonly checking: boolean;
+  readonly retry: (() => void) | undefined;
+  readonly reload: (action: PersonaHubAction) => void;
 }
 
-/** Reads every persona's waiting approvals when Needs you opens and whenever it changes. */
-export function usePersonaApprovals(
-  target: RelayTarget | null,
-  feature: PersonaFeature | undefined,
-  revision: number,
-): PersonaApprovalsState {
-  const canApprove = personaAbilities(feature)?.approve === true;
-  const canHold = personaAbilities(feature)?.assume === true;
-  const canManage = personaAbilities(feature)?.manage === true;
-  const [{ lists, readAt }, setLists] = useState<{
-    lists: ReadonlyArray<PersonaHubApprovals>;
-    readAt: number;
-  }>({ lists: [], readAt: 0 });
-  const [reports, setReports] = useState<ReadonlyArray<PersonaHubHeldReport>>([]);
-  const [memory, setMemory] = useState<ReadonlyArray<PersonaHubMemoryProposal>>([]);
-  const [reloads, setReloads] = useState(0);
-  const environmentId = target?.environmentId;
-  const relayOrigin = target?.relayOrigin;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the relay's persona approvals while Needs you is shown
-  useEffect(
-    () => {
-      if (environmentId === undefined || relayOrigin === undefined) return;
-      let current = true;
-      const target = { environmentId, relayOrigin };
-      if (canApprove)
-        void personaRpc.run(target, { kind: "approvals" }).then((result) => {
-          if (current && result.kind === "approvals")
-            setLists({ lists: result.items, readAt: Date.now() });
-        });
-      if (canHold)
-        void personaRpc.run(target, { kind: "heldReports" }).then((result) => {
-          if (current && result.kind === "heldReports") setReports(result.items);
-        });
-      if (canManage)
-        void personaRpc.run(target, { kind: "memoryProposals" }).then((result) => {
-          if (current && result.kind === "memoryProposals") setMemory(result.items);
-        });
-      return () => {
-        current = false;
-      };
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A moved feed revision or a decision here means the approvals changed.
-    [environmentId, relayOrigin, canApprove, canHold, canManage, revision, reloads],
-  );
-  const shown = target !== null && canApprove ? lists : [];
+type ApprovalRead = "approvals" | "heldReports" | "memoryProposals";
+
+// Each view subscribes to the same read. An unrelated chat update does not
+// change the Needs revision, and each permission controls its own RPC.
+const approvalRead = Atom.family((key: string) => {
+  const [target, kind] = JSON.parse(key) as [RelayTarget, ApprovalRead];
+  return Atom.make(Effect.promise(() => personaRpc.run(target, { kind }))).pipe(Atom.setIdleTTL(0));
+});
+
+function useApprovalRead(enterprise: EnterpriseFeed | null, kind: ApprovalRead, allowed: boolean) {
+  const key =
+    enterprise && allowed
+      ? JSON.stringify([
+          enterprise.target,
+          kind,
+          enterprise.workspace.id,
+          enterprise.enrolment.machineId,
+          enterprise.enrolment.me?.id,
+          enterprise.feed.revision,
+        ])
+      : null;
+  const query = useEnvironmentQuery(key ? approvalRead(key) : null);
+  return { ...query, failed: key !== null && !query.isPending && query.data?.kind !== kind };
+}
+
+export function usePersonaApprovals(enterprise: EnterpriseFeed | null): PersonaApprovalsState {
+  const abilities = personaAbilities(enterprise?.feed.personas);
+  const approvals = useApprovalRead(enterprise, "approvals", abilities?.approve === true);
+  const reports = useApprovalRead(enterprise, "heldReports", abilities?.assume === true);
+  const notes = useApprovalRead(enterprise, "memoryProposals", abilities?.manage === true);
+  const failed = [approvals, reports, notes].filter((query) => query.failed);
+  const lists = approvals.data?.kind === "approvals" ? approvals.data.items : [];
   return {
-    lists: shown,
-    reports: target !== null && canHold ? reports : [],
-    memory: target !== null && canManage ? memory : [],
-    readAt,
-    ids: new Set(shown.flatMap(({ requests }) => requests.map(({ id }) => id))),
-    reload: () => setReloads((n) => n + 1),
+    lists,
+    reports: reports.data?.kind === "heldReports" ? reports.data.items : [],
+    memory: notes.data?.kind === "memoryProposals" ? notes.data.items : [],
+    readAt: approvals.dataUpdatedAt,
+    ids: new Set(lists.flatMap(({ requests }) => requests.map(({ id }) => id))),
+    checking: approvals.isPending || reports.isPending || notes.isPending,
+    retry: failed.length ? () => failed.forEach((query) => query.refresh()) : undefined,
+    reload: (action) => {
+      if (action.kind === "decideMemory") notes.refresh();
+      else if (action.kind === "postReport" || action.kind === "discardReport") reports.refresh();
+      else approvals.refresh();
+    },
   };
 }
 
@@ -137,7 +136,24 @@ export function PersonaApprovals(props: {
       ...grants.map((item) => ({ kind: "grant" as const, personaId, personaName, item })),
     ]),
   ];
-  if (rows.length === 0) return null;
+  const check = props.state.retry ? (
+    <QuietLine
+      fact="Could not check all persona approvals."
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={props.state.retry}
+          aria-label="Retry persona approvals"
+        >
+          Retry
+        </Button>
+      }
+    />
+  ) : props.state.checking && rows.length === 0 ? (
+    <QuietLine fact="Checking persona approvals…" />
+  ) : null;
+  if (rows.length === 0) return check;
   const stillPending =
     declining &&
     rows.some(
@@ -151,7 +167,7 @@ export function PersonaApprovals(props: {
     const result: PersonaHubResult = await personaRpc.run(props.target, action);
     setBusy(false);
     setProblem(refusalMessage(result));
-    props.state.reload();
+    props.state.reload(action);
     return result;
   };
   const decide = (pending: Decision, decision: "accept" | "refuse", reason: string) =>
@@ -178,6 +194,7 @@ export function PersonaApprovals(props: {
     send({ kind: "decideMemory", personaId: note.personaId, memoryId: note.id, decision });
   return (
     <Section title="Persona approvals" icon={BotIcon} count={rows.length}>
+      {check}
       {problem && (
         <p role="alert" className="px-2.5 py-2 text-destructive-foreground text-sm">
           {problem}

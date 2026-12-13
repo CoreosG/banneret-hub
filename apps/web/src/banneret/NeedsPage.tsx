@@ -35,7 +35,7 @@ import { MovedTaskNeeds } from "./MovedTaskNeeds";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed, type EnterpriseFeed } from "./useEnterpriseFeed";
-import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
+import { PersonaApprovals } from "./personas/PersonaApprovals";
 import { useWorkspaces } from "./workspacesStore";
 
 function NeedsSetup({ target }: { readonly target: RelayTarget | null }) {
@@ -102,7 +102,15 @@ export function NeedsPage() {
 
 function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed | null }) {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
-  const { held, workflowQuestions, count, recipeCount, pendingCards } = useInboxSummary(enterprise);
+  const {
+    held,
+    workflowQuestions,
+    count,
+    recipeCount,
+    pendingCards,
+    personaApprovals,
+    personaCount,
+  } = useInboxSummary(enterprise);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
   // Only an Enterprise workspace has a company to join; Default and Solo ones are the person's own.
@@ -118,11 +126,6 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
       />
     );
   const [loading, setLoading] = useState(false);
-  const personaApprovals = usePersonaApprovals(
-    enterprise?.target ?? null,
-    enterprise?.feed.personas,
-    enterprise?.feed.revision ?? 0,
-  );
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">
@@ -171,11 +174,10 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
       </ul>
     </Section>
   );
-  const personaItems =
-    personaApprovals.lists.length +
-    personaApprovals.reports.length +
-    personaApprovals.memory.length;
-  const offersApprovals = feed.approvalRequests || personaItems > 0;
+  const personaItems = personaCount + personaApprovals.ids.size;
+  const hasPersonaSection =
+    personaItems > 0 || personaApprovals.checking || !!personaApprovals.retry;
+  const offersApprovals = feed.approvalRequests || hasPersonaSection;
   const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
   const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
@@ -268,7 +270,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
           (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
           ((recipeCount > 0 || pendingCards.length > 0) && filter === "All") ||
-          (personaItems > 0 && (filter === "All" || filter === "Approvals"))) ? null : (
+          (hasPersonaSection && (filter === "All" || filter === "Approvals"))) ? null : (
         <Section
           title="Needs you"
           icon={InboxIcon}

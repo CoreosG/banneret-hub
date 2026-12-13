@@ -256,6 +256,8 @@ export function TodayPage() {
     held,
     workflowQuestions,
     workflowPending,
+    personaCount,
+    personaApprovals,
     recipeCount,
     worktreeCount,
     scheduleCount,
@@ -381,7 +383,11 @@ export function TodayPage() {
                 state={today.needsYou.state}
                 notMeasured={today.needsYou.notMeasured}
                 empty={{
-                  fact: "No company requests right now.",
+                  fact: personaApprovals.retry
+                    ? "Could not check all persona approvals."
+                    : personaApprovals.checking
+                      ? "Checking persona approvals…"
+                      : "No company requests right now.",
                   hint: offersSection(feed, "needs") ? (
                     <Link to="/needs" className="inline-block text-primary hover:underline">
                       Open inbox
@@ -447,6 +453,13 @@ export function TodayPage() {
                     {recipeCount === 1
                       ? "1 recipe needs your review."
                       : `${recipeCount} recipes need your review.`}
+                  </p>
+                ) : null}
+                {personaCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {personaCount === 1
+                      ? "1 persona approval needs your review."
+                      : `${personaCount} persona approvals need your review.`}
                   </p>
                 ) : null}
                 {workflowPending ? (

@@ -1,3 +1,5 @@
+import { usePersonaApprovals } from "./personas/PersonaApprovals";
+import { offersSection } from "./relayFeed.logic";
 import { usePendingWorkflow } from "./WorkflowReview";
 import { useBoardStatusProblems } from "./ProjectStatusNotice";
 import { useMovedTaskCount } from "./MovedTaskNeeds";
@@ -21,6 +23,15 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const worktreeCount = useWorktreeCount(visible);
   const scheduleCount = useMovedTaskCount(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
+  const personaApprovals = usePersonaApprovals(
+    active && offersSection(active.feed, "needs") ? active : null,
+  );
+  // The relay already counts persona requests as review questions, even on
+  // pages we haven't loaded. A grant, report or memory note is a separate decision.
+  const personaCount =
+    personaApprovals.reports.length +
+    personaApprovals.memory.length +
+    personaApprovals.lists.reduce((count, list) => count + list.grants.length, 0);
   const boardRead = active?.feed.board;
   const pending = useBoardStatusProblems(active);
   const pendingCards = pending.flatMap((pending) => {
@@ -36,6 +47,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const recipeCount = recipes.value?.length ?? 0;
   const waiting =
     held +
+    personaCount +
     Number(workflowPending) +
     workflowQuestions.length +
     recipeCount +
@@ -44,6 +56,8 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
     pendingCards.length;
   return {
     held,
+    personaApprovals,
+    personaCount,
     workflowQuestions,
     workflowPending,
     recipeCount,

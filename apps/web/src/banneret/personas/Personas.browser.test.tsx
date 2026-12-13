@@ -461,7 +461,7 @@ it("lists a persona approval once in Needs you, and the first decision wins", as
     },
     fetchedAt: asked.createdAt,
   });
-  await hub.publishFeed({ revision: 2 });
+  await hub.publishFeed({ revision: 2, needsCount: 2 });
   await hub.open("/needs");
   const approvals = main().getByRole("region", { name: "Persona approvals" });
   await expect.element(approvals.getByText("Check the release screenshots.")).toBeVisible();
@@ -469,6 +469,7 @@ it("lists a persona approval once in Needs you, and the first decision wins", as
   await expect.element(main().getByText("Review the install notes")).toBeVisible();
   await expect.element(main().getByText("A request needs your decision")).not.toBeInTheDocument();
 
+  await expect.element(page.getByTestId("needs-count")).toHaveTextContent("2");
   await approvals.getByText("Check the release screenshots.").click();
   await approvals.getByRole("button", { name: "Approve" }).click();
   await expect.element(approvals).not.toBeInTheDocument();
@@ -540,6 +541,97 @@ it("drops previous approvals and the decline dialog when approval permission cha
   pending.resolve({ kind: "approvals", items: [] });
   await expect.element(title).not.toBeInTheDocument();
   await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("counts grants, held reports and memory once across the sidebar and inbox", async () => {
+  await page.viewport(1280, 800);
+  await using resources = new AsyncDisposableStack();
+  grantClock(resources);
+  let memoryPending = true;
+  const persona = { personaId: RELEASE, personaName: "Release guide" };
+  const hub = await company(resources, {
+    feed: { needsCount: 0 },
+    answer: (action) => {
+      if (action.kind === "heldReports")
+        return {
+          kind: "heldReports",
+          autoPost: [],
+          dutyLoop: true,
+          items: [
+            {
+              ...persona,
+              requestId: "r1",
+              request: "Review release",
+              requester: grant.requester,
+              text: "Approved",
+              at: "2026-12-04T09:00:00Z",
+            },
+          ],
+        };
+      if (action.kind === "memoryProposals")
+        return {
+          kind: "memoryProposals",
+          items: memoryPending
+            ? [
+                {
+                  ...persona,
+                  id: "note1",
+                  text: "Remember the checklist",
+                  proposedBy: grant.requester,
+                },
+              ]
+            : [],
+        };
+      if (action.kind === "decideMemory") {
+        memoryPending = false;
+        return { kind: "decided" };
+      }
+      return withGrant(action);
+    },
+  });
+  const badge = page.getByTestId("needs-count");
+  await expect.element(badge).toHaveTextContent("3");
+  await hub.open("/needs");
+  await expect.element(main().getByText("3 items")).toBeVisible();
+  for (const kind of ["approvals", "heldReports", "memoryProposals"]) {
+    expect(
+      vi.mocked(personaRpc.run).mock.calls.filter(([, action]) => action.kind === kind),
+    ).toHaveLength(1);
+  }
+  await main().getByText("Memory note: Remember the checklist").click();
+  await main().getByRole("button", { name: "Keep private" }).click();
+  await expect.element(badge).toHaveTextContent("2");
+  await expect.element(main().getByText("2 items")).toBeVisible();
+  await expect
+    .element(main().getByText("Memory note: Remember the checklist"))
+    .not.toBeInTheDocument();
+});
+
+it("retries only the failed persona read and keeps the working grant visible", async () => {
+  await using resources = new AsyncDisposableStack();
+  let attempts = 0;
+  const hub = await company(resources, {
+    feed: { needsCount: 0 },
+    answer: (action) => {
+      if (action.kind === "memoryProposals")
+        return ++attempts === 1 ? { kind: "unavailable" } : { kind: "memoryProposals", items: [] };
+      if (action.kind === "heldReports")
+        return { kind: "heldReports", autoPost: [], dutyLoop: true, items: [] };
+      return withGrant(action);
+    },
+  });
+  await hub.open("/needs");
+  const retry = main().getByRole("button", { name: "Retry persona approvals" });
+  await expect.element(retry).toBeVisible();
+  const grantRow = main().getByText("Sign off for an agent");
+  await expect.element(grantRow).toBeVisible();
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+  await expect.element(grantRow).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(
+    vi.mocked(personaRpc.run).mock.calls.filter(([, action]) => action.kind === "approvals"),
+  ).toHaveLength(1);
 });
 
 it("shows a grant's requester, pull request head, conditions and expiry", async () => {
@@ -628,7 +720,7 @@ forEachViewport("persona approvals in Needs you", async (at) => {
     value: { items: [], nextCursor: null },
     fetchedAt: "2026-12-04T10:00:00.000Z",
   });
-  await hub.publishFeed({ revision: 2 });
+  await hub.publishFeed({ revision: 2, needsCount: 2 });
   await hub.open("/needs");
   await expect.element(main().getByText("Loading…")).not.toBeInTheDocument();
   const approvals = main().getByRole("region", { name: "Persona approvals" });
