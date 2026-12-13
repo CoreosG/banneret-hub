@@ -1121,7 +1121,9 @@ export interface FakeRelay {
    * A config change of owners and sources while running: validated as at start, then the capabilities
    * document changes. Chat and health keep their owners, since their routes are fixed at start.
    */
-  readonly setOwnership: (next: Pick<FakeRelayOptions, "owners" | "sources">) => string;
+  readonly setOwnership: (
+    next: Pick<FakeRelayOptions, "owners" | "sources" | "workspacePlugins">,
+  ) => string;
   readonly publishBundle: (bundleSha: string) => void;
   /** An admin's edit of the company's skills: serves the new set and emits `bundle.changed`. */
   readonly setSkills: (skills: NonNullable<FakeRelayOptions["skills"]>) => string;
@@ -1191,10 +1193,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...source,
       check: source.check ?? { state: "unchecked" as const },
     }));
-  const ownershipProblem = (next: RelayOwners, sources: ReturnType<typeof checkedSources>) =>
+  let workspacePlugins = options.workspacePlugins;
+  const ownershipProblem = (
+    next: RelayOwners,
+    sources: ReturnType<typeof checkedSources>,
+    plugins = workspacePlugins,
+  ) =>
     spec.check("CapabilityOwners", next) ??
     sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
-    ownershipError({ owners: next, sources });
+    (plugins !== undefined ? spec.check("WorkspacePlugins", plugins) : null) ??
+    (plugins?.some(
+      (entry) =>
+        entry.background &&
+        !options.healthSources?.some((source) => source.id === entry.background?.healthSourceId),
+    )
+      ? "Unknown background health source."
+      : null) ??
+    ownershipError({ owners: next, sources, ...(plugins && { workspacePlugins: plugins }) });
   let pluginSources = checkedSources(options.sources);
   const relayIssues = (sourceId: string) =>
     pluginSources.some(
@@ -3455,17 +3470,40 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return bumpCapabilities();
   };
 
-  const setOwnership = (next: Pick<FakeRelayOptions, "owners" | "sources">) => {
+  const setOwnership = (
+    next: Pick<FakeRelayOptions, "owners" | "sources" | "workspacePlugins">,
+  ) => {
     const nextOwners = next.owners ?? owners;
     const nextSources = next.sources ? checkedSources(next.sources) : pluginSources;
+    const nextPlugins = next.workspacePlugins ?? workspacePlugins;
     const problem =
-      ownershipProblem(nextOwners, nextSources) ??
+      ownershipProblem(nextOwners, nextSources, nextPlugins) ??
+      (workspacePlugins?.some(
+        ({ mcp }) =>
+          mcp &&
+          nextSources.some((s) => s.id === mcp.sourceId) &&
+          !nextPlugins?.some((entry) => entry.mcp?.sourceId === mcp.sourceId),
+      )
+        ? "Withdraw the managed source and its entry together."
+        : null) ??
       (["chat", "health"] as const)
         .filter((fixed) => JSON.stringify(nextOwners[fixed]) !== JSON.stringify(owners[fixed]))
         .map((fixed) => `${fixed} keeps the owner it started with.`)[0];
     if (problem) throw new Error(`Invalid ownership change: ${problem}`);
+    for (const [key] of sourceTokens) {
+      const id = JSON.parse(key)[0];
+      const before = pluginSources.find((source) => source.id === id);
+      const after = nextSources.find((source) => source.id === id);
+      if (
+        !after ||
+        before?.url !== after.url ||
+        JSON.stringify(before.auth) !== JSON.stringify(after.auth)
+      )
+        sourceTokens.delete(key);
+    }
     owners = nextOwners;
     pluginSources = nextSources;
+    workspacePlugins = nextPlugins;
     return bumpCapabilities();
   };
 
@@ -4941,6 +4979,55 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         return;
       }
       const caller = authenticate(request, body);
+      const member = caller.person.admission !== "outside";
+      const available = member && featureOn("plugins");
+      const publishedPlugins = available
+        ? workspacePlugins?.flatMap(({ id, title, mcp, view, background }) => {
+            const useMcp =
+              mcp &&
+              featureOn("providerIntegrations") &&
+              (owners.chat.owner !== "external" ||
+                mcp.sourceId !== owners.chat.source ||
+                featureOn("teamChat"));
+            const useHealth =
+              background &&
+              featureOn("health") &&
+              has(caller.person, "hub.health") &&
+              owners.health.owner !== "off";
+            const useView =
+              view &&
+              (!mcp ||
+                owners.chat.owner !== "external" ||
+                mcp.sourceId !== owners.chat.source ||
+                featureOn("teamChat"));
+            return useMcp || useHealth || useView
+              ? [
+                  {
+                    id,
+                    title,
+                    ...(useMcp && { mcp }),
+                    ...(useView && { view }),
+                    ...(useHealth && { background }),
+                  },
+                ]
+              : [];
+          })
+        : [];
+      const publishedSources = !available
+        ? []
+        : pluginSources.filter(
+            (s) =>
+              !workspacePlugins?.some((p) => p.mcp?.sourceId === s.id) ||
+              publishedPlugins?.some((p) => p.mcp?.sourceId === s.id),
+          );
+      const publishedOwners = Object.fromEntries(
+        Object.entries(owners).map(([capability, owner]) => [
+          capability,
+          owner.owner === "external" && !publishedSources.some((s) => s.id === owner.source)
+            ? { owner: "off" }
+            : owner,
+        ]),
+      ) as RelayOwners;
       const etag = `"${capabilitiesVersion()}"`;
       const ifNoneMatch = headerValue(request, "If-None-Match") ?? "";
       const signedHeaders = (status: number, bytes: Uint8Array) =>
@@ -4969,8 +5056,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         {
           ...publicCapabilities(),
           ...(pauseResource ? { pauseResource: true as const } : {}),
-          owners,
-          sources: pluginSources,
+          owners: publishedOwners,
+          ...(member && { sources: publishedSources }),
+          ...(member && workspacePlugins && { workspacePlugins: publishedPlugins }),
           ...(featureLocks !== undefined && { featureSwitchLocks: true }),
           workflow: {
             ...publishedWorkflow,
@@ -5155,7 +5243,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           mcpTools: BANNERET_AGENT_TOOLS.filter(
             (name) =>
-              offersOwnedTool(owners, { name }) &&
+              offersOwnedTool(publishedOwners, { name }) &&
               chatToolOn(name) &&
               ((poolConfig?.enabled && has(caller.person, "hub.pool")) ||
                 !BANNERET_POOL_TOOLS.some((poolTool) => poolTool === name)),
@@ -8885,6 +8973,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (method === "POST") parseJson(body, "SourceTokenRequest");
       if (caller.person.admission === "outside")
         throw new RelayError("forbidden", "Outside collaborators cannot use this company server.");
+      if (method === "POST") requireFeatures("plugins", "providerIntegrations");
       if (!relayIssues(sourceId)) throw new RelayError("not_found", "No such relay-issued source.");
       const key = sourceTokenKey(sourceId, caller.machine.id);
       if (method === "DELETE") {

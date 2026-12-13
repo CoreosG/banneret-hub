@@ -60,6 +60,10 @@ export const manifestSchema = z
     description: text,
     auth: z.enum(["per-user-token", "service"]),
     capabilities: z.array(capability).min(1),
+    tools: z
+      .array(z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/))
+      .max(64)
+      .optional(),
     toolPrefix: z
       .string()
       .regex(/^[A-Za-z0-9_-]+$/)
@@ -70,6 +74,41 @@ export const manifestSchema = z
     message: "Task providers must declare atomicClaim.",
     path: ["atomicClaim"],
   });
+/** A company can approve independent tools without assigning a capability. */
+export const companyManifestSchema = manifestSchema
+  .safeExtend({
+    capabilities: z.array(capability),
+  })
+  .strict()
+  .refine(
+    (m) => m.capabilities.length > 0 || !!m.tools?.length,
+    "Declare capabilities or exact additive tools.",
+  )
+  .refine(
+    (m) =>
+      new Set(m.tools).size === (m.tools?.length ?? 0) &&
+      (m.tools ?? []).every((tool) => {
+        const prefix = m.toolPrefix ?? "";
+        return (
+          tool.startsWith(prefix) &&
+          tool !== prefix &&
+          [tool, tool.slice(prefix.length)].every((part) => {
+            if (
+              /^(?:banneret_|t3_|mcp__|delegate_task$|create_threads$)|memory_person_|tasks_release_delegated$/i.test(
+                part,
+              )
+            )
+              return false;
+            const owner = capability.options.find((key) =>
+              part.toLowerCase().startsWith(key.toLowerCase() + "_"),
+            );
+            return !owner || m.capabilities.includes(owner);
+          })
+        );
+      }),
+    "Use unique, fully prefixed tools belonging to this plugin.",
+  );
+
 const name = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const skill = z.object({ name, description: text });
 const byTask = z.object({ taskId: Id });

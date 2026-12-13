@@ -1,6 +1,7 @@
 import type { BanneretFeatureLocks } from "./banneretFeatures.ts";
 import type { CompanyMemoryPolicy, CompanyToolPolicy } from "./banneretThreadSettings.ts";
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
 
 import type { PoolCallerPolicy, PoolQueuePolicy } from "./banneretPool.ts";
 import type { LeaseReasonEntry } from "./leaseProtocol.ts";
@@ -61,6 +62,127 @@ export interface RelaySource {
   };
 }
 
+const PluginTools = Schema.Array(
+  Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,128}$/)),
+).check(Schema.isMaxLength(64));
+const Version = Schema.Int.check(Schema.isGreaterThan(0));
+export const WorkspacePlugin = Schema.Struct({
+  id: Schema.String.check(
+    Schema.isPattern(/^(?!banneret|t3-code(?:-direct)?$)[a-z0-9][a-z0-9_-]{0,47}$/),
+  ),
+  title: Schema.String.check(Schema.isPattern(/^(?=.*\S)[^\p{Cc}\u2028\u2029]{1,80}$/u)),
+  mcp: Schema.optionalKey(
+    Schema.Struct({
+      sourceId: Schema.String,
+      contractVersion: Version,
+      tools: Schema.optionalKey(PluginTools),
+      missingTools: Schema.optionalKey(PluginTools),
+      versionStatus: Schema.optionalKey(Schema.Literals(["retiring", "unsupported"])),
+      removalDate: Schema.optionalKey(Schema.String),
+      minVersion: Schema.optionalKey(Version),
+      maxVersion: Schema.optionalKey(Version),
+    }),
+  ),
+  view: Schema.optionalKey(Schema.Struct({ url: Schema.String })),
+  background: Schema.optionalKey(
+    Schema.Struct({
+      healthSourceId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,80}$/)),
+    }),
+  ),
+});
+export type WorkspacePlugin = typeof WorkspacePlugin.Type;
+
+export const workspaceViewAllowed = (url: string) => {
+  if (
+    url.length > 2048 ||
+    !/^https:\/\/[^/@\\\s?#{}]+(?:\/[^\\\s?#{}]*)?$/.test(url) ||
+    !URL.canParse(url)
+  )
+    return false;
+  const parsed = new URL(url);
+  return !parsed.username && !parsed.password && !/%7[bd]/i.test(url);
+};
+
+const validPlugins = Schema.decodeUnknownOption(
+  Schema.Array(WorkspacePlugin).check(Schema.isMaxLength(32)),
+  { onExcessProperty: "error" },
+);
+
+function versionFieldsValid(mcp: NonNullable<WorkspacePlugin["mcp"]>) {
+  const { versionStatus, removalDate, minVersion, maxVersion } = mcp;
+  if (versionStatus === "unsupported")
+    return !removalDate && !!minVersion && !!maxVersion && minVersion <= maxVersion;
+  if (minVersion || maxVersion) return false;
+  if (!versionStatus) return removalDate === undefined;
+  return (
+    !!removalDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(removalDate) &&
+    Number.isFinite(Date.parse(removalDate)) &&
+    DateTime.formatIsoDateUtc(DateTime.makeUnsafe(removalDate)) === removalDate
+  );
+}
+
+export function workspacePluginError(
+  plugins: unknown,
+  sources: readonly Pick<RelaySource, "id" | "prefix" | "provides">[],
+  owners: ElsewhereOwners,
+): string | null {
+  const parsed = validPlugins(plugins);
+  if (parsed._tag === "None") return "Invalid workspace plugin metadata.";
+  const ids = new Set<string>();
+  const used = new Set<string>();
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  if (byId.size !== sources.length) return "Duplicate source id.";
+  for (const { id, mcp, view, background } of parsed.value) {
+    if (ids.has(id) || !(mcp || view || background))
+      return "A unique plugin id and at least one part are required.";
+    ids.add(id);
+    if (view && !workspaceViewAllowed(view.url))
+      return "Use a fixed HTTPS view without credentials or parameters.";
+    if (!mcp) continue;
+    const source = byId.get(mcp.sourceId);
+    if (!source || used.has(source.id)) return "Unknown or repeated plugin source.";
+    used.add(source.id);
+    const owns = source.provides.filter((key) => {
+      const owner = owners[key];
+      return owner?.owner === "external" && owner.source === source.id;
+    });
+    const names = mcp.tools ?? [];
+    const missing = mcp.missingTools;
+    if (!versionFieldsValid(mcp)) return "Invalid version findings.";
+    if (
+      missing &&
+      (!missing.length ||
+        new Set(missing).size !== missing.length ||
+        missing.some((name) => !names.includes(name)))
+    )
+      return "Only missing declared tools may be reported.";
+    if (!owns.length && (source.provides.length || !names.length))
+      return "Additive plugins need tools and empty provides.";
+    if (new Set(names).size !== names.length) return "Duplicate plugin tool.";
+    const prefix = source.prefix ?? "";
+    for (const name of names) {
+      if (!name.startsWith(prefix) || name === prefix) return "Use the complete tool prefix.";
+      for (const part of [name, name.slice(prefix.length)]) {
+        if (
+          /^(?:banneret_|t3_|mcp__|delegate_task$|create_threads$)|memory_person_|tasks_release_delegated$/i.test(
+            part,
+          )
+        )
+          return "Reserved plugin tool.";
+        const capability = Object.keys(capabilityName).find((key) =>
+          part.toLowerCase().startsWith(key.toLowerCase() + "_"),
+        );
+        if (capability && !owns.some((key) => key === capability))
+          return "Tool belongs to another capability.";
+      }
+    }
+  }
+  return sources.some((source) => !source.provides.length && !used.has(source.id))
+    ? "Empty provides requires an additive plugin."
+    : null;
+}
+
 /** One reason a person may pick when releasing a task (relay-v1 `ReleaseReasonEntry`). */
 export type RelayReleaseReason = LeaseReasonEntry;
 
@@ -82,6 +204,7 @@ export interface RelayWorkflow {
 /** Fields on the enrolled capabilities response. Older relays omit `owners` and `sources`. */
 export interface RelayOwnershipFields {
   owners?: RelayOwners;
+  workspacePlugins?: readonly WorkspacePlugin[];
   sources?: readonly RelaySource[];
   workflow?: RelayWorkflow;
   pool?: PoolCallerPolicy;
