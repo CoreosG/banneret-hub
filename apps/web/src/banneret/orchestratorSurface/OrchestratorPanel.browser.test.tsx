@@ -147,7 +147,7 @@ it("expands an open item, reads it in full, and answers with the recommended opt
   await expect
     .poll(() => acted.at(-1))
     .toEqual({ id: ID1, action: "answer", option: "o2", revision: 2 });
-  await expect.element(page.getByText("Closed · 1")).toBeVisible();
+  await expect.element(page.getByText("Closed items · 1")).toBeVisible();
 });
 
 it("resolves an item answered in the chat's Needs you strip in the panel too", async () => {
@@ -163,7 +163,7 @@ it("resolves an item answered in the chat's Needs you strip in the panel too", a
   await chat.getByRole("button", { name: "Answer", exact: true }).click();
   await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID1, action: "answer" });
   await expect.element(chat.getByTestId("needs-you-strip")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Closed · 1")).toBeVisible();
+  await expect.element(page.getByText("Closed items · 1")).toBeVisible();
 });
 
 it("refuses a decision on an item that changed, reloads it and says so", async () => {
@@ -212,7 +212,7 @@ it("keeps Decide later open and moves a dismissed item to Closed", async () => {
   await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID2, action: "decideLater" });
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID2, action: "dismiss" });
-  await expect.element(page.getByText("Closed · 1")).toBeVisible();
+  await expect.element(page.getByText("Closed items · 1")).toBeVisible();
 });
 
 it("keeps the stopped audit from Default out of company work and its stuck count", async () => {
@@ -366,7 +366,26 @@ it("reads open items first and closed ones only when that group is opened", asyn
   await using _screen = await mount();
   await expect.element(page.getByRole("button", { name: /The retry test fails/ })).toBeVisible();
   expect(listed).toEqual(["open"]);
-  await page.getByText("Closed", { exact: true }).click();
+  await page.getByText("Closed items", { exact: true }).click();
   await expect.element(page.getByRole("button", { name: /Old question/ })).toBeVisible();
   expect(listed).toEqual(["open", "closed"]);
+});
+
+it("finds history after reopening with only closed items and refreshes it on demand", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const { listed, store } = setUp({
+    items: [item({ id: ID2, title: "Old question", status: "dismissed", updated: false })],
+  });
+  await using screen = await mount();
+  await expect.element(screen.getByTestId("work-empty")).toBeVisible();
+  await expect.poll(() => listed.slice()).toEqual(["open"]);
+  await page.getByText("Closed items", { exact: true }).click();
+  await expect.element(page.getByRole("button", { name: /Old question/ })).toBeVisible();
+  expect(listed).toEqual(["open", "closed"]);
+  await page.getByText("Closed items · 1").click();
+  store.clear();
+  await page.getByText("Closed items · 1").click();
+  await expect.element(page.getByText("No closed items yet.")).toBeVisible();
+  expect(listed).toEqual(["open", "closed", "closed"]);
 });

@@ -47,12 +47,19 @@ const STALE_MESSAGE = "It was updated. Review it again.";
 const codeOf = (error: unknown) => (error as { code?: string } | null)?.code;
 
 interface Slot {
+  readonly openState: "loading" | "ready" | "error";
   readonly open: ReadonlyArray<OpenItemSummary>;
   readonly closed: ReadonlyArray<OpenItemSummary>;
-  readonly closedLoaded: boolean;
+  readonly closedState: "idle" | "loading" | "ready" | "error";
   readonly details: Readonly<Record<string, OpenItem>>;
 }
-const EMPTY: Slot = { open: [], closed: [], closedLoaded: false, details: {} };
+const EMPTY: Slot = {
+  openState: "loading",
+  open: [],
+  closed: [],
+  closedState: "idle",
+  details: {},
+};
 const useSlots = create<{ slots: Readonly<Record<string, Slot>> }>(() => ({ slots: {} }));
 const keyOf = (environmentId: string, workspaceId: string) =>
   `${environmentId}\u0000${workspaceId}`;
@@ -76,17 +83,20 @@ function place(slot: Slot, next: OpenItem): Slot {
 async function refresh(environmentId: string, workspaceId: string) {
   try {
     const open = await client().list(environmentId, workspaceId, "open");
-    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, open }));
+    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, open, openState: "ready" }));
   } catch {
-    // A failed read keeps what is shown; the next read retries.
+    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, openState: "error" }));
   }
 }
 async function loadClosed(environmentId: string, workspaceId: string) {
+  const key = keyOf(environmentId, workspaceId);
+  if (useSlots.getState().slots[key]?.closedState === "loading") return;
+  change(key, (slot) => ({ ...slot, closedState: "loading" }));
   try {
     const closed = await client().list(environmentId, workspaceId, "closed");
-    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, closed, closedLoaded: true }));
+    change(key, (slot) => ({ ...slot, closed, closedState: "ready" }));
   } catch {
-    // The group stays as it was; opening it again retries.
+    change(key, (slot) => ({ ...slot, closedState: "error" }));
   }
 }
 
@@ -148,8 +158,9 @@ export function useOpenItems(environmentId: string, workspaceId: string) {
   };
   return {
     items: slot.open,
+    openState: slot.openState,
     closed: slot.closed,
-    closedLoaded: slot.closedLoaded,
+    closedState: slot.closedState,
     details: slot.details,
     open,
     act,
