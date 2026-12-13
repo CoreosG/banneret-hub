@@ -2,6 +2,7 @@
 // Launches a packaged desktop app against a seeded T3 home, opens a thread, and checks its
 // messages render. Release jobs run it so a build whose backend or bundle cannot start fails
 // before it is published.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -88,6 +89,18 @@ try {
       // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
       env: {
         ...process.env,
+        // A check launched from another Electron app may inherit Node mode.
+        ELECTRON_RUN_AS_NODE: undefined,
+        // On Windows the single-instance lock and renderer storage follow APPDATA,
+        // separately from the backend database. Never use the installed app's profile.
+        ...(HostProcess.Platform.defaultValue() === "win32"
+          ? {
+              APPDATA: NodePath.join(home, "Roaming"),
+              LOCALAPPDATA: NodePath.join(home, "Local"),
+              USERPROFILE: home,
+              HOME: home,
+            }
+          : {}),
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
         BANNERET_HOME: t3Home,

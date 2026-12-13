@@ -141,6 +141,20 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
   }
 }
 
+export function windowsCacheEntries<T extends { file: string; size: number }>(
+  candidates: readonly T[],
+  cli: string,
+  server: string,
+): T[] {
+  const required = (file: string) => Number(file === cli || file === server);
+  return candidates
+    .toSorted(
+      (a, b) =>
+        required(b.file) - required(a.file) || b.size - a.size || a.file.localeCompare(b.file),
+    )
+    .slice(0, 8);
+}
+
 export async function generatePreparedServerCache(resourcesInput: string): Promise<void> {
   const resources = NodeFS.realpathSync(resourcesInput);
   const prepared = NodePath.join(resources, "server-compile-cache");
@@ -164,14 +178,23 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
-  const entries = files
+  const candidates = files
     .filter((file) => file.endsWith(".mjs"))
     .flatMap((file) => {
       const key = cacheKey(active, NodePath.join(dist, file));
-      if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
-      NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-      return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
+      const source = NodePath.join(active, key);
+      if (!NodeFS.existsSync(source)) return [];
+      return [{ file, key, source, size: NodeFS.statSync(source).size }];
     });
+  // Every loose file costs a Windows installer operation. Keep the two entry points
+  // and the largest dependencies within the 80-file payload budget. Other modules
+  // are still bundled and Node caches them locally on first use.
+  const selected =
+    process.platform === "win32" ? windowsCacheEntries(candidates, cli, server) : candidates;
+  const entries = selected.map(({ file, key, source }) => {
+    NodeFS.copyFileSync(source, NodePath.join(prepared, key));
+    return { module: `${archive}/apps/server/dist/${file}`, file: key };
+  });
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))
     throw new Error("Packaged engine cache key format is unsupported");
   NodeFS.writeFileSync(

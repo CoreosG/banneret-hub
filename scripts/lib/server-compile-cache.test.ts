@@ -4,7 +4,29 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
-import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
+import { cacheKey, seedPreparedCache, windowsCacheEntries } from "./server-compile-cache.ts";
+
+it("keeps both Windows entry points even when all dependency chunks are larger", () => {
+  const chunks = Array.from({ length: 68 }, (_, index) => ({
+    file: `chunk-${index}`,
+    size: index + 10,
+  }));
+  const entries = windowsCacheEntries(
+    [...chunks, { file: "cli", size: 1 }, { file: "server", size: 2 }],
+    "cli",
+    "server",
+  );
+  expect(entries.map(({ file }) => file)).toEqual([
+    "server",
+    "cli",
+    "chunk-67",
+    "chunk-66",
+    "chunk-65",
+    "chunk-64",
+    "chunk-63",
+    "chunk-62",
+  ]);
+});
 
 it.each([
   { platform: "linux", hostArch: "x64", arch: 3, reason: "unexecutable target linux/arm64" },
