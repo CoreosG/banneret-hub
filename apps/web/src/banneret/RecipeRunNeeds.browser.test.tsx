@@ -94,6 +94,21 @@ it.each([
   },
 );
 
+it("lets a failed recipe check recover without leaving the inbox", async () => {
+  calls.runs = [];
+  calls.reads = [];
+  const delayed = Promise.withResolvers<readonly never[]>();
+  calls.next = delayed.promise;
+  await using screen = await render(<RecipeRunNeeds target={target} />);
+  await expect.element(screen.getByText("Checking recipes…")).toBeVisible();
+  delayed.reject(new Error("Offline"));
+  const retry = screen.getByRole("button", { name: "Retry recipe check" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+  expect(calls.reads).toHaveLength(2);
+});
+
 it("asks 'Run <recipe>?' with the invocation quoted, and Run or Skip answers it", async () => {
   calls.decisions = [];
   calls.runs = [

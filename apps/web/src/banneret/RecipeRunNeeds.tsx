@@ -8,12 +8,30 @@ import { RecipeDraft } from "./chat/RecipeDraft";
 import { usePendingRecipes } from "./chat/pendingRecipes";
 import { decideKept } from "./chat/recipes";
 import type { RelayTarget } from "./enrolmentStore";
+import { QuietLine } from "./ui/QuietLine";
 import { Section } from "./ui/Section";
 
 export function RecipeRunNeeds({ target }: { target: RelayTarget }) {
   const [error, setError] = useState("");
   const read = usePendingRecipes(target);
-  const pending = read.error ? [] : (read.value ?? []);
+  if (read.error)
+    return (
+      <QuietLine
+        fact="Could not check pending recipes."
+        action={
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label="Retry recipe check"
+            onClick={read.refresh}
+          >
+            Retry
+          </Button>
+        }
+      />
+    );
+  if (read.value === undefined) return <QuietLine fact="Checking recipes…" />;
+  const pending = read.value;
   const runs = pending.filter((run) => run.state === "awaiting_ok");
   const drafts = pending.filter((run) => run.state === "kept");
   async function decide(run: BanneretRecipeRun, decision: "run" | "skip") {

@@ -107,6 +107,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
     workflowQuestions,
     count,
     recipeCount,
+    recipeTarget,
     pendingCards,
     personaApprovals,
     personaCount,
@@ -191,7 +192,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
           <LocalWorktreeNeeds />
           <MovedTaskNeeds />
           {projectStatuses}
-          <RecipeRunNeeds key={relayKey(target)} target={target} />
+          {recipeTarget && <RecipeRunNeeds key={relayKey(recipeTarget)} target={recipeTarget} />}
         </>
         <QuietLine fact={`${workspace.name} does not offer Needs you.`} />
       </FeedFrame>
@@ -234,7 +235,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
             <LocalWorktreeNeeds />
             <MovedTaskNeeds />
             {projectStatuses}
-            <RecipeRunNeeds key={relayKey(target)} target={target} />
+            {recipeTarget && <RecipeRunNeeds key={relayKey(recipeTarget)} target={recipeTarget} />}
           </>
         )}
       </div>

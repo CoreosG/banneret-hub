@@ -2,8 +2,8 @@ import { usePersonaApprovals } from "./personas/PersonaApprovals";
 import { offersSection } from "./relayFeed.logic";
 import { usePendingWorkflow } from "./WorkflowReview";
 import { useBoardStatusProblems } from "./ProjectStatusNotice";
-import { useMovedTaskCount } from "./MovedTaskNeeds";
-import { useWorktreeCount } from "./WorktreeNeeds";
+import { useMovedTaskSummary } from "./MovedTaskNeeds";
+import { useWorktreeSummary } from "./WorktreeNeeds";
 import { useHeldCallCount } from "./CallApprovals";
 import { usePendingRecipes } from "./chat/pendingRecipes";
 import { recipesOffered } from "./chat/recipes";
@@ -20,8 +20,8 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
   const visible = showsPage("/needs", workspaceId);
   const workflowPending = usePendingWorkflow(visible) !== null;
-  const worktreeCount = useWorktreeCount(visible);
-  const scheduleCount = useMovedTaskCount(visible);
+  const worktrees = useWorktreeSummary(visible);
+  const schedules = useMovedTaskSummary(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
   const personaApprovals = usePersonaApprovals(
     active && offersSection(active.feed, "needs") ? active : null,
@@ -45,6 +45,24 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const recipeTarget = active && recipesOffered(active.feed.chatFlags ?? []) ? active.target : null;
   const recipes = usePendingRecipes(recipeTarget);
   const recipeCount = recipes.value?.length ?? 0;
+  const worktreeCount = worktrees.count;
+  const scheduleCount = schedules.count;
+  const failures = [
+    ...(worktrees.failed ? ["worktrees"] : []),
+    ...(schedules.failed ? ["schedules"] : []),
+    ...(recipes.error ? ["recipes"] : []),
+    ...(personaApprovals.retry ? ["persona approvals"] : []),
+  ];
+  const checking =
+    worktrees.checking ||
+    schedules.checking ||
+    personaApprovals.checking ||
+    (recipeTarget && recipes.value === undefined);
+  const checkNotice = failures.length
+    ? "Could not check all " + new Intl.ListFormat("en").format(failures) + "."
+    : checking
+      ? "Checking inbox…"
+      : null;
   const waiting =
     held +
     personaCount +
@@ -56,6 +74,8 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
     pendingCards.length;
   return {
     held,
+    checkNotice,
+    recipeTarget,
     personaApprovals,
     personaCount,
     workflowQuestions,
