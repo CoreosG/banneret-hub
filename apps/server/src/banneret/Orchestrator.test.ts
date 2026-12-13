@@ -61,7 +61,7 @@ import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { everyToolAsks } from "./safeguards.testkit.ts";
 
 const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
-  selectOrchestrator(input, asker, session, expectedHolder);
+  selectOrchestrator(input, asker ?? "person", session, expectedHolder);
 
 it.effect(
   "routes a confirmed claim once through the project, the main or a new scratch main",

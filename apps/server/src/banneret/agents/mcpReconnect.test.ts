@@ -82,15 +82,20 @@ it.live(
           }),
         );
         const { dbPath } = Context.get(config, ServerConfig.ServerConfig);
-        const orchestration = ProviderReplayHarness.layerWithRegistry(
-          { name: "mcp-reconnect" },
-          ProviderAdapterRegistry.layerFromAdapters([]),
-          {
-            databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
-              Layer.provide(NodeServices.layer),
+        const orchestration = Layer.unwrap(
+          Effect.map(McpSessionRegistry.McpSessionRegistry, (registry) =>
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "mcp-reconnect" },
+              ProviderAdapterRegistry.layerFromAdapters([]),
+              {
+                databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
+                  Layer.provide(NodeServices.layer),
+                ),
+                runEffectWorker: false,
+                mcpRegistryLayer: Layer.succeed(McpSessionRegistry.McpSessionRegistry, registry),
+              },
             ),
-            runEffectWorker: false,
-          },
+          ),
         );
         const routes = McpHttpServer.layerMcpTransport(
           McpHttpServer.toolkitRegistration(

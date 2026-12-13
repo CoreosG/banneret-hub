@@ -99,7 +99,8 @@ it.effect(
         });
       }).pipe(
         Effect.provide(
-          Threads.layerWithLegacyImporter.pipe(
+          // The replay runtime already built this layer with a no-op restore.
+          Layer.fresh(Threads.layerWithLegacyImporter).pipe(
             Layer.provide(
               Layer.mergeAll(
                 Layer.mock(ThreadWorktreeRestore)({ restore: () => restore }),

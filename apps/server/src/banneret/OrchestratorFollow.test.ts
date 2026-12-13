@@ -60,7 +60,7 @@ import * as Workspaces from "./Workspaces.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 
 const selection: typeof selectOrchestrator = (input, asker, session, expectedHolder) =>
-  selectOrchestrator(input, asker, session, expectedHolder);
+  selectOrchestrator(input, asker ?? "person", session, expectedHolder);
 
 const repo = ProjectId.make("repo");
 const scratch = ProjectId.make("scratch");

@@ -186,6 +186,8 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
+  /** Share the transport registry with the runtime in lifecycle integration tests. */
+  readonly mcpRegistryLayer?: typeof McpSessionRegistryTestkit.layer;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
     MigrationError | PlatformError.PlatformError | SqlError
@@ -400,7 +402,7 @@ export function layerWithRegistry<Error>(
           options.providerInstances ?? { getInstance: () => Effect.undefined },
         ),
         layerMcpProviderSessions,
-        McpSessionRegistryTestkit.layer,
+        options.mcpRegistryLayer ?? McpSessionRegistryTestkit.layer,
         layerServerSettings,
         layerServerConfig,
       ),
