@@ -71,6 +71,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
@@ -938,6 +939,11 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const expired = useDeadlinePassed(
+    task.schedule.type === "once" && task.nextRunAt === null && task.lastRunStatus !== "running"
+      ? Date.parse(task.schedule.runAt)
+      : null,
+  );
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -1017,12 +1023,18 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          <Switch
-            checked={task.enabled}
-            disabled={busy || !canOperate}
-            aria-label={gt`Enable ${{ title: task.title }}`}
-            onCheckedChange={() => void act("toggle")}
-          />
+          {expired ? (
+            <Button size="sm" variant="outline" disabled={busy || !canOperate} onClick={onEdit}>
+              <T>Edit</T>
+            </Button>
+          ) : (
+            <Switch
+              checked={task.enabled}
+              disabled={busy || !canOperate}
+              aria-label={gt`Enable ${{ title: task.title }}`}
+              onCheckedChange={() => void act("toggle")}
+            />
+          )}
           <Menu>
             <MenuTrigger
               render={
@@ -1407,6 +1419,7 @@ function ScheduledTaskEditorDialog({
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const popup = useRef<HTMLDivElement>(null);
   return (
     <Dialog
       open
@@ -1417,7 +1430,18 @@ function ScheduledTaskEditorDialog({
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
-      <DialogPopup className="max-w-xl">
+      <DialogPopup
+        className="max-w-xl"
+        ref={popup}
+        initialFocus={(openType) => {
+          const date = popup.current?.querySelector<HTMLInputElement>(
+            '#scheduled-task-run-at[aria-invalid="true"]',
+          );
+          if (!date) return true;
+          date.scrollIntoView({ block: "center" });
+          return openType === "touch" ? popup.current : date;
+        }}
+      >
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
@@ -1692,6 +1716,11 @@ function ScheduledTaskEditorForm({
   );
 
   const firstInstance = instanceEntries[0];
+  // Preserve the saved instant through daylight-saving overlaps, just as submit does.
+  const once = draft.scheduleMode === "once" ? scheduleFromDraft(draft) : null;
+  const needsFutureTime = useDeadlinePassed(
+    draft.enabled && once?.type === "once" ? Date.parse(once.runAt) : null,
+  );
   const draftSelection = draft.modelSelection;
   const activeSelection =
     draftSelection &&
@@ -2360,13 +2389,15 @@ function ScheduledTaskEditorForm({
                 ) : null}
               </div>
             ) : draft.scheduleMode === "once" ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Label htmlFor="scheduled-task-run-at">
                   <T context="a date and time">Run on</T>
                 </Label>
                 <Input
                   type="datetime-local"
                   id="scheduled-task-run-at"
+                  aria-invalid={needsFutureTime}
+                  aria-describedby={needsFutureTime ? "scheduled-task-run-at-error" : undefined}
                   nativeInput
                   className="w-56"
                   value={draft.runAt}
@@ -2374,6 +2405,12 @@ function ScheduledTaskEditorForm({
                     setDraft((current) => ({ ...current, runAt: event.target.value }))
                   }
                 />
+                {needsFutureTime ? (
+                  <p
+                    id="scheduled-task-run-at-error"
+                    className="basis-full text-xs text-destructive"
+                  >{gt`Choose a valid date and time in the future.`}</p>
+                ) : null}
               </div>
             ) : draft.scheduleMode === "fixed" ? (
               <div className="flex flex-wrap items-center gap-3">
@@ -2511,6 +2548,7 @@ function ScheduledTaskEditorForm({
             !connected ||
             !tasksQuery.data ||
             automaticBaseRefLoading ||
+            needsFutureTime ||
             (draft.enabled && draft.scheduleMode === "webhook" && webhookDenial !== undefined)
           }
           onClick={() => void submit()}
