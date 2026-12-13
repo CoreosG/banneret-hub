@@ -139,11 +139,14 @@ function post(url: string, file: File, onProgress: (loaded: number) => void): Pr
         : reject(failure(xhr.responseText || `HTTP ${xhr.status}`, "failed")),
     );
     xhr.addEventListener("error", () => reject(failure("The upload connection failed.", "failed")));
+    xhr.addEventListener("abort", () => reject(failure("The upload was interrupted.", "failed")));
     xhr.send(file);
   });
 }
 
 export interface UploadReport {
+  readonly createdFolders: number;
+  readonly existingFolders: number;
   readonly uploaded: number;
   readonly skipped: number;
   readonly failed: ReadonlyArray<{ readonly relativePath: string; readonly message: string }>;
@@ -166,24 +169,31 @@ export async function uploadFiles(options: {
 }): Promise<UploadReport> {
   const { environmentId, cwd, targetDirectory, workspace } = options;
   const totalBytes = options.files.reduce((sum, { file }) => sum + file.size, 0);
-  const loadedByFile = new Map<string, number>();
-  const report = () =>
-    options.onProgress(
-      [...loadedByFile.values()].reduce((sum, value) => sum + value, 0),
-      totalBytes,
-    );
+  let loadedBytes = 0;
+  let createdFolders = 0;
+  let existingFolders = 0;
   let choice: Promise<ConflictChoice | null> | null = null;
   let uploaded = 0;
   let skipped = 0;
   const failed: { relativePath: string; message: string }[] = [];
 
   for (const directory of options.directories ?? []) {
-    await runWorkspaceFilesCommand(
-      "makeDirectory",
-      environmentId,
-      { cwd, relativePath: joinWorkspacePath(targetDirectory, directory) },
-      workspace,
-    ).catch(() => undefined);
+    try {
+      await runWorkspaceFilesCommand(
+        "makeDirectory",
+        environmentId,
+        { cwd, relativePath: joinWorkspacePath(targetDirectory, directory) },
+        workspace,
+      );
+      createdFolders += 1;
+    } catch (error) {
+      if (isExistsFailure(error)) existingFolders += 1;
+      else
+        failed.push({
+          relativePath: directory,
+          message: error instanceof Error ? error.message : String(error),
+        });
+    }
   }
 
   const uploadOne = async ({ relativePath, file }: DroppedFile) => {
@@ -221,12 +231,15 @@ export async function uploadFiles(options: {
         }
       }
     }
-    await post(absoluteUrl(environmentId, signed.relativeUrl), file, (loaded) => {
-      loadedByFile.set(relativePath, loaded);
-      report();
-    });
-    loadedByFile.set(relativePath, file.size);
-    report();
+    // Two files can share a relative path. Count each transfer independently.
+    let previous = 0;
+    const progress = (loaded: number) => {
+      loadedBytes += loaded - previous;
+      previous = loaded;
+      options.onProgress(loadedBytes, totalBytes);
+    };
+    await post(absoluteUrl(environmentId, signed.relativeUrl), file, progress);
+    progress(file.size);
     uploaded += 1;
   };
 
@@ -244,7 +257,7 @@ export async function uploadFiles(options: {
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
-  return { uploaded, skipped, failed };
+  return { uploaded, skipped, failed, createdFolders, existingFolders };
 }
 
 interface SaveFilePickerWindow {

@@ -109,12 +109,19 @@ export function useFileOps({
     targetDirectory: string,
     collect: () => Promise<{ files: DroppedFile[]; directories: string[] }>,
   ) => {
-    const { files, directories } = await collect();
+    let entries: Awaited<ReturnType<typeof collect>>;
+    try {
+      entries = await collect();
+    } catch (error) {
+      reportError("Could not read the dropped items", error);
+      return;
+    }
+    const { files, directories } = entries;
     if (files.length === 0 && directories.length === 0) return;
     const where = targetDirectory || "the workspace root";
     const toastId = toastManager.add({
       type: "loading",
-      title: `Uploading ${plural(files.length, "file")} to ${where}`,
+      title: `Uploading ${files.length ? plural(files.length, "file") : plural(directories.length, "folder")} to ${where}`,
       timeout: 0,
     });
     try {
@@ -132,25 +139,36 @@ export function useFileOps({
           }),
       });
       toastManager.close(toastId);
-      if (result.failed.length > 0) {
+      const { uploaded, skipped, failed, createdFolders, existingFolders } = result;
+      const done = [
+        uploaded && `Uploaded ${plural(uploaded, "file")}`,
+        createdFolders && `Created ${plural(createdFolders, "folder")}`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const skippedFiles = skipped ? `Skipped ${plural(skipped, "existing file")}` : "";
+      if (failed.length) {
         toastManager.add({
           type: "error",
-          title: `${plural(result.failed.length, "upload")} failed`,
-          description: result.failed
-            .slice(0, 3)
-            .map((failure) => `${failure.relativePath}: ${failure.message}`)
-            .join("\n"),
+          title: `${plural(failed.length, "upload")} failed`,
+          description: [
+            done,
+            skippedFiles,
+            ...failed.slice(0, 3).map((item) => `${item.relativePath}: ${item.message}`),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         });
-      } else if (result.uploaded === 0) {
+      } else if (done) {
         toastManager.add({
-          type: "info",
-          title: `Nothing uploaded: ${plural(result.skipped, "file")} already existed`,
+          type: "success",
+          title: done,
+          ...(skippedFiles ? { description: skippedFiles } : {}),
         });
       } else {
         toastManager.add({
-          type: "success",
-          title: `Uploaded ${plural(result.uploaded, "file")}`,
-          ...(result.skipped > 0 ? { description: `Skipped ${result.skipped} existing` } : {}),
+          type: "info",
+          title: skippedFiles || `${plural(existingFolders, "folder")} already existed`,
         });
       }
     } catch (error) {
@@ -365,7 +383,7 @@ export function useFileOps({
         setDropDirectory(null);
         dropPointRef.current = { x: event.clientX, y: event.clientY };
         const target = dropDirectoryOf(itemPathFromEvent(event));
-        void runUpload(target, takeDroppedEntries(event.dataTransfer));
+        void runUpload(target, () => takeDroppedEntries(event.dataTransfer)());
       },
     },
   };

@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileDownload } from "../components/files/useFileDownload";
+import { uploadFiles } from "../components/files/workspaceFileTransfers";
 import { useFileOps } from "../components/files/useWorkspaceFileOperations";
 import { render } from "../../test/render";
 import { saveThroughTransfer, workspaceRelativePath } from "./fileDownload";
@@ -292,4 +293,25 @@ describe("workspaceRelativePath", () => {
     expect(workspaceRelativePath(CWD, "/home/me/repository/a.ts")).toBeNull();
     expect(workspaceRelativePath("C:\\work\\repo", "C:\\work\\repo\\src\\a.ts")).toBe("src/a.ts");
   });
+});
+
+it("reports a refused folder even if the drop contains no files", async () => {
+  reset({ transfer: false });
+  try {
+    const report = await uploadFiles({
+      environmentId: ENVIRONMENT,
+      cwd: CWD,
+      workspace: undefined,
+      targetDirectory: "",
+      files: [],
+      directories: ["empty"],
+      chooseConflict: async () => null,
+      onProgress: () => {},
+    });
+    expect(report.failed).toEqual([
+      { relativePath: "empty", message: "Workspace file transfer is off in this workspace." },
+    ]);
+  } finally {
+    reset();
+  }
 });

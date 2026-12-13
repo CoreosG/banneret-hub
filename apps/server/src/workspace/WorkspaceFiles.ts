@@ -161,7 +161,14 @@ const makeDirectory = Effect.fn("WorkspaceFiles.makeDirectory")(function* (
 ) {
   const entry = yield* resolveEntry(input.cwd, input.relativePath);
   yield* checkLocal(entry.absolutePath);
-  if (yield* Effect.promise(() => lstatOrNull(entry.absolutePath))) {
+  const existing = yield* Effect.promise(() => lstatOrNull(entry.absolutePath));
+  if (existing) {
+    if (!existing.isDirectory()) {
+      return yield* filesError(
+        "invalid",
+        `Cannot create folder '${input.relativePath}'. The name is already used by another item.`,
+      );
+    }
     return yield* filesError("exists", `'${input.relativePath}' already exists.`);
   }
   yield* io(`Cannot create folder '${input.relativePath}'.`, () =>
