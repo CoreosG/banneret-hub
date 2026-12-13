@@ -18,6 +18,7 @@ import {
   rebrandText,
   titleServerEntry,
 } from "./brand.mjs";
+import { defineConfig } from "./webVite.mjs";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
 const read = (file: string) => NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8");
@@ -29,6 +30,21 @@ const trackedSources = (...paths: string[]) =>
     .split("\n")
     .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
     .filter((file) => !/\.test\.|\/test\/|testUtils|testkit|__tests__/.test(file));
+
+it("brands each preview worker while keeping the app's worker plugins", () => {
+  const fonts = { name: "fonts" };
+  const config = defineConfig(() => ({
+    worker: { format: "es", plugins: () => [fonts] },
+  }))({ command: "build", mode: "production" });
+  const workers = config.worker;
+  expect(workers?.format).toBe("es");
+  const plugins = workers?.plugins?.();
+  expect(plugins).toEqual([
+    expect.objectContaining({ name: "banneret:brand", enforce: "pre" }),
+    fonts,
+  ]);
+  expect(workers?.plugins?.()[0]).not.toBe(plugins?.[0]);
+});
 
 it("ships Banneret identity in the desktop SSH templates and release defaults", () => {
   const transform = (file: string) => rebrandSource(read(file), NodePath.join(repoRoot, file));
