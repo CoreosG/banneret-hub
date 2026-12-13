@@ -950,6 +950,23 @@ describe("Enterprise Today and Needs you", () => {
     expect(router.state.location.pathname).toBe("/local/th_1");
   });
 
+  it("keeps the full inbox reachable when Today has no company requests", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    server.today = {
+      ...server.today!,
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: [] } },
+    };
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    const router = createFeedRouter("/today");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByText("No company requests right now.")).toBeVisible();
+    await screen.getByRole("link", { name: "Open inbox" }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/needs"));
+  });
+
   it("uses the same count in the sidebar and Today when only held calls need attention", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

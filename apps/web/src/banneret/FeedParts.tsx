@@ -100,7 +100,7 @@ export function FeedStatus(props: {
   return (
     <div
       role="status"
-      className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-xs"
+      className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs"
       {...toneProps(failed ? "warn" : "muted", "tint", "edge")}
     >
       <Icon
@@ -108,7 +108,7 @@ export function FeedStatus(props: {
         className="size-3.5 shrink-0"
         {...toneProps(failed ? "warn" : "muted", "fg")}
       />
-      <span className="min-w-0">
+      <span className="min-w-0 flex-[1_1_9rem] break-words">
         {away ? (
           <>
             {props.problem?.message ??

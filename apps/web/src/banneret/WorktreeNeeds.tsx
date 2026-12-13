@@ -17,6 +17,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useActiveFeature, useActiveWorkspaceId } from "./featuresStore";
+import { InboxCheck } from "./ui/InboxCheck";
 
 const needsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:worktree-needs",
@@ -175,26 +176,45 @@ export function WorktreeNeedCard(props: {
   );
 }
 
+function readWorktreeNeeds(environmentId: EnvironmentId, workspaceId: string) {
+  return worktreeRpc.needs(environmentId, workspaceId).catch(() => null);
+}
+
 function MachineWorktreeNeeds(props: {
   readonly workspaceId: string;
   readonly environmentId: EnvironmentId;
   readonly machine: string | null;
 }) {
   const { environmentId, workspaceId } = props;
-  const [items, setItems] = useState<ReadonlyArray<KeptWorktree>>([]);
+  // Only an answered, empty list can let the inbox show its all-clear.
+  const [items, setItems] = useState<ReadonlyArray<KeptWorktree> | null>();
   const show = (reply: ReadonlyArray<KeptWorktree> | null) => {
     if (reply !== null) setItems(reply);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine when its cards open
   useEffect(() => {
     let current = true;
-    void worktreeRpc.needs(environmentId, workspaceId).then((reply) => {
-      if (current && reply !== null) setItems(reply);
+    void readWorktreeNeeds(environmentId, workspaceId).then((reply) => {
+      if (current) setItems(reply);
     });
     return () => {
       current = false;
     };
   }, [environmentId, workspaceId]);
+  const machine = props.machine ?? "a connected machine";
+  if (items === undefined) return <InboxCheck machine={machine} subject="worktrees" />;
+  if (items === null) {
+    return (
+      <InboxCheck
+        machine={machine}
+        subject="worktrees"
+        retry={() => {
+          setItems(undefined);
+          void readWorktreeNeeds(environmentId, workspaceId).then(setItems);
+        }}
+      />
+    );
+  }
   return items.map((item) => (
     <WorktreeNeedCard
       key={item.path}
@@ -203,7 +223,7 @@ function MachineWorktreeNeeds(props: {
       resolve={(action) =>
         worktreeRpc.resolve(environmentId, item, action).catch((error: unknown) => {
           // The worktree may have changed: read it again so the next decision sees it.
-          void worktreeRpc.needs(environmentId, workspaceId).then(show);
+          void readWorktreeNeeds(environmentId, workspaceId).then(show);
           throw error;
         })
       }
