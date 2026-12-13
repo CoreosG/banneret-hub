@@ -34,18 +34,18 @@ export function useOpenPluginView({ environmentId, relayOrigin }: RelayTarget, s
         environmentId: scope.environmentId,
         input: { relayOrigin: scope.relayOrigin, id, url },
       });
-      if (active.current !== scope) return;
-      const api = readLocalApi();
-      if (!api || allowed._tag !== "Success" || allowed.value !== url) {
-        setError(true);
-        return;
+      if (active.current === scope) {
+        const api = readLocalApi();
+        if (api && allowed._tag === "Success" && allowed.value === url) {
+          await api.shell.openExternal(url);
+        } else {
+          setError(true);
+        }
       }
-      await api.shell.openExternal(url);
     } catch {
       if (active.current === scope) setError(true);
-    } finally {
-      scope.pending = false;
     }
+    scope.pending = false;
   }
   return { open, error };
 }

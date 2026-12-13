@@ -149,41 +149,40 @@ function Plugins({
           setReview(checked.value);
           setConfirmRemove(null);
         } else showProblem(Cause.squash(checked.cause));
-        return;
-      }
-      const result = source
-        ? await runAtomCommand(appAtomRegistry, remove, {
-            environmentId,
-            input: { workspaceId, source },
-          })
-        : await runAtomCommand(appAtomRegistry, add, {
-            environmentId,
-            input: {
-              ...link,
-              reviewId: review?.reviewId,
-              token: Redacted.make(token.current?.value ?? ""),
-            },
-          });
-      if (result._tag === "Success") {
-        setPlugins(result.value);
-        setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
-        setConfirmRemove(null);
-        if (!source) {
-          setReview(null);
-          if (advanced.current) advanced.current.open = false;
-          if (endpoint.current) endpoint.current.value = "";
-          if (manifest.current) manifest.current.value = "";
-        }
       } else {
-        if (!source) setReview(null);
-        showProblem(Cause.squash(result.cause));
+        const result = source
+          ? await runAtomCommand(appAtomRegistry, remove, {
+              environmentId,
+              input: { workspaceId, source },
+            })
+          : await runAtomCommand(appAtomRegistry, add, {
+              environmentId,
+              input: {
+                ...link,
+                reviewId: review?.reviewId,
+                token: Redacted.make(token.current?.value ?? ""),
+              },
+            });
+        if (result._tag === "Success") {
+          setPlugins(result.value);
+          setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
+          setConfirmRemove(null);
+          if (!source) {
+            setReview(null);
+            if (advanced.current) advanced.current.open = false;
+            if (endpoint.current) endpoint.current.value = "";
+            if (manifest.current) manifest.current.value = "";
+          }
+        } else {
+          if (!source) setReview(null);
+          showProblem(Cause.squash(result.cause));
+        }
       }
     } catch {
       setError("Could not reach this machine.");
-    } finally {
-      if (!source && token.current) token.current.value = "";
-      setPending(null);
     }
+    if (!source && token.current) token.current.value = "";
+    setPending(null);
   }
   function showProblem(error: unknown) {
     if (

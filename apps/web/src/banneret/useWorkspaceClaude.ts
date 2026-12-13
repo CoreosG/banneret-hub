@@ -54,10 +54,10 @@ export function useWorkspaceClaude(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the draft with the executing machine's local account and discard late responses
   useEffect(() => {
     if (!instanceId || !projectId) return;
-    let generation = 0;
+    const request = { generation: 0 };
     function refresh() {
       if (!instanceId || !projectId) return;
-      const ticket = ++generation;
+      const ticket = ++request.generation;
       void runAtomCommand(appAtomRegistry, preview, {
         environmentId,
         input: {
@@ -70,7 +70,7 @@ export function useWorkspaceClaude(input: {
         },
       })
         .then((reply) => {
-          if (ticket !== generation) return;
+          if (ticket !== request.generation) return;
           if (reply._tag !== "Success") {
             setCurrent(undefined);
             return;
@@ -83,13 +83,13 @@ export function useWorkspaceClaude(input: {
           });
         })
         .catch(() => {
-          if (ticket === generation) setCurrent(undefined);
+          if (ticket === request.generation) setCurrent(undefined);
         });
     }
     changes.addEventListener("change", refresh);
     refresh();
     return () => {
-      generation++;
+      request.generation++;
       changes.removeEventListener("change", refresh);
     };
   }, [key, environmentId, projectId, threadId, launchWorkspace, instanceId, model, implicit]);

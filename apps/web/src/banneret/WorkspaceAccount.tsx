@@ -159,9 +159,8 @@ function MachineAccount({
     } catch {
       setView(null);
       setFailed(true);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
