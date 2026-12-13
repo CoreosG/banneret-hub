@@ -32,6 +32,7 @@ import {
   saveIntent,
   type HandoffIntent,
 } from "./handoffIntents.ts";
+import { forgetTaskLead, reserveTaskLead } from "../lease/taskLeadLimit.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { requireSandboxAdmission } from "../lease/SandboxAdmission.ts";
 import * as Clock from "effect/Clock";
@@ -346,6 +347,8 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       detail: `Another change to this task at ${source.title} is still running.`,
     });
   running.add(id);
+  let undoPlace = Effect.void;
+  let sent = false;
   let intent: HandoffIntent | undefined;
   return yield* Effect.gen(function* () {
     const leased = { relayOrigin, ...card.task.ref };
@@ -381,6 +384,13 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         );
     }
     yield* beforeSend;
+    // Board aliases and agent ids must count against the same resolved tracker task.
+    if (change.tool === "tasks_claim" || change.tool === LEASE_TAKEOVER_TOOL)
+      undoPlace = yield* reserveTaskLead(
+        enrolment,
+        (yield* WorkflowDocuments).get(relayOrigin),
+        leased,
+      );
     if (!options?.key) pending.set(id, entry);
     const handoff = options?.handoff;
     if (handoff && !card.lease) {
@@ -440,6 +450,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       ),
     );
     let repeated = entry === earlier;
+    sent = true;
     const first = yield* Effect.result(session.call(change.tool, args));
     let outcome = first;
     if (first._tag === "Failure" && first.failure.kind === "no_answer") {
@@ -467,6 +478,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       // Only the source's own refusal of this call says the write did not happen.
       if (error.kind === "tool") {
         pending.delete(id);
+        yield* undoPlace;
         yield* undo;
         if (intent) yield* removeIntent(intent.claim).pipe(Effect.ignore);
         return yield* refused(error.detail);
@@ -491,6 +503,8 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         `${source.title} answered in a way the Hub does not understand. Your ${verb} may have gone through.`,
       );
     pending.delete(id);
+    if (status === "conflict" || status === "refused") yield* undoPlace;
+    if (change.tool === "tasks_release") yield* forgetTaskLead(enrolment, leased);
     if (status === "conflict") yield* undo;
     if (
       change.tool === "tasks_release" ||
@@ -503,7 +517,10 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     );
     const lost = status === "claimed" && after && !isCurrentClaim(after, entry.key, person);
     // A claim the read-back shows someone else holding holds no thread here.
-    if (lost) yield* undo;
+    if (lost) {
+      if (!after.lease || !mayRelease(person, after.lease.holder.login)) yield* undoPlace;
+      yield* undo;
+    }
     if (status === "claimed") yield* admit;
     if (!intent) return { status, repeated, person, after, key: entry.key };
     if (status !== "claimed" || lost) {
@@ -511,7 +528,10 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       return { status, repeated, person, after, key: entry.key };
     }
     return { status, repeated, person, after, key: entry.key, intent };
-  }).pipe(Effect.ensuring(Effect.sync(() => running.delete(id))));
+  }).pipe(
+    Effect.ensuring(Effect.suspend(() => (sent ? Effect.void : undoPlace))),
+    Effect.ensuring(Effect.sync(() => running.delete(id))),
+  );
 });
 
 const unread = (source: CompanySource, said: string) =>

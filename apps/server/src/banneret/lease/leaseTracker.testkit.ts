@@ -439,7 +439,7 @@ export const takeoverRelay = (tracker: FakeTracker, policy: LeaseClockPolicy) =>
 export const SHIPPED_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: "paused" };
 
 /** Adds a board snapshot on which this person holds the tasks with these issue keys. */
-const withBoards = (
+export const withBoards = (
   relay: ReturnType<typeof sandboxPolicyFixture>,
   held: ReadonlyArray<string> | undefined,
 ): ReturnType<typeof sandboxPolicyFixture> => {

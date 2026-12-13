@@ -55,7 +55,7 @@ import { saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { Features } from "../Features.ts";
 import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
-import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
+import { sandboxPolicyFixture, withBoards } from "../lease/leaseTracker.testkit.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
@@ -434,6 +434,125 @@ const run = <A, E, R>(
   );
 
 describe("take and release against a company's tracker", () => {
+  const onePlace = {
+    get: () => ({ releaseReasons: null, pauseLabel: null, maxLeasesPerPerson: 1 }),
+    set: () => {},
+  };
+  const withEmptyBoard = () => ({
+    ...enrolledAs("member-a"),
+    relay: () =>
+      Effect.succeed(withBoards(sandboxPolicyFixture(), []) as unknown as RelayEnrolment),
+  });
+
+  it.live("counts resolved tracker tasks across board and agent claims until release", () =>
+    run(
+      "provider-limit",
+      Effect.gen(function* () {
+        const { company, t } = yield* setUp("provider-limit");
+        expect((yield* rpc.take("r1")).outcome).toBe("taken");
+        expect((yield* Effect.flip(rpc.take("r2"))).message).toContain("limit here is 1");
+        expect((yield* t.call("fixture_tasks_claim", { taskId: "T2" })).text).toContain(
+          "limit here is 1",
+        );
+        expect(company.writes()).toHaveLength(1);
+        yield* rpc.release("r1");
+        expect((yield* t.call("fixture_tasks_claim", { taskId: "T2" })).text).toContain("claimed");
+        expect((yield* Effect.flip(rpc.take("r1"))).message).toContain("limit here is 1");
+        yield* t.call("fixture_tasks_release", {
+          taskId: "T2",
+          reason: "done",
+          freeToContinue: false,
+        });
+        expect((yield* rpc.take("r1")).outcome).toBe("taken");
+      }).pipe(
+        Effect.provideService(WorkflowDocuments, onePlace),
+        Effect.provideService(BanneretEnrolment, withEmptyBoard()),
+      ),
+      "named",
+    ),
+  );
+
+  it.live(
+    "a rejected repeat preserves the previous claim, a rejected first attempt frees capacity",
+    () =>
+      run(
+        "provider-repeat-limit",
+        Effect.gen(function* () {
+          const { company } = yield* setUp("provider-repeat-limit");
+          const reject = async () => {
+            throw new Error("Tracker refused");
+          };
+          company.state.beforeClaim = reject;
+          expect((yield* Effect.flip(rpc.take("r2"))).message).toContain("Tracker refused");
+          company.state.beforeClaim = undefined;
+          expect((yield* rpc.take("r1")).outcome).toBe("taken");
+          company.state.beforeClaim = reject;
+          expect((yield* Effect.flip(rpc.take("r1"))).message).toContain("Tracker refused");
+          company.state.beforeClaim = undefined;
+          expect((yield* Effect.flip(rpc.take("r2"))).message).toContain("limit here is 1");
+        }).pipe(
+          Effect.provideService(WorkflowDocuments, onePlace),
+          Effect.provideService(BanneretEnrolment, withEmptyBoard()),
+        ),
+      ),
+  );
+
+  it.live("an unanswered tracker claim still counts while the person retries", () =>
+    run(
+      "provider-silent-limit",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-silent-limit");
+        const limit = SOURCE_TIMEOUTS.exchangeMs;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = 300)),
+          () => Effect.sync(() => (SOURCE_TIMEOUTS.exchangeMs = limit)),
+        );
+        company.state.silent = 2;
+        expect((yield* Effect.flip(rpc.take("r1"))).message).toContain("may have gone through");
+        expect((yield* Effect.flip(rpc.take("r2"))).message).toContain("limit here is 1");
+        expect((yield* rpc.take("r1")).outcome).toBe("taken");
+        expect(company.state.claimsApplied).toBe(1);
+      }).pipe(
+        Effect.provideService(WorkflowDocuments, onePlace),
+        Effect.provideService(BanneretEnrolment, withEmptyBoard()),
+      ),
+    ),
+  );
+
+  it.live("only one simultaneous claim reaches the tracker for the last place", () =>
+    run(
+      "provider-race-limit",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-race-limit");
+        const results = yield* Effect.all(
+          [Effect.result(rpc.take("r1")), Effect.result(rpc.take("r2"))],
+          { concurrency: 2 },
+        );
+        expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+        expect(company.writes()).toHaveLength(1);
+        expect(company.state.claimsApplied).toBe(1);
+      }).pipe(
+        Effect.provideService(WorkflowDocuments, onePlace),
+        Effect.provideService(BanneretEnrolment, withEmptyBoard()),
+      ),
+    ),
+  );
+
+  it.live("a lost claim does not block a different task", () =>
+    run(
+      "provider-conflict-limit",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-conflict-limit");
+        company.state.cards[0]!.lease = { holder: { login: "other" }, state: "active" };
+        expect((yield* rpc.take("r1")).outcome).toBe("lost");
+        expect((yield* rpc.take("r2")).outcome).toBe("taken");
+      }).pipe(
+        Effect.provideService(WorkflowDocuments, onePlace),
+        Effect.provideService(BanneretEnrolment, withEmptyBoard()),
+      ),
+    ),
+  );
+
   it.live("uses the source's advertised takeover tool and reads the notice back", () =>
     run(
       "provider-takeover",
