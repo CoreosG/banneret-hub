@@ -1,0 +1,133 @@
+{
+  "displayName": "Example Company",
+  "iconUrl": "https://relay.example.test/admin/hub/icon.png",
+  "enrolment": {
+    "start": "/relay/v1/enroll/start",
+    "browser": "/admin/hub/enroll"
+  },
+  "me": {
+    "id": "p_7Hq2xK",
+    "login": "ada-example",
+    "machineId": "m_4fT9wQ",
+    "role": {
+      "id": "founder",
+      "name": "Founder"
+    },
+    "admission": "member",
+    "permissions": [
+      "relay.admin",
+      "hub.team",
+      "channels.seePublic",
+      "scope.boards:all",
+      "hub.health"
+    ]
+  },
+  "owners": {
+    "tasks": {
+      "owner": "external",
+      "source": "acme-jira",
+      "leases": "provider"
+    },
+    "skills": {
+      "owner": "banneret"
+    },
+    "memory": {
+      "owner": "banneret"
+    },
+    "chat": {
+      "owner": "off"
+    },
+    "search": {
+      "owner": "banneret"
+    },
+    "health": {
+      "owner": "banneret"
+    },
+    "changes": {
+      "owner": "banneret"
+    },
+    "identity": {
+      "owner": "banneret"
+    },
+    "repoAccess": {
+      "owner": "banneret"
+    }
+  },
+  "sources": [
+    {
+      "id": "acme-jira",
+      "title": "Acme Jira",
+      "url": "https://mcp.example.test/jira",
+      "prefix": "jira__",
+      "provides": [
+        "tasks"
+      ],
+      "auth": {
+        "kind": "bearer_per_person",
+        "help": "Create a personal Jira token."
+      },
+      "check": {
+        "state": "ok",
+        "checkedAt": "2026-11-27T10:42:00Z",
+        "shape": {
+          "tasks": {
+            "required": "complete",
+            "optional": []
+          }
+        }
+      }
+    },
+    {
+      "id": "library",
+      "title": "Design library",
+      "url": "https://library.example.test/mcp",
+      "provides": [],
+      "auth": {
+        "kind": "oauth"
+      },
+      "check": {
+        "state": "ok"
+      }
+    }
+  ],
+  "workflow": {},
+  "workspacePlugins": [
+    {
+      "id": "library",
+      "title": "Design library",
+      "mcp": {
+        "sourceId": "library",
+        "contractVersion": 1,
+        "tools": [
+          "library_lookup"
+        ]
+      }
+    },
+    {
+      "id": "metrics",
+      "title": "Delivery metrics",
+      "view": {
+        "url": "https://metrics.example.test/"
+      }
+    },
+    {
+      "id": "checks",
+      "title": "Check watcher",
+      "background": {
+        "healthSourceId": "ci-watch"
+      }
+    },
+    {
+      "id": "tracker",
+      "title": "Acme Jira",
+      "mcp": {
+        "sourceId": "acme-jira",
+        "contractVersion": 1,
+        "tools": []
+      },
+      "view": {
+        "url": "https://tracker.example.test/"
+      }
+    }
+  ]
+}

@@ -3187,6 +3187,38 @@ timer is in memory and starts again on restart. In each reported capability's sh
 `complete` or a list of missing names. The `optional` list holds the optional tool names found.
 See [an external tracker](examples/capabilities-external.json).
 
+### Workspace plugins
+
+Only a member's authenticated capabilities may include `workspacePlugins`. See
+[the four participation modes](examples/capabilities-workspace-plugins.json) and the invalid
+`ownership-plugin-*` examples. Omission keeps ordinary sources unchanged. An empty list withdraws
+all entries. The relay filters before signing and advances the capabilities revision on changes.
+Never return source data or plugin entries to outside collaborators. A view requires plugin access,
+MCP use additionally requires provider integrations, chat requires chat access and an observer
+requires Health access. Remove empty entries and unreferenced additive sources after filtering.
+
+A deployment reviews an inline publisher manifest in `mcp.manifest` alongside `mcp.sourceId`.
+Validate source, description, tool prefix, auth model, declared capabilities and atomic task claims.
+Publish only the reference, contract version, exact tools and findings. A source can appear once,
+and each plugin ID is unique. `owners` alone routes capabilities. An MCP source must own at least
+one declared capability or have empty `provides` with an explicit nonempty tool list. An empty
+`provides` is invalid anywhere else. Keep a managed owner's entry while it remains selected.
+To remove it, withdraw its source and change the owner in the same update.
+
+Tool names include the exact prefix. Check both the raw and stripped name. Reject person-only,
+Hub-reserved and unowned capability names. A managed owner keeps required tools and can expose
+only named extras. Chat has no standard verbs, so name its tools explicitly. Additive servers
+have no resources or prompts. `missingTools` lists missing declared names only. Standard required
+tools use the source check. Version 1 is current. `versionStatus: retiring` carries the final
+inclusive UTC `removalDate`. After that date, or outside the supported range, publish
+`versionStatus: unsupported` with `minVersion` and `maxVersion`. Omit findings when clear.
+
+A view opens its fixed HTTPS URL in an external browser only on request. No credentials, query,
+fragment or template is accepted. A background reference names an existing company health hook.
+The observer runs independently of clients, with the same alarm replay and retention rules.
+The Hub runs no publisher code. These parts never grant ownership or trigger an MCP connection.
+A disconnected client needs a refreshed, valid member snapshot before using these entries again.
+
 ### Relay-issued source tokens
 
 With `bearer_per_person`, each person pastes a token they made at the company's server. A relay may issue
