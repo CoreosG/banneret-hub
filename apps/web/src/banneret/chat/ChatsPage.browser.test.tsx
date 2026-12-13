@@ -487,6 +487,20 @@ it("draws below 768px with the sidebar closed", async () => {
     await page.screenshot({
       path: "../../../../../.vitest-viewports/chats-below-768px/390x760.png",
     });
+  await page.viewport(320, 640);
+  const toolbar = document.querySelector("[data-chats-toolbar]")!;
+  const archived = main().getByRole("button", { name: /^Archived/ });
+  await vi.waitFor(() => {
+    expectNoPageScroll();
+    for (const tab of toolbar.querySelectorAll("button")) {
+      expectInside(tab, toolbar.getBoundingClientRect(), "chat list tab");
+      expectClickable(tab, "chat list tab");
+    }
+  });
+  await archived.click();
+  await expect
+    .element(main().getByRole("button", { name: "Unpin #launch-week from sidebar" }))
+    .toBeVisible();
 });
 
 // Fixed lists for the screen's states, so every capture shows the same company.

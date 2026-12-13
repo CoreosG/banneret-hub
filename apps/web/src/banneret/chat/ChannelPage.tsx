@@ -715,6 +715,8 @@ export function Timeline({
   const [seen, setSeen] = useState(0);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
+  const [mentionEnd, setMentionEnd] = useState<number | null>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const [editing, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [postTo, setPostTo] = useState<"people" | "agents">(() => {
@@ -749,7 +751,8 @@ export function Timeline({
         setError(chatErrorMessage(e));
       });
   }, [seen, query, root, lane, environmentId, relayOrigin, channel.id, channel.me.member]);
-  function changeDraft(next: string) {
+  function changeDraft(next: string, caret: number | null = null) {
+    setMentionEnd(caret);
     if (pendingKey.current?.text !== next.trim()) pendingKey.current = null;
     setDraft(next);
   }
@@ -811,7 +814,19 @@ export function Timeline({
     changeDraft(m.text);
     input.current?.focus();
   }
-  const mention = /(?:^|\s)@([\w./-]*)$/.exec(draft);
+  const mention =
+    mentionEnd === null ? null : /(?:^|\s)@([\w./-]*)$/.exec(draft.slice(0, mentionEnd));
+  const matches = mention
+    ? people.filter((p) => p.login.toLowerCase().startsWith(mention[1]!.toLowerCase())).slice(0, 12)
+    : [];
+  function insertMention(login: string) {
+    const field = input.current;
+    if (!field || mentionEnd === null || !mention) return;
+    const end = draft[mentionEnd] === " " ? mentionEnd + 1 : mentionEnd;
+    field.setRangeText("@" + login + " ", mentionEnd - mention[1]!.length - 1, end, "end");
+    changeDraft(field.value);
+    field.focus();
+  }
   if (read.missing)
     return (
       <QuietLine
@@ -1190,23 +1205,29 @@ export function Timeline({
               Cancel edit
             </button>
           )}
-          {mention && (
-            <div data-chat-picker>
-              {people
-                .filter((p) => p.login.toLowerCase().startsWith(mention[1]!.toLowerCase()))
-                .slice(0, 12)
-                .map((p) => (
-                  <button
-                    type="button"
-                    key={p.id}
-                    onClick={() => {
-                      changeDraft(draft.slice(0, draft.lastIndexOf("@")) + "@" + p.login + " ");
+          {matches.length > 0 && (
+            <div data-chat-picker ref={picker}>
+              {matches.map((p, index) => (
+                <button
+                  type="button"
+                  key={p.id}
+                  onClick={() => insertMention(p.login)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMentionEnd(null);
                       input.current?.focus();
-                    }}
-                  >
-                    @{p.login}
-                  </button>
-                ))}
+                    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      const next = index + (e.key === "ArrowDown" ? 1 : -1);
+                      (picker.current?.querySelectorAll("button")[next] ?? input.current)?.focus();
+                    }
+                  }}
+                >
+                  @{p.login}
+                </button>
+              ))}
             </div>
           )}
           <textarea
@@ -1229,9 +1250,28 @@ export function Timeline({
                   ? "Ask the subscribed agents"
                   : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
             }
-            onChange={(e) => changeDraft(e.target.value)}
+            onChange={(e) => changeDraft(e.target.value, e.target.selectionStart)}
+            onSelect={(e) => {
+              if (
+                e.currentTarget.selectionStart !== mentionEnd ||
+                e.currentTarget.selectionEnd !== mentionEnd
+              )
+                setMentionEnd(null);
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
+              if (matches.length && e.key === "Escape") {
+                e.stopPropagation();
+                e.preventDefault();
+                setMentionEnd(null);
+                return;
+              }
+              if (matches.length && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                e.preventDefault();
+                const index = e.key === "ArrowDown" ? 0 : matches.length - 1;
+                picker.current?.querySelectorAll("button")[index]?.focus();
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send();
