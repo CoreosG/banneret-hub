@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -20,7 +21,11 @@ import {
 import { render } from "../../test/render";
 
 vi.mock("~/environments/primary/auth", { spy: true });
-vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
+vi.mock("~/components/ThreadRouteView", () => ({
+  ThreadRouteView: () => null,
+  useOpenThreadFamily: () => {},
+  useThreadLoadFailure: () => null,
+}));
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -37,12 +42,12 @@ const storageKey = "t3code:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.
-async function openSearchApp(history: ReadonlyArray<string> = []) {
+async function openSearchApp(history: ReadonlyArray<string> = [], listed = [first, second]) {
   await using stack = new AsyncDisposableStack();
   const searchHistory = useSearchQueryHistoryStore.getState();
   searchHistory.clear();
   for (const query of history) searchHistory.remember(query);
-  stack.use(installFakeEnvironment([first, second]));
+  stack.use(installFakeEnvironment(listed));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -86,6 +91,33 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+});
+
+it("keeps a pinned lead visible when its original machine is unavailable", async () => {
+  const lead = {
+    ...threadWithHistory("release-lead", 1),
+    title: "Hub release lead",
+    pinned: true,
+    delegatedFrom: {
+      environmentId: EnvironmentId.make("previous-machine"),
+      threadId: ThreadId.make("main"),
+      title: "Main orchestrator",
+    },
+  };
+  const { app, router, search, results } = await openSearchApp([], [lead, second]);
+  await using _app = app;
+  const row = page.getByLabelText(/^Hub release lead,/).getByText(lead.title, { exact: true });
+  await expect.element(row).toBeVisible();
+  await userEvent.fill(search, "release lead");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await results.getByRole("option").click();
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`),
+  );
+  await userEvent.clear(search);
+  await expect.element(results).not.toBeInTheDocument();
+  await expect.element(row).toBeVisible();
+  expect(row.element().closest("[data-thread-item]")).not.toBeNull();
 });
 
 it("reopens and clears recent searches", async () => {
