@@ -128,6 +128,8 @@ export interface PausedTask {
   readonly schedule: string;
   /** Recreating it on the new machine did not work; it stays paused here. */
   readonly failed?: boolean;
+  readonly createdThere?: boolean;
+  readonly busy?: boolean;
 }
 
 /** Needs you: the scheduled tasks a move paused, recreated or deleted one at a time. */
@@ -157,6 +159,11 @@ export function PausedAfterMove({
               <span className="text-muted-foreground text-xs">
                 {task.schedule} · sends to {thread}
               </span>
+              {task.createdThere && !task.busy ? (
+                <span role="status" className="text-muted-foreground text-xs">
+                  Created on {machine}. Delete the old copy here.
+                </span>
+              ) : null}
               {task.failed ? (
                 <span role="alert" className="text-destructive text-xs">
                   Couldn't create it on {machine}. The task is still paused here.
@@ -164,11 +171,23 @@ export function PausedAfterMove({
               ) : null}
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              <Button size="xs" variant="outline" onClick={() => onRecreate(task.id)}>
-                Recreate on {machine}
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => onDelete(task.id)}>
-                Delete task
+              {!task.createdThere && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={task.busy}
+                  onClick={() => onRecreate(task.id)}
+                >
+                  Recreate on {machine}
+                </Button>
+              )}
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={task.busy}
+                onClick={() => onDelete(task.id)}
+              >
+                {task.createdThere ? "Delete old copy" : "Delete task"}
               </Button>
             </span>
           </li>

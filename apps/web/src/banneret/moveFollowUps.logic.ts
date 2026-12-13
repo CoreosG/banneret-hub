@@ -1,5 +1,8 @@
 // Banneret Hub: what a move to another machine leaves to follow up. T3 hides the old copy and switches
 // a task that sends to it off the next time it runs; these find those tasks and make them again.
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
+import { CommandId } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ProjectId,
@@ -13,6 +16,7 @@ type Shell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "ha
 
 /** A thread that moved away, and where it continues. */
 export interface MovedThread {
+  readonly handoffId: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string;
@@ -26,6 +30,7 @@ export interface MovedThread {
 export const movedThread = (shell: Shell): MovedThread | null =>
   shell.handoff?.state === "departed"
     ? {
+        handoffId: shell.handoff.handoffId,
         environmentId: shell.environmentId,
         threadId: shell.id,
         title: shell.title,
@@ -47,10 +52,18 @@ export const tasksLeftBehind = (tasks: ReadonlyArray<ScheduledTask>, thread: Thr
 /** The same task, sending to the thread where it continues. Null for a webhook task. */
 export function recreatedTask(
   task: ScheduledTask,
-  destination: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+  destination: {
+    readonly handoffId: string;
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+  },
 ): ScheduledTaskUpsertInput | null {
   if (task.schedule.type === "webhook") return null;
+  // A lost response or a failed cleanup can lead to a retry after reload.
+  // The server reuses the task for a command id. Hash to bound its size across repeated moves.
+  const key = JSON.stringify([destination.handoffId, destination.threadId, task.id]);
   return {
+    commandId: CommandId.make("move-task-" + bytesToHex(sha256(new TextEncoder().encode(key)))),
     title: task.title,
     prompt: task.prompt,
     enabled: true,
