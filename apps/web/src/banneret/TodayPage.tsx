@@ -108,7 +108,7 @@ function Block(props: {
   readonly count?: number | string | null;
   readonly state: string;
   readonly notMeasured: ReadonlyArray<BanneretFeedNotMeasured>;
-  readonly empty: { readonly fact: string; readonly hint: string };
+  readonly empty: { readonly fact: string; readonly hint: ReactNode };
   readonly attention?: boolean;
   readonly action?: ReactNode;
   readonly children: ReactNode;
@@ -376,8 +376,14 @@ export function TodayPage() {
                 state={today.needsYou.state}
                 notMeasured={today.needsYou.notMeasured}
                 empty={{
-                  fact: "Nobody needs you right now.",
-                  hint: "Questions, reviews and approvals show here.",
+                  fact: "No company requests right now.",
+                  hint: offersSection(feed, "needs") ? (
+                    <Link to="/needs" className="inline-block text-primary hover:underline">
+                      Open inbox
+                    </Link>
+                  ) : (
+                    "Questions, reviews and approvals show here."
+                  ),
                 }}
                 action={
                   counts.needs !== null ? (

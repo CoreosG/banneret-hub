@@ -11,10 +11,11 @@ import { scheduleLabel } from "../components/settings/scheduledTasksSettings.log
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings } from "../hooks/useSettings";
 import { readThreadShell, useThreadShells } from "../state/entities";
-import { useEnvironment } from "../state/environments";
+import { useEnvironment, useEnvironmentIdentities } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
+import { InboxCheck } from "./ui/InboxCheck";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { PausedAfterMove } from "./MoveFollowUps";
 import {
@@ -48,6 +49,17 @@ function MachineTasks({
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const identities = useEnvironmentIdentities();
+  if (query.data === null) {
+    const label = identities.find((entry) => entry.environmentId === environmentId)?.label;
+    return (
+      <InboxCheck
+        subject="schedules"
+        machine={label ?? "the previous machine"}
+        retry={query.error && !query.isPending ? query.refresh : undefined}
+      />
+    );
+  }
   return moved.map((thread) => {
     const tasks = tasksLeftBehind(query.data?.tasks ?? [], thread.threadId);
     return tasks.length === 0 ? null : (

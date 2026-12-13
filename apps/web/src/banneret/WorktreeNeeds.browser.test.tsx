@@ -144,6 +144,62 @@ function prepare(stack: DisposableStack) {
   stack.use(vi.mocked(useEnvironmentIdentities).mockReturnValue(identities));
 }
 
+it("waits for the machine and retries a failed worktree check before showing an empty inbox", async () => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  const pending = Promise.withResolvers<null>();
+  const needs = stack
+    .use(vi.spyOn(worktreeRpc, "needs"))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce([]);
+  await using screen = await render(
+    <SidebarProvider>
+      <NeedsPage />
+    </SidebarProvider>,
+  );
+  const empty = screen.getByText("Nobody needs you right now.");
+  await vi.waitFor(() => expect(needs).toHaveBeenCalled());
+  expect(empty.element()).not.toBeVisible();
+  pending.resolve(null);
+  const retry = screen.getByRole("button", { name: "Retry worktree check on Ada laptop" });
+  await expect.element(retry).toBeVisible();
+  expect(empty.element()).not.toBeVisible();
+  await retry.click();
+  await expect.element(empty).toBeVisible();
+  expect(needs).toHaveBeenCalledTimes(2);
+});
+
+it("retries only the unavailable machine without resetting a decision on another", async () => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  const remote = EnvironmentId.make("remote");
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([LOCAL, remote]);
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: LOCAL, label: "Ada laptop" },
+    { environmentId: remote, label: "Office" },
+  ] as never);
+  const needs = stack
+    .use(vi.spyOn(worktreeRpc, "needs"))
+    .mockImplementation(async (id) => (id === LOCAL ? [ITEM] : null));
+  stack
+    .use(vi.spyOn(worktreeRpc, "resolve"))
+    .mockResolvedValue({ archivePath: null, deletedBranch: null });
+  await using screen = await render(
+    <SidebarProvider>
+      <NeedsPage />
+    </SidebarProvider>,
+  );
+  await screen.getByRole("button", { name: "Keep" }).click();
+  const kept = screen.getByText("Kept. You will be asked again if it changes.");
+  await expect.element(kept).toBeVisible();
+  needs.mockResolvedValueOnce([]);
+  const retry = screen.getByRole("button", { name: "Retry worktree check on Office" });
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+  expect(needs.mock.calls.map(([id]) => id)).toEqual([LOCAL, remote, remote]);
+  await expect.element(kept).toBeVisible();
+});
+
 forEachViewport("Needs you shows a kept worktree with its three actions", async (at) => {
   using stack = new DisposableStack();
   prepare(stack);
