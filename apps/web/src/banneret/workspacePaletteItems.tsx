@@ -58,7 +58,6 @@ export function useBanneretPaletteItems(
   const tabsHidden = useTabsStore((state) => state.hidden);
   const searchAvailable = useCompanySearchStore((state) => state.available);
   const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
-  // Only a company workspace has a main orchestrator chat.
   const relayOrigin = workspaces.find((w) => w.id === activeId && w.kind === "enterprise")?.relay
     ?.origin;
   const featureOn = useWorkspaceFeatures(machine, activeId);
@@ -74,7 +73,7 @@ export function useBanneretPaletteItems(
   const relayFeed = useEnvironmentFeed(
     machine && relayOrigin ? { environmentId: machine, relayOrigin } : null,
   );
-  // Only Personal and company workspaces hold orchestrators; the item is for a workspace with none.
+  // Only Default and company workspaces hold orchestrators; the item is for a workspace with none.
   const holdsOrchestrators =
     orchestratorsEnabled && machine !== null && (activeId === null || relayOrigin !== undefined);
   const mainNow = useOrchestrators((state) =>
@@ -194,11 +193,7 @@ export function useBanneretPaletteItems(
           },
         ]
       : []),
-    ...(orchestratorsEnabled &&
-    featureOn("memory") &&
-    machine &&
-    relayOrigin &&
-    !relayFeed.elsewhere?.memory
+    ...(holdsOrchestrators && featureOn("memory") && !relayFeed.elsewhere?.memory
       ? [
           {
             kind: "action" as const,
@@ -207,8 +202,13 @@ export function useBanneretPaletteItems(
             searchTerms: ["review", "workflow", "agents", "retries"],
             icon: <ClipboardCheckIcon className={ITEM_ICON_CLASS} />,
             run: () =>
-              reviewMyWorkflow({ environmentId: machine, relayOrigin }, (ref) =>
-                navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+              reviewMyWorkflow(
+                { environmentId: machine, relayOrigin: relayOrigin ?? PERSONAL_ORIGIN },
+                (ref) =>
+                  navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(ref),
+                  }),
               ),
           },
         ]

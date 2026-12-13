@@ -20,7 +20,8 @@ export async function reviewMyWorkflow(
         ? "Choose a main orchestrator first"
         : "Could not find your main orchestrator chat",
       ...(roles && {
-        description: "Open a chat's menu and choose Use as my main orchestrator.",
+        description:
+          "Open a chat’s Orchestrator menu and choose Make my main orchestrator for this workspace.",
       }),
     });
     return;
