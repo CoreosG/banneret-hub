@@ -298,6 +298,43 @@ describe("LeaseService take", () => {
       }),
   );
 
+  it.effect("defers automatic race cleanup until the winning assignment is visible", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker);
+      const result = yield* service.take({ ...ref });
+      expect(result.outcome).toBe("incomplete");
+      expect(result.detail).toContain("winner");
+      expect(result.status.actions.withdraw).toBe(true);
+      expect(tracker.assignees).toEqual([ME]);
+      expect(tracker.labels).toContain("claimed");
+      expect(tracker.writes.at(-1)).toBe(`comment release: lost_claim · @${OTHER}`);
+    }),
+  );
+
+  it.effect("never clears the assignment while the winner is still restoring theirs", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ assignees: [ME, "observer"], labels: ["claimed", "urgent"] });
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 3);
+      addComment(tracker, ME, `claim: ${ME}/hub`, 2);
+      const service = yield* leases(tracker);
+      const first = yield* service.withdraw(ref);
+      expect(first.outcome).toBe("incomplete");
+      expect(first.status.actions.withdraw).toBe(true);
+      expect(tracker.assignees).toEqual([ME, "observer"]);
+      expect((yield* failureOf(service.withdraw(ref))).reason).toBe("failed");
+      expect(tracker.assignees).toEqual([ME, "observer"]);
+      tracker.assignees.push(OTHER);
+      expect((yield* service.withdraw(ref)).outcome).toBe("withdrawn");
+      expect(tracker.assignees).toEqual(["observer", OTHER]);
+      expect(tracker.labels).toEqual(["claimed", "urgent"]);
+      expect(tracker.writes.filter((write) => write.startsWith("comment"))).toHaveLength(1);
+    }),
+  );
+
   it.effect("retries only the losing assignment when withdrawal was already recorded", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);
