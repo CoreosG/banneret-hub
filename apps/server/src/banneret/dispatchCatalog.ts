@@ -228,6 +228,7 @@ export const wsSafe = [
   "banneretRelay.probe",
   "plugins.approvals",
   "plugins.view",
+  "plugins.preview",
   "plugins.list",
   "plugins.levels",
   "server.refreshProviders",

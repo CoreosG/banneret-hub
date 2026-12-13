@@ -28,7 +28,10 @@ export function checkContractVersion(
 ): { readonly refused?: string; readonly warning?: string; readonly removalDate?: string } {
   const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
   const numbers = accepted.map((v) => v.version);
-  const range = `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
+  const range =
+    numbers.length === 1
+      ? `This Hub accepts version ${numbers[0]}.`
+      : `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
   if (typeof declared !== "number" || !Number.isSafeInteger(declared) || declared < 1)
     return { refused: `plugin.json needs contractVersion, a positive whole number. ${range}` };
   const match = accepted.find((v) => v.version === declared);
@@ -79,7 +82,7 @@ type Installation = typeof installation.Type;
 const installations = Schema.fromJsonString(Schema.Array(installation));
 const decodeInstalled = Schema.decodeUnknownSync(installations);
 const encodeInstalled = Schema.encodeSync(installations);
-const fetchManifest = (url: URL) =>
+const fetchManifest = (url: string) =>
   fetch(url, { redirect: "error", signal: AbortSignal.timeout(8000) });
 const failure = (detail: string) => new TaskLeaseError({ reason: "failed", detail });
 const isTaskError = Schema.is(TaskLeaseError);
@@ -180,6 +183,101 @@ const change = (
     }).pipe(Effect.mapError((e) => (isTaskError(e) ? e : storeFailure()))),
   );
 
+type PluginLink = { workspaceId: PluginTarget; endpoint: string; manifestUrl?: string | undefined };
+const encodeReview = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([Schema.String, Schema.String, Schema.String, manifestSchema]),
+  ),
+);
+const inspectPlugin = Effect.fn("SoloPlugins.inspect")(function* (input: PluginLink) {
+  yield* checkPluginFeature(input.workspaceId);
+  yield* checkWorkspace(input.workspaceId);
+  const { endpoint, manifestUrl } = yield* Effect.try({
+    try: () => {
+      const endpoint = pluginUrl(input.endpoint);
+      const manifest = pluginUrl(input.manifestUrl || new URL("plugin.json", endpoint).href);
+      return { endpoint: endpoint.href, manifestUrl: manifest.href };
+    },
+    catch: () => failure("Check the plugin and manifest links. Use HTTPS or a local server."),
+  });
+  const bytes = yield* Effect.tryPromise({
+    try: async () => {
+      const response = await fetchManifest(manifestUrl);
+      if (!response.ok) {
+        await response.body?.cancel();
+        if (response.status === 404)
+          throw failure(
+            "Manifest not found. Check the plugin link or enter the provider’s custom manifest URL.",
+          );
+        if (response.status >= 500)
+          throw failure("The plugin server is unavailable. Try again later.");
+        throw failure(
+          "Could not download the manifest (HTTP " +
+            response.status +
+            "). Ask the provider for a public manifest link.",
+        );
+      }
+      return readCapped(response, 65536);
+    },
+    catch: (error) =>
+      isTaskError(error)
+        ? error
+        : failure(
+            "Could not reach the plugin server. Check the address and connection, then try again.",
+          ),
+  });
+  if (!bytes)
+    return yield* failure(
+      "The plugin manifest exceeds 64 KiB. Ask the provider for a smaller manifest.",
+    );
+  const json = yield* Effect.try({
+    try: () => decodeJson(new TextDecoder().decode(bytes)),
+    catch: () =>
+      failure(
+        "The manifest is not valid JSON. Check that the link opens the raw plugin.json file.",
+      ),
+  });
+  const declared = (json as { contractVersion?: unknown } | null)?.contractVersion;
+  const { refused } = checkContractVersion(declared, yield* currentDate);
+  if (refused)
+    return yield* typeof declared === "number"
+      ? new TaskLeaseError({ reason: "plugin_version", detail: refused })
+      : failure(refused);
+  const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
+  // Checked here, not in the schema, so a plugin saved earlier still loads.
+  if (manifest.source.toLowerCase().startsWith("co-"))
+    return yield* failure(
+      "A plugin's source cannot start with co-. That prefix is for company servers.",
+    );
+
+  const reviewed = yield* encodeReview([
+    key(input.workspaceId),
+    endpoint,
+    manifestUrl,
+    manifest,
+  ]).pipe(Effect.mapError(unreadable));
+  const reviewId = NodeCrypto.createHash("sha256").update(reviewed).digest("hex");
+  return { endpoint, manifest, manifestUrl, reviewId };
+});
+
+function conflict(items: ReadonlyArray<Installation>, manifest: Installation["manifest"]) {
+  if (items.some((p) => p.manifest.source === manifest.source))
+    return failure('The plugin "' + manifest.source + '" is already installed in this workspace.');
+  for (const item of items) {
+    const overlap = item.manifest.capabilities.find((c) => manifest.capabilities.includes(c));
+    if (overlap)
+      return failure(
+        'The plugin "' +
+          item.manifest.source +
+          '" already provides ' +
+          overlap +
+          ". Remove it first if you want to switch providers.",
+      );
+  }
+
+  return null;
+}
+
 export const pluginHandlers = {
   "plugins.list": Effect.fn("SoloPlugins.list")(function* ({
     workspaceId,
@@ -190,58 +288,33 @@ export const pluginHandlers = {
     yield* checkWorkspace(workspaceId);
     return summary(yield* readInstalled(workspaceId), yield* currentDate);
   }),
-  "plugins.add": Effect.fn("SoloPlugins.add")(function* (input: {
-    workspaceId: PluginTarget;
-    endpoint: string;
-    manifestUrl?: string | undefined;
-    token: Redacted.Redacted<string>;
-  }) {
-    yield* checkPluginFeature(input.workspaceId);
-    yield* checkWorkspace(input.workspaceId);
-    const fetched = yield* Effect.tryPromise({
-      try: async () => {
-        const endpoint = pluginUrl(input.endpoint);
-        const manifestUrl = pluginUrl(input.manifestUrl || new URL("plugin.json", endpoint).href);
-        const response = await fetchManifest(manifestUrl);
-        if (!response.ok) throw new Error();
-        const bytes = await readCapped(response, 65536);
-        if (!bytes) throw new Error();
-        return { endpoint: endpoint.href, json: decodeJson(new TextDecoder().decode(bytes)) };
-      },
-      catch: unreadable,
-    });
-    const { endpoint, json } = fetched;
-    const declared = (json as { contractVersion?: unknown } | null)?.contractVersion;
-    const { refused } = checkContractVersion(declared, yield* currentDate);
-    if (refused)
-      return yield* typeof declared === "number"
-        ? new TaskLeaseError({ reason: "plugin_version", detail: refused })
-        : failure(refused);
-    const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
-    // Checked here, not in the schema, so a plugin saved earlier still loads.
-    if (manifest.source.toLowerCase().startsWith("co-"))
-      return yield* failure(
-        "A plugin's source cannot start with co-. That prefix is for company servers.",
-      );
+  "plugins.preview": Effect.fn("SoloPlugins.preview")(function* (input: PluginLink) {
+    const { manifest, endpoint, manifestUrl, reviewId } = yield* inspectPlugin(input);
+    const problem = conflict(yield* readInstalled(input.workspaceId), manifest);
+    if (problem) return yield* problem;
+    return {
+      ...manifest,
+      endpoint,
+      manifestUrl,
+      reviewId,
+      ...versionNotice(manifest.contractVersion, yield* currentDate),
+    };
+  }),
+  "plugins.add": Effect.fn("SoloPlugins.add")(function* (
+    input: PluginLink & {
+      token: Redacted.Redacted<string>;
+      reviewId?: string | undefined;
+    },
+  ) {
+    const { manifest, endpoint, reviewId } = yield* inspectPlugin(input);
+    if (input.reviewId !== undefined && input.reviewId !== reviewId)
+      return yield* failure("Plugin details changed. Review the plugin again before installing.");
     const token = Redacted.value(input.token);
     if ((manifest.auth === "per-user-token" && !token) || /[\r\n]/.test(token))
       return yield* failure("Enter a valid plugin token.");
     return yield* change(input.workspaceId, (items) => {
-      if (items.some((p) => p.manifest.source === manifest.source))
-        return failure(
-          'The plugin "' + manifest.source + '" is already installed in this workspace.',
-        );
-      for (const item of items) {
-        const overlap = item.manifest.capabilities.find((c) => manifest.capabilities.includes(c));
-        if (overlap)
-          return failure(
-            'The plugin "' +
-              item.manifest.source +
-              '" already provides ' +
-              overlap +
-              ". Remove it first if you want to switch providers.",
-          );
-      }
+      const problem = conflict(items, manifest);
+      if (problem) return problem;
       return [...items, { endpoint, manifest, token }];
     });
   }),

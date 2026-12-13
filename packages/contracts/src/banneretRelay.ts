@@ -16,6 +16,7 @@ export type BanneretSubscriptionTag =
 export {
   ToolLevel,
   type PluginTarget,
+  type SoloPluginPreview,
   WorkspaceAccountInput,
   WorkspaceAccountView,
   WorkspaceClaudePreview,

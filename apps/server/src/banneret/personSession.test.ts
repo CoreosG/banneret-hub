@@ -693,6 +693,7 @@ it.effect("every person-only action refuses a session that is not the person's",
     ).toContain("Only the person at the app");
     for (const action of [
       "plugins.view",
+      "plugins.preview",
       "plugins.signIn",
       "plugins.add",
       "plugins.remove",

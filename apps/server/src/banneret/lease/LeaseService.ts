@@ -2301,6 +2301,7 @@ const personOnly = (person: Effect.Effect<boolean>) => {
       );
   return {
     "plugins.view": guard(rpcHandlers["plugins.view"], pluginAccess),
+    "plugins.preview": guard(rpcHandlers["plugins.preview"], pluginAccess),
     "plugins.signIn": guard(rpcHandlers["plugins.signIn"], pluginAccess),
     "plugins.add": guard(rpcHandlers["plugins.add"], pluginAccess),
     "plugins.remove": guard(rpcHandlers["plugins.remove"], pluginAccess),

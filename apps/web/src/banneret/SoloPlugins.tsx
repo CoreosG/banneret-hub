@@ -1,8 +1,9 @@
+import { PluginDirectory } from "./PluginDirectory";
 import { pluginAddressError } from "./pluginAddress";
 import { useFeature } from "./featuresStore";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { type PluginTarget, type EnvironmentId } from "@t3tools/contracts";
+import { type SoloPluginPreview, type PluginTarget, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { useEffect, useId, useRef, useState } from "react";
@@ -21,6 +22,10 @@ import {
 const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "List Solo plugins",
   tag: "plugins.list",
+});
+const preview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Review workspace plugin",
+  tag: "plugins.preview",
 });
 const add = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Add Solo plugin",
@@ -67,7 +72,8 @@ function Plugins({
   >([]);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState<"load" | "add" | "remove" | null>("load");
+  const [review, setReview] = useState<SoloPluginPreview | null>(null);
+  const [pending, setPending] = useState<"load" | "preview" | "add" | "remove" | null>("load");
   const busy = pending !== null;
   const [loadFailed, setLoadFailed] = useState(false);
   const id = useId();
@@ -76,11 +82,11 @@ function Plugins({
   function clearFeedback() {
     setInvalid(null);
     setError("");
-    setVersionRefused(false);
+    setVersionRefused("");
     setNotice("");
   }
   const [error, setError] = useState("");
-  const [versionRefused, setVersionRefused] = useState(false);
+  const [versionRefused, setVersionRefused] = useState("");
   const endpoint = useRef<HTMLInputElement>(null);
   const manifest = useRef<HTMLInputElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -121,8 +127,29 @@ function Plugins({
         }
       }
     }
-    setPending(source ? "remove" : "add");
+    const link = {
+      workspaceId,
+      endpoint: endpoint.current?.value.trim() ?? "",
+      manifestUrl: manifest.current?.value.trim(),
+    };
+    if (!source && review?.auth === "per-user-token" && !token.current?.value.trim()) {
+      setError("Enter the access token from your plugin provider.");
+      token.current?.focus();
+      return;
+    }
+    setPending(source ? "remove" : review ? "add" : "preview");
     try {
+      if (!source && !review) {
+        const checked = await runAtomCommand(appAtomRegistry, preview, {
+          environmentId,
+          input: link,
+        });
+        if (checked._tag === "Success") {
+          setReview(checked.value);
+          setConfirmRemove(null);
+        } else showProblem(Cause.squash(checked.cause));
+        return;
+      }
       const result = source
         ? await runAtomCommand(appAtomRegistry, remove, {
             environmentId,
@@ -131,9 +158,8 @@ function Plugins({
         : await runAtomCommand(appAtomRegistry, add, {
             environmentId,
             input: {
-              workspaceId,
-              endpoint: endpoint.current?.value.trim() ?? "",
-              manifestUrl: manifest.current?.value.trim(),
+              ...link,
+              reviewId: review?.reviewId,
               token: Redacted.make(token.current?.value ?? ""),
             },
           });
@@ -142,34 +168,43 @@ function Plugins({
         setNotice(source ? "Plugin removed." : "Plugin added to this workspace.");
         setConfirmRemove(null);
         if (!source) {
+          setReview(null);
           if (advanced.current) advanced.current.open = false;
           if (endpoint.current) endpoint.current.value = "";
           if (manifest.current) manifest.current.value = "";
         }
       } else {
-        const error = Cause.squash(result.cause);
-        if (
-          typeof error === "object" &&
-          error !== null &&
-          "reason" in error &&
-          error.reason === "plugin_version"
-        )
-          setVersionRefused(true);
-        else
-          setError(
-            typeof error === "object" &&
-              error !== null &&
-              "detail" in error &&
-              typeof error.detail === "string"
-              ? error.detail
-              : "Could not update plugins.",
-          );
+        if (!source) setReview(null);
+        showProblem(Cause.squash(result.cause));
       }
     } catch {
       setError("Could not reach this machine.");
+    } finally {
+      if (!source && token.current) token.current.value = "";
+      setPending(null);
     }
-    if (!source && token.current) token.current.value = "";
-    setPending(null);
+  }
+  function showProblem(error: unknown) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "reason" in error &&
+      error.reason === "plugin_version"
+    )
+      setVersionRefused(
+        "detail" in error && typeof error.detail === "string"
+          ? error.detail
+          : "Unsupported plugin version.",
+      );
+    else
+      setError(
+        typeof error === "object" &&
+          error !== null &&
+          "detail" in error &&
+          typeof error.detail === "string"
+          ? error.detail
+          : "Could not update plugins.",
+      );
   }
   if (loadFailed)
     return (
@@ -193,7 +228,7 @@ function Plugins({
           !event.nativeEvent.isComposing
         ) {
           event.preventDefault();
-          void save();
+          if (event.target === endpoint.current || event.target === manifest.current) void save();
         }
       }}
     >
@@ -230,6 +265,7 @@ function Plugins({
             />
           ) : null}
           {writable &&
+            !review &&
             (confirmRemove === p.source ? (
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -266,55 +302,120 @@ function Plugins({
             ))}
         </div>
       ))}
+      {writable && !review && pending !== "load" && <PluginDirectory />}
       {writable && pending !== "load" && (
         <div className="grid min-w-0 gap-3 rounded-xl border p-3" onInput={clearFeedback}>
-          <label className="grid min-w-0 gap-1.5 font-medium">
-            Plugin link
-            <Input
-              ref={endpoint}
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={invalid === "plugin"}
-              aria-describedby={invalid === "plugin" ? id : undefined}
-              placeholder="https://example.com/mcp"
-            />
-          </label>
-          <p className="text-xs text-muted-foreground">
-            Paste the MCP endpoint from your plugin provider. Use HTTPS or a local server.
-          </p>
-          <details ref={advanced} className="min-w-0">
-            <summary className="cursor-pointer font-medium">Token and options</summary>
-            <div className="grid min-w-0 gap-3 pt-3">
-              <label className="grid min-w-0 gap-1.5">
-                Access token (if required)
-                <Input ref={token} type="password" autoComplete="new-password" />
-              </label>
-              <label className="grid min-w-0 gap-1.5">
-                Manifest URL (optional)
-                <Input
-                  ref={manifest}
-                  inputMode="url"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={invalid === "manifest"}
-                  aria-describedby={invalid === "manifest" ? id : undefined}
-                  placeholder="https://example.com/plugin.json"
-                />
-              </label>
+          <div className={review ? "hidden" : "grid min-w-0 gap-3"}>
+            <label className="grid min-w-0 gap-1.5 font-medium">
+              Plugin link
+              <Input
+                ref={endpoint}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={invalid === "plugin"}
+                aria-describedby={invalid === "plugin" ? id : undefined}
+                placeholder="https://example.com/mcp"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Paste the MCP endpoint from your plugin provider. Use HTTPS or a local server.
+            </p>
+            <details ref={advanced} className="min-w-0">
+              <summary className="cursor-pointer font-medium">Custom manifest</summary>
+              <div className="grid min-w-0 gap-3 pt-3">
+                <label className="grid min-w-0 gap-1.5">
+                  Manifest URL (optional)
+                  <Input
+                    ref={manifest}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={invalid === "manifest"}
+                    aria-describedby={invalid === "manifest" ? id : undefined}
+                    placeholder="https://example.com/plugin.json"
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Leave blank to look for plugin.json beside the endpoint.
+                </p>
+              </div>
+            </details>
+          </div>
+          {review && (
+            <>
+              <div className="grid min-w-0 gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-xs font-medium text-muted-foreground" ref={showNotice}>
+                    Review plugin
+                  </p>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      clearFeedback();
+                      setReview(null);
+                    }}
+                  >
+                    Back to link
+                  </Button>
+                </div>
+                <strong className="text-base">{review.source}</strong>
+                <p>{review.description}</p>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {Array.from(new Set(review.capabilities)).map((c) => (
+                  <span key={c} className="rounded-md bg-muted px-2 py-1 text-xs">
+                    {capabilityNames.get(c) ?? c}
+                  </span>
+                ))}
+              </div>
+              <dl className="grid min-w-0 gap-1 text-xs">
+                <dt className="text-muted-foreground">Plugin server</dt>
+                <dd dir="ltr">{review.endpoint}</dd>
+                {new URL(review.manifestUrl).href !==
+                  new URL("plugin.json", review.endpoint).href && (
+                  <>
+                    <dt className="text-muted-foreground">Custom manifest</dt>
+                    <dd dir="ltr">{review.manifestUrl}</dd>
+                  </>
+                )}
+              </dl>
+              {review.warning && <p role="status">{review.warning}</p>}
+              {review.auth === "per-user-token" ? (
+                <label className="grid min-w-0 gap-1.5">
+                  Access token
+                  <Input ref={token} type="password" autoComplete="new-password" />
+                </label>
+              ) : (
+                <details>
+                  <summary className="cursor-pointer">Service account · optional token</summary>
+                  <label className="grid min-w-0 gap-1.5 pt-2">
+                    Access token
+                    <Input ref={token} type="password" autoComplete="new-password" />
+                  </label>
+                </details>
+              )}
               <p className="text-xs text-muted-foreground">
-                Leave blank to look for plugin.json beside the endpoint.
+                These details come from the provider. Only install plugins you trust.
               </p>
-            </div>
-          </details>
+            </>
+          )}
           {error && (
             <p id={id} className="text-destructive" role="alert">
               {error}
             </p>
           )}
-          {versionRefused ? <PluginVersionRefusedError /> : null}
+          {versionRefused ? <PluginVersionRefusedError detail={versionRefused} /> : null}
           <Button type="button" onClick={() => void save()}>
-            {pending === "add" ? "Adding plugin…" : "Add plugin"}
+            {pending === "preview"
+              ? "Checking…"
+              : pending === "add"
+                ? "Adding plugin…"
+                : review
+                  ? "Install plugin"
+                  : "Review plugin"}
           </Button>
         </div>
       )}

@@ -64,11 +64,10 @@ export function PluginVersionNote({
 }
 
 /** Shown when adding a plugin made for a version this app does not accept. */
-export function PluginVersionRefusedError() {
+export function PluginVersionRefusedError({ detail }: { detail: string }) {
   return (
-    <p role="alert" className="text-destructive-foreground text-xs">
-      Not added. This plugin was made for a version this app doesn't accept. Get a newer one from
-      its maker.
+    <p role="alert" className="text-destructive text-sm">
+      {detail} Check for a Hub update or ask the provider for a compatible plugin.
     </p>
   );
 }

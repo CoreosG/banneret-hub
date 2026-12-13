@@ -41,7 +41,7 @@ const PLUGINS = [
 
 const SENTENCE: Record<PluginVersionStatus, string> = {
   retiring: "Plugin contract version 1 is deprecated. This Hub accepts it until 2027-06-30.",
-  refused: "This plugin uses contract version 1. This Hub accepts versions 2 to 2.",
+  refused: "This plugin uses contract version 1. This Hub accepts version 2.",
 };
 
 /** What the server's list says, with the first plugin on an old version where the state has one. */
@@ -62,11 +62,24 @@ function listed(state: string) {
 }
 
 function Layer({ state }: { readonly state: string }) {
-  useEffect(() => openWorkspaceDialog({ kind: "manage", workspaceId: sideProjects.id }), []);
+  useEffect(() => {
+    openWorkspaceDialog({ kind: "manage", workspaceId: sideProjects.id });
+    const observer = new MutationObserver(selectPlugins);
+    function selectPlugins() {
+      const button = byText('[aria-label="Workspace settings"] button', "Plugins");
+      if (button instanceof HTMLButtonElement) {
+        observer.disconnect();
+        button.click();
+      }
+    }
+    observer.observe(document.body, { childList: true, subtree: true });
+    selectPlugins();
+    return () => observer.disconnect();
+  }, []);
   // The refusal shows only after a failed add, so the fixture places it itself.
   return state === "addError" ? (
-    <Inject anchor={() => byText("button", "Add a plugin by URL")} place="before">
-      <PluginVersionRefusedError />
+    <Inject anchor={() => byText("button", "Review plugin")} place="before">
+      <PluginVersionRefusedError detail={SENTENCE.refused} />
     </Inject>
   ) : null;
 }

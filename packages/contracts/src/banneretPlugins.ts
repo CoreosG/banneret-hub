@@ -36,6 +36,12 @@ const summary = Schema.Struct({
   /** For `retiring`: the last day the version is accepted, as YYYY-MM-DD. */
   worksUntil: Schema.optionalKey(Schema.String),
 });
+const preview = Schema.Struct({
+  ...summary.fields,
+  reviewId: Schema.String,
+  manifestUrl: Schema.String,
+});
+export type SoloPluginPreview = typeof preview.Type;
 const result = {
   success: Schema.Array(summary),
   error: Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]),
@@ -225,12 +231,22 @@ export const PLUGIN_RPCS = [
     error: levels.error,
   }),
   Rpc.make("plugins.list", { payload: Schema.Struct(workspace), ...result }),
+  Rpc.make("plugins.preview", {
+    payload: Schema.Struct({
+      ...workspace,
+      endpoint: Schema.NonEmptyString,
+      manifestUrl: Schema.optional(Schema.String),
+    }),
+    success: preview,
+    error: result.error,
+  }),
   Rpc.make("plugins.add", {
     payload: Schema.Struct({
       ...workspace,
       endpoint: Schema.NonEmptyString,
       manifestUrl: Schema.optional(Schema.String),
       token: Schema.RedactedFromValue(Schema.String),
+      reviewId: Schema.optional(Schema.String),
     }),
     ...result,
   }),
@@ -250,6 +266,7 @@ export const PLUGIN_SCOPES = {
   "plugins.setLevel": AuthEnvironmentMaintainScope,
   "plugins.view": AuthEnvironmentMaintainScope,
   "plugins.list": AuthEnvironmentMaintainScope,
+  "plugins.preview": AuthEnvironmentMaintainScope,
   "plugins.add": AuthEnvironmentMaintainScope,
   "plugins.remove": AuthEnvironmentMaintainScope,
 } as const;
@@ -264,6 +281,7 @@ export const PLUGIN_AGGREGATES = {
   "plugins.setLevel": "banneret-plugins",
   "plugins.view": "banneret-plugins",
   "plugins.list": "banneret-plugins",
+  "plugins.preview": "banneret-plugins",
   "plugins.add": "banneret-plugins",
   "plugins.remove": "banneret-plugins",
 } as const;
