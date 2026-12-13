@@ -1,4 +1,5 @@
 import { OwnershipUnclearMark } from "./OwnershipUnclearMark";
+import { observeRoute, useTabsStore, keep } from "./tabs/tabsStore";
 import appCss from "../index.css?inline";
 import * as Atom from "effect/reactivity/Atom";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -399,45 +400,61 @@ describe("WorkspaceSwitcher", () => {
     },
   );
 
-  it("goes home on Cancel when an open thread moves out of the active workspace", async () => {
-    using stack = new DisposableStack();
-    await prepareScreen(stack);
-    setup();
-    useWorkspacesStore.setState({
-      local: [clientWork([workspaceProjectKey(projects[1]!)])],
-      activeId: "client",
-    });
-    vi.mocked(useThreadShell).mockReturnValue({
-      environmentId: LOCAL,
-      id: ThreadId.make("t1"),
-      projectId: ProjectId.make("beta"),
-    } as EnvironmentThreadShell);
-    const router = createThreadRouter();
-    await using _screen = await render(<RouterProvider router={router} />, { router: false });
-    await act(() =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: "local", threadId: "t1" },
-      }),
-    );
-    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  it.each([true, false])(
+    "goes home on Cancel and discards only a rejected preview (kept %s)",
+    async (kept) => {
+      using stack = new DisposableStack();
+      await prepareScreen(stack);
+      setup();
+      useWorkspacesStore.setState({
+        local: [clientWork([workspaceProjectKey(projects[1]!)])],
+        activeId: "client",
+      });
+      vi.mocked(useThreadShell).mockReturnValue({
+        environmentId: LOCAL,
+        id: ThreadId.make("t1"),
+        projectId: ProjectId.make("beta"),
+      } as EnvironmentThreadShell);
+      const router = createThreadRouter();
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      await act(() =>
+        router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: "local", threadId: "t1" },
+        }),
+      );
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
 
-    // Another window moves the open thread into alpha, a Default project.
-    vi.mocked(useThreadShell).mockReturnValue({
-      environmentId: LOCAL,
-      id: ThreadId.make("t1"),
-      projectId: ProjectId.make("alpha"),
-    } as EnvironmentThreadShell);
-    await act(() =>
-      useWorkspacesStore.setState({ local: [clientWork([workspaceProjectKey(projects[1]!)])] }),
-    );
-    const confirmation = page.getByRole("alertdialog", { name: /Default/ });
-    await expect.element(confirmation).toBeVisible();
-    await userEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
-    expect(useWorkspacesStore.getState().activeId).toBe("client");
-  });
+      // Another window moves the open thread into alpha, a Default project.
+      vi.mocked(useThreadShell).mockReturnValue({
+        environmentId: LOCAL,
+        id: ThreadId.make("t1"),
+        projectId: ProjectId.make("alpha"),
+      } as EnvironmentThreadShell);
+      await act(() =>
+        useWorkspacesStore.setState({ local: [clientWork([workspaceProjectKey(projects[1]!)])] }),
+      );
+      const before = useTabsStore.getState();
+      stack.defer(() => useTabsStore.setState(before, true));
+      useTabsStore.setState({ tabs: [], activeId: null, activating: null });
+      observeRoute({
+        kind: "thread",
+        href: router.state.location.pathname,
+        threadRef: { environmentId: "local", threadId: "t1" },
+        title: "Thread outside Client work",
+        draft: false,
+      });
+      const preview = useTabsStore.getState().tabs[0]!;
+      if (kept) keep(preview.id);
+      const confirmation = page.getByRole("alertdialog", { name: /Default/ });
+      await expect.element(confirmation).toBeVisible();
+      await userEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      expect(useWorkspacesStore.getState().activeId).toBe("client");
+      expect(useTabsStore.getState().tabs).toHaveLength(kept ? 1 : 0);
+    },
+  );
 
   it("opens only the active workspace's No project rows without switching", async () => {
     using stack = new DisposableStack();
