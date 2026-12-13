@@ -660,6 +660,10 @@ it("refuses recursive operations through a parent with transfers enabled", async
 describe("WorkspaceFiles", () => {
   it("creates, renames, moves and deletes entries", async () => {
     write("notes.txt", "hello");
+    expect((await rpc("workspaceFiles.makeDirectory", { relativePath: "notes.txt" })).failure).toBe(
+      "invalid",
+    );
+    expect(read("notes.txt")).toBe("hello");
     expect((await rpc("workspaceFiles.makeDirectory", { relativePath: "docs" })).ok).toBe(true);
     expect((await rpc("workspaceFiles.makeDirectory", { relativePath: "docs" })).failure).toBe(
       "exists",
