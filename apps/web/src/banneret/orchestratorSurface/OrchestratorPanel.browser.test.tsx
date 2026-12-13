@@ -126,6 +126,24 @@ it("calls a child's background wait Waiting and opens its thread", async () => {
 const ID1 = "oi_000000000000000000000001";
 const ID2 = "oi_000000000000000000000002";
 
+it("uses the new revision when answering a reopened question", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const { acted } = setUp({
+    items: [item(), item({ id: ID2, title: "Old question", status: "dismissed", updated: false })],
+  });
+  await using _screen = await mount();
+  await expect.element(page.getByRole("button", { name: /The retry test fails/ })).toBeVisible();
+  await page.getByText(/^Closed/).click();
+  const question = page.getByRole("button", { name: /Old question/ });
+  await question.click();
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID2, action: "reopen", revision: 2 });
+  await question.click();
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect.poll(() => acted.at(-1)).toMatchObject({ id: ID2, action: "answer", revision: 3 });
+});
+
 it("expands an open item, reads it in full, and answers with the recommended option", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();

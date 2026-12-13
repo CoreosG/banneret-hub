@@ -546,14 +546,17 @@ export const makeOpenItems = Effect.gen(function* () {
           status: OpenItemStatus,
           resolution: OpenItemResolution | null,
           round: number,
-        ) =>
-          sql`UPDATE banneret_open_items SET status = ${status}, round = ${round},
+        ) => {
+          // Reopening starts a new decision. Another window may still have the previous one.
+          const revision = status === "open" ? row.revision + 1 : row.revision;
+          return sql`UPDATE banneret_open_items SET status = ${status}, round = ${round},
               resolution = ${resolution === null ? null : encodeResolution(resolution)},
               closed_at = ${isOpenItemClosed(status) ? at : null},
-              seen_revision = revision WHERE id = ${input.id}`.pipe(
+              revision = ${revision}, seen_revision = ${revision} WHERE id = ${input.id}`.pipe(
             Effect.orDie,
             Effect.andThen(readExisting(input.id)),
           );
+        };
         if (input.action === "open" || input.action === "seen") {
           yield* sql`UPDATE banneret_open_items SET seen_revision = revision WHERE id = ${input.id}`.pipe(
             Effect.orDie,
@@ -563,6 +566,7 @@ export const makeOpenItems = Effect.gen(function* () {
         if (input.action === "reopen") {
           if (!isOpenItemClosed(row.status as OpenItemStatus))
             return yield* fail("invalid", "That open item is not closed.");
+          if (input.revision !== row.revision) return yield* stale();
           return yield* save("open", null, round);
         }
         if (isOpenItemClosed(row.status as OpenItemStatus))
