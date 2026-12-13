@@ -17,6 +17,22 @@ import {
 import { takeLine } from "./takeChoice.logic";
 import { humanizeWord } from "./ui/status";
 
+/** A losing withdrawal can leave just the assignment, with the winner still holding the task. */
+export function hasLeftoverAssignment(status: TaskLeaseStatus) {
+  const { lease, viewer } = status;
+  return (
+    status.actions.withdraw &&
+    viewer != null &&
+    lease != null &&
+    lease.holder.toLowerCase() !== viewer.toLowerCase() &&
+    !lease.claimants.some((login) => login.toLowerCase() === viewer.toLowerCase())
+  );
+}
+
+export function withdrawLabel(status: TaskLeaseStatus) {
+  return hasLeftoverAssignment(status) ? "Unassign me" : "Withdraw";
+}
+
 /** A finish repairs the tracker state. The first remaining claimant owns a partial take. */
 export function retryLeaseLabel(status: TaskLeaseStatus) {
   const { lease, viewer } = status;

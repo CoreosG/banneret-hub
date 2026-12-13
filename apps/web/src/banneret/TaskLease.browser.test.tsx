@@ -545,6 +545,29 @@ describe("Take", () => {
     await expect.element(page.getByText("Your claim is withdrawn.")).toBeVisible();
   });
 
+  it("lets the loser clear a leftover assignment while the winner stays visible", async () => {
+    const { emit, rpc } = setup();
+    const winner = leaseStatus({
+      lease: { holder: "member-b", state: "active", since: ago(MINUTE), claimants: ["member-b"] },
+      actions: NO_ACTIONS,
+    });
+    rpc.check.mockResolvedValue(ok({ ...winner, actions: { ...NO_ACTIONS, withdraw: true } }));
+    rpc.withdraw.mockResolvedValue(result("withdrawn", winner));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await expect
+      .element(
+        page.getByText("member-b holds this task. You withdrew your claim but are still assigned."),
+      )
+      .toBeVisible();
+    await userEvent.click(button("Unassign me"));
+    await expect.element(page.getByText("Your claim is withdrawn.")).toBeVisible();
+    expect(button("Unassign me").elements()).toHaveLength(0);
+    expect(page.getByTestId("owner-from-tracker").element().textContent).toContain("member-b");
+    expect(rpc.withdraw).toHaveBeenCalledTimes(1);
+    expect(rpc.release).not.toHaveBeenCalled();
+  });
+
   it("shows why take and release are off, and a failed call in plain words", async () => {
     const { emit, rpc } = setup();
     rpc.check.mockResolvedValueOnce(

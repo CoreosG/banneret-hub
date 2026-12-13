@@ -427,6 +427,8 @@ interface Claim {
 export const foldLeaseWithClaim = (
   input: LeaseFoldInput,
   onTransition?: (comment: LeaseComment, holder: string, release?: LeaseRelease) => void,
+  /** A losing claimant withdrew while this winning claim still stood. */
+  onLostClaim?: (login: string, winningClaimId: string) => void,
 ): LeaseFoldResult & {
   readonly claim?: { readonly id: string; readonly agent?: string };
   /** Logins whose claim a takeover ended. They may still be assigned on the tracker. */
@@ -547,6 +549,9 @@ export const foldLeaseWithClaim = (
     const own = indexOf(author);
     if (line.kind === "withdraw" || (own > 0 && line.kind === "release")) {
       if (own < 0) continue;
+      if (own > 0 && holder && line.kind === "withdraw" && line.reason === "lost_claim") {
+        onLostClaim?.(author, holder.id);
+      }
       ended.push(author);
       standing.splice(own, 1);
       lastEventAt = comment.createdAt;

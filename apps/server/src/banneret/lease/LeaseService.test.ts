@@ -298,6 +298,47 @@ describe("LeaseService take", () => {
       }),
   );
 
+  it.effect("retries only the losing assignment when withdrawal was already recorded", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({
+        assignees: [OTHER, ME, "observer"],
+        labels: ["claimed", "urgent"],
+      });
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 120);
+      addComment(tracker, ME, `claim: ${ME}/hub`, 60);
+      const service = yield* leases(tracker);
+      tracker.failUpdates = 1;
+      const first = yield* service.withdraw(ref);
+      expect(first.outcome).toBe("incomplete");
+      expect(first.status.lease?.claimants).toEqual([OTHER]);
+      expect(first.status.actions.withdraw).toBe(true);
+      expect((yield* service.check(ref)).actions.withdraw).toBe(true);
+      const retry = yield* service.withdraw(ref);
+      expect(retry.outcome).toBe("withdrawn");
+      expect(retry.status.actions.withdraw).toBe(false);
+      expect(tracker.writes.filter((write) => write.startsWith("comment"))).toHaveLength(1);
+      expect(tracker.assignees).toEqual([OTHER, "observer"]);
+      expect(tracker.labels).toEqual(["claimed", "urgent"]);
+    }),
+  );
+
+  it.effect("a past race does not offer to remove a new assignment under a different claim", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ assignees: [OTHER, ME], labels: ["claimed"] });
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 300);
+      addComment(tracker, ME, `claim: ${ME}/hub`, 240);
+      addComment(tracker, ME, `release: lost_claim · @${OTHER}`, 180);
+      addComment(tracker, OTHER, "release: done", 120);
+      addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 60);
+      const service = yield* leases(tracker);
+      expect((yield* service.check(ref)).actions.withdraw).toBe(false);
+      expect((yield* failureOf(service.withdraw(ref))).reason).toBe("refused");
+      expect(tracker.writes).toEqual([]);
+    }),
+  );
+
   it.effect("withdraws the take when assigning fails three times", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);

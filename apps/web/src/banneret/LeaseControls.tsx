@@ -40,6 +40,8 @@ import {
   type ListedReasons,
   releaseForOther,
   retryLeaseLabel,
+  withdrawLabel,
+  hasLeftoverAssignment,
   releaseInput,
   type ReleaseForOther,
   type ReleaseForm,
@@ -724,6 +726,9 @@ function situationLine(status: TaskLeaseStatus): string | null {
   }
   if (lease === null || viewer === "") return null;
   const mine = (login: string) => login.toLowerCase() === viewer;
+  if (hasLeftoverAssignment(status)) {
+    return `${lease.holder} holds this task. You withdrew your claim but are still assigned.`;
+  }
   if (lease.state === "conflict" && !mine(lease.holder) && lease.claimants.some(mine)) {
     return `${lease.holder} took it first. Withdraw your claim.`;
   }
@@ -827,7 +832,7 @@ export function LeaseButtons(props: {
       ) : null}
       {status.actions.withdraw ? (
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => run("withdraw")}>
-          {running === "withdraw" ? "Withdrawing…" : "Withdraw"}
+          {running === "withdraw" ? "Withdrawing…" : withdrawLabel(status)}
         </Button>
       ) : null}
     </div>
