@@ -989,6 +989,43 @@ describe("LeaseService company lease settings", () => {
     }),
   );
 
+  it.effect("a repeated take cannot free the slot of an unreported claim", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+      const writes = tracker.writes.slice();
+      expect((yield* service.take(ref)).outcome).toBe("lost");
+      expect(tracker.writes).toEqual(writes);
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
+    }),
+  );
+
+  it.effect("a failed duplicate read cannot free the slot of a recent claim", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+      tracker.failDetails = 1;
+      yield* failureOf(service.take(ref));
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
+    }),
+  );
+
+  it.effect("an unsuccessful initial claim comment frees the slot for a different task", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ failComments: 1 });
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      yield* failureOf(service.take(ref));
+      expect((yield* service.take({ ...ref, key: "8" })).outcome).toBe("taken");
+    }),
+  );
+
   it.effect("takes a task while under the limit", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);

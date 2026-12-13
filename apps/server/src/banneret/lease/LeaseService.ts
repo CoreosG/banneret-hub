@@ -840,9 +840,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           yield* reserveTaskLead(enrolment, yield* workflowOf(ref), ref);
           const requestId = NodeCrypto.randomUUID();
           yield* comment(ref, formatTakeoverComment(viewer, requestId)).pipe(
+            Effect.andThen(() => relay.signedTakeover(trackerRef(ref), requestId)),
+            Effect.tapError(() => forgetTaskLead(enrolment, ref)),
             Effect.mapError(failed),
           );
-          yield* relay.signedTakeover(trackerRef(ref), requestId).pipe(Effect.mapError(failed));
           const after = yield* result(ref, "takeover_pending").pipe(Effect.result);
           if (after._tag === "Success")
             return {
@@ -907,7 +908,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           snapshot.foldComments.some(
             (comment) => comment.id === snapshot.fold.claim?.id && comment.body === body,
           );
-        yield* comment(ref, body).pipe(Effect.mapError(failed));
+        yield* comment(ref, body).pipe(
+          Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+          Effect.mapError(failed),
+        );
         const assigned = yield* attempt(assignHolder(ref, viewer));
         if (assigned !== null) {
           const observed = yield* Effect.result(read(ref));
@@ -983,15 +987,17 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           `${winner} took it first.`,
         );
       }).pipe(
-        // A take that left no claim behind frees its place under the limit.
-        Effect.tap((answer) =>
-          answer.outcome === "lost" ||
-          answer.outcome === "withdrawn" ||
-          onlyAssignmentRemains(answer)
+        // A duplicate take also returns "lost" when the viewer already holds the task.
+        // A failed read proves nothing about an earlier claim, so only undo a failed
+        // initial comment above or a confirmed withdrawal here.
+        Effect.tap((answer) => {
+          const { lease, viewer } = answer.status;
+          const lostToAnother =
+            answer.outcome === "lost" && lease && viewer && !same(lease.holder, viewer);
+          return lostToAnother || answer.outcome === "withdrawn" || onlyAssignmentRemains(answer)
             ? forgetTaskLead(enrolment, ref)
-            : Effect.void,
-        ),
-        Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+            : Effect.void;
+        }),
       ),
     );
   };
