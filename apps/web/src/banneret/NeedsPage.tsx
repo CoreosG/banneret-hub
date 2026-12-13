@@ -133,20 +133,26 @@ export function NeedsPage() {
     return (
       <FeedFrame title="Needs you">
         <PageHeader title="Needs you">{setup}</PageHeader>
-        <>
+        {/* Each local inbox loads independently and renders nothing when empty. */}
+        <div className="peer/inbox contents">
           <WorkflowNeeds />
           <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
           <MovedTaskNeeds />
-        </>
+        </div>
         {forCompany ? (
           <QuietLine
             fact="No company here yet."
             hint="Choose an Enterprise workspace that this machine has joined to see its company here."
           />
         ) : held === 0 && workflowQuestions.length === 0 ? (
-          <Section title="Needs you" icon={InboxIcon} count={0}>
+          <Section
+            title="Needs you"
+            icon={InboxIcon}
+            count={0}
+            className="peer-not-empty/inbox:hidden"
+          >
             <NobodyNeedsYou />
           </Section>
         ) : null}
@@ -219,21 +225,23 @@ export function NeedsPage() {
       >
         {setup}
       </PageHeader>
-      {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
-      {(filter === "All" || filter === "Questions") && (
-        <WorkflowQuestionNeeds questions={workflowQuestions} />
-      )}
-      {(filter === "All" || filter === "Reviews" || filter === "Approvals") && (
-        <LocalCallApprovals />
-      )}
-      {filter === "All" && (
-        <>
-          <LocalWorktreeNeeds />
-          <MovedTaskNeeds />
-          {projectStatuses}
-          <RecipeRunNeeds key={relayKey(target)} target={target} />
-        </>
-      )}
+      <div className="peer/inbox contents">
+        {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
+        {(filter === "All" || filter === "Questions") && (
+          <WorkflowQuestionNeeds questions={workflowQuestions} />
+        )}
+        {(filter === "All" || filter === "Reviews" || filter === "Approvals") && (
+          <LocalCallApprovals />
+        )}
+        {filter === "All" && (
+          <>
+            <LocalWorktreeNeeds />
+            <MovedTaskNeeds />
+            {projectStatuses}
+            <RecipeRunNeeds key={relayKey(target)} target={target} />
+          </>
+        )}
+      </div>
       <FeedStatus
         feed={feed}
         company={workspace.name}
@@ -270,6 +278,9 @@ export function NeedsPage() {
         <Section
           title="Needs you"
           icon={InboxIcon}
+          className={
+            items.length === 0 && receipts.length === 0 ? "peer-not-empty/inbox:hidden" : ""
+          }
           {...(visibleCount === 0 && items.length > 0 ? {} : { count: visibleCount })}
         >
           {items.length === 0 && receipts.length === 0 ? (

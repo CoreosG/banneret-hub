@@ -155,6 +155,7 @@ forEachViewport("Needs you shows a kept worktree with its three actions", async 
   );
   const card = screen.getByRole("region", { name: `Worktree of ${ITEM.threadTitle}` });
   await expect.element(card).toBeVisible();
+  await expect.element(screen.getByText("Nobody needs you right now.")).not.toBeVisible();
   const buttons = card.getByRole("button").elements();
   expect(buttons.map((button) => button.textContent)).toEqual(["Keep", "Archive patch", "Delete"]);
   for (const button of buttons) expectClickable(button, button.textContent!);
