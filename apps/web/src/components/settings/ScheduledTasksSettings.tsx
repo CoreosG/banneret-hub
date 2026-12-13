@@ -1614,6 +1614,10 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const gateExample =
+    environment?.serverConfig?.environment.platform.os === "windows"
+      ? "git status --porcelain | findstr ."
+      : 'test -n "$(git status --porcelain)"';
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
@@ -2465,8 +2469,7 @@ function ScheduledTaskEditorForm({
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
                 <Input
                   id="scheduled-task-gate"
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                  placeholder='test -n "$(git status --porcelain)"'
+                  placeholder={gateExample}
                   value={draft.gateScript}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, gateScript: event.target.value }))

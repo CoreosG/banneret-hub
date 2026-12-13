@@ -61,6 +61,7 @@ const threadFamilyRead = {
 
 const state = vi.hoisted(() => ({
   connected: true,
+  os: "linux",
   tasksLoaded: true,
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
@@ -114,7 +115,12 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: { os: state.os, arch: "x64" },
+            capabilities: { oneTimeSchedules: true, scheduledTaskGateScripts: true },
+          },
+        }
       : null,
   };
 }
@@ -276,6 +282,23 @@ describe("ScheduledTasksSettings", () => {
         input: { id: task.id },
       }),
     );
+  });
+
+  it.each([
+    ["windows", "git status --porcelain | findstr ."],
+    ["linux", 'test -n "$(git status --porcelain)"'],
+  ])("shows a gate example for the target %s machine", async (os, example) => {
+    setupEffortTask();
+    state.os = os;
+    try {
+      await using screen = await render(<ScheduledTasksSettings />);
+      await screen.getByRole("button", { name: "New task" }).click();
+      const gate = page.getByRole("textbox", { name: /Gate script/ });
+      await expect.element(gate).toBeInTheDocument();
+      await expect.element(gate).toHaveAttribute("placeholder", example);
+    } finally {
+      state.os = "linux";
+    }
   });
 
   it.each([false])(
