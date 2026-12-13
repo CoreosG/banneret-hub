@@ -146,7 +146,19 @@ function RemoteAgentRow(props: {
   readonly orchestrator: ScopedThreadRef;
 }) {
   const opener = useLinkedThreadOpener(props.orchestrator, props.remote, props.row.title);
-  return <AgentRow row={props.row} onClick={opener ? () => opener.open("primary") : undefined} />;
+  const binding = useWorkspaceBinding();
+  const open = () => {
+    if (
+      threadPlace(
+        props.remote.environmentId,
+        props.remote.threadId,
+        readActiveWorkspaceId(binding),
+      ) === "other"
+    )
+      return;
+    opener?.open("primary");
+  };
+  return <AgentRow row={props.row} onClick={opener ? open : undefined} />;
 }
 
 export function WorkTab(props: {
@@ -200,8 +212,11 @@ export function WorkTab(props: {
         return;
     }
   };
-  const openThread = (environmentId: string, threadId: string) =>
+  const openThread = (environmentId: string, threadId: string) => {
+    // A project can move after the row renders. Offline links remain openable.
+    if (threadPlace(environmentId, threadId, readActiveWorkspaceId(binding)) === "other") return;
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+  };
   const section = (id: string) => ({
     id,
     folded: props.folded.includes(id),
