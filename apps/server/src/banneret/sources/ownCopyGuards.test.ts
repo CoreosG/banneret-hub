@@ -61,9 +61,13 @@ const startedThread = () =>
  * `projectFolder` come only with a config read for that folder, as a project's config.toml does.
  */
 const fakeCodex = (directory: string) => {
-  const binary = NodePath.join(directory, "codex");
+  const windows = HostProcess.Platform.defaultValue() === "win32";
+  const binary = NodePath.join(directory, windows ? "codex.cmd" : "codex");
+  const script = windows ? NodePath.join(directory, "codex.cjs") : binary;
+  if (windows)
+    NodeFS.writeFileSync(binary, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
   NodeFS.writeFileSync(
-    binary,
+    script,
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = (name) => ${JSON.stringify(directory)} + "/" + name;
@@ -153,8 +157,8 @@ const companyThread = Effect.fn("Test.companyThread")(function* (threadId: Threa
 
 const PERSONA = ThreadId.make("persona-chat-00000000-0000-4000-8000-000000000000");
 
-// Windows cannot run the stand-in script as a binary.
-describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+describe(
+  // Exercise the normal executable lookup, including npm-style .cmd shims on Windows.
   "a Codex launch in a company chat",
   () => {
     const threadId = ThreadId.make("own-copy-codex");
