@@ -7,7 +7,9 @@ import { useWorktreeSummary } from "./WorktreeNeeds";
 import { useHeldCallCount } from "./CallApprovals";
 import { usePendingRecipes } from "./chat/pendingRecipes";
 import { recipesOffered } from "./chat/recipes";
-import { useActiveWorkspaceId, useFeaturePages } from "./featuresStore";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { useOpenItems } from "./orchestratorSurface/openItems";
+import { useActiveWorkspaceId, useFeature, useFeaturePages } from "./featuresStore";
 import { needsFigure } from "./today.logic";
 import type { EnterpriseFeed } from "./useEnterpriseFeed";
 import { useWorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
@@ -23,6 +25,26 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const worktrees = useWorktreeSummary(visible);
   const schedules = useMovedTaskSummary(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
+  // An unjoined company or a Solo workspace must never fall back to Default's decisions.
+  const primary = usePrimaryEnvironmentId();
+  const machine =
+    workspaceId === null
+      ? primary
+      : active?.enrolment.me?.admission === "outside"
+        ? null
+        : active?.environmentId;
+  const enabled = useFeature(machine, workspaceId, "orchestrators");
+  const scope = workspaceId ?? "personal";
+  const open = useOpenItems(machine ?? "", scope, visible && !!machine && enabled);
+  const decisions =
+    visible && machine && enabled
+      ? {
+          environmentId: machine,
+          open,
+          items: open.items.filter((item) => item.workspace === scope),
+        }
+      : null;
+  const decisionCount = decisions?.items.length ?? 0;
   const personaApprovals = usePersonaApprovals(
     active && offersSection(active.feed, "needs") ? active : null,
   );
@@ -48,12 +70,14 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const worktreeCount = worktrees.count;
   const scheduleCount = schedules.count;
   const failures = [
+    ...(decisions?.open.openState === "error" ? ["orchestrator decisions"] : []),
     ...(worktrees.failed ? ["worktrees"] : []),
     ...(schedules.failed ? ["schedules"] : []),
     ...(recipes.error ? ["recipes"] : []),
     ...(personaApprovals.retry ? ["persona approvals"] : []),
   ];
   const checking =
+    decisions?.open.openState === "loading" ||
     worktrees.checking ||
     schedules.checking ||
     personaApprovals.checking ||
@@ -64,6 +88,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
       ? "Checking inbox…"
       : null;
   const waiting =
+    decisionCount +
     held +
     personaCount +
     Number(workflowPending) +
@@ -74,6 +99,8 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
     pendingCards.length;
   return {
     held,
+    decisions,
+    decisionCount,
     checkNotice,
     recipeTarget,
     personaApprovals,

@@ -177,11 +177,14 @@ const send = (
   extra?: { option?: string; text?: string },
 ) => client().act({ environmentId, workspaceId, id, action, revision, ...extra });
 
-export function useOpenItems(environmentId: string, workspaceId: string) {
+export function useOpenItems(environmentId: string, workspaceId: string, enabled = true) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the machine's open items while a view shows them
-  useEffect(() => watch(environmentId, workspaceId), [environmentId, workspaceId]);
+  useEffect(
+    () => (enabled ? watch(environmentId, workspaceId) : undefined),
+    [enabled, environmentId, workspaceId],
+  );
   const key = keyOf(environmentId, workspaceId);
-  const slot = useSlots((state) => state.slots[key] ?? EMPTY);
+  const slot = useSlots((state) => (enabled ? (state.slots[key] ?? EMPTY) : EMPTY));
   const take = (next: OpenItem) => change(key, (current) => place(current, next));
   /** Reads the item in full, which also marks it read. */
   const open = async (item: OpenItemSummary) => {
