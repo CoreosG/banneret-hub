@@ -165,7 +165,11 @@ function Plugins({
             });
         if (result._tag === "Success") {
           setPlugins(result.value);
-          setNotice(source ? "Plugin removed." : "Plugin added. Start a new chat to use it.");
+          setNotice(
+            source
+              ? "Plugin removed."
+              : "Plugin added. If your agent can’t see it, start a new chat.",
+          );
           setConfirmRemove(null);
           if (!source) {
             setReview(null);
