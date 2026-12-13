@@ -1,4 +1,5 @@
 import { type ChatFollows, type ChatInstructionFile, ProviderDriverKind } from "@t3tools/contracts";
+import { formatBytes } from "../lib/formatBytes";
 import { expect, it } from "vite-plus/test";
 import {
   companyToolLine,
@@ -28,10 +29,10 @@ const follows = (patch: Partial<ChatFollows> = {}): ChatFollows => ({
 
 it("says how much of a cut file is read", () => {
   expect(fileStateLabel(file({ state: "cut", bytes: 4096, loadedBytes: 1024 }))).toBe(
-    "Only the first 1.00 KB of 4.00 KB is read",
+    `Only the first ${formatBytes(1024)} of ${formatBytes(4096)} is read`,
   );
   expect(fileStateLabel(file({ state: "cut", bytes: 4096 }))).toBe(
-    "Only its start is read · 4.00 KB",
+    `Only its start is read · ${formatBytes(4096)}`,
   );
 });
 

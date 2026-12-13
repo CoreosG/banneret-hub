@@ -1,4 +1,5 @@
 import { type ChatFollows, EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { formatBytes } from "../lib/formatBytes";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
@@ -414,8 +415,8 @@ it("lists what this chat follows once opened, and reads it again when a turn end
     input: { threadId: ref.threadId },
   });
   for (const line of [
-    "Project · Read · 2.00 KB",
-    "Project · Only the first 1.00 KB of 4.00 KB is read · Brought in by /repo/AGENTS.md",
+    `Project · Read · ${formatBytes(2048)}`,
+    `Project · Only the first ${formatBytes(1024)} of ${formatBytes(4096)} is read · Brought in by /repo/AGENTS.md`,
     "Not known for Some Agent: which personal files it reads.",
     "This chat reads: Project, Personal. The Hub asked Some Agent to keep its own memory off.",
     "Use two spaces.",

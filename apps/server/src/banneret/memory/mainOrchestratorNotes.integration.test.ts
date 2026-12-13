@@ -267,7 +267,7 @@ const nextTurn = Effect.fnUntraced(function* (shell: OrchestrationV2ThreadShell)
 });
 const has = (text: string, key: string) => text.includes(`"key":"${key}"`);
 
-it.effect("delivers notes to the main orchestrator's next turn when machine memory is on", () =>
+it.effect("delivers only in-scope notes after reopening a profile with machine memory on", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "main-notes-" });
@@ -324,6 +324,12 @@ it.effect("delivers notes to the main orchestrator's next turn when machine memo
         undefined,
         false,
       );
+    }).pipe(Effect.scoped, Effect.provide(profile(baseDir)));
+
+    // Reopen the same home with fresh services so an in-memory cache cannot satisfy this check.
+    yield* Effect.gen(function* () {
+      const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+      expect(yield* rpcHandlers["memory.getSetting"]()).toBe(true);
       yield* setupWatcher;
       yield* setupMemoryMode;
 

@@ -383,7 +383,7 @@ export function useMemoryStrip(
   );
   const modeNotice = enabled && permitted && (
     <MemoryModeNotice
-      key={scope}
+      key={`mode-${scope}`}
       {...ref}
       revision={JSON.stringify([revision, working, expanded])}
     />
@@ -401,7 +401,7 @@ export function useMemoryStrip(
         ))}
       {main && writable && (
         <PromoteNotes
-          key={scope}
+          key={`promote-${scope}`}
           threadRef={ref}
           promote={counts?.promote}
           refresh={() => refresh((n) => n + 1)}
