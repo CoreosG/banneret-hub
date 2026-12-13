@@ -5,8 +5,7 @@ import { useEnvironmentScope } from "../state/session";
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
 // CompanyGroup draws them, with the chats, under one collapsible header.
 import { useActiveWorkspaceId, useFeature, useFeaturePages } from "./featuresStore";
-import { useHeldCallCount } from "./CallApprovals";
-import { useWorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
+import { useInboxSummary } from "./useInboxSummary";
 import { CompanyGroup, CompanyLinkItem, type CompanyPage } from "./CompanyGroup";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
@@ -55,13 +54,12 @@ export function EnterpriseSidebarRows() {
  */
 function HeldCallsRow() {
   const enterprise = useEnterpriseFeed();
-  const held = useHeldCallCount();
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
   const showsPage = useFeaturePages();
   const workspaceId = useActiveWorkspaceId();
-  const waiting = held + useWorkflowQuestionNeeds(workspaceId).length;
+  const { waiting } = useInboxSummary(enterprise);
   if (
     waiting === 0 ||
     (enterprise && offersSection(enterprise.feed, "needs")) ||
@@ -99,8 +97,7 @@ function CompanyRows() {
   );
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
-  const held = useHeldCallCount();
-  const workflowQuestions = useWorkflowQuestionNeeds(enterprise?.workspace.id ?? null);
+  const { count } = useInboxSummary(enterprise);
   const login = enterprise?.enrolment.me?.login.toLowerCase();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
@@ -135,7 +132,7 @@ function CompanyRows() {
       to: "/needs" as const,
       label: "Needs you",
       Icon: InboxIcon,
-      count: needsFigure(feed, held + workflowQuestions.length),
+      count,
     },
     offersSection(feed, "board") && {
       to: "/board" as const,

@@ -4,7 +4,10 @@ import {
   type EnvironmentId,
   type PendingProjectStatus,
 } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import { Atom, AsyncResult } from "effect/reactivity";
+import type { EnterpriseFeed } from "./useEnterpriseFeed";
 import { Button } from "../components/ui/button";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
@@ -12,6 +15,35 @@ import { useProjectBoardActions } from "./featuresStore";
 import { leaseRpc, retryProjectChange, useLeaseEntry, useLeaseStore } from "./leaseStore";
 
 export type SavedProjectStatus = PendingProjectStatus & { readonly environmentId: EnvironmentId };
+
+function distinctStatuses(replies: readonly (readonly SavedProjectStatus[])[]) {
+  const rows = new Map<string, SavedProjectStatus>();
+  for (const row of replies.flat()) {
+    const { boardId, itemId } = row.projectBoard;
+    const key = JSON.stringify([boardId, itemId]);
+    if (!rows.has(key)) rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+
+// The board, task dialog and inbox share a single read per revision.
+// Include the member and machine set so a previous enrolment cannot supply the answer.
+const savedStatuses = Atom.family((key: string | null) => {
+  const [machines, , relayOrigin] = key
+    ? (JSON.parse(key) as [EnvironmentId[], unknown, string])
+    : ([[], null, ""] as const);
+  return Atom.make(
+    Effect.forEach(
+      machines,
+      (environmentId) =>
+        Effect.promise(async () => {
+          const result = await leaseRpc.projectProblems({ environmentId, relayOrigin });
+          return result.ok ? result.value.map((row) => ({ ...row, environmentId })) : [];
+        }),
+      { concurrency: 4 },
+    ).pipe(Effect.map(distinctStatuses)),
+  ).pipe(Atom.setIdleTTL(0));
+});
 
 export function useProjectStatusProblems(target: RelayTarget | null, revision: string | null) {
   const actionsOn = useProjectBoardActions(target);
@@ -35,35 +67,21 @@ export function useProjectStatusProblems(target: RelayTarget | null, revision: s
     relayOrigin &&
     revision &&
     JSON.stringify([machines, own && own.id, relayOrigin, revision, localRevision]);
-  const [read, setRead] = useState<{ key: string; rows: readonly SavedProjectStatus[] }>();
-  const load = useEffectEvent(async () => {
-    if (!relayOrigin) return [];
-    const replies = await Promise.all(
-      machines.map(async (environmentId) => {
-        const result = await leaseRpc.projectProblems({ environmentId, relayOrigin });
-        return result.ok ? result.value.map((row) => ({ ...row, environmentId })) : [];
-      }),
-    );
-    const rows = new Map<string, SavedProjectStatus>();
-    for (const row of replies.flat()) {
-      const { boardId, itemId } = row.projectBoard;
-      const key = JSON.stringify([boardId, itemId]);
-      if (!rows.has(key)) rows.set(key, row);
-    }
-    return [...rows.values()];
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads saved outcomes from the joined machines when the board or a lease changes
-  useEffect(() => {
-    if (!key) return;
-    let active = true;
-    void load().then((rows) => {
-      if (active) setRead({ key, rows });
-    });
-    return () => {
-      active = false;
-    };
-  }, [key]);
-  return read && read.key === key ? read.rows : [];
+  const result = useAtomValue(savedStatuses(key || null));
+  return AsyncResult.getOrElse(result, () => []);
+}
+
+export function useBoardStatusProblems(enterprise: EnterpriseFeed | null) {
+  const read = enterprise?.feed.board;
+  return useProjectStatusProblems(
+    enterprise &&
+      read?.leases &&
+      !enterprise.feed.elsewhere?.tasks &&
+      read.value?.boards.some(({ board }) => board?.project)
+      ? enterprise.target
+      : null,
+    read?.fetchedAt ?? null,
+  );
 }
 
 export function ProjectStatusNotice({

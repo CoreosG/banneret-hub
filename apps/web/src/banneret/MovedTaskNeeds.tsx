@@ -5,6 +5,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScheduledTask } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { useState } from "react";
 
 import { scheduleLabel } from "../components/settings/scheduledTasksSettings.logic";
@@ -19,17 +22,37 @@ import { InboxCheck } from "./ui/InboxCheck";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { PausedAfterMove } from "./MoveFollowUps";
 import {
+  movedScheduleCount,
   movedThread,
   recreatedTask,
   tasksLeftBehind,
   type MovedThread,
 } from "./moveFollowUps.logic";
 
-export function MovedTaskNeeds() {
+function useMovedThreads() {
   const moved = useWorkspaceScopedThreads(useThreadShells()).flatMap(
     (shell) => movedThread(shell) ?? [],
   );
   const machines = [...new Set(moved.map((thread) => thread.environmentId))];
+  return { moved, machines };
+}
+
+const schedules = environmentAtomList("moved-thread-schedules", (environmentId) =>
+  serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+);
+
+export function useMovedTaskCount(enabled: boolean) {
+  const { moved, machines } = useMovedThreads();
+  const results = useAtomValue(schedules(environmentIdsKey(enabled ? machines : [])));
+  return results.reduce((count, result, index) => {
+    const tasks = AsyncResult.getOrElse(result, () => null)?.tasks ?? [];
+    const machine = machines[index];
+    return machine ? count + movedScheduleCount(moved, machine, tasks) : count;
+  }, 0);
+}
+
+export function MovedTaskNeeds() {
+  const { moved, machines } = useMovedThreads();
   return machines.map((environmentId) => (
     <MachineTasks
       key={environmentId}

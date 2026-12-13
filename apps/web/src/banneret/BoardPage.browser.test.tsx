@@ -35,6 +35,7 @@ import { chatRpc } from "./chat/client";
 import { BoardPage } from "./BoardPage";
 import { CompanySearchHost } from "./CompanySearch";
 import { enrolmentRpc, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
+import { NeedsPage } from "./NeedsPage";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { storeFeatureSettings, useFeatureChoices, useFeaturePolicies } from "./featuresStore";
 import {
@@ -275,6 +276,7 @@ function createBoardRouter(path = "/board") {
         path: "/channels/$channelId",
         component: () => <p>Channel</p>,
       }),
+      createRoute({ getParentRoute: () => root, path: "/needs", component: NeedsPage }),
       createRoute({ getParentRoute: () => root, path: "/board", component: BoardPage }),
       createRoute({
         getParentRoute: () => root,
@@ -1659,7 +1661,7 @@ describe("Tracker project board", () => {
       const change = { action: "release" as const, at: ago(0), optionId: "option_ready" };
       const projectBoard = { boardId: "delivery", itemId: "item_issue" };
       let pending = true;
-      stack
+      const reads = stack
         .use(vi.spyOn(leaseRpc, "projectProblems"))
         .mockImplementation(async ({ environmentId }) => ({
           ok: true,
@@ -1679,12 +1681,17 @@ describe("Tracker project board", () => {
         pending = false;
         return { ok: true, value: undefined };
       });
-      await emit(
-        projectRead([
+      await emit({
+        ...projectRead([
           card("42", "Finish the release", "doing", { projectItem: { id: "item_issue" } }),
         ]),
-      );
+        sections: ["board", "needs"],
+      });
+      const badge = screen.getByTestId("needs-count");
+      await expect.element(badge).toHaveTextContent("1");
+      expect(reads).toHaveBeenCalledTimes(machine === LOCAL ? 1 : 2);
       await column("In progress").getByRole("button", { name: "Retry" }).click();
+      await expect.element(badge).not.toBeInTheDocument();
       expect(retry).toHaveBeenCalledWith(
         { ...RELAY, environmentId: machine },
         { relayOrigin: RELAY.relayOrigin, change, projectBoard },
@@ -1692,6 +1699,54 @@ describe("Tracker project board", () => {
       );
     },
   );
+
+  it("shares one retry across the board and inbox, ignoring other people and missing cards", async () => {
+    using stack = new DisposableStack();
+    const { emit, screen } = await openBoard(stack);
+    await using _screen = screen;
+    projectChecks(stack);
+    const remote = EnvironmentId.make("remote");
+    const other = EnvironmentId.make("other");
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([LOCAL, remote, other]);
+    storeEnrolmentView(remote, { ...configured, machineId: "m_2" });
+    storeEnrolmentView(other, {
+      ...configured,
+      machineId: "m_3",
+      me: { ...configured.me!, id: "other-person" },
+    });
+    const saved = {
+      taskId: "42",
+      projectBoard: { boardId: "delivery", itemId: "item_issue" },
+      change: { action: "release" as const, at: ago(0), optionId: "option_ready" },
+      message: "Could not update the project status.",
+    };
+    const reads = stack.use(vi.spyOn(leaseRpc, "projectProblems")).mockResolvedValue({
+      ok: true,
+      value: [
+        saved,
+        { ...saved, taskId: "43", projectBoard: { boardId: "delivery", itemId: "gone" } },
+      ],
+    });
+    await emit({
+      ...projectRead([
+        card("42", "Finish the release", "doing", { projectItem: { id: "item_issue" } }),
+      ]),
+      sections: ["board", "needs"],
+    });
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("1");
+    await sidebar().getByText("Needs you").click();
+    await expect.element(screen.getByText("Project status", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Finish the release")).toBeVisible();
+    expect(reads.mock.calls.map(([target]) => target.environmentId)).toEqual([LOCAL, remote]);
+    reads.mockResolvedValue({ ok: true, value: [] });
+    await act(() =>
+      storeEnrolmentView(LOCAL, { ...configured, me: { ...configured.me!, id: "new-member" } }),
+    );
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+    await expect.element(screen.getByTestId("needs-count")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Finish the release")).not.toBeInTheDocument();
+    expect(reads.mock.calls[2]?.[0].environmentId).toBe(LOCAL);
+  });
 
   it.each(["tasksAndLeases", "boards"] as const)(
     "withdraws tracker actions when the company locks %s off",

@@ -26,8 +26,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useActiveFeature } from "./featuresStore";
-import { useHeldCallCount } from "./CallApprovals";
-import { useWorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
+import { useInboxSummary } from "./useInboxSummary";
 import { FeedStatus, ReloadButton, SourceFailureDetails } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
 import { refreshApprovalFeeds, refreshToday, retrySnapshot } from "./relayFeedStore";
@@ -35,7 +34,6 @@ import { OwnedElsewhere } from "./OwnedElsewhere";
 import {
   blockView,
   healthSummary,
-  needsFigure,
   sourceName,
   splitStuck,
   stuckBoards,
@@ -254,8 +252,15 @@ function WorkingNowBlock(props: {
 export function TodayPage() {
   const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
-  const held = useHeldCallCount();
-  const workflowQuestions = useWorkflowQuestionNeeds(enterprise?.workspace.id ?? null).length;
+  const {
+    held,
+    workflowQuestions,
+    recipeCount,
+    worktreeCount,
+    scheduleCount,
+    pendingCards,
+    count: needs,
+  } = useInboxSummary(enterprise);
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
   const activeAgents = useAgentActivity(
@@ -305,7 +310,6 @@ export function TodayPage() {
     );
   }
 
-  const needs = needsFigure(feed, held + workflowQuestions);
   const working = workingAgentRows(
     activeAgents,
     today?.working.items ?? [],
@@ -416,11 +420,39 @@ export function TodayPage() {
                       : `${held} tool calls need your approval.`}
                   </p>
                 ) : null}
-                {workflowQuestions > 0 ? (
+                {pendingCards.length > 0 ? (
                   <p className={`${TYPE.meta} px-2.5 py-2`}>
-                    {workflowQuestions === 1
+                    {pendingCards.length === 1
+                      ? "1 project status update needs a retry."
+                      : `${pendingCards.length} project status updates need a retry.`}
+                  </p>
+                ) : null}
+                {worktreeCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {worktreeCount === 1
+                      ? "1 worktree needs your review."
+                      : `${worktreeCount} worktrees need your review.`}
+                  </p>
+                ) : null}
+                {scheduleCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {scheduleCount === 1
+                      ? "1 schedule still points to a moved thread."
+                      : `${scheduleCount} schedules still point to moved threads.`}
+                  </p>
+                ) : null}
+                {recipeCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {recipeCount === 1
+                      ? "1 recipe needs your review."
+                      : `${recipeCount} recipes need your review.`}
+                  </p>
+                ) : null}
+                {workflowQuestions.length > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {workflowQuestions.length === 1
                       ? "1 workflow question waits for your answer."
-                      : `${workflowQuestions} workflow questions wait for your answer.`}
+                      : `${workflowQuestions.length} workflow questions wait for your answer.`}
                   </p>
                 ) : null}
               </Block>

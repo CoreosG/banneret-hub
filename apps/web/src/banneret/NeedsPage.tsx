@@ -7,16 +7,16 @@ import { openSetupCard } from "./orchestratorSetupStore";
 import { useOrchestrators } from "./orchestratorStore";
 import { scopeOf } from "./threadMenu";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
-import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
+import { ProjectStatusNotice } from "./ProjectStatusNotice";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 import { WorkflowNeeds } from "./WorkflowReview";
-import { useWorkflowQuestionNeeds, WorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
+import { WorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
 import { WaitingAsks } from "./chat/AgentAskCards";
 import { HandoffCards } from "./chat/HandoffCards";
 import { JoinRequests } from "./chat/JoinRequests";
 // Banneret Hub: Needs you for an Enterprise workspace, from the relay's GET /needs in the order the
 // relay returns it (most urgent first). Pages load on request.
-import { LocalCallApprovals, useHeldCallCount } from "./CallApprovals";
+import { LocalCallApprovals } from "./CallApprovals";
 import { LocalWorktreeNeeds } from "./WorktreeNeeds";
 import { RecipeRunNeeds } from "./RecipeRunNeeds";
 import { relayKey } from "./enrolmentStore";
@@ -28,7 +28,7 @@ import { Button } from "../components/ui/button";
 import { FeedStatus } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
 import { loadMoreNeeds } from "./relayFeedStore";
-import { needsFigure } from "./today.logic";
+import { useInboxSummary } from "./useInboxSummary";
 import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { MovedTaskNeeds } from "./MovedTaskNeeds";
@@ -88,14 +88,12 @@ function NobodyNeedsYou({ title = "Nobody needs you right now." }: { title?: str
 export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
-  const held = useHeldCallCount();
+  const { held, workflowQuestions, count, recipeCount, pendingCards } = useInboxSummary(enterprise);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
   // Only an Enterprise workspace has a company to join; Default and Solo ones are the person's own.
   const forCompany =
     useWorkspaces().find((workspace) => workspace.id === workspaceId)?.kind === "enterprise";
-  const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
-  const count = needsFigure(enterprise?.feed ?? null, held + workflowQuestions.length);
   const setup =
     enterprise?.enrolment.me?.admission === "outside" ? null : (
       <NeedsSetup
@@ -106,29 +104,11 @@ export function NeedsPage() {
       />
     );
   const [loading, setLoading] = useState(false);
-  const boardRead = enterprise?.feed.board;
   const personaApprovals = usePersonaApprovals(
     enterprise?.target ?? null,
     enterprise?.feed.personas,
     enterprise?.feed.revision ?? 0,
   );
-  const pending = useProjectStatusProblems(
-    enterprise &&
-      boardRead?.leases &&
-      !enterprise.feed.elsewhere?.tasks &&
-      boardRead.value?.boards.some(({ board }) => board?.project)
-      ? enterprise.target
-      : null,
-    boardRead?.fetchedAt ?? null,
-  );
-  const pendingCards = pending.flatMap((pending) => {
-    const { boardId, itemId } = pending.projectBoard;
-    const board = boardRead?.value?.boards.find(({ id }) => id === boardId)?.board;
-    const card = board?.cards.find(
-      ({ task, projectItem }) => task.id === pending.taskId && projectItem?.id === itemId,
-    );
-    return card ? [{ card, pending }] : [];
-  });
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">
@@ -273,7 +253,7 @@ export function NeedsPage() {
         receipts.length === 0 &&
         ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
           (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
-          (pendingCards.length > 0 && filter === "All") ||
+          ((recipeCount > 0 || pendingCards.length > 0) && filter === "All") ||
           (personaItems > 0 && (filter === "All" || filter === "Approvals"))) ? null : (
         <Section
           title="Needs you"
