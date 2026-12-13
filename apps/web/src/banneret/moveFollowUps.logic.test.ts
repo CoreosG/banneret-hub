@@ -70,8 +70,28 @@ describe("tasks left behind", () => {
     expect(tasksLeftBehind(tasks, old).map((one) => one.id)).toEqual(["a"]);
   });
 
+  it("preserves a gate only on a supporting destination and waits for review", () => {
+    const source = { ...task("daily", old), gateScript: "test -f ready" };
+    const destination = {
+      handoffId: "transfer",
+      projectId: ProjectId.make("there"),
+      threadId: moved,
+    };
+    expect(recreatedTask(source, destination)).toBeNull();
+    expect(recreatedTask(source, { ...destination, supportsGateScripts: false })).toBeNull();
+    expect(recreatedTask(source, { ...destination, supportsGateScripts: true })).toMatchObject({
+      gateScript: source.gateScript,
+      enabled: false,
+      threadId: moved,
+    });
+  });
+
   it("are made again switched on, sending to the thread where it continues", () => {
-    const destination = { projectId: ProjectId.make("there"), threadId: moved };
+    const destination = {
+      handoffId: "transfer",
+      projectId: ProjectId.make("there"),
+      threadId: moved,
+    };
     expect(recreatedTask(task("a", old), destination)).toMatchObject({
       title: "a",
       enabled: true,
@@ -81,7 +101,14 @@ describe("tasks left behind", () => {
       workspaceStrategy: { type: "root" },
       schedule: { type: "interval", everyMs: 60_000 },
     });
-    expect(recreatedTask(task("a", old), destination)).not.toHaveProperty("id");
+    const first = recreatedTask(task("a", old), destination);
+    expect(first).not.toHaveProperty("id");
+    expect(first?.commandId).toBeTruthy();
+    expect(recreatedTask(task("a", old), destination)?.commandId).toBe(first?.commandId);
+    expect(recreatedTask(task("b", old), destination)?.commandId).not.toBe(first?.commandId);
+    expect(
+      recreatedTask(task("a", old), { ...destination, handoffId: "another" })?.commandId,
+    ).not.toBe(first?.commandId);
     expect(recreatedTask(task("d", old, "webhook"), destination)).toBeNull();
   });
 });

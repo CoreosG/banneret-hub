@@ -27,7 +27,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../../components/ui/popover";
-import { changePause, registerPauseChip, usePauseActions } from "../Pause";
+import { changePause, pauseDescription, registerPauseChip, usePauseActions } from "../Pause";
 import { UsageChip } from "../usageGuard/UsageChip";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
@@ -289,11 +289,20 @@ function ThreadHeader({
                 />
               }
               disabled={disabled || !canResume}
+              aria-label="Your agents are paused"
             >
-              Your agents are paused
+              <span>
+                <span className="max-sm:hidden">Your agents are </span>
+                <span className="max-sm:capitalize">paused</span>
+              </span>
             </PopoverTrigger>
             <PopoverPopup>
               <PopoverTitle>Automatic work is paused</PopoverTitle>
+              {status && origin !== undefined && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {pauseDescription(status, origin, "this machine")}
+                </p>
+              )}
               <div className="mt-3 flex justify-end">
                 <PopoverClose
                   render={<Button size="sm" />}

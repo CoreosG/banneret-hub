@@ -1,3 +1,4 @@
+import { LocalSecretPolicy } from "../banneret/safety/localSecretPolicy.ts";
 import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -1192,6 +1193,81 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
+);
+
+it.effect("settles a failed workspace preparation even if its activity was withheld", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("runtime-layer-withheld-preparing-thread");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("withheld-preparing-create"),
+      threadId,
+      projectId: ProjectId.make("withheld-preparing-project"),
+      title: "Archive preparing work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("withheld-preparing-message"),
+      threadId,
+      messageId: MessageId.make("withheld-preparing-message"),
+      text: "Prepare my workspace.",
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "defer_start" },
+    });
+    const before = yield* orchestrator.getThreadProjection(threadId);
+    assert.lengthOf(before.runs, 1);
+    assert.isEmpty(before.subagents);
+    const run = before.runs[0]!;
+    assert.equal(run.status, "preparing");
+
+    assert.isTrue(before.turnItems.some((item) => item.type === "system_notice"));
+    const released = yield* orchestrator
+      .dispatch({
+        type: "prepared-run.release",
+        commandId: CommandId.make("withheld-release"),
+        threadId,
+        runId: run.id,
+      })
+      .pipe(Effect.flip);
+    assert.equal(released._tag, "OrchestratorDispatchError");
+    yield* orchestrator.dispatch({
+      type: "prepared-run.fail",
+      commandId: CommandId.make("withheld-fail"),
+      threadId,
+      runId: run.id,
+      failure: {
+        class: "validation_error",
+        message: "Preparation unavailable",
+        code: null,
+        retryable: false,
+      },
+    });
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(after.runs[0]?.status, "failed");
+    assert.equal(after.attempts[0]?.status, "failed");
+    assert.equal(after.nodes[0]?.status, "failed");
+    assert.isNotNull(after.runs[0]?.completedAt);
+    assert.isFalse(after.turnItems.some((item) => item.type === "command_execution"));
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(layerTest).pipe(
+        Layer.provide(
+          Layer.succeed(LocalSecretPolicy, { register: () => {}, scanners: () => undefined }),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {

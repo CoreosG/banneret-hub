@@ -11,13 +11,21 @@ import {
 import { Button } from "../../components/ui/button";
 import "./StopMachineDialog.css";
 
+export function stopQuestion(company: boolean) {
+  return company
+    ? "Pause automatic work on all your machines in this company and interrupt every running turn on this machine?"
+    : "Pause automatic work and interrupt every running turn on this machine?";
+}
+
 export function StopMachineDialog({
+  company,
   open,
   onClose,
   stop,
   finalFocus,
   children,
 }: {
+  company: boolean;
   children?: ReactNode;
   open: boolean;
   onClose: () => void;
@@ -30,9 +38,7 @@ export function StopMachineDialog({
       <AlertDialogPopup initialFocus={cancel} finalFocus={finalFocus} bottomStickOnMobile={false}>
         <AlertDialogHeader>
           <AlertDialogTitle>Stop all?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Pause new work and interrupt every running turn on this machine?
-          </AlertDialogDescription>
+          <AlertDialogDescription>{stopQuestion(company)}</AlertDialogDescription>
           {children}
         </AlertDialogHeader>
         <AlertDialogFooter>

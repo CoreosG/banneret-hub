@@ -842,6 +842,45 @@ it("hides and restores Pause in the thread title menu", async () => {
   await expect.element(item("Pause all my agents")).toBeVisible();
   await expect.element(item("Stop all…")).toBeVisible();
 });
+it("identifies a company pause beside the thread title at phone width", async () => {
+  using _storage = keepBrowserStorage();
+  using _scope = pauseScope("company");
+  const size = [window.innerWidth, window.innerHeight] as const;
+  await page.viewport(390, 780);
+  try {
+    await using _screen = await open({
+      desktop: {},
+      scope: target.relayOrigin,
+      status: {
+        ...idle,
+        paused: true,
+        targets: [{ ...target, name: "Example workspace", paused: true, supported: true }],
+      },
+    });
+    await expect.element(pauseChip()).toBeVisible();
+    const details = page.getByRole("button", { name: "Toggle thread details panel" });
+    expectNoOverlap({
+      title: title().element(),
+      paused: pauseChip().element(),
+      details: details.element(),
+    });
+    await pauseChip().click();
+    const popup = dialog("Automatic work is paused");
+    expect(popup.element().textContent).toContain("all your machines in this company");
+    await popup.getByRole("button", { name: "Resume" }).click();
+    await vi.waitFor(() =>
+      expect(mutations()).toEqual([
+        [
+          "banneretPause.change",
+          { environmentId, input: { kind: "resume", relayOrigin: target.relayOrigin } },
+        ],
+      ]),
+    );
+  } finally {
+    await page.viewport(...size);
+  }
+});
+
 it("requires a workspace for Stop all and sends only the confirmed request", async () => {
   using _storage = keepBrowserStorage();
   using _scope = pauseScope();
@@ -856,6 +895,7 @@ it("requires a workspace for Stop all and sends only the confirmed request", asy
   expect(cancelStyle.outlineWidth).toBe("2px");
   await expect.element(stop()).toBeDisabled();
   await stopDialog().getByRole("combobox", { name: "Workspace" }).selectOptions(relayOrigin);
+  expect(stopDialog().element().textContent).toContain("all your machines in this company");
   await cancel().click();
   await expect.element(title()).toHaveFocus();
   await choose("Stop all…");

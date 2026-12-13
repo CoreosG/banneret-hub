@@ -14132,7 +14132,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return null;
   });
 
-  const preparedRunState = (
+  const preparationLifecycle = (
     command: Extract<
       OrchestrationV2Command,
       {
@@ -14169,12 +14169,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.status !== "preparing") ||
       attempt === undefined ||
       rootNode === undefined ||
-      providerThread === undefined ||
-      preparationItem === undefined
+      providerThread === undefined
     ) {
       return null;
     }
     return { run, attempt, rootNode, providerThread, preparationItem } as const;
+  };
+
+  // Progress, release and retry need the original activity. A failed launch must still
+  // settle its run when privacy filtering replaced that activity with a notice.
+  const preparedRunState = (...args: Parameters<typeof preparationLifecycle>) => {
+    const state = preparationLifecycle(...args);
+    return state?.preparationItem ? { ...state, preparationItem: state.preparationItem } : null;
   };
 
   const dispatchPreparedRunProgress = Effect.fn("Orchestrator.dispatchPreparedRunProgress")(
@@ -14314,7 +14320,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "attempts", "nodes", "providerThreads", "turnItems"],
       { turnItemTypes: ["command_execution"], turnItemRunId: command.runId },
     );
-    const state = preparedRunState(command, projection);
+    const state = preparationLifecycle(command, projection);
     if (state === null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -14342,23 +14348,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: { ...state.rootNode, status: "failed", completedAt: now },
     });
-    yield* emitEvent({
-      type: "turn-item.updated",
-      threadId: command.threadId,
-      runId: state.run.id,
-      nodeId: state.rootNode.id,
-      providerInstanceId: state.run.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...state.preparationItem,
-        status: "failed",
-        title: "Workspace preparation failed",
-        output: command.failure.message,
-        exitCode: 1,
-        completedAt: now,
-        updatedAt: now,
-      },
-    });
+    if (state.preparationItem) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: state.run.id,
+        nodeId: state.rootNode.id,
+        providerInstanceId: state.run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...state.preparationItem,
+          status: "failed",
+          title: "Workspace preparation failed",
+          output: command.failure.message,
+          exitCode: 1,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
     yield* emitEvent({
       type: "turn-item.updated",
       threadId: command.threadId,

@@ -29,6 +29,7 @@ export function ThreadStopDialog({
   const busy = usePause((state) => state[pauseKey(id, selected)]?.busy);
   return (
     <StopMachineDialog
+      company={selected !== undefined}
       open={open}
       onClose={() => {
         setChoice(null);

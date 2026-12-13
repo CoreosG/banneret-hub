@@ -63,3 +63,32 @@ it("shows the waiting relay immediately and keeps local Stop available", async (
     relayOrigin: origin,
   });
 });
+
+it("distinguishes a company pause from a machine-only pause in the same workspace", async () => {
+  const origin = "https://relay.example.test";
+  const onAction = vi.fn();
+  const banner = (paused: boolean) => (
+    <PauseBanner
+      status={{
+        paused: true,
+        localPaused: !paused,
+        held: 0,
+        running: [],
+        targets: [{ relayOrigin: origin, name: "Example", supported: true, paused }],
+      }}
+      label="Desk"
+      origin={origin}
+      disabled={false}
+      onAction={onAction}
+    />
+  );
+  await using screen = await render(banner(true));
+  const notice = screen.getByRole("region");
+  expect(notice.element().textContent).toContain("all your machines in this company");
+  await screen.getByRole("button", { name: "Resume" }).click();
+  expect(onAction).toHaveBeenLastCalledWith({ kind: "resume", relayOrigin: origin });
+  await screen.rerender(banner(false));
+  expect(notice.element().textContent).toContain("Automatic work on Desk waits");
+  await screen.getByRole("button", { name: "Resume" }).click();
+  expect(onAction).toHaveBeenLastCalledWith({ kind: "resumeLocal" });
+});
