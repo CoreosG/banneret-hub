@@ -1,0 +1,194 @@
+import { Link } from "@tanstack/react-router";
+import { notifyAccountChange } from "./useWorkspaceClaude";
+import { useAtomValue } from "@effect/atom-react";
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  PluginTarget,
+  WorkspaceAccountInput,
+  WorkspaceAccountView,
+} from "@t3tools/contracts";
+import { T } from "gt-react";
+import { useState } from "react";
+import { Button } from "../components/ui/button";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+
+const account = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Manage workspace Claude account",
+  tag: "banneretWorkspaces.claudeAccount",
+});
+
+export function ClaudeChoices({
+  view,
+  busy,
+  change,
+}: {
+  view: WorkspaceAccountView;
+  busy: boolean;
+  change: (value: NonNullable<WorkspaceAccountInput["change"]>) => void;
+}) {
+  const [share, setShare] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col gap-2">
+      {view.reason && <p role="status">{view.reason}</p>}
+      {!view.choices.length && (
+        <p>
+          <T>Add a Claude subscription in Settings → Providers on this machine.</T>
+        </p>
+      )}
+      {view.choices.map((row) => {
+        const selected = view.selected === row.instanceId;
+        const confirmation = row.confirmation;
+        return (
+          <div key={row.instanceId} className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1 break-words">
+              {row.label} · {row.login ?? <T>Sign-in unavailable</T>}
+            </span>
+            {selected && (
+              <strong>
+                <T>Selected</T>
+              </strong>
+            )}
+            {row.shared && confirmation && (!selected || view.reason) && (
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={share === confirmation}
+                  onChange={(event) => setShare(event.currentTarget.checked ? confirmation : null)}
+                />
+                <T>Share this login with another workspace</T>
+              </label>
+            )}
+            {confirmation && (!selected || view.reason) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || (row.shared && share !== confirmation)}
+                onClick={() =>
+                  change({
+                    kind: "choose",
+                    instanceId: row.instanceId,
+                    confirmation,
+                    share: row.shared && share === confirmation,
+                  })
+                }
+              >
+                <T>Use this account</T>
+              </Button>
+            )}
+          </div>
+        );
+      })}
+      {view.selected && (
+        <Button
+          className="self-start"
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => change({ kind: "clear" })}
+        >
+          <T>Clear selection</T>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function MachineAccount({
+  workspaceId,
+  environmentId,
+  label,
+}: {
+  workspaceId: PluginTarget;
+  environmentId: EnvironmentId;
+  label: string;
+}) {
+  const allowed = useAtomValue(account.permissionAtom(environmentId));
+  const [view, setView] = useState<WorkspaceAccountView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!allowed) return null;
+  async function update(change?: WorkspaceAccountInput["change"]) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const result = await runAtomCommand(appAtomRegistry, account, {
+        environmentId,
+        input: { workspaceId, ...(change && { change }) },
+      });
+      if (result._tag === "Success") {
+        setView(result.value);
+        if (change) notifyAccountChange();
+      } else {
+        setView(null);
+        setFailed(true);
+      }
+    } catch {
+      setView(null);
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <strong className="break-words">{label}</strong>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void update()}
+        >
+          {view ? <T>Refresh</T> : <T>Choose Claude account</T>}
+        </Button>
+      </div>
+      {failed && (
+        <p role="alert">
+          <T>Check the workspace and sign-in on this machine, then try again.</T>
+        </p>
+      )}
+      <Link
+        className="self-start text-xs underline"
+        to="/settings/providers"
+        search={{ environmentId }}
+      >
+        <T>Providers</T>
+      </Link>
+      {view && <ClaudeChoices view={view} busy={busy} change={(change) => void update(change)} />}
+    </div>
+  );
+}
+
+export function WorkspaceAccount({ workspaceId }: { workspaceId: PluginTarget }) {
+  const connected = useConnectedEnvironmentIds();
+  const identities = useEnvironmentIdentities();
+  if (!connected.length) return null;
+  return (
+    <section className="flex flex-col gap-2 text-sm">
+      <h3 className="font-medium">
+        <T>Claude account</T>
+      </h3>
+      <p className="text-muted-foreground">
+        <T>
+          Choose a login on each machine that runs work here. A different login or home needs a new
+          thread.
+        </T>
+      </p>
+      {connected.map((environmentId) => (
+        <MachineAccount
+          key={JSON.stringify([workspaceId, environmentId])}
+          environmentId={environmentId}
+          workspaceId={workspaceId}
+          label={identities.find((i) => i.environmentId === environmentId)?.label ?? environmentId}
+        />
+      ))}
+    </section>
+  );
+}

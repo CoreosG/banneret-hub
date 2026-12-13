@@ -1,3 +1,4 @@
+import { ClaudeChoices } from "./WorkspaceAccount";
 import type { SignInAction, SourceSignIn } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -60,6 +61,36 @@ const OWN_COPIES: readonly SourceSignIn[] = [
 ];
 
 describe("company sign-ins", () => {
+  it("requires an explicit share and passes only the verified selection to the machine", async () => {
+    const change = vi.fn();
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: "current",
+          choices: [
+            {
+              instanceId: "other",
+              label: "Another",
+              shared: true,
+              login: "member@example.invalid",
+              confirmation: "fresh",
+            },
+          ],
+        }}
+        change={change}
+        busy={false}
+      />,
+    );
+    const use = page.getByRole("button", { name: "Use this account" });
+    await expect.element(use).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Share this login with another workspace" }).click();
+    await use.click();
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    expect(change.mock.calls).toEqual([
+      [{ kind: "choose", instanceId: "other", share: true, confirmation: "fresh" }],
+      [{ kind: "clear" }],
+    ]);
+  });
   it("opens a workspace view only on request and refuses a stale link", async () => {
     const open = vi.fn();
     const plugins = [

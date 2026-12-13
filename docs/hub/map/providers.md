@@ -138,6 +138,17 @@ The prompt uses no thread content, machine paths or credentials. The notice appl
 It has no effect on provider settings, refusal rules, guards or approvals.
 [apps/web/src/banneret/UnsupportedProviderNotice.tsx]
 
+### Workspace Claude accounts
+
+[Workspace account selection](../../../apps/server/src/banneret/accounts/WorkspaceAccounts.ts)
+compares the local subscription, real home and workspace membership on the executing environment.
+The [selection rules](../../../apps/server/src/banneret/accounts/selection.ts) hold inconsistent
+requests and protect thread history. The linked destination verifies its own choice. Named Solo
+workspaces participate in account selection separately from orchestrator designation.
+[Manage workspaces](../../user/providers-claude.md#choose-a-claude-account-for-a-workspace)
+shows the local choices. Voluntary company usage reports include only an eligible local Claude
+instance for that enrollment.
+
 ### Usage guard
 
 On desktop and web, open **Settings → Banneret → Usage guard**. Each provider account has its own switch and

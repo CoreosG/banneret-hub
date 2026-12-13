@@ -1157,7 +1157,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    claudeHold,
   } = useComposerProviderModel({
+    environmentId,
     providerStatuses,
     settings,
     activeProjectId,
@@ -3161,6 +3163,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+      {claudeHold && (
+        <p role="status" className="px-2 text-xs text-muted-foreground">
+          {claudeHold}
+        </p>
+      )}
       <ComposerControlsBar
         environmentId={environmentId}
         workspaceCwd={gitCwd}

@@ -1,3 +1,4 @@
+import { WorkspaceAccount } from "./WorkspaceAccount";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { WorkspacePlugins } from "./SourceSignIns";
 import { SoloPlugins } from "./SoloPlugins";
@@ -177,6 +178,7 @@ function WorkspaceEditor(props: {
             <p className="text-muted-foreground text-sm">
               You have no named workspaces yet. Every project is in the Default workspace.
             </p>
+            <WorkspaceAccount workspaceId={defaultTarget} />
             <SoloPlugins workspaceId={defaultTarget} />
             <NotSignedInRows />
           </div>
@@ -253,11 +255,13 @@ function WorkspaceEditor(props: {
           {editing?.relay && primary && (
             <WorkspacePlugins environmentId={primary} relayOrigin={editing.relay.origin} />
           )}
+          {editing && <WorkspaceAccount workspaceId={editing.id} />}
           {editing?.kind === "solo" && <SoloPlugins workspaceId={editing.id} />}
           {editing !== null && <NotSignedInRows />}
           {editing !== null && (
             <details>
               <summary className="cursor-pointer text-sm">Default workspace</summary>
+              <WorkspaceAccount workspaceId={defaultTarget} />
               <SoloPlugins workspaceId={defaultTarget} />
             </details>
           )}

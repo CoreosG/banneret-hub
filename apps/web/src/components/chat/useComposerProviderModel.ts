@@ -1,3 +1,4 @@
+import { useWorkspaceClaude } from "../../banneret/useWorkspaceClaude";
 import {
   type DraftId,
   deriveEffectiveComposerModelState,
@@ -5,6 +6,7 @@ import {
 } from "../../composerDraftStore";
 import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import {
+  type EnvironmentId,
   type ModelSelection,
   type ProjectId,
   ProviderDriverKind,
@@ -29,6 +31,7 @@ const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
  */
 export function useComposerProviderModel(
   input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries"> & {
+    readonly environmentId: EnvironmentId;
     readonly providerStatuses: ReadonlyArray<ServerProvider>;
     readonly settings: UnifiedSettings;
     readonly activeProjectId: ProjectId | null;
@@ -58,14 +61,28 @@ export function useComposerProviderModel(
     settings,
     activeProjectId,
   );
+  const draftChoice = draftModelSelectionApplies(draftModelState, threadStarted)
+    ? draftModelState.activeProvider
+    : null;
+  const requested = draftChoice ?? candidateInstanceIds.find((id) => id != null);
+  const candidate = providerStatuses.find((p) => p.instanceId === requested);
+  const claude = useWorkspaceClaude({
+    environmentId: input.environmentId,
+    target: threadRef,
+    projectId: activeProjectId,
+    instanceId:
+      candidate?.driver === "claudeAgent" ||
+      lockedProvider === "claudeAgent" ||
+      requested === "claudeAgent"
+        ? (requested ?? undefined)
+        : undefined,
+    implicit: !draftChoice && typeof threadRef === "string" && !threadStarted,
+    model: !draftChoice ? (threadModelSelection ?? projectModelSelection)?.model : undefined,
+    checkedAt: candidate?.checkedAt,
+  });
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
-    candidateInstanceIds: [
-      draftModelSelectionApplies(draftModelState, threadStarted)
-        ? draftModelState.activeProvider
-        : null,
-      ...candidateInstanceIds,
-    ],
+    candidateInstanceIds: [draftChoice, claude?.instanceId, ...candidateInstanceIds],
     lockedProvider,
     lockedInstanceId,
   });
@@ -94,6 +111,7 @@ export function useComposerProviderModel(
   });
   return {
     providerInstanceEntries,
+    claudeHold: claude?.hold,
     ...selection,
     selectedInstanceId,
     selectedProvider,
