@@ -10,7 +10,7 @@ import { useBanneretPaletteItems } from "./workspacePaletteItems";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { relayKey } from "./enrolmentStore";
 import { useWorkspacesStore } from "./workspacesStore";
-import { WORKFLOW_HINT } from "./WorkflowReview";
+import { WorkflowNeeds, usePendingWorkflow, WORKFLOW_HINT } from "./WorkflowReview";
 
 const respond = vi.hoisted(() => vi.fn());
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -168,4 +168,76 @@ it("neither hints nor offers the command when the company's memory belongs elsew
   await screen.getByRole("button", { name: "Send" }).click();
   expect(onSend).toHaveBeenCalledOnce();
   expect(toast).not.toHaveBeenCalled();
+});
+
+function ReviewBadge() {
+  return <output>{usePendingWorkflow(true) ? "Review waiting" : "All reviewed"}</output>;
+}
+
+it("shares one weekly review with the badge and clears it after Mark reviewed", async () => {
+  show(company.id);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  const threadId = ThreadId.make("weekly-main");
+  let pending = true;
+  let checks = 0;
+  respond.mockReset().mockImplementation(async (_, __, { input }) => {
+    if (input.workspaceId) {
+      checks++;
+      return { _tag: "Success", value: pending ? threadId : null };
+    }
+    if (input.action === "dismiss") pending = false;
+    return {
+      _tag: "Success",
+      value: {
+        weekly: true,
+        report: {
+          pending,
+          created: 33,
+          topRule: null,
+          topCount: 0,
+          retries: 0,
+          failures: 0,
+          proposed: 0,
+          stale: 0,
+          contested: 0,
+          disputed: 0,
+          corrections: 0,
+          approvals: 0,
+          fired: 0,
+          acknowledged: 0,
+        },
+      },
+    };
+  });
+  await using screen = await render(
+    <>
+      <ReviewBadge />
+      <WorkflowNeeds />
+    </>,
+  );
+  await expect.element(screen.getByText("Review waiting")).toBeVisible();
+  const done = screen.getByRole("button", { name: "Mark reviewed" });
+  await expect.element(done).toBeVisible();
+  expect(checks).toBe(1);
+  await done.click();
+  await expect.element(screen.getByText("All reviewed")).toBeVisible();
+  await expect.element(done).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(checks).toBe(2));
+  expect(pending).toBe(false);
+});
+
+it("never shows the previous workspace's weekly review while switching", async () => {
+  show(company.id);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  const reply = Promise.withResolvers<{ _tag: string; value: null }>();
+  respond
+    .mockReset()
+    .mockResolvedValueOnce({ _tag: "Success", value: ThreadId.make("weekly-company") })
+    .mockReturnValueOnce(reply.promise);
+  await using screen = await render(<ReviewBadge />);
+  await expect.element(screen.getByText("Review waiting")).toBeVisible();
+  show(null);
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+  await expect.element(screen.getByText("All reviewed")).toBeVisible();
+  reply.resolve({ _tag: "Success", value: null });
 });

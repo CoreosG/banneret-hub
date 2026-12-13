@@ -1,6 +1,9 @@
+import { usePersonaApprovals } from "./personas/PersonaApprovals";
+import { offersSection } from "./relayFeed.logic";
+import { usePendingWorkflow } from "./WorkflowReview";
 import { useBoardStatusProblems } from "./ProjectStatusNotice";
-import { useMovedTaskCount } from "./MovedTaskNeeds";
-import { useWorktreeCount } from "./WorktreeNeeds";
+import { useMovedTaskSummary } from "./MovedTaskNeeds";
+import { useWorktreeSummary } from "./WorktreeNeeds";
 import { useHeldCallCount } from "./CallApprovals";
 import { usePendingRecipes } from "./chat/pendingRecipes";
 import { recipesOffered } from "./chat/recipes";
@@ -16,9 +19,19 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const held = useHeldCallCount();
   const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
   const visible = showsPage("/needs", workspaceId);
-  const worktreeCount = useWorktreeCount(visible);
-  const scheduleCount = useMovedTaskCount(visible);
+  const workflowPending = usePendingWorkflow(visible) !== null;
+  const worktrees = useWorktreeSummary(visible);
+  const schedules = useMovedTaskSummary(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
+  const personaApprovals = usePersonaApprovals(
+    active && offersSection(active.feed, "needs") ? active : null,
+  );
+  // The relay already counts persona requests as review questions, even on
+  // pages we haven't loaded. A grant, report or memory note is a separate decision.
+  const personaCount =
+    personaApprovals.reports.length +
+    personaApprovals.memory.length +
+    personaApprovals.lists.reduce((count, list) => count + list.grants.length, 0);
   const boardRead = active?.feed.board;
   const pending = useBoardStatusProblems(active);
   const pendingCards = pending.flatMap((pending) => {
@@ -32,8 +45,28 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const recipeTarget = active && recipesOffered(active.feed.chatFlags ?? []) ? active.target : null;
   const recipes = usePendingRecipes(recipeTarget);
   const recipeCount = recipes.value?.length ?? 0;
+  const worktreeCount = worktrees.count;
+  const scheduleCount = schedules.count;
+  const failures = [
+    ...(worktrees.failed ? ["worktrees"] : []),
+    ...(schedules.failed ? ["schedules"] : []),
+    ...(recipes.error ? ["recipes"] : []),
+    ...(personaApprovals.retry ? ["persona approvals"] : []),
+  ];
+  const checking =
+    worktrees.checking ||
+    schedules.checking ||
+    personaApprovals.checking ||
+    (recipeTarget && recipes.value === undefined);
+  const checkNotice = failures.length
+    ? "Could not check all " + new Intl.ListFormat("en").format(failures) + "."
+    : checking
+      ? "Checking inbox…"
+      : null;
   const waiting =
     held +
+    personaCount +
+    Number(workflowPending) +
     workflowQuestions.length +
     recipeCount +
     worktreeCount +
@@ -41,7 +74,12 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
     pendingCards.length;
   return {
     held,
+    checkNotice,
+    recipeTarget,
+    personaApprovals,
+    personaCount,
     workflowQuestions,
+    workflowPending,
     recipeCount,
     worktreeCount,
     scheduleCount,

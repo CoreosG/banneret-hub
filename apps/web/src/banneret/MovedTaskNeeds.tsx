@@ -41,14 +41,23 @@ const schedules = environmentAtomList("moved-thread-schedules", (environmentId) 
   serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
 );
 
-export function useMovedTaskCount(enabled: boolean) {
+export function useMovedTaskSummary(enabled: boolean) {
   const { moved, machines } = useMovedThreads();
   const results = useAtomValue(schedules(environmentIdsKey(enabled ? machines : [])));
-  return results.reduce((count, result, index) => {
+  const count = results.reduce((count, result, index) => {
     const tasks = AsyncResult.getOrElse(result, () => null)?.tasks ?? [];
     const machine = machines[index];
     return machine ? count + movedScheduleCount(moved, machine, tasks) : count;
   }, 0);
+  return {
+    count,
+    failed: results.some(
+      (result) => !result.waiting && AsyncResult.getOrElse(result, () => null) === null,
+    ),
+    checking: results.some(
+      (result) => result.waiting && AsyncResult.getOrElse(result, () => null) === null,
+    ),
+  };
 }
 
 export function MovedTaskNeeds() {

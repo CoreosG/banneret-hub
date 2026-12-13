@@ -30,7 +30,12 @@ import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { useProjects, useQuietThreadShell, useThreadShell } from "../state/entities";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
-import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { worktreeRpc } from "./WorktreeNeeds";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironment,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { relayKey, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { useHeldCallCount } from "./CallApprovals";
@@ -948,6 +953,37 @@ describe("Enterprise Today and Needs you", () => {
     await userEvent.click(open);
     await expect.element(page.getByText("Thread page")).toBeVisible();
     expect(router.state.location.pathname).toBe("/local/th_1");
+  });
+
+  it("waits for the unavailable machine before giving the all-clear on Today", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    const peer = EnvironmentId.make("peer");
+    stack.use(vi.mocked(useConnectedEnvironmentIds).mockReturnValue([LOCAL, peer]));
+    let available = false;
+    const reads = stack
+      .use(vi.spyOn(worktreeRpc, "needs"))
+      .mockImplementation(async (id) => (id === peer && !available ? null : []));
+    server.today = {
+      ...server.today!,
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: [] } },
+    };
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    const router = createFeedRouter("/today");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByText("Could not check all worktrees.")).toBeVisible();
+    expect(screen.getByText("No company requests right now.").elements()).toHaveLength(0);
+    await screen.getByRole("link", { name: "Open inbox" }).click();
+    const retry = screen.getByRole("button", { name: /Retry worktree check/ });
+    await expect.element(retry).toBeVisible();
+    available = true;
+    await retry.click();
+    await expect.element(retry).not.toBeInTheDocument();
+    await router.navigate({ to: "/today" });
+    await expect.element(screen.getByText("No company requests right now.")).toBeVisible();
+    expect(reads.mock.calls.map(([machine]) => machine)).toEqual([LOCAL, peer, peer]);
   });
 
   it("keeps the full inbox reachable when Today has no company requests", async () => {

@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuietThreadProjection } from "../../state/entities";
 import type { TimelineCard } from "../timelineCards";
 import { MemoryDialog, ShareDialog } from "./PersonaDialogs";
-import { personaRpc } from "./personasStore";
+import { personaRpc, memoryProposalsChanged } from "./personasStore";
 
 const NONE: { readonly footer: ReactNode; readonly cards: ReadonlyArray<TimelineCard> } = {
   footer: null,
@@ -97,11 +97,14 @@ function ProposeMemory(props: { readonly thread: ScopedThreadRef }) {
         <MemoryDialog
           onClose={() => setOpen(false)}
           onPropose={async (text) => {
-            const result = await personaRpc.run(
-              { environmentId: props.thread.environmentId, relayOrigin: "" },
-              { kind: "proposeMemory", threadId: props.thread.threadId, text },
-            );
+            const target = { environmentId: props.thread.environmentId, relayOrigin: "" };
+            const result = await personaRpc.run(target, {
+              kind: "proposeMemory",
+              threadId: props.thread.threadId,
+              text,
+            });
             if (result.kind === "proposed") {
+              memoryProposalsChanged(target);
               setOpen(false);
               setSent(true);
             }

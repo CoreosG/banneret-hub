@@ -255,6 +255,9 @@ export function TodayPage() {
   const {
     held,
     workflowQuestions,
+    workflowPending,
+    personaCount,
+    checkNotice,
     recipeCount,
     worktreeCount,
     scheduleCount,
@@ -380,7 +383,7 @@ export function TodayPage() {
                 state={today.needsYou.state}
                 notMeasured={today.needsYou.notMeasured}
                 empty={{
-                  fact: "No company requests right now.",
+                  fact: checkNotice ?? "No company requests right now.",
                   hint: offersSection(feed, "needs") ? (
                     <Link to="/needs" className="inline-block text-primary hover:underline">
                       Open inbox
@@ -413,6 +416,7 @@ export function TodayPage() {
                     <NeedsRow target={enterprise.target} key={item.id} item={item} receiptOnly />
                   ))}
                 </ul>
+                {checkNotice && <p className={`${TYPE.meta} px-2.5 py-2`}>{checkNotice}</p>}
                 {held > 0 ? (
                   <p className={`${TYPE.meta} px-2.5 py-2`}>
                     {held === 1
@@ -446,6 +450,18 @@ export function TodayPage() {
                     {recipeCount === 1
                       ? "1 recipe needs your review."
                       : `${recipeCount} recipes need your review.`}
+                  </p>
+                ) : null}
+                {personaCount > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {personaCount === 1
+                      ? "1 persona approval needs your review."
+                      : `${personaCount} persona approvals need your review.`}
+                  </p>
+                ) : null}
+                {workflowPending ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    Your weekly workflow review is ready.
                   </p>
                 ) : null}
                 {workflowQuestions.length > 0 ? (

@@ -34,8 +34,8 @@ import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { MovedTaskNeeds } from "./MovedTaskNeeds";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
-import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
-import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
+import { approvalReceiptItems, useEnterpriseFeed, type EnterpriseFeed } from "./useEnterpriseFeed";
+import { PersonaApprovals } from "./personas/PersonaApprovals";
 import { useWorkspaces } from "./workspacesStore";
 
 function NeedsSetup({ target }: { readonly target: RelayTarget | null }) {
@@ -86,9 +86,32 @@ function NobodyNeedsYou({ title = "Nobody needs you right now." }: { title?: str
   );
 }
 export function NeedsPage() {
-  const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
-  const { held, workflowQuestions, count, recipeCount, pendingCards } = useInboxSummary(enterprise);
+  const workspaceId = useActiveWorkspaceId();
+  // An open decision, including the reason typed into a decline dialog, belongs
+  // to the member and permissions that opened it. Never carry it across a switch.
+  const scope = JSON.stringify([
+    workspaceId,
+    enterprise && relayKey(enterprise.target),
+    enterprise?.enrolment.machineId,
+    enterprise?.enrolment.me?.id,
+    enterprise?.feed.personas?.permissions.toSorted(),
+  ]);
+  return <ScopedNeedsPage key={scope} enterprise={enterprise} />;
+}
+
+function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed | null }) {
+  const [selected, setFilter] = useState<(typeof filters)[number]>("All");
+  const {
+    held,
+    workflowQuestions,
+    count,
+    recipeCount,
+    recipeTarget,
+    pendingCards,
+    personaApprovals,
+    personaCount,
+  } = useInboxSummary(enterprise);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
   // Only an Enterprise workspace has a company to join; Default and Solo ones are the person's own.
@@ -104,11 +127,6 @@ export function NeedsPage() {
       />
     );
   const [loading, setLoading] = useState(false);
-  const personaApprovals = usePersonaApprovals(
-    enterprise?.target ?? null,
-    enterprise?.feed.personas,
-    enterprise?.feed.revision ?? 0,
-  );
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">
@@ -157,11 +175,10 @@ export function NeedsPage() {
       </ul>
     </Section>
   );
-  const personaItems =
-    personaApprovals.lists.length +
-    personaApprovals.reports.length +
-    personaApprovals.memory.length;
-  const offersApprovals = feed.approvalRequests || personaItems > 0;
+  const personaItems = personaCount + personaApprovals.ids.size;
+  const hasPersonaSection =
+    personaItems > 0 || personaApprovals.checking || !!personaApprovals.retry;
+  const offersApprovals = feed.approvalRequests || hasPersonaSection;
   const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
   const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
@@ -175,7 +192,7 @@ export function NeedsPage() {
           <LocalWorktreeNeeds />
           <MovedTaskNeeds />
           {projectStatuses}
-          <RecipeRunNeeds key={relayKey(target)} target={target} />
+          {recipeTarget && <RecipeRunNeeds key={relayKey(recipeTarget)} target={recipeTarget} />}
         </>
         <QuietLine fact={`${workspace.name} does not offer Needs you.`} />
       </FeedFrame>
@@ -218,7 +235,7 @@ export function NeedsPage() {
             <LocalWorktreeNeeds />
             <MovedTaskNeeds />
             {projectStatuses}
-            <RecipeRunNeeds key={relayKey(target)} target={target} />
+            {recipeTarget && <RecipeRunNeeds key={relayKey(recipeTarget)} target={recipeTarget} />}
           </>
         )}
       </div>
@@ -230,6 +247,7 @@ export function NeedsPage() {
       />
       <ToggleGroup
         aria-label="Needs you filters"
+        className="max-w-full flex-wrap max-sm:w-full"
         value={[filter]}
         onValueChange={(values) => {
           const next = shownFilters.find((f) => f === values[0]);
@@ -237,7 +255,7 @@ export function NeedsPage() {
         }}
       >
         {shownFilters.map((f) => (
-          <Toggle key={f} value={f}>
+          <Toggle key={f} value={f} className="min-w-max grow max-sm:h-9 max-[390px]:basis-[30%]">
             {f}
           </Toggle>
         ))}
@@ -254,7 +272,7 @@ export function NeedsPage() {
         ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
           (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
           ((recipeCount > 0 || pendingCards.length > 0) && filter === "All") ||
-          (personaItems > 0 && (filter === "All" || filter === "Approvals"))) ? null : (
+          (hasPersonaSection && (filter === "All" || filter === "Approvals"))) ? null : (
         <Section
           title="Needs you"
           icon={InboxIcon}

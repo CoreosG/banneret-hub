@@ -197,17 +197,26 @@ const inspections = Atom.family((key: string) => {
   ).pipe(Atom.setIdleTTL(0));
 });
 
-export function useWorktreeCount(enabled: boolean) {
+export function useWorktreeSummary(enabled: boolean) {
   const workspaceId = useActiveWorkspaceId() ?? "personal";
   const allowed = useActiveFeature("worktreeHousekeeping");
   const ids = useConnectedEnvironmentIds();
   const results = useAtomValue(
     inspections(JSON.stringify([workspaceId, enabled && allowed ? ids : []])),
   );
-  return results.reduce(
+  const count = results.reduce(
     (sum, result) => sum + (AsyncResult.getOrElse(result, () => null)?.length ?? 0),
     0,
   );
+  return {
+    count,
+    failed: results.some(
+      (result) => !result.waiting && AsyncResult.getOrElse(result, () => null) === null,
+    ),
+    checking: results.some(
+      (result) => result.waiting && AsyncResult.getOrElse(result, () => null) === null,
+    ),
+  };
 }
 
 function MachineWorktreeNeeds(props: {
