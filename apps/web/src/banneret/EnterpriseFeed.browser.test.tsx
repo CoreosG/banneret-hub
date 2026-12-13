@@ -1,4 +1,5 @@
 import { item as decision } from "./orchestratorSurface/surface.testkit";
+import { workflowNeedsRpc } from "./WorkflowReview";
 import { forgetOpenItems, setOpenItemsClient } from "./orchestratorSurface/openItems";
 import { RegistryProvider } from "@effect/atom-react";
 import { useFeatureChoices } from "./featuresStore";
@@ -306,6 +307,7 @@ async function prepareScreen(
 ) {
   if (size) await page.viewport(size.width, size.height);
   forgetOpenItems();
+  stack.use(vi.spyOn(workflowNeedsRpc, "read")).mockResolvedValue({ threadId: null });
   setOpenItemsClient({ list: async () => [], act: vi.fn() });
   stack.defer(() => {
     setOpenItemsClient(null);
@@ -991,6 +993,24 @@ describe("Enterprise Today and Needs you", () => {
     expect(screen.getByText("1 orchestrator decision needs your review.").elements()).toHaveLength(
       0,
     );
+  });
+
+  it("shows a workflow outage instead of an all-clear until retry", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    vi.mocked(workflowNeedsRpc.read).mockResolvedValueOnce({ failed: true });
+    await using screen = await render(<RouterProvider router={createFeedRouter("/needs")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    const retry = screen.getByRole("button", { name: "Retry workflow review" });
+    await expect.element(retry).toBeVisible();
+    const empty = screen.getByText("Nobody needs you right now.");
+    await expect.element(empty).not.toBeVisible();
+    await retry.click();
+    await expect.element(empty).toBeVisible();
   });
 
   it("does not declare an empty inbox while local decisions are unavailable", async () => {

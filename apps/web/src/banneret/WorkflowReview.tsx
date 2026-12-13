@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { readFeature, useActiveWorkspaceId } from "./featuresStore";
@@ -241,14 +241,14 @@ export function WorkflowReview({
   threadId,
   revision = 0,
   settings = false,
-  inbox = false,
+  retryInbox,
   runInHeader = false,
   openProposal,
 }: {
   revision?: number;
   settings?: boolean;
   runInHeader?: boolean;
-  inbox?: boolean;
+  retryInbox?: () => void;
   openProposal?: (key: string) => void;
 } & ScopedThreadRef) {
   const ref = { environmentId, threadId };
@@ -285,7 +285,14 @@ export function WorkflowReview({
     }
     setBusy(false);
   }
-  if (inbox && !state.value?.report?.pending) return null;
+  if (retryInbox) {
+    if (state.error || state.missing)
+      return (
+        <WorkflowRetry retry={retryInbox} message="Could not load your pending workflow review." />
+      );
+    if (!state.value) return <p role="status">Loading workflow review…</p>;
+    if (!state.value.report?.pending) return null;
+  }
   if (!state.value) return state.error && !settings ? <p role="alert">{state.error}</p> : null;
   return (
     <fieldset disabled={busy} className="grid gap-1">
@@ -325,15 +332,20 @@ export function WorkflowReview({
 }
 // The server returns only the designated main thread with an outstanding report.
 // Leave the report itself in the inbox. Sidebar and Today need only this id.
-const pendingReview = Atom.family((key: string | null) => {
-  const read = async () => {
-    if (!key) return null;
-    const [environmentId, workspaceId] = JSON.parse(key) as [EnvironmentId, string];
+export const workflowNeedsRpc = {
+  async read(environmentId: EnvironmentId, workspaceId: string) {
     const result = await runAtomCommand(appAtomRegistry, needs, {
       environmentId,
       input: { workspaceId },
     });
-    return result._tag === "Success" ? result.value : null;
+    return result._tag === "Success" ? { threadId: result.value } : { failed: true };
+  },
+};
+const pendingReview = Atom.family((key: string | null) => {
+  const read = async () => {
+    if (!key) return null;
+    const [environmentId, workspaceId] = JSON.parse(key) as [EnvironmentId, string];
+    return workflowNeedsRpc.read(environmentId, workspaceId);
   };
   const atom = Atom.make(Effect.promise(read)).pipe(Atom.setIdleTTL(0));
   return key === null ? atom : atom.pipe(Atom.withRefresh("5 minutes"), Atom.setIdleTTL(0));
@@ -347,11 +359,39 @@ export function usePendingWorkflow(enabled: boolean) {
   );
   const key =
     enabled && environmentId ? JSON.stringify([environmentId, workspaceId, revision]) : null;
-  const threadId = AsyncResult.getOrElse(useAtomValue(pendingReview(key)), () => null);
-  return environmentId && threadId ? { environmentId, threadId } : null;
+  const atom = pendingReview(key);
+  const response = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  const pending = AsyncResult.getOrElse(response, () => null);
+  const threadId = pending?.threadId;
+  return {
+    ref: environmentId && threadId ? { environmentId, threadId } : null,
+    checking: !!key && AsyncResult.isInitial(response),
+    retry: pending?.failed || AsyncResult.isFailure(response) ? refresh : null,
+  };
+}
+
+function WorkflowRetry({ retry, message }: { retry: () => void; message: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span role="status">{message}</span>
+      <Button variant="outline" size="sm" onClick={retry} aria-label="Retry workflow review">
+        Retry
+      </Button>
+    </div>
+  );
 }
 
 export function WorkflowNeeds() {
-  const ref = usePendingWorkflow(true);
-  return ref ? <WorkflowReview inbox key={JSON.stringify(ref)} {...ref} /> : null;
+  const { ref, checking, retry } = usePendingWorkflow(true);
+  const [attempt, setAttempt] = useState(0);
+  if (checking) return <p role="status">Checking workflow review…</p>;
+  if (retry) return <WorkflowRetry retry={retry} message="Could not check your workflow review." />;
+  return ref ? (
+    <WorkflowReview
+      retryInbox={() => setAttempt((n) => n + 1)}
+      key={JSON.stringify([ref, attempt])}
+      {...ref}
+    />
+  ) : null;
 }

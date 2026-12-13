@@ -222,7 +222,7 @@ it("neither hints nor offers the command when the company's memory belongs elsew
 });
 
 function ReviewBadge() {
-  return <output>{usePendingWorkflow(true) ? "Review waiting" : "All reviewed"}</output>;
+  return <output>{usePendingWorkflow(true).ref ? "Review waiting" : "All reviewed"}</output>;
 }
 
 it("shares one weekly review with the badge and clears it after Mark reviewed", async () => {
@@ -291,4 +291,66 @@ it("never shows the previous workspace's weekly review while switching", async (
   await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
   await expect.element(screen.getByText("All reviewed")).toBeVisible();
   reply.resolve({ _tag: "Success", value: null });
+});
+
+it("distinguishes an unavailable review from an empty inbox and retries", async () => {
+  show(company.id);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  respond
+    .mockReset()
+    .mockResolvedValueOnce({ _tag: "Failure" })
+    .mockResolvedValueOnce({ _tag: "Success", value: null });
+  await using screen = await render(<WorkflowNeeds />);
+  const retry = screen.getByRole("button", { name: "Retry workflow review" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+  await expect.element(retry).not.toBeInTheDocument();
+});
+
+it("keeps a known weekly review visible when its details fail and reloads it on retry", async () => {
+  show(company.id);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  const threadId = ThreadId.make("pending-main");
+  let reads = 0;
+  respond.mockReset().mockImplementation(async (_, __, { input }) => {
+    if (input.workspaceId) return { _tag: "Success", value: threadId };
+    if (++reads === 1) return { _tag: "Failure" };
+    return {
+      _tag: "Success",
+      value: {
+        weekly: true,
+        report: {
+          created: 42,
+          pending: true,
+          topRule: null,
+          topCount: 0,
+          retries: 0,
+          failures: 0,
+          proposed: 0,
+          stale: 0,
+          contested: 0,
+          disputed: 0,
+          corrections: 0,
+          approvals: 0,
+          fired: 0,
+          acknowledged: 0,
+        },
+      },
+    };
+  });
+  await using screen = await render(
+    <>
+      <ReviewBadge />
+      <WorkflowNeeds />
+    </>,
+  );
+  await expect.element(screen.getByText("Review waiting")).toBeVisible();
+  await vi.waitFor(() => expect(reads).toBe(1));
+  const retry = screen.getByRole("button", { name: "Retry workflow review" });
+  await expect.element(retry).toBeVisible();
+  await retry.click();
+  await expect.element(screen.getByRole("button", { name: "Mark reviewed" })).toBeVisible();
+  expect(reads).toBe(2);
+  expect(runs()).toHaveLength(0);
 });

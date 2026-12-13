@@ -21,7 +21,8 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const held = useHeldCallCount();
   const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
   const visible = showsPage("/needs", workspaceId);
-  const workflowPending = usePendingWorkflow(visible) !== null;
+  const workflow = usePendingWorkflow(visible);
+  const workflowPending = workflow.ref !== null;
   const worktrees = useWorktreeSummary(visible);
   const schedules = useMovedTaskSummary(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
@@ -70,6 +71,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const worktreeCount = worktrees.count;
   const scheduleCount = schedules.count;
   const failures = [
+    ...(workflow.retry ? ["workflow reviews"] : []),
     ...(decisions?.open.openState === "error" ? ["orchestrator decisions"] : []),
     ...(worktrees.failed ? ["worktrees"] : []),
     ...(schedules.failed ? ["schedules"] : []),
@@ -77,6 +79,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
     ...(personaApprovals.retry ? ["persona approvals"] : []),
   ];
   const checking =
+    workflow.checking ||
     decisions?.open.openState === "loading" ||
     worktrees.checking ||
     schedules.checking ||
