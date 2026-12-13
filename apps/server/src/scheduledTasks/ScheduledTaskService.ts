@@ -1156,7 +1156,7 @@ export const layer = Layer.effect(
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows)
-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+        ? { command: "cmd.exe", args: [], windowsScript: script }
         : { command: "/bin/sh", args: ["-c", script] };
       const runIn = (folder: string) =>
         processRunner.value.run({
