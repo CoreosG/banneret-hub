@@ -323,3 +323,45 @@ it("moves the times on with the clock, not from when the tab opened", async () =
   await expect.element(screen.getByText("4 min ago")).toBeVisible();
   await expect.element(screen.getByText("in 6 min")).toBeVisible();
 });
+
+it("keeps a saved mode when an older refresh arrives late", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
+  const watch = arrange();
+  await using screen = await mount();
+  await expect.element(screen.getByRole("radio", { name: "Reactive" })).toBeChecked();
+  const pending = Promise.withResolvers<ReturnType<typeof watchStatus>>();
+  const read = vi.fn(() => pending.promise);
+  setWatchClient({ ...watch.client, read });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledOnce();
+  const proactive = screen.getByRole("radio", { name: "Proactive" });
+  await proactive.click();
+  await expect.element(proactive).toBeChecked();
+  pending.resolve(watchStatus());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(proactive.element().getAttribute("aria-checked")).toBe("true");
+});
+
+it("marks saved settings as stale until the machine responds again", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
+  const watch = arrange(watchStatus({ mode: "proactive" }));
+  await using screen = await mount();
+  await expect.element(screen.getByRole("radio", { name: "Proactive" })).toBeChecked();
+  setWatchClient({
+    ...watch.client,
+    read: async () => {
+      throw new Error("offline");
+    },
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  const warning = screen.getByText(/Showing the last saved settings/);
+  await expect.element(warning).toBeVisible();
+  await expect.element(screen.getByRole("radio", { name: "Proactive" })).toBeChecked();
+  setWatchClient(watch.client);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect.element(warning).not.toBeInTheDocument();
+});
