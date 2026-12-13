@@ -259,6 +259,7 @@ export function TodayPage() {
   const enterprise = useEnterpriseFeed();
   const {
     held,
+    decisionCount,
     workflowQuestions,
     workflowPending,
     personaCount,
@@ -428,6 +429,13 @@ export function TodayPage() {
                   ))}
                 </ul>
                 {checkNotice && <p className={`${TYPE.meta} px-2.5 py-2`}>{checkNotice}</p>}
+                {decisionCount > 0 && (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {decisionCount === 1
+                      ? "1 orchestrator decision needs your review."
+                      : `${decisionCount} orchestrator decisions need your review.`}
+                  </p>
+                )}
                 {held > 0 ? (
                   <p className={`${TYPE.meta} px-2.5 py-2`}>
                     {held === 1

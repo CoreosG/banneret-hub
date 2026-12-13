@@ -28,6 +28,7 @@ import { Button } from "../components/ui/button";
 import { FeedStatus } from "./FeedParts";
 import { offersSection } from "./relayFeed.logic";
 import { loadMoreNeeds, refreshNeeds } from "./relayFeedStore";
+import { OrchestratorDecisions } from "./OrchestratorDecisions";
 import { useInboxSummary } from "./useInboxSummary";
 import { FeedFrame, NeedsRow } from "./TodayRows";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
@@ -104,6 +105,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const {
     held,
+    decisions,
     workflowQuestions,
     count,
     recipeCount,
@@ -126,6 +128,31 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         }
       />
     );
+  const decisionRows = (filter: (typeof filters)[number]) => {
+    if (!decisions || filter === "Mentions") return null;
+    const notice =
+      decisions.open.openState === "error" ? (
+        <QuietLine fact="Could not check orchestrator decisions. Retrying automatically." />
+      ) : decisions.open.openState === "loading" ? (
+        <QuietLine fact="Checking orchestrator decisions…" />
+      ) : null;
+    const items = decisions.items.filter(
+      (item) =>
+        filter === "All" ||
+        (filter === "Questions" && (item.kind === "answer" || item.kind === "decide")) ||
+        (filter === "Approvals" && item.kind === "approve") ||
+        (filter === "Reviews" && item.kind === "report"),
+    );
+    const cards = items.length ? (
+      <OrchestratorDecisions key={decisions.environmentId} decisions={{ ...decisions, items }} />
+    ) : null;
+    return (
+      <>
+        {notice}
+        {cards}
+      </>
+    );
+  };
   const [loading, setLoading] = useState(false);
   if (enterprise === null) {
     return (
@@ -133,6 +160,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         <PageHeader title="Needs you">{setup}</PageHeader>
         {/* Each local inbox loads independently and renders nothing when empty. */}
         <div className="peer/inbox contents">
+          {decisionRows("All")}
           <WorkflowNeeds />
           <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
@@ -178,7 +206,10 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
   const personaItems = personaCount + personaApprovals.ids.size;
   const hasPersonaSection =
     personaItems > 0 || personaApprovals.checking || !!personaApprovals.retry;
-  const offersApprovals = feed.approvalRequests || hasPersonaSection;
+  const offersApprovals =
+    feed.approvalRequests ||
+    hasPersonaSection ||
+    decisions?.items.some((item) => item.kind === "approve");
   const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
   const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
@@ -186,6 +217,7 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
       <FeedFrame title="Needs you" company={workspace.name}>
         <PageHeader title="Needs you">{setup}</PageHeader>
         <>
+          {decisionRows("All")}
           <WorkflowNeeds />
           <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
@@ -222,7 +254,23 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
       >
         {setup}
       </PageHeader>
+      <ToggleGroup
+        aria-label="Needs you filters"
+        className="max-w-full flex-wrap max-sm:w-full"
+        value={[filter]}
+        onValueChange={(values) => {
+          const next = shownFilters.find((f) => f === values[0]);
+          if (next) setFilter(next);
+        }}
+      >
+        {shownFilters.map((f) => (
+          <Toggle key={f} value={f} className="min-w-max grow max-sm:h-9 max-[390px]:basis-[30%]">
+            {f}
+          </Toggle>
+        ))}
+      </ToggleGroup>
       <div className="peer/inbox contents">
+        {decisionRows(filter)}
         {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
         {(filter === "All" || filter === "Questions") && (
           <WorkflowQuestionNeeds questions={workflowQuestions} />
@@ -246,21 +294,6 @@ function ScopedNeedsPage({ enterprise }: { readonly enterprise: EnterpriseFeed |
         problem={feed.needsProblem}
         retry={() => refreshNeeds(target, true)}
       />
-      <ToggleGroup
-        aria-label="Needs you filters"
-        className="max-w-full flex-wrap max-sm:w-full"
-        value={[filter]}
-        onValueChange={(values) => {
-          const next = shownFilters.find((f) => f === values[0]);
-          if (next) setFilter(next);
-        }}
-      >
-        {shownFilters.map((f) => (
-          <Toggle key={f} value={f} className="min-w-max grow max-sm:h-9 max-[390px]:basis-[30%]">
-            {f}
-          </Toggle>
-        ))}
-      </ToggleGroup>
       {(filter === "All" || filter === "Approvals") && (
         <PersonaApprovals target={target} state={personaApprovals} />
       )}

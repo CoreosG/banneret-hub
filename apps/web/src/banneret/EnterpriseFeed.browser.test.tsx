@@ -1,3 +1,5 @@
+import { item as decision } from "./orchestratorSurface/surface.testkit";
+import { forgetOpenItems, setOpenItemsClient } from "./orchestratorSurface/openItems";
 import { RegistryProvider } from "@effect/atom-react";
 import { useFeatureChoices } from "./featuresStore";
 import { chatRpc } from "./chat/client";
@@ -303,6 +305,12 @@ async function prepareScreen(
   size: { readonly width: number; readonly height: number } | null = { width: 1280, height: 800 },
 ) {
   if (size) await page.viewport(size.width, size.height);
+  forgetOpenItems();
+  setOpenItemsClient({ list: async () => [], act: vi.fn() });
+  stack.defer(() => {
+    setOpenItemsClient(null);
+    forgetOpenItems();
+  });
   // Opening Today saves when it was last opened.
   stack.use(keepBrowserStorage());
   const style = document.createElement("style");
@@ -903,6 +911,106 @@ describe("Enterprise Today and Needs you", () => {
     await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("1");
   });
 
+  it("counts local orchestrator decisions and resolves them from Needs you", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    const question = decision({
+      workspace: WORKSPACE_ID,
+      thread: "th_1",
+      title: "How should we fix the retry test?",
+    });
+    const list = vi.fn(async () => [
+      question,
+      decision({ workspace: "personal", title: "Private item", id: "oi_000000000000000000000002" }),
+    ]);
+    const actOnItem = vi.fn(async ({ action }: { action: string }) =>
+      action === "dismiss" ? decision({ ...question, status: "dismissed" }) : question,
+    );
+    forgetOpenItems();
+    setOpenItemsClient({ list, act: actOnItem });
+    stack.defer(() => {
+      setOpenItemsClient(null);
+      forgetOpenItems();
+    });
+    await using screen = await render(<RouterProvider router={createFeedRouter("/needs")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("1");
+    expect(list).toHaveBeenCalledWith(LOCAL, WORKSPACE_ID, "open");
+    expect(screen.getByText("How should we fix the retry test?").elements()).toHaveLength(0);
+    await screen.getByRole("button", { name: "Questions", exact: true }).click();
+    await screen.getByRole("button", { name: /Orchestrator decisions/ }).click();
+    expect(screen.getByText("Private item").elements()).toHaveLength(0);
+    await screen.getByText("How should we fix the retry test?").click();
+    await screen.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await screen.getByRole("button", { name: "All", exact: true }).click();
+    await expect.element(screen.getByText("Nobody needs you right now.")).toBeVisible();
+    expect(screen.getByTestId("needs-count").elements()).toHaveLength(0);
+    expect(actOnItem).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: WORKSPACE_ID,
+        environmentId: LOCAL,
+        id: question.id,
+        action: "dismiss",
+        revision: question.revision,
+      }),
+    );
+  });
+  it("shares the decision count with Today and drops it when orchestrators are switched off", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const saved = useFeatureChoices.getState();
+    stack.defer(() => useFeatureChoices.setState(saved, true));
+    useFeatureChoices.setState({ [LOCAL]: [] });
+    const { emit, server } = setup();
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    server.today = {
+      ...server.today!,
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: [] } },
+    };
+    const list = vi.fn(async () => [decision({ workspace: WORKSPACE_ID, kind: "approve" })]);
+    setOpenItemsClient({ list, act: vi.fn() });
+    await using screen = await render(<RouterProvider router={createFeedRouter("/today")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect
+      .element(screen.getByText("1 orchestrator decision needs your review."))
+      .toBeVisible();
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("1");
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(() =>
+      useFeatureChoices.setState({
+        [LOCAL]: [{ workspaceId: WORKSPACE_ID, feature: "orchestrators", enabled: false }],
+      }),
+    );
+    await expect.element(screen.getByTestId("needs-count")).not.toBeInTheDocument();
+    expect(screen.getByText("1 orchestrator decision needs your review.").elements()).toHaveLength(
+      0,
+    );
+  });
+
+  it("does not declare an empty inbox while local decisions are unavailable", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { emit, server } = setup();
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+    setOpenItemsClient({
+      list: async () => {
+        throw new Error("offline");
+      },
+      act: vi.fn(),
+    });
+    await using screen = await render(<RouterProvider router={createFeedRouter("/needs")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByText(/Could not check orchestrator decisions/)).toBeVisible();
+    await expect.element(screen.getByText("Nobody needs you right now.")).not.toBeVisible();
+  });
   it("explains the two repository approval items", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
