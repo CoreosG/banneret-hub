@@ -3,7 +3,7 @@ import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { toastManager } from "../components/ui/toast";
 import type { RelayTarget } from "./enrolmentStore";
 import { selectOrchestrator } from "./orchestratorStore";
-import { workflowAction } from "./WorkflowReview";
+import { WORKFLOW_RUN_ERROR, workflowAction } from "./WorkflowReview";
 
 export async function reviewMyWorkflow(
   target: RelayTarget,
@@ -20,7 +20,8 @@ export async function reviewMyWorkflow(
         ? "Choose a main orchestrator first"
         : "Could not find your main orchestrator chat",
       ...(roles && {
-        description: "Open a chat's menu and choose Use as my main orchestrator.",
+        description:
+          "Open a chat’s Orchestrator menu and choose Make my main orchestrator for this workspace.",
       }),
     });
     return;
@@ -28,6 +29,6 @@ export async function reviewMyWorkflow(
   const ref = { environmentId: target.environmentId, threadId: ThreadId.make(roles.main) };
   await open(ref);
   await workflowAction(ref, "run").catch(() =>
-    toastManager.add({ type: "error", title: "Could not run the workflow review." }),
+    toastManager.add({ type: "error", ...WORKFLOW_RUN_ERROR }),
   );
 }

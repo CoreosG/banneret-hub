@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useActiveWorkspaceId } from "./featuresStore";
+import { readFeature, useActiveWorkspaceId } from "./featuresStore";
 import { Button } from "../components/ui/button";
 import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
@@ -31,12 +31,23 @@ const needs = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 export const isWorkflowPhrase = (prompt: string) =>
   /^review\s+my\s+workflow\s*[.!?]*$/i.test(prompt.trim());
+export const WORKFLOW_RUN_ERROR = {
+  title: "Could not run the workflow review.",
+  description:
+    "Check that Banneret memory is on for this machine in Settings and that this chat is your private main orchestrator.",
+};
 export const WORKFLOW_HINT = {
   title: "Workflow review runs in your main orchestrator chat",
   description: "Open that chat and choose Review my workflow, or use the command palette.",
 };
-/** Only a company workspace has a main orchestrator, and only while Banneret owns its memory. */
+/** Default runs locally. Company reviews also require Banneret to own memory. */
 export function workflowReviewOffered(environmentId: EnvironmentId, workspaceId: string | null) {
+  if (
+    !readFeature(environmentId, workspaceId, "orchestrators") ||
+    !readFeature(environmentId, workspaceId, "memory")
+  )
+    return false;
+  if (workspaceId === null) return true;
   const relayOrigin = currentWorkspaces().find(
     (w) => w.id === workspaceId && w.kind === "enterprise",
   )?.relay?.origin;

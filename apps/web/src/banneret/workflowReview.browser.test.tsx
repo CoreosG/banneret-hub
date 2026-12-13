@@ -75,7 +75,7 @@ it("sends the phrase from a new chat as usual and points to the main orchestrato
   expect(runs()).toHaveLength(0);
 });
 
-it("gives no hint in Personal, which has no main orchestrator", async () => {
+it("points a regular Default chat to the main orchestrator without swallowing the message", async () => {
   respond.mockReset();
   show(null);
   using toast = vi.spyOn(toastManager, "add");
@@ -83,7 +83,7 @@ it("gives no hint in Personal, which has no main orchestrator", async () => {
   await using screen = await render(composer(ThreadId.make("personal-chat"), onSend));
   await screen.getByRole("button", { name: "Send" }).click();
   expect(onSend).toHaveBeenCalledOnce();
-  expect(toast).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith({ type: "info", ...WORKFLOW_HINT });
 });
 
 it("runs the review instead of sending the phrase in the main orchestrator chat", async () => {
@@ -125,7 +125,52 @@ it("opens the main orchestrator chat from the command palette and runs the revie
   expect(screen.router?.state.location.pathname).toBe("/machine/main-chat");
 });
 
-it("explains how to choose a main orchestrator and offers nothing in Personal", async () => {
+it("runs Review my workflow in Default without addressing a company", async () => {
+  respond.mockReset();
+  respond.mockImplementation(async (_registry, _command, { input }) => ({
+    _tag: "Success",
+    value:
+      input.action === "get"
+        ? { main: "default-main", projects: {} }
+        : { weekly: false, report: null },
+  }));
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  show(null);
+  await using screen = await render(<PaletteItem />);
+  await screen.getByRole("button", { name: "Review my workflow" }).click();
+  await vi.waitFor(() => expect(runs()).toHaveLength(1));
+  expect(
+    respond.mock.calls.find((call) => call[2].input.action === "get")?.[2].input,
+  ).toStrictEqual({ action: "get" });
+  expect(runs()[0]![2]).toMatchObject({ input: { threadId: "default-main" } });
+  expect(screen.router?.state.location.pathname).toBe("/machine/default-main");
+});
+
+it("explains the machine memory setting when the Default review cannot run", async () => {
+  show(null);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  respond
+    .mockReset()
+    .mockImplementation(async (_, __, { input }) =>
+      input.action === "get"
+        ? { _tag: "Success", value: { main: "local-main", projects: {} } }
+        : { _tag: "Failure" },
+    );
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(<PaletteItem />);
+  await screen.getByRole("button", { name: "Review my workflow" }).click();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description: expect.stringMatching(/memory.*machine.*Settings/),
+      }),
+    ),
+  );
+  expect(runs()).toHaveLength(1);
+});
+
+it("explains how to choose a main orchestrator and offers nothing in a Solo workspace", async () => {
   respond.mockReset();
   respond.mockResolvedValue({ _tag: "Success", value: { main: null, projects: {} } });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
@@ -141,9 +186,15 @@ it("explains how to choose a main orchestrator and offers nothing in Personal", 
     );
     expect(runs()).toHaveLength(0);
   }
-  show(null);
-  await using personal = await render(<PaletteItem />);
-  expect(personal.getByRole("button").elements()).toHaveLength(0);
+  useWorkspacesStore.setState({
+    activeId: "solo",
+    local: [
+      { id: "solo", name: "Solo", kind: "solo", projectKeys: [], updatedAt: company.updatedAt },
+    ],
+    byEnvironment: {},
+  });
+  await using solo = await render(<PaletteItem />);
+  expect(solo.getByRole("button").elements()).toHaveLength(0);
 });
 
 it("neither hints nor offers the command when the company's memory belongs elsewhere", async () => {
