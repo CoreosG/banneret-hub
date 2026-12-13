@@ -212,6 +212,7 @@ function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
         <div data-chats-toolbar className="flex flex-wrap items-center justify-between gap-3">
           <ToggleGroup
             aria-label="Chat lists"
+            className="max-sm:w-full max-[384px]:grid max-[384px]:grid-cols-2"
             value={[tab]}
             onValueChange={(values) => {
               const next = tabs.find((t) => t === values[0]);
@@ -219,7 +220,7 @@ function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
             }}
           >
             {tabs.map((t) => (
-              <Toggle key={t} value={t}>
+              <Toggle key={t} value={t} className="max-sm:h-8 max-sm:flex-auto">
                 {TAB_LABEL[t]}
                 {badges[t] > 0 && (
                   <CountPill
@@ -235,6 +236,7 @@ function ChatsView({ enterprise }: { enterprise: EnterpriseFeed }) {
             <FilterBox
               value={query}
               onChange={(q) => setSearch({ q }, { replace: true })}
+              className="max-sm:max-w-none"
               label="Find a chat by name"
               placeholder="Find a chat by name"
             />
