@@ -80,23 +80,68 @@ function place(slot: Slot, next: OpenItem): Slot {
   };
 }
 
-async function refresh(environmentId: string, workspaceId: string) {
-  try {
-    const open = await client().list(environmentId, workspaceId, "open");
-    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, open, openState: "ready" }));
-  } catch {
-    change(keyOf(environmentId, workspaceId), (slot) => ({ ...slot, openState: "error" }));
+// A decision can finish while a list is in flight. Keep the affected rows from the
+// newer response and still take unrelated changes from the list.
+function reconcile(
+  slot: Slot,
+  before: Slot,
+  show: "open" | "closed",
+  rows: readonly OpenItemSummary[],
+): Slot {
+  const other = show === "open" ? "closed" : "open";
+  const incoming = new Map(rows.map((row) => [row.id, row]));
+  // Closing does not change the revision. History learned during this request
+  // can therefore supersede an open summary even at the same revision.
+  const priorClosed =
+    show === "open" && before.closed !== slot.closed ? new Set(before.closed) : null;
+  for (const row of slot[other]) {
+    const candidate = incoming.get(row.id);
+    if (
+      candidate &&
+      (candidate.revision < row.revision ||
+        (candidate.revision === row.revision && priorClosed && !priorClosed.has(row)))
+    ) {
+      incoming.delete(row.id);
+    }
   }
+  const details = { ...slot.details };
+  for (const [id, detail] of Object.entries(slot.details)) {
+    const row = incoming.get(id);
+    if (detail !== before.details[id] && (!row || row.revision <= detail.revision)) {
+      if (isClosed(detail) === (show === "closed")) incoming.set(id, detail);
+      else incoming.delete(id);
+    } else if (row && isClosed(row) !== isClosed(detail)) {
+      // A different window moved this item. Its old briefing has the wrong resolution.
+      delete details[id];
+    }
+  }
+  return {
+    ...slot,
+    details,
+    [show]: [...incoming.values()],
+    [other]: slot[other].filter((row) => !incoming.has(row.id)),
+    [show === "open" ? "openState" : "closedState"]: "ready",
+  };
 }
-async function loadClosed(environmentId: string, workspaceId: string) {
+
+async function refresh(
+  environmentId: string,
+  workspaceId: string,
+  show: "open" | "closed" = "open",
+) {
   const key = keyOf(environmentId, workspaceId);
-  if (useSlots.getState().slots[key]?.closedState === "loading") return;
-  change(key, (slot) => ({ ...slot, closedState: "loading" }));
+  const before = useSlots.getState().slots[key] ?? EMPTY;
+  if (show === "closed") {
+    if (before.closedState === "loading") return;
+    change(key, (slot) => ({ ...slot, closedState: "loading" }));
+  }
   try {
-    const closed = await client().list(environmentId, workspaceId, "closed");
-    change(key, (slot) => ({ ...slot, closed, closedState: "ready" }));
+    const rows = await client().list(environmentId, workspaceId, show);
+    change(key, (slot) => reconcile(slot, before, show, rows));
   } catch {
-    change(key, (slot) => ({ ...slot, closedState: "error" }));
+    change(key, (slot) =>
+      show === "open" ? { ...slot, openState: "error" } : { ...slot, closedState: "error" },
+    );
   }
 }
 
@@ -139,8 +184,21 @@ export function useOpenItems(environmentId: string, workspaceId: string) {
   const slot = useSlots((state) => state.slots[key] ?? EMPTY);
   const take = (next: OpenItem) => change(key, (current) => place(current, next));
   /** Reads the item in full, which also marks it read. */
-  const open = async (item: OpenItemSummary) =>
-    take(await send(environmentId, workspaceId, item.id, "open", item.revision));
+  const open = async (item: OpenItemSummary) => {
+    const next = await send(environmentId, workspaceId, item.id, "open", item.revision);
+    change(key, (current) => {
+      // A decision made in the other view can land before this detail request.
+      const opposite = isClosed(next) ? current.open : current.closed;
+      const moved = opposite.find((row) => row.id === next.id);
+      if (
+        moved &&
+        (moved.revision > next.revision ||
+          (moved.revision === next.revision && isClosed(item) === isClosed(next)))
+      )
+        return current;
+      return place(current, next);
+    });
+  };
   /** The person's decision on the revision they saw. A changed item reloads and says so. */
   const act = async (
     item: OpenItemSummary,
@@ -164,6 +222,6 @@ export function useOpenItems(environmentId: string, workspaceId: string) {
     details: slot.details,
     open,
     act,
-    loadClosed: () => loadClosed(environmentId, workspaceId),
+    loadClosed: () => refresh(environmentId, workspaceId, "closed"),
   };
 }
