@@ -66,6 +66,14 @@
       "from": ["memory-page"],
       "note": "Ignored in project and local settings. Before 2.1.285 the plugin id was agents-md@builtin."
     },
+    "hubSessionSettingsFile": {
+      "value": "~/.claude/settings.json",
+      "from": ["memory-page"]
+    },
+    "hubSessionSettingsSince": {
+      "value": "2.1.277",
+      "from": ["memory-page"]
+    },
     "hubSessionSettings": {
       "value": {
         "pluginConfigs": {

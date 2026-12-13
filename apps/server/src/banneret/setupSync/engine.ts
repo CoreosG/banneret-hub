@@ -13,14 +13,24 @@ import {
   portableDocument,
   safeName,
   safeText,
+  type DocumentKind,
   type FileStamp,
   type SetupFile,
 } from "./adapters.ts";
+import {
+  agentsSettingId,
+  agentsSettingState,
+  isAgentsSetting,
+  planAgentsSetting,
+  savedAfter,
+  type Saved as SavedSetting,
+} from "./agentsSetting.ts";
+import { agentsSettingFile } from "./profilePaths.ts";
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
 import { setupJournal } from "./journal.ts";
 import { backupPattern } from "./journalRecords.ts";
 import { classifyWrite } from "./markdownFrontmatter.ts";
-import type { Portable, Provider } from "./model.ts";
+import type { Provider } from "./model.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
 import {
   DEFAULT_BATCH_MS,
@@ -75,6 +85,8 @@ type Saved = {
   separate: readonly string[];
   observed: string | null;
   root: string | null;
+  /** The AGENTS.md setting saved from here. Apart from sync: turning sync off keeps it. */
+  agentsSetting?: SavedSetting;
 };
 type Phase =
   | { kind: "watching" }
@@ -88,9 +100,12 @@ type Scope = {
   outcomes: SetupSyncView["outcomes"];
   backups: Backup[];
   lastScan: Awaited<ReturnType<typeof scanSetup>> | null;
+  /** As last read. The ordinary status reads no provider file. */
+  agentsSetting?: SetupSyncView["agentsSetting"];
 };
 
 const absent = { claudeCode: null, codex: null };
+const readsSetting = new Set<Action["kind"]>(["agentsSetting", "apply", "cancel", "undo"]);
 const hash = /^[a-f0-9]{64}$/;
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -132,6 +147,11 @@ function storedScope(value: unknown, root: string | null): value is Saved {
     value.separate.every((entry) => typeof entry === "string" && safeText(entry)) &&
     (value.observed === null ||
       (typeof value.observed === "string" && hash.test(value.observed))) &&
+    (value.agentsSetting === undefined ||
+      (record(value.agentsSetting) &&
+        Object.values(value.agentsSetting).every(
+          (list) => Array.isArray(list) && list.every((entry) => typeof entry === "string"),
+        ))) &&
     record(value.agreed) &&
     Object.values(value.agreed).every(
       (pair) =>
@@ -180,17 +200,19 @@ function storedFile(
     const [kind, name, extra] = item.id.split(":");
     if (!name || (kind !== "permission" && !safeName(name)) || extra !== undefined) return false;
     const expectedPath =
-      kind === "server"
-        ? paths.servers
-        : kind === "hook"
-          ? paths.hooks
-          : kind === "permission"
-            ? provider === "codex"
-              ? paths.servers
-              : paths.hooks
-            : kind === "prompt" && paths.prompts
-              ? NodePath.join(paths.prompts, name + ".md")
-              : null;
+      kind === "setting"
+        ? !root && agentsSettingFile(provider, home)
+        : kind === "server"
+          ? paths.servers
+          : kind === "hook"
+            ? paths.hooks
+            : kind === "permission"
+              ? provider === "codex"
+                ? paths.servers
+                : paths.hooks
+              : kind === "prompt" && paths.prompts
+                ? NodePath.join(paths.prompts, name + ".md")
+                : null;
     const skill = kind === "skill" && paths.skills ? NodePath.join(paths.skills, name) : null;
     if (kind === "skill") {
       if (!skill || !path.startsWith(skill + NodePath.sep)) return false;
@@ -201,10 +223,10 @@ function storedFile(
       return (
         classifyWrite(path, before, after, secrets, item.approval, publishing && executable) ===
           item.approval &&
-        !documentHasSecret(kind as Portable["kind"], provider, before, secrets) &&
-        !documentHasSecret(kind as Portable["kind"], provider, after, secrets) &&
-        portableDocument(kind as Portable["kind"], provider, before) &&
-        portableDocument(kind as Portable["kind"], provider, after)
+        !documentHasSecret(kind as DocumentKind, provider, before, secrets) &&
+        !documentHasSecret(kind as DocumentKind, provider, after, secrets) &&
+        portableDocument(kind as DocumentKind, provider, before) &&
+        portableDocument(kind as DocumentKind, provider, after)
       );
     } catch {
       return false;
@@ -333,6 +355,7 @@ export function makeSetupSync(
               separate: saved.separate.filter((id) => !secrets.has(id)),
               observed: saved.observed,
               root,
+              ...(saved.agentsSetting ? { agentsSetting: saved.agentsSetting } : {}),
             }
           : {
               enabled: false,
@@ -430,6 +453,8 @@ export function makeSetupSync(
     );
   }
 
+  const items = (backup: Backup) => backup.writes.flatMap((write) => write.items);
+
   async function scan(scope: Scope, files: SetupFiles) {
     const result = await scanSetup(
       files,
@@ -457,9 +482,11 @@ export function makeSetupSync(
       skips.length > 0 ||
       scope.conflicts.length > 0 ||
       (batch && (batch.hooks.length > 0 || batch.preview.deadline === null));
+    const undoable = undoCandidate(scope);
     return {
       enabled: scope.saved.enabled,
       supported,
+      ...(scope.agentsSetting ? { agentsSetting: scope.agentsSetting } : {}),
       instructions: instructions.notices,
       batchMinutes: scope.saved.batchMinutes,
       status:
@@ -477,7 +504,10 @@ export function makeSetupSync(
       hooks: batch?.hooks.map(({ change }) => change) ?? [],
       skips,
       outcomes: scope.outcomes,
-      canUndo: !reference && scope.saved.enabled && undoCandidate(scope) !== undefined,
+      canUndo:
+        !reference &&
+        undoable !== undefined &&
+        (scope.saved.enabled || isAgentsSetting(items(undoable))),
       ...(reference ? { referenceOnly: true } : {}),
     };
   }
@@ -684,6 +714,35 @@ export function makeSetupSync(
     }
     if (successful.length) scope.outcomes = successful;
     await persist(key, scope);
+    return successful;
+  }
+
+  /** Where a scope goes after the setting's own preview: sync, when on, looks again. */
+  const afterSetting = (scope: Scope): Phase =>
+    scope.saved.enabled ? pending(scope) : { kind: "watching" };
+
+  /** Writes the setting's preview, or its undo, with sync on or off. */
+  async function applySetting(key: string, scope: Scope, files: SetupFiles, batch: Batch) {
+    if (
+      batch.undoOf &&
+      !scope.backups.some(
+        (backup) => backup.path === batch.undoOf && now() - backup.time < RETENTION_MS,
+      )
+    )
+      throw new Error("stale");
+    const done = await apply(
+      key,
+      scope,
+      files,
+      batch.writes,
+      batch.undoOf ? { undoOf: batch.undoOf } : {},
+    );
+    for (const write of batch.writes) {
+      if (done.includes(write.change))
+        scope.saved.agentsSetting = savedAfter(scope.saved.agentsSetting ?? {}, home, write);
+    }
+    scope.phase = afterSetting(scope);
+    await persist(key, scope);
   }
 
   function agreeEquivalent(scope: Scope, result: Awaited<ReturnType<typeof scanSetup>>) {
@@ -830,8 +889,31 @@ export function makeSetupSync(
             if (scope.phase.kind === "pending") scope.phase = pending(scope, scope.phase.since);
             await persist(key, scope);
             break;
+          case "agentsSetting": {
+            // The person's own settings only: a project's file is the team's.
+            if (root !== null) throw new Error("stale");
+            const plan = await planAgentsSetting(
+              files,
+              home,
+              action.on,
+              scope.saved.agentsSetting ?? {},
+              secrets,
+            );
+            await scan(scope, files);
+            scope.skips = [
+              ...scope.skips.filter(({ id }) => id !== agentsSettingId),
+              ...plan.skips,
+            ];
+            if (plan.writes.length) setPreview(scope, "setting", plan.writes, []);
+            else scope.phase = afterSetting(scope);
+            break;
+          }
           case "cancel": {
             const batch = expected(scope, action.token);
+            if (isAgentsSetting(batch.preview.changes)) {
+              scope.phase = afterSetting(scope);
+              break;
+            }
             scope.phase = { kind: "watching" };
             if (batch.preview.kind !== "undo" && batch.preview.kind !== "resolution") {
               scope.saved.observed = batch.revision;
@@ -898,9 +980,9 @@ export function makeSetupSync(
             break;
           }
           case "undo": {
-            if (!scope.saved.enabled) throw new Error("stale");
             const backup = undoCandidate(scope);
-            if (!backup) throw new Error("stale");
+            if (!backup || (!scope.saved.enabled && !isAgentsSetting(items(backup))))
+              throw new Error("stale");
             const { scan: snapshot } = await scan(scope, files);
             const writes: Write[] = [];
             for (const entry of backup.writes) {
@@ -931,9 +1013,11 @@ export function makeSetupSync(
                         file.before,
                         secrets,
                         "confirm",
-                        // Every writable path outside the MCP inventory can affect execution.
-                        !isSynced(item.provider) ||
-                          file.path !== snapshot[item.provider].paths.servers,
+                        // Every writable path outside the MCP inventory can affect execution,
+                        // except that the setting only says which files are read.
+                        !isAgentsSetting([item]) &&
+                          (!isSynced(item.provider) ||
+                            file.path !== snapshot[item.provider].paths.servers),
                       ),
                     },
                   });
@@ -957,6 +1041,11 @@ export function makeSetupSync(
           case "apply":
           case "approveHook": {
             const batch = expected(scope, action.token);
+            if (isAgentsSetting(batch.preview.changes)) {
+              if (action.kind !== "apply") throw new Error("stale");
+              await applySetting(key, scope, files, batch);
+              break;
+            }
             if (action.kind === "approveHook") {
               const latest = await scan(scope, files);
               if (latest.revision !== batch.revision) {
@@ -1027,6 +1116,14 @@ export function makeSetupSync(
             break;
           }
         }
+        // Read when the person opens the settings or changes a file, never by a poll.
+        const opened = action.kind === "status" && action.includeInstructions === true;
+        if (root === null && (opened || readsSetting.has(action.kind)))
+          scope.agentsSetting = await agentsSettingState(
+            files,
+            home,
+            scope.saved.agentsSetting ?? {},
+          );
         return show(scope, action.kind === "status" && action.includeInstructions === true);
       });
     },
