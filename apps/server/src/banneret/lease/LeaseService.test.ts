@@ -306,7 +306,8 @@ describe("LeaseService take", () => {
       const service = yield* leases(tracker);
       const result = yield* service.take({ ...ref });
       expect(result.outcome).toBe("incomplete");
-      expect(result.detail).toContain("winner");
+      expect(result.detail).toContain(OTHER);
+      expect(result.detail).toContain("Unassign me");
       expect(result.status.actions.withdraw).toBe(true);
       expect(tracker.assignees).toEqual([ME]);
       expect(tracker.labels).toContain("claimed");
@@ -958,6 +959,33 @@ describe("LeaseService company lease settings", () => {
         detail: "You hold 2 tasks and the limit here is 2. Release one first.",
       });
       expect(tracker.writes).toEqual([]);
+    }),
+  );
+
+  it.effect("a withdrawn losing claim does not block the next task while unassignment waits", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      const first = yield* service.take(ref);
+      expect(first.status.actions.withdraw).toBe(true);
+      // The fixture serves one issue at a time. Keep the service and its lead reservations.
+      Object.assign(tracker, newTracker());
+      expect((yield* service.take({ ...ref, key: "8" })).outcome).toBe("taken");
+    }),
+  );
+
+  it.effect("a failed withdrawal comment still counts toward the task limit", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ refuseComments: /lost_claim/ });
+      tracker.beforeComment = () => addComment(tracker, OTHER, `claim: ${OTHER}/hub`, 1);
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      const first = yield* service.take(ref);
+      expect(first.status.lease?.claimants).toContain(ME);
+      Object.assign(tracker, newTracker());
+      expect((yield* failureOf(service.take({ ...ref, key: "8" }))).reason).toBe("refused");
     }),
   );
 

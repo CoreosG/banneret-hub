@@ -104,7 +104,7 @@ import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import { forgetTaskLead, reserveTaskLead } from "./taskLeadLimit.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
-import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
+import { onlyAssignmentRemains, trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { OutsideClaimAuthority, requireSandboxAdmission } from "./SandboxAdmission.ts";
@@ -768,11 +768,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     }
     const unassigned = yield* attempt(clearAssignment(ref, viewer, winningClaim));
     if (unassigned !== null) {
-      return yield* result(
-        ref,
-        "incomplete",
-        `The claim is withdrawn, but unassigning you failed: ${unassigned} Retry to remove your assignment.`,
-      );
+      const answer = yield* result(ref, "incomplete");
+      return {
+        ...answer,
+        detail: onlyAssignmentRemains(answer)
+          ? `${answer.status.lease?.holder} holds the task. ${unassigned} Choose “Unassign me” to retry.`
+          : `The claim is withdrawn, but unassigning you failed: ${unassigned} Check the task again.`,
+      };
     }
     return yield* result(ref, outcome, detail);
   });
@@ -982,8 +984,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         );
       }).pipe(
         // A take that left no claim behind frees its place under the limit.
-        Effect.tap(({ outcome }) =>
-          outcome === "lost" || outcome === "withdrawn"
+        Effect.tap((answer) =>
+          answer.outcome === "lost" ||
+          answer.outcome === "withdrawn" ||
+          onlyAssignmentRemains(answer)
             ? forgetTaskLead(enrolment, ref)
             : Effect.void,
         ),
@@ -1321,8 +1325,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     finish: (ref) => finishOrRelease(ref, finish),
     withdraw: (ref) =>
       orderLeaseWrites(ref, withdraw(ref)).pipe(
-        Effect.tap(({ outcome }) =>
-          outcome === "withdrawn" ? forgetTaskLead(enrolment, ref) : Effect.void,
+        Effect.tap((answer) =>
+          answer.outcome === "withdrawn" || onlyAssignmentRemains(answer)
+            ? forgetTaskLead(enrolment, ref)
+            : Effect.void,
         ),
       ),
     projectStatuses,

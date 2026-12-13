@@ -1905,6 +1905,38 @@ it.effect("refuses to move a No project thread whose owner was lost, until it is
   );
 });
 
+it.effect("a losing claim blocks a move only until the withdrawal is recorded", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const threadId = id("in-company");
+      const input = { threadId, projectId: personal };
+      const result = (claimants: string[]) =>
+        Effect.succeed({
+          outcome: "incomplete" as const,
+          status: {
+            availability: "available" as const,
+            viewer: "me",
+            lease: {
+              holder: "other",
+              state: claimants.length > 1 ? "conflict" : "active",
+              since: null,
+              claimants,
+            },
+            lastRelease: null,
+            actions: { take: false, release: false, finish: false, withdraw: true },
+            busy: false,
+          },
+        });
+      yield* withThreadLeaseLock(trackThreadTake(ref, threadId, result(["other", "Me"])));
+      expect(yield* Effect.flip(move(input))).toHaveProperty("message", "Release the task first");
+      yield* trackThreadRelease(ref, result(["other"]));
+      yield* move(input);
+      expect(w.threads.get(threadId)?.projectId).toBe(personal);
+    }),
+  );
+});
+
 it.effect("a held company lease blocks the move until release", () => {
   const w = world();
   return w.run(
