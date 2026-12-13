@@ -34,7 +34,7 @@ import {
   personaAbilities,
   refusalMessage,
 } from "./personas.logic";
-import { personaRpc } from "./personasStore";
+import { personaRpc, useMemoryRevision } from "./personasStore";
 
 export interface PersonaApprovalsState {
   readonly lists: ReadonlyArray<PersonaHubApprovals>;
@@ -60,7 +60,12 @@ const approvalRead = Atom.family((key: string) => {
   return Atom.make(Effect.promise(() => personaRpc.run(target, { kind }))).pipe(Atom.setIdleTTL(0));
 });
 
-function useApprovalRead(enterprise: EnterpriseFeed | null, kind: ApprovalRead, allowed: boolean) {
+function useApprovalRead(
+  enterprise: EnterpriseFeed | null,
+  kind: ApprovalRead,
+  allowed: boolean,
+  memoryRevision = 0,
+) {
   const key =
     enterprise && allowed
       ? JSON.stringify([
@@ -70,6 +75,7 @@ function useApprovalRead(enterprise: EnterpriseFeed | null, kind: ApprovalRead, 
           enterprise.enrolment.machineId,
           enterprise.enrolment.me?.id,
           enterprise.feed.revision,
+          memoryRevision,
         ])
       : null;
   const query = useEnvironmentQuery(key ? approvalRead(key) : null);
@@ -80,7 +86,9 @@ export function usePersonaApprovals(enterprise: EnterpriseFeed | null): PersonaA
   const abilities = personaAbilities(enterprise?.feed.personas);
   const approvals = useApprovalRead(enterprise, "approvals", abilities?.approve === true);
   const reports = useApprovalRead(enterprise, "heldReports", abilities?.assume === true);
-  const notes = useApprovalRead(enterprise, "memoryProposals", abilities?.manage === true);
+  const canManage = abilities?.manage === true;
+  const memoryRevision = useMemoryRevision(canManage && enterprise ? enterprise.target : null);
+  const notes = useApprovalRead(enterprise, "memoryProposals", canManage, memoryRevision);
   const failed = [approvals, reports, notes].filter((query) => query.failed);
   const lists = approvals.data?.kind === "approvals" ? approvals.data.items : [];
   return {

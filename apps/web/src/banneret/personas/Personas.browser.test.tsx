@@ -1,5 +1,7 @@
 // Banneret Hub: company personas in the app shell. The behaviour cases run the Hub's persona desk
 // against the fake relay (scripts/banneret/personas-browser.mjs); the layout cases come last.
+import { EnvironmentId, ThreadId, PERSONA_CHAT_PREFIX } from "@t3tools/contracts";
+import { usePersonaChat } from "./PersonaChat";
 import type {
   BanneretFeedState,
   PersonaFeature,
@@ -59,6 +61,13 @@ const main = () => page.getByRole("main");
 const sidebar = () => page.getByRole("button", { name: "Personas", exact: true });
 const duty = () => main().getByTestId("persona-duty").first();
 
+function PersonaChatFooter() {
+  return usePersonaChat({
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make(PERSONA_CHAT_PREFIX + "release"),
+  }).footer;
+}
+
 /**
  * A company on the fake relay, with ada as the Hub's person. `answer` replaces the relay's answer
  * to one action, for states the fake cannot reach.
@@ -101,7 +110,7 @@ async function company(
       ...(feature && { personas: feature }),
       ...options.feed,
     },
-    pages: { "/personas": PersonasRoute, "/needs": NeedsPage },
+    pages: { "/session": PersonaChatFooter, "/personas": PersonasRoute, "/needs": NeedsPage },
   });
   const open = async (href: string) => {
     await hub.router.navigate({ href });
@@ -604,6 +613,63 @@ it("counts grants, held reports and memory once across the sidebar and inbox", a
   await main().getByRole("button", { name: "Keep private" }).click();
   await expect.element(badge).toHaveTextContent("2");
   await expect.element(main().getByText("2 items")).toBeVisible();
+  await expect
+    .element(main().getByText("Memory note: Remember the checklist"))
+    .not.toBeInTheDocument();
+});
+
+it("updates the sidebar after a chat proposal and a memory decision in persona settings", async () => {
+  await using resources = new AsyncDisposableStack();
+  const note = { id: "note1", text: "Remember the checklist", proposedBy: grant.requester };
+  let pending = false;
+  let saved: PersonaHubSettings | undefined;
+  const hub = await company(resources, {
+    feed: { needsCount: 0 },
+    answer: (action) => {
+      if (action.kind === "chat")
+        return {
+          kind: "chat",
+          chat: {
+            threadId: action.threadId,
+            personaId: RELEASE,
+            personaName: "Release guide",
+            shared: [],
+          },
+        };
+      if (action.kind === "proposeMemory") {
+        pending = action.text === note.text;
+        return { kind: "proposed" };
+      }
+      if (action.kind === "memoryProposals")
+        return {
+          kind: "memoryProposals",
+          items: pending ? [{ ...note, personaId: RELEASE, personaName: "Release guide" }] : [],
+        };
+      if (action.kind === "decideMemory") pending = false;
+      if (saved && (action.kind === "settings" || action.kind === "decideMemory"))
+        return { kind: "settings", settings: { ...saved, proposals: pending ? [note] : [] } };
+      return withGrant(action);
+    },
+  });
+  saved = await stored();
+  const badge = page.getByTestId("needs-count");
+  await expect.element(badge).toHaveTextContent("1");
+  await hub.open("/session");
+  await page.getByRole("button", { name: "Propose a memory note" }).click();
+  const dialog = page.getByRole("dialog", { name: "Propose a memory note" });
+  await dialog.getByRole("textbox", { name: "Note" }).fill(note.text);
+  await dialog.getByRole("button", { name: "Propose note" }).click();
+  await expect.element(badge).toHaveTextContent("2");
+  await hub.open(`/personas?persona=${RELEASE}&tab=settings`);
+  vi.mocked(personaRpc.run).mockClear();
+  await press("Keep private");
+  await expect.element(main().getByText("Decision recorded")).toBeVisible();
+  await expect.element(badge).toHaveTextContent("1");
+  const reads = vi.mocked(personaRpc.run).mock.calls.map(([, action]) => action.kind);
+  expect(reads.filter((kind) => kind === "memoryProposals")).toHaveLength(1);
+  expect(reads).not.toContain("approvals");
+  expect(reads).not.toContain("heldReports");
+  await hub.open("/needs");
   await expect
     .element(main().getByText("Memory note: Remember the checklist"))
     .not.toBeInTheDocument();

@@ -43,6 +43,23 @@ interface CatalogEntry {
   readonly problem: string | null;
 }
 
+// Settings knows the relay. Private chats only name a thread on a machine,
+// so a proposal there invalidates mounted memory lists on that machine.
+const useMemoryChanges = create<Record<string, number>>(() => ({}));
+
+export function memoryProposalsChanged(target: RelayTarget) {
+  const key = relayKey(target);
+  useMemoryChanges.setState((state) => ({ [key]: (state[key] ?? 0) + 1 }));
+}
+
+export function useMemoryRevision(target: RelayTarget | null) {
+  return useMemoryChanges((state) =>
+    target
+      ? (state[relayKey(target)] ?? 0) + (state[relayKey({ ...target, relayOrigin: "" })] ?? 0)
+      : 0,
+  );
+}
+
 const usePersonasStore = create<{ catalogs: Record<string, CatalogEntry> }>(() => ({
   catalogs: {},
 }));
@@ -70,6 +87,7 @@ async function refreshCatalog(target: RelayTarget) {
 /** Runs one action; a persona answer replaces that persona in the catalog. */
 export async function runPersonaAction(target: RelayTarget, action: PersonaHubAction) {
   const result = await personaRpc.run(target, action);
+  if (action.kind === "decideMemory" && result.kind === "settings") memoryProposalsChanged(target);
   if (result.kind === "persona")
     update(target, (entry) => ({
       ...entry,
