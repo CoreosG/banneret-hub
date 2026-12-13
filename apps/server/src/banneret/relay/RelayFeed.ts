@@ -92,7 +92,7 @@ import * as Queue from "effect/Queue";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -863,10 +863,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
   let pluginsStale = true;
+  const savedLock = yield* Semaphore.make(1);
   const suspendPlugins = Effect.gen(function* () {
     pluginsStale = true;
     if (ownership?.workspacePlugins)
-      yield* suspendWorkspacePlugins(enrolment.origin).pipe(Effect.provideContext(files));
+      yield* suspendWorkspacePlugins(enrolment.origin).pipe(
+        Effect.provideContext(files),
+        savedLock.withPermits(1),
+      );
   });
   // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
   // read again the shipped reasons apply and a release adds no pause label. The pool rule alone is
@@ -877,7 +881,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     workflow = next;
     workflowDocuments.set(enrolment.origin, next);
   };
-  const savedLock = yield* Semaphore.make(1);
+  yield* Scope.addFinalizer(layerScope, suspendPlugins);
   // Writes whatever is current when its turn comes, so two reads finishing out of order cannot leave
   // the older one on disk.
   const saveOwnership = savedLock
@@ -2176,6 +2180,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* personaDesk.reset;
         chatPinSuggestions = undefined;
         joined = next;
+        pluginsStale = true;
         lastEventId = undefined;
         live = false;
         since = null;
@@ -2206,6 +2211,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           if (saved?.key === next.key && (!saved.memberId || saved.memberId === next.memberId)) {
             ownership = saved;
             elsewhere = saved.owners;
+            yield* suspendPlugins;
           }
         }
         // Leaving, or another machine id, removes what was saved.

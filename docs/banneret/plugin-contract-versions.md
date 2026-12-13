@@ -27,7 +27,11 @@ The Hub and the conformance checker each accept a range of versions, today 1 to 
 A Solo plugin you added earlier keeps working if it declared no version. If its version leaves the range, new
 chats stop getting it until you remove it and add a newer one.
 
-Company sources named by a relay are not checked for a version yet.
+For managed company sources the relay checks the publisher manifest and sends the result with the
+workspace reference. Version 1 is current. A retiring version works through its final UTC date.
+After that day the Hub withholds the tools. An unsupported version stays visible in Manage
+workspaces with the accepted range. Sources published without a workspace plugin keep the legacy
+source checks. See [the enrolled example](relay-v1/examples/capabilities-workspace-plugins.json).
 
 ## Deprecation
 

@@ -232,7 +232,7 @@ export function ownershipSnapshot(
     typeof me.id !== "string" ||
     !me.id ||
     (member && me.id !== member) ||
-    me.admission === "outside" ||
+    me.admission !== "member" ||
     !Array.isArray(listed) ||
     !Array.isArray(plugins ?? []) ||
     plugins === null ||
@@ -317,6 +317,7 @@ const identity = (saved: SavedOwnership, source: SavedSource, plugin: WorkspaceP
     source.issuer,
     source.prefix,
     source.provides,
+    source.check?.incomplete,
     source.provides.map((key) => saved.owners[key]),
     plugin,
   ]);
@@ -402,18 +403,24 @@ export const writeSavedOwnership = Effect.fn("BanneretOwnership.write")(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const file = yield* location(relayOrigin);
-    const before = yield* readSavedOwnership(relayOrigin);
     const prior = active.get(file);
     active.set(file, null);
+    const before = (yield* fs.exists(file))
+      ? yield* decodeSaved(yield* fs.readFileString(file)).pipe(Effect.orElseSucceed(() => null))
+      : null;
     // First, so a stop in between leaves a sign-out and never a hidden token.
     yield* forgetSignIns(relayOrigin, next, before);
     if (next === null) yield* fs.remove(file, { force: true });
     else {
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       const staging = `${file}.staging-${process.pid}`;
-      yield* fs.writeFileString(staging, yield* encodeSaved(next));
+      const encoded = yield* encodeSaved(next);
+      // Compare the same canonical representation after a restart or a reordered wire response.
+      next = yield* decodeSaved(encoded);
+      yield* fs.writeFileString(staging, encoded);
       yield* retryLockedRename(fs.rename(staging, file));
     }
+    const issued = DateTime.formatIso(yield* DateTime.now);
     const grants = new Map<string, { identity: string; revision: string }>();
     for (const plugin of next?.workspacePlugins ?? []) {
       const source = next?.sources.find((s) => s.id === plugin.mcp?.sourceId);
@@ -424,7 +431,10 @@ export const writeSavedOwnership = Effect.fn("BanneretOwnership.write")(
         source.id,
         last?.identity === signature
           ? last
-          : { identity: signature, revision: relayHash(signature + "#" + ++sequence) },
+          : {
+              identity: signature,
+              revision: relayHash(signature + "#" + process.pid + "#" + issued + "#" + ++sequence),
+            },
       );
     }
     if (grants.size) active.set(file, grants);

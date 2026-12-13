@@ -501,13 +501,14 @@ function WorkspaceCards({
   relayOrigin,
   entries,
   stale,
+  rows = [],
 }: {
+  rows?: readonly SourceSignIn[];
   environmentId: EnvironmentId;
   relayOrigin: string;
   entries: readonly WorkspacePlugin[];
   stale: boolean;
 }) {
-  const result = useAtomValue(feed({ environmentId, input: {} }));
   const [error, setError] = useState(false);
   async function open(id: string, url: string) {
     setError(false);
@@ -527,11 +528,7 @@ function WorkspaceCards({
     <>
       <PluginCards
         entries={entries}
-        rows={
-          result._tag === "Success"
-            ? result.value.filter((row) => row.relayOrigin === relayOrigin)
-            : []
-        }
+        rows={rows}
         stale={stale}
         open={(id, url) => void open(id, url)}
       />
@@ -541,6 +538,20 @@ function WorkspaceCards({
         </p>
       )}
     </>
+  );
+}
+
+function ConnectedCards(props: Parameters<typeof WorkspaceCards>[0]) {
+  const result = useAtomValue(feed({ environmentId: props.environmentId, input: {} }));
+  return (
+    <WorkspaceCards
+      {...props}
+      rows={
+        result._tag === "Success"
+          ? result.value.filter((row) => row.relayOrigin === props.relayOrigin)
+          : []
+      }
+    />
   );
 }
 
@@ -557,6 +568,7 @@ export function WorkspacePlugins({
   const tasks = state.elsewhere?.tasks;
   if (!entries.length && !chat && !tasks) return null;
   const stale = !state.live || !!state.pluginsStale || !!state.unreachable;
+  const Cards = entries.some((entry) => !!entry.mcp) && !stale ? ConnectedCards : WorkspaceCards;
   return (
     <section className="flex flex-col gap-2 text-sm">
       <h3 className="font-medium">
@@ -590,7 +602,7 @@ export function WorkspacePlugins({
         </p>
       )}
       {entries.length > 0 && (
-        <WorkspaceCards
+        <Cards
           environmentId={environmentId}
           relayOrigin={relayOrigin}
           entries={entries}

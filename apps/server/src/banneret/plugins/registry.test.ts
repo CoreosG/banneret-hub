@@ -277,6 +277,21 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
           updatedAt: "2026-01-01T00:00:00Z",
           projectKeys: [],
         },
+        {
+          id: "second",
+          name: "Second",
+          kind: "solo",
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: [],
+        },
+        {
+          id: "ent-company",
+          name: "Company",
+          kind: "enterprise",
+          relay: { origin: "https://company.example.test", displayName: "Company" },
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: [],
+        },
       ],
     });
     const add = pluginHandlers["plugins.add"]({
@@ -311,6 +326,14 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
       token: Redacted.make(""),
     };
     expect(yield* pluginHandlers["plugins.add"](target)).toMatchObject([{ source: "pulse" }]);
+    expect(
+      yield* pluginHandlers["plugins.add"]({ ...target, workspaceId: "second" }),
+    ).toMatchObject([{ source: "pulse" }]);
+    expect(
+      yield* Effect.isFailure(
+        pluginHandlers["plugins.add"]({ ...target, workspaceId: "ent-company" }),
+      ),
+    ).toBe(true);
     expect((yield* Effect.flip(pluginHandlers["plugins.add"](target))).message).toContain(
       "existing capability owner",
     );
@@ -318,6 +341,9 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
       yield* pluginHandlers["plugins.remove"]({ workspaceId: personal, source: "pulse" }),
     ).toEqual([]);
     expect(yield* pluginHandlers["plugins.list"]({ workspaceId })).toMatchObject([
+      { source: "pulse" },
+    ]);
+    expect(yield* pluginHandlers["plugins.list"]({ workspaceId: "second" })).toMatchObject([
       { source: "pulse" },
     ]);
 

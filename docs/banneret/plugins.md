@@ -18,6 +18,27 @@ Start a Claude or Codex chat in a project assigned to the workspace. Use task to
 
 The Solo machine keeps credentials in its user's Hub secret store. The manifest request is anonymous. The Hub attaches the credential when contacting the configured MCP endpoint. Use HTTPS for network servers or HTTP on loopback for local development.
 
+To use a plugin for unassigned projects, choose **Default workspace** in **Manage workspaces**.
+Default and each named Solo workspace keep separate registrations. Removing one leaves the others
+alone. Registration is local to the machine.
+
+## Company integrations
+
+Joining a company retrieves the references the relay authorizes for that member. Open **Manage
+workspaces** to see the links, tools and health observers. An HTTPS view opens only when you choose
+it. An observer runs on company infrastructure and sends health events to the relay. Neither part
+needs a local installation or MCP sign-in. See [the four modes](relay-v1/examples/capabilities-workspace-plugins.json).
+
+A company can keep its existing search and add a library tool. Declare an empty `provides` list and
+the exact tool names in the company manifest and associated MCP reference. Use the kit's
+`--company` check. The relay reviews the manifest and sends a source reference to members. Only
+`owners` chooses where a capability goes. Removing a managed owner also requires changing its route.
+
+External chat opens the provider's conversation. Only explicitly offered operations are available.
+Native asks, wake, hand-offs and reviews are unavailable there. External task providers own their
+claims and must confirm the result. GitHub Project conversion and status retries stay with GitHub.
+If a provider is unavailable, reconnect or sign in before retrying the original operation.
+
 ## Thread tool access
 
 Open **Tool access** in a thread to set the Banneret toolkit and each available plugin to None, Read, or Read + write. A source starts at Read + write. Changes stay on this machine and apply on the next call, including during a turn. Existing workspace and relay permissions still apply. Shell and file tools follow the CLI permission mode.

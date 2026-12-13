@@ -78,6 +78,8 @@ export const offeredToThread = (
 const WRITES: ReadonlySet<string> = new Set([
   "tasks_claim",
   "tasks_release",
+  "chat_post",
+  "chat_reply",
   "repoaccess_grant",
   "repoaccess_revoke",
   "changes_request_review",

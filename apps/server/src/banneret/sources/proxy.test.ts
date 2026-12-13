@@ -50,7 +50,12 @@ interface Call {
 
 /** A company MCP server: two pages of tools, and a switch for the status it answers. */
 const companyServer = Effect.gen(function* () {
-  const state = { tools: [] as Array<object>, status: 200, calls: [] as Call[] };
+  const state = {
+    tools: [] as Array<object>,
+    status: 200,
+    calls: [] as Call[],
+    posts: new Map<string, string>(),
+  };
   const taskToolAnswer = taskToolFixture();
   const server = yield* Effect.acquireRelease(
     Effect.promise(async () => {
@@ -70,6 +75,10 @@ const companyServer = Effect.gen(function* () {
         if (rpc.id === undefined) {
           response.writeHead(202).end();
           return;
+        }
+        if (rpc.method === "tools/call" && rpc.params.name === "fixture_chat_post") {
+          const { idempotencyKey, text } = rpc.params.arguments;
+          if (!state.posts.has(idempotencyKey)) state.posts.set(idempotencyKey, text);
         }
         const half = Math.ceil(state.tools.length / 2);
         const result =
@@ -180,6 +189,52 @@ describe("company sources in a thread", () => {
     },
   );
 
+  it.live(
+    "keeps hosted chat writes behind exact approval and preserves the provider retry key",
+    () => {
+      const threadId = ThreadId.make("thread-hosted");
+      return inThread(
+        threadId,
+        Effect.gen(function* () {
+          const company = yield* companyServer;
+          const tools = ["fixture_chat_read", "fixture_chat_post", "fixture_chat_reply"];
+          company.state.tools = [...tools.map(read), read("fixture_chat_admin"), ...TOOLS];
+          const t = yield* hub({ threadId, url: company.url });
+          yield* writeSavedOwnership(ORIGIN, {
+            key: ORIGIN + " m_1",
+            memberId: "member-a",
+            owners: { chat: external(t.source.id) },
+            sources: [{ ...t.source, provides: ["chat"] }],
+            workspacePlugins: [
+              {
+                id: "hosted",
+                title: "Hosted chat",
+                mcp: { sourceId: t.source.id, contractVersion: 1, tools },
+                view: { url: "https://chat.example.test/" },
+              },
+            ],
+          });
+          yield* t.issue;
+          expect(yield* t.names).toEqual(tools);
+          const approvals = yield* approvalMachine(environmentId);
+          for (const n of [0, 1]) {
+            const waiting = yield* t
+              .call("fixture_chat_post", { idempotencyKey: "update-1", text: "Ready" })
+              .pipe(Effect.forkChild);
+            const next = yield* nextApproval(approvals);
+            expect(company.state.posts.size).toBe(n);
+            yield* approvals.decide(next.id, "once", "Member A", "");
+            expect((yield* Fiber.join(waiting)).text).toContain("company:fixture_chat_post");
+          }
+          expect([...company.state.posts]).toEqual([["update-1", "Ready"]]);
+          yield* t.call("fixture_chat_admin");
+          expect(
+            company.state.calls.filter((c) => c.method === "tools/call").map((c) => c.tool),
+          ).toEqual(["fixture_chat_post", "fixture_chat_post"]);
+        }),
+      ).pipe(withCompanyPolicy);
+    },
+  );
   it.live("isolates a tools-only grant and expires pending writes on replacement", () => {
     const threadId = ThreadId.make("thread-library");
     return inThread(
