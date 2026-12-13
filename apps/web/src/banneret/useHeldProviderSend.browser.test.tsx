@@ -28,9 +28,11 @@ function Composer({
   draft,
   catalogPending,
   environmentUnavailable = null,
+  inlineBlockReason,
   submit,
 }: {
   readonly draft: string;
+  readonly inlineBlockReason?: string;
   readonly catalogPending: boolean;
   readonly environmentUnavailable?: ChatComposerProps["environmentUnavailable"];
   readonly submit: ChatComposerProps["onSend"];
@@ -92,13 +94,15 @@ function Composer({
       submissionTarget: "provider-turn",
       attachmentDraftTarget: DraftId.make(draft),
       noProviderAvailable: catalogPending,
-      sendDisabledReason: null,
+      sendDisabledReason: inlineBlockReason ?? null,
+      inlineBlockReason,
       attachmentBlockReason: null,
       pendingAction: null,
     },
   );
   return (
     <form ref={form}>
+      {inlineBlockReason && <p role="status">{inlineBlockReason}</p>}
       <button type="button" onClick={() => held.offerIfBlocked("foreground", undefined, () => {})}>
         Send
       </button>
@@ -108,6 +112,17 @@ function Composer({
     </form>
   );
 }
+
+it("does not keep an extra account warning after the workspace login is restored", async () => {
+  const submit = vi.fn();
+  const props = { draft: "account-hold", catalogPending: false, submit };
+  await using screen = await render(<Composer {...props} inlineBlockReason="Choose an account" />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Choose an account");
+  await screen.rerender(<Composer {...props} />);
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  expect(submit).not.toHaveBeenCalled();
+});
 
 it("includes an image that finishes preparing during a held send", async () => {
   using _storage = keepBrowserStorage();

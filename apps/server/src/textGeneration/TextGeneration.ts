@@ -3,7 +3,12 @@ import { remedies } from "../banneret/accounts/selection.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type ModelSelection,
+  type ProjectId,
+  ProviderInstanceId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -43,6 +48,11 @@ export type {
 export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
   "t3/textGeneration/TextGeneration",
 ) {}
+
+// Keep the local scratch owner lookup out of the provider and its prompt.
+export const TitleThread = Context.Reference<ThreadId | undefined>("Banneret/TitleThread", {
+  defaultValue: () => undefined,
+});
 
 type TextGenerationOp =
   | "generateCommitMessage"
@@ -88,12 +98,21 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     // Banneret Hub: a company's signed policy may limit who reads this project's code.
+    const threadId = operation === "generateThreadTitle" ? yield* TitleThread : undefined;
     const account = yield* (
-      accounts?.resolve({ projectId, instanceId: selection.instanceId, model: selection.model }) ??
-      Effect.undefined
+      accounts?.resolve({
+        projectId,
+        threadId,
+        implicit: threadId !== undefined,
+        instanceId: selection.instanceId,
+        model: selection.model,
+      }) ?? Effect.undefined
     );
     if (account && "hold" in account)
       return yield* new TextGenerationError({ operation, detail: remedies[account.hold] });
+    if (account && account.id !== selection.instanceId) {
+      selection = { ...selection, instanceId: ProviderInstanceId.make(account.id) };
+    }
     const refused = yield* machinePolicyTextRefusal(projectId);
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.

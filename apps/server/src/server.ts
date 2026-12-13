@@ -847,13 +847,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(layerServerSettings),
     Layer.provideMerge(layerSourceControlProviderRegistry),
     Layer.provideMerge(layerGit),
+    // VCS builds the shared text generator. Its first construction must see account policy.
+    Layer.provideMerge(layerVcs),
     Layer.provideMerge(
       WorkspaceAccounts.layer.pipe(
         Layer.provide(RuntimeLayer.layerProjectService),
         Layer.provide(layerServerSettings),
       ),
     ),
-    Layer.provideMerge(layerVcs),
   )
   .pipe(
     Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),

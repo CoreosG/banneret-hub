@@ -1242,7 +1242,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? attachmentBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
+        (multipleModelSelections === null ? (claudeHold ?? providerSendBlockReason) : null)));
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
@@ -2346,6 +2346,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentDraftTarget,
     noProviderAvailable,
     sendDisabledReason,
+    inlineBlockReason: claudeHold,
     attachmentBlockReason,
     pendingAction: pendingPrimaryAction,
   });

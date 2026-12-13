@@ -1,3 +1,5 @@
+import { WorkspaceAccounts, type Request as AccountRequest } from "../banneret/accounts/Gate.ts";
+import { LaunchWorkspace } from "../banneret/launchWorkspace.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -631,6 +633,37 @@ it.effect("retains automation and sender attribution while a message waits in th
     assert.isTrue(fresh.run.freshContext);
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "checks the initial message against the scratch launch workspace before ownership is persisted",
+  () => {
+    const checked: AccountRequest[] = [];
+    const accounts = Layer.succeed(WorkspaceAccounts, {
+      resolve: (request) =>
+        Effect.sync(() => {
+          checked.push(request);
+          return { id: request.instanceId };
+        }),
+      manage: () => Effect.die("no settings access"),
+      eligible: () => Effect.undefined,
+      observeStops: () => Effect.succeed(() => {}),
+      forget: () => Effect.void,
+    });
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const input = launchInput({
+        command: "command:workspace",
+        thread: "thread:workspace",
+        message: "First",
+      });
+      yield* launches.launch(input).pipe(Effect.provideService(LaunchWorkspace, "desk"));
+      const dispatch = checked.find((request) => request.previousId !== undefined);
+      assert.equal(dispatch?.threadId, input.threadId);
+      assert.equal(dispatch?.launchWorkspace, "desk");
+    }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(accounts))));
+  },
+);
 
 it.effect("a run asked for a result stores what its agent submits once it fits the schema", () => {
   const harness = makeHarness({ runSetup: () => Effect.never });

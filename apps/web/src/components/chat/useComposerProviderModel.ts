@@ -64,8 +64,18 @@ export function useComposerProviderModel(
   const draftChoice = draftModelSelectionApplies(draftModelState, threadStarted)
     ? draftModelState.activeProvider
     : null;
-  const requested = draftChoice ?? candidateInstanceIds.find((id) => id != null);
+  // Resolve the same fallback the picker displays, including drafts with no provider yet.
+  const base = resolveComposerProviderSelection({
+    entries: providerInstanceEntries,
+    candidateInstanceIds: [draftChoice, ...candidateInstanceIds],
+    lockedProvider,
+    lockedInstanceId,
+  });
+  const requested = base.selectedProviderEntry?.instanceId ?? base.requestedInstanceId;
   const candidate = providerStatuses.find((p) => p.instanceId === requested);
+  // A draft can inherit a provider without the user choosing it.
+  const implicit =
+    typeof threadRef === "string" && !threadStarted && !draftModelState?.modelSelectionExplicit;
   const claude = useWorkspaceClaude({
     environmentId: input.environmentId,
     target: threadRef,
@@ -76,16 +86,22 @@ export function useComposerProviderModel(
       requested === "claudeAgent"
         ? (requested ?? undefined)
         : undefined,
-    implicit: !draftChoice && typeof threadRef === "string" && !threadStarted,
-    model: !draftChoice ? (threadModelSelection ?? projectModelSelection)?.model : undefined,
+    implicit,
+    model:
+      !draftChoice && threadModelSelection?.instanceId === requested
+        ? threadModelSelection?.model
+        : undefined,
     checkedAt: candidate?.checkedAt,
   });
-  const selection = resolveComposerProviderSelection({
-    entries: providerInstanceEntries,
-    candidateInstanceIds: [draftChoice, claude?.instanceId, ...candidateInstanceIds],
-    lockedProvider,
-    lockedInstanceId,
-  });
+  const selection =
+    implicit && claude?.instanceId && claude.instanceId !== requested
+      ? resolveComposerProviderSelection({
+          entries: providerInstanceEntries,
+          candidateInstanceIds: [claude.instanceId],
+          lockedProvider,
+          lockedInstanceId,
+        })
+      : base;
   const selectedInstanceId =
     selection.selectedProviderEntry?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId;
   const selectedProvider: ProviderDriverKind =

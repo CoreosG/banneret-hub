@@ -1,3 +1,4 @@
+import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
@@ -27,7 +28,7 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -552,13 +553,17 @@ const PREFLIGHT_PRIMARY_STATES = [
   "cannot generate text",
   "model cannot generate text",
   "disabled",
+  "workspace title",
+  "workspace hold",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
-    const primary = ProviderInstanceId.make("codex");
+    const scoped = primaryState.startsWith("workspace");
+    const threadId = ThreadId.make("scratch-title");
+    const primary = ProviderInstanceId.make(scoped ? "claude_home" : "codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
@@ -573,7 +578,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const driver = ProviderDriverKind.make(
+        instanceId === primary && !scoped ? "codex" : "claudeAgent",
+      );
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -666,6 +673,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
+          scoped
+            ? Layer.succeed(WorkspaceAccounts, {
+                resolve: (input) =>
+                  Effect.sync(() => {
+                    expect(input.threadId).toBe(threadId);
+                    expect(input.implicit).toBe(true);
+                    return primaryState === "workspace hold"
+                      ? { hold: "account_changed" as const }
+                      : { id: fallback, workspace: "desk" };
+                  }),
+                manage: () => Effect.die("unused"),
+                eligible: () => Effect.undefined,
+                observeStops: () => Effect.succeed(() => {}),
+                forget: () => Effect.void,
+              })
+            : Layer.empty,
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
             listInstances: Effect.succeed(instances),
             getInstance: (id) =>
@@ -706,8 +729,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             : selection,
         projectId,
       })
-      .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+      .pipe(
+        Effect.provideService(TextGeneration.TitleThread, scoped ? threadId : undefined),
+        Effect.exit,
+      );
+    if (primaryState === "workspace title") {
+      expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+      expect(calls).toEqual([{ ...selection, instanceId: fallback }]);
+      return;
+    }
+    if (
+      primaryState === "workspace hold" ||
+      primaryState === "disabled, fallback disabled for project"
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;

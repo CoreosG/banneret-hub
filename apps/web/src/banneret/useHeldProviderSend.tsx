@@ -85,7 +85,7 @@ type State =
   | { readonly kind: "sending" }
   | { readonly kind: "cancelled" | "failed"; readonly reason: Reason };
 
-const idle: State = { kind: "idle" };
+const idle = { kind: "idle" } as const;
 const cancelled = (key: HeldComposerMessage) => ({ kind: "cancelled", reason: { key } }) as const;
 
 export function useComposerSendReadiness(
@@ -136,6 +136,7 @@ type Submission = Omit<
   Parameters<typeof isComposerSubmissionBlocked>[0],
   "environmentUnavailable"
 > & {
+  readonly inlineBlockReason?: string | undefined;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly pendingAction: {
     readonly questionIndex: number;
@@ -212,6 +213,12 @@ export function useHeldProviderSend(
       toastManager.add(stackedThreadToast({ type: "info", title: copy.targetChanged }));
     }
   };
+  // The live account warning clears when the binding is restored. A second, frozen
+  // copy in the banner stack would keep telling the user that sending is blocked.
+  const failure = (reason: Reason) =>
+    "detail" in reason && reason.detail === submission.inlineBlockReason
+      ? idle
+      : { kind: "failed" as const, reason };
   const finish = (hold: Hold, next: Exclude<State, { kind: "holding" }>) => {
     if (state.current.kind !== "holding" || state.current.hold !== hold) return false;
     const edited = hold.stop() !== "ready";
@@ -371,7 +378,7 @@ export function useHeldProviderSend(
           ? { detail: copy.modelUnavailable.replace("{model}", () => chosenModel.model) }
           : blockReason(access);
     if (reason) {
-      finish(hold, { kind: "failed", reason });
+      finish(hold, failure(reason));
       return;
     }
     if (
@@ -510,7 +517,7 @@ export function useHeldProviderSend(
         !submission.attachmentBlockReason;
       const reason = incomplete ? { key: "requiredAnswer" as const } : blockReason(access);
       if (reason) {
-        transition({ kind: "failed", reason });
+        transition(failure(reason));
         return true;
       }
       const wait = waitingFor(access);

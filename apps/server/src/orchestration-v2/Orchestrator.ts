@@ -1,3 +1,4 @@
+import { LaunchWorkspace } from "../banneret/launchWorkspace.ts";
 import { WorkspaceAccounts } from "../banneret/accounts/Gate.ts";
 import { remedies } from "../banneret/accounts/selection.ts";
 import * as Banneret from "../banneret/orchestratorHooks.ts";
@@ -8046,6 +8047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    launchWorkspace?: string | null,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -9306,6 +9308,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : pendingForkTransferForThread(projection);
     if (accounts) {
       const result = yield* accounts.resolve({
+        launchWorkspace,
         projectId: projection.thread.projectId,
         threadId: projection.thread.id,
         model: modelSelection.model,
@@ -17855,6 +17858,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             withoutGuestAttribution(initialMessage),
             events,
             effects,
+            // The owner is persisted only after this initial message has been accepted.
+            yield* LaunchWorkspace,
           );
         }
         break;
