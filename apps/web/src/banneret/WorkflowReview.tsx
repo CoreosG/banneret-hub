@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useActiveWorkspaceId } from "./featuresStore";
 import { Button } from "../components/ui/button";
 import { memoryNoteCountLabel } from "./memoryCounts";
@@ -52,7 +55,12 @@ export async function workflowAction(ref: ScopedThreadRef, action: Action, creat
     throw new Error("Could not update workflow review. Check your main orchestrator chat.");
   if (action !== "read") {
     const key = JSON.stringify([ref.environmentId, ref.threadId]);
-    useWorkflowRevision.setState((s) => ({ [key]: (s[key] ?? 0) + 1 }));
+    useWorkflowRevision.setState((s) => ({
+      [key]: (s[key] ?? 0) + 1,
+      ...(action === "dismiss" && {
+        [JSON.stringify([ref.environmentId])]: (s[JSON.stringify([ref.environmentId])] ?? 0) + 1,
+      }),
+    }));
   }
   return result.value;
 }
@@ -304,35 +312,35 @@ export function WorkflowReview({
     </fieldset>
   );
 }
-function WorkflowInbox({
-  environmentId,
-  workspaceId,
-}: {
-  environmentId: EnvironmentId;
-  workspaceId: string;
-}) {
-  const state = useChatRead(
-    async () => {
-      const r = await runAtomCommand(appAtomRegistry, needs, {
-        environmentId,
-        input: { workspaceId },
-      });
-      return r._tag === "Success" ? r.value : null;
-    },
-    JSON.stringify([environmentId, workspaceId]),
-  );
-  return state.value ? (
-    <WorkflowReview inbox key={state.value} environmentId={environmentId} threadId={state.value} />
-  ) : null;
-}
-export function WorkflowNeeds() {
-  const id = usePrimaryEnvironmentId();
+// The server returns only the designated main thread with an outstanding report.
+// Leave the report itself in the inbox. Sidebar and Today need only this id.
+const pendingReview = Atom.family((key: string | null) => {
+  const read = async () => {
+    if (!key) return null;
+    const [environmentId, workspaceId] = JSON.parse(key) as [EnvironmentId, string];
+    const result = await runAtomCommand(appAtomRegistry, needs, {
+      environmentId,
+      input: { workspaceId },
+    });
+    return result._tag === "Success" ? result.value : null;
+  };
+  const atom = Atom.make(Effect.promise(read)).pipe(Atom.setIdleTTL(0));
+  return key === null ? atom : atom.pipe(Atom.withRefresh("5 minutes"), Atom.setIdleTTL(0));
+});
+
+export function usePendingWorkflow(enabled: boolean) {
+  const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId() ?? "personal";
-  return id ? (
-    <WorkflowInbox
-      key={JSON.stringify([id, workspaceId])}
-      environmentId={id}
-      workspaceId={workspaceId}
-    />
-  ) : null;
+  const revision = useWorkflowRevision((s) =>
+    environmentId ? (s[JSON.stringify([environmentId])] ?? 0) : 0,
+  );
+  const key =
+    enabled && environmentId ? JSON.stringify([environmentId, workspaceId, revision]) : null;
+  const threadId = AsyncResult.getOrElse(useAtomValue(pendingReview(key)), () => null);
+  return environmentId && threadId ? { environmentId, threadId } : null;
+}
+
+export function WorkflowNeeds() {
+  const ref = usePendingWorkflow(true);
+  return ref ? <WorkflowReview inbox key={JSON.stringify(ref)} {...ref} /> : null;
 }

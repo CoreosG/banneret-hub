@@ -1,3 +1,4 @@
+import { usePendingWorkflow } from "./WorkflowReview";
 import { useBoardStatusProblems } from "./ProjectStatusNotice";
 import { useMovedTaskCount } from "./MovedTaskNeeds";
 import { useWorktreeCount } from "./WorktreeNeeds";
@@ -16,6 +17,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const held = useHeldCallCount();
   const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
   const visible = showsPage("/needs", workspaceId);
+  const workflowPending = usePendingWorkflow(visible) !== null;
   const worktreeCount = useWorktreeCount(visible);
   const scheduleCount = useMovedTaskCount(visible);
   const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
@@ -34,6 +36,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const recipeCount = recipes.value?.length ?? 0;
   const waiting =
     held +
+    Number(workflowPending) +
     workflowQuestions.length +
     recipeCount +
     worktreeCount +
@@ -42,6 +45,7 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   return {
     held,
     workflowQuestions,
+    workflowPending,
     recipeCount,
     worktreeCount,
     scheduleCount,

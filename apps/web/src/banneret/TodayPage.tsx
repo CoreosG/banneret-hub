@@ -255,6 +255,7 @@ export function TodayPage() {
   const {
     held,
     workflowQuestions,
+    workflowPending,
     recipeCount,
     worktreeCount,
     scheduleCount,
@@ -446,6 +447,11 @@ export function TodayPage() {
                     {recipeCount === 1
                       ? "1 recipe needs your review."
                       : `${recipeCount} recipes need your review.`}
+                  </p>
+                ) : null}
+                {workflowPending ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    Your weekly workflow review is ready.
                   </p>
                 ) : null}
                 {workflowQuestions.length > 0 ? (
