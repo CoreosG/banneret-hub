@@ -1,3 +1,4 @@
+import { useBoardStatusProblems } from "./ProjectStatusNotice";
 import { useMovedTaskCount } from "./MovedTaskNeeds";
 import { useWorktreeCount } from "./WorktreeNeeds";
 import { useHeldCallCount } from "./CallApprovals";
@@ -17,22 +18,34 @@ export function useInboxSummary(enterprise: EnterpriseFeed | null) {
   const visible = showsPage("/needs", workspaceId);
   const worktreeCount = useWorktreeCount(visible);
   const scheduleCount = useMovedTaskCount(visible);
-  const recipeTarget =
-    enterprise &&
-    enterprise.workspace.id === workspaceId &&
-    visible &&
-    recipesOffered(enterprise.feed.chatFlags ?? [])
-      ? enterprise.target
-      : null;
+  const active = visible && enterprise?.workspace.id === workspaceId ? enterprise : null;
+  const boardRead = active?.feed.board;
+  const pending = useBoardStatusProblems(active);
+  const pendingCards = pending.flatMap((pending) => {
+    const { boardId, itemId } = pending.projectBoard;
+    const board = boardRead?.value?.boards.find(({ id }) => id === boardId)?.board;
+    const card = board?.cards.find(
+      ({ task, projectItem }) => task.id === pending.taskId && projectItem?.id === itemId,
+    );
+    return card ? [{ card, pending }] : [];
+  });
+  const recipeTarget = active && recipesOffered(active.feed.chatFlags ?? []) ? active.target : null;
   const recipes = usePendingRecipes(recipeTarget);
   const recipeCount = recipes.value?.length ?? 0;
-  const waiting = held + workflowQuestions.length + recipeCount + worktreeCount + scheduleCount;
+  const waiting =
+    held +
+    workflowQuestions.length +
+    recipeCount +
+    worktreeCount +
+    scheduleCount +
+    pendingCards.length;
   return {
     held,
     workflowQuestions,
     recipeCount,
     worktreeCount,
     scheduleCount,
+    pendingCards,
     waiting,
     count: needsFigure(enterprise?.feed ?? null, waiting),
   };

@@ -7,7 +7,7 @@ import { openSetupCard } from "./orchestratorSetupStore";
 import { useOrchestrators } from "./orchestratorStore";
 import { scopeOf } from "./threadMenu";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
-import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
+import { ProjectStatusNotice } from "./ProjectStatusNotice";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 import { WorkflowNeeds } from "./WorkflowReview";
 import { WorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
@@ -88,7 +88,7 @@ function NobodyNeedsYou({ title = "Nobody needs you right now." }: { title?: str
 export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
-  const { held, workflowQuestions, count, recipeCount } = useInboxSummary(enterprise);
+  const { held, workflowQuestions, count, recipeCount, pendingCards } = useInboxSummary(enterprise);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
   // Only an Enterprise workspace has a company to join; Default and Solo ones are the person's own.
@@ -104,29 +104,11 @@ export function NeedsPage() {
       />
     );
   const [loading, setLoading] = useState(false);
-  const boardRead = enterprise?.feed.board;
   const personaApprovals = usePersonaApprovals(
     enterprise?.target ?? null,
     enterprise?.feed.personas,
     enterprise?.feed.revision ?? 0,
   );
-  const pending = useProjectStatusProblems(
-    enterprise &&
-      boardRead?.leases &&
-      !enterprise.feed.elsewhere?.tasks &&
-      boardRead.value?.boards.some(({ board }) => board?.project)
-      ? enterprise.target
-      : null,
-    boardRead?.fetchedAt ?? null,
-  );
-  const pendingCards = pending.flatMap((pending) => {
-    const { boardId, itemId } = pending.projectBoard;
-    const board = boardRead?.value?.boards.find(({ id }) => id === boardId)?.board;
-    const card = board?.cards.find(
-      ({ task, projectItem }) => task.id === pending.taskId && projectItem?.id === itemId,
-    );
-    return card ? [{ card, pending }] : [];
-  });
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">

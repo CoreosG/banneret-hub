@@ -43,7 +43,7 @@ import { OfficeChat } from "./offices/OfficeChat";
 import { ProjectBoardPicker, ProjectCardFields, projectLeaseContext } from "./ProjectBoardParts";
 import {
   ProjectStatusNotice,
-  useProjectStatusProblems,
+  useBoardStatusProblems,
   type SavedProjectStatus,
 } from "./ProjectStatusNotice";
 import { BoardCardMenu, DraftBoardCardMenu } from "./BoardCardMenu";
@@ -613,16 +613,7 @@ export function BoardPage() {
     readonly workspaceId: string;
     readonly view: MineView;
   } | null>(null);
-  const projectRead = enterprise?.feed.board;
-  const pendingStatuses = useProjectStatusProblems(
-    enterprise &&
-      projectRead?.leases &&
-      !enterprise.feed.elsewhere?.tasks &&
-      projectRead.value?.boards.some(({ board }) => board?.project)
-      ? enterprise.target
-      : null,
-    projectRead?.fetchedAt ?? null,
-  );
+  const pendingStatuses = useBoardStatusProblems(enterprise);
   if (enterprise === null) {
     return (
       <BoardFrame>

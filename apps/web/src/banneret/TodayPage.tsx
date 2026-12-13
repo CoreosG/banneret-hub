@@ -258,6 +258,7 @@ export function TodayPage() {
     recipeCount,
     worktreeCount,
     scheduleCount,
+    pendingCards,
     count: needs,
   } = useInboxSummary(enterprise);
   const environmentId = enterprise?.environmentId ?? null;
@@ -417,6 +418,13 @@ export function TodayPage() {
                     {held === 1
                       ? "1 tool call needs your approval."
                       : `${held} tool calls need your approval.`}
+                  </p>
+                ) : null}
+                {pendingCards.length > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {pendingCards.length === 1
+                      ? "1 project status update needs a retry."
+                      : `${pendingCards.length} project status updates need a retry.`}
                   </p>
                 ) : null}
                 {worktreeCount > 0 ? (
