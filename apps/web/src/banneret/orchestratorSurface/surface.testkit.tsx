@@ -146,7 +146,7 @@ export function setUp(options: {
       const current = store.get(input.id)!;
       const decided = !["open", "seen"].includes(input.action);
       // A decision names the revision the person saw; a changed item refuses it.
-      if (decided && input.action !== "reopen" && input.revision !== current.revision)
+      if (decided && input.revision !== current.revision)
         throw Object.assign(new Error("stale"), { code: "stale" });
       const status = {
         answer: "answered",
@@ -157,10 +157,8 @@ export function setUp(options: {
       }[input.action as string];
       const next = {
         ...current,
-        updated:
-          input.action === "open" || input.action === "seen" || input.action === "answer"
-            ? false
-            : current.updated,
+        ...(input.action === "reopen" ? { revision: current.revision + 1, resolution: null } : {}),
+        updated: false,
         ...(status ? { status } : {}),
       } as unknown as OpenItem;
       store.set(next.id, next);
