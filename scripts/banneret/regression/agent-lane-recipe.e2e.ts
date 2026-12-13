@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- Names the workspace per attempt.
 import { BANNERET_RELAY_WS_METHODS, ChatThread, ThreadId } from "@t3tools/contracts";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -65,7 +66,7 @@ test(
                 feature: "orchestrators",
                 enabled: false,
               });
-              const pathKey = `path:${yield* environmentId(origin)}:${folder}`;
+              const pathKey = `path:${yield* environmentId(origin)}:${normalizeProjectPathForComparison(folder)}`;
               yield* person["banneretWorkspaces.put"]({
                 workspaces: [
                   {
