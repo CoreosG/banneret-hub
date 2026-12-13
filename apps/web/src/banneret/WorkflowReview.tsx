@@ -241,14 +241,14 @@ export function WorkflowReview({
   threadId,
   revision = 0,
   settings = false,
-  inbox = false,
+  retryInbox,
   runInHeader = false,
   openProposal,
 }: {
   revision?: number;
   settings?: boolean;
   runInHeader?: boolean;
-  inbox?: boolean;
+  retryInbox?: () => void;
   openProposal?: (key: string) => void;
 } & ScopedThreadRef) {
   const ref = { environmentId, threadId };
@@ -285,7 +285,14 @@ export function WorkflowReview({
     }
     setBusy(false);
   }
-  if (inbox && !state.value?.report?.pending) return null;
+  if (retryInbox) {
+    if (state.error || state.missing)
+      return (
+        <WorkflowRetry retry={retryInbox} message="Could not load your pending workflow review." />
+      );
+    if (!state.value) return <p role="status">Loading workflow review…</p>;
+    if (!state.value.report?.pending) return null;
+  }
   if (!state.value) return state.error && !settings ? <p role="alert">{state.error}</p> : null;
   return (
     <fieldset disabled={busy} className="grid gap-1">
@@ -364,17 +371,27 @@ export function usePendingWorkflow(enabled: boolean) {
   };
 }
 
+function WorkflowRetry({ retry, message }: { retry: () => void; message: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span role="status">{message}</span>
+      <Button variant="outline" size="sm" onClick={retry} aria-label="Retry workflow review">
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function WorkflowNeeds() {
   const { ref, checking, retry } = usePendingWorkflow(true);
+  const [attempt, setAttempt] = useState(0);
   if (checking) return <p role="status">Checking workflow review…</p>;
-  if (retry)
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span role="status">Could not check your workflow review.</span>
-        <Button variant="outline" size="sm" onClick={retry} aria-label="Retry workflow review">
-          Retry
-        </Button>
-      </div>
-    );
-  return ref ? <WorkflowReview inbox key={JSON.stringify(ref)} {...ref} /> : null;
+  if (retry) return <WorkflowRetry retry={retry} message="Could not check your workflow review." />;
+  return ref ? (
+    <WorkflowReview
+      retryInbox={() => setAttempt((n) => n + 1)}
+      key={JSON.stringify([ref, attempt])}
+      {...ref}
+    />
+  ) : null;
 }
