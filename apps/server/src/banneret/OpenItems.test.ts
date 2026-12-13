@@ -320,8 +320,14 @@ it.effect("approve takes the recommended option, and a reopened item can be deci
     expect(approved).toMatchObject({ status: "approved", resolution: { option: "Hold" } });
     const reopened = yield* decide(approved, "reopen");
     expect(reopened.status).toBe("open");
+    // A second window still has the original approval and the previous closed view.
+    const delayed = yield* decide(item, "approve").pipe(Effect.flip);
+    expect(delayed.code).toBe("stale");
+    expect(sent).toHaveLength(1);
     const second = yield* decide(reopened, "dismiss");
     expect(second.status).toBe("dismissed");
+    const lateReopen = yield* decide(approved, "reopen").pipe(Effect.flip);
+    expect(lateReopen.code).toBe("stale");
     expect(sent).toHaveLength(2);
     // Each decision has its own command.
     expect(new Set(sent.map((message) => message.commandId)).size).toBe(2);
