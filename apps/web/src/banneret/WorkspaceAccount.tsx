@@ -34,6 +34,25 @@ export function ClaudeChoices({
     confirmation: string;
   } | null>(null);
   const share = consent?.view === view ? consent.confirmation : null;
+  const clear = view.selected && (
+    <Button
+      className="self-start"
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={busy}
+      onClick={() => {
+        setConsent(null);
+        change({ kind: "clear" });
+      }}
+    >
+      <T>Clear selection</T>
+    </Button>
+  );
+  const current = view.choices.find((row) => row.instanceId === view.selected);
+  const choices = current
+    ? [current, ...view.choices.filter((row) => row !== current)]
+    : view.choices;
   return (
     <div className="flex flex-col gap-2">
       {view.reason && (view.selected || view.choices.some((row) => row.confirmation)) && (
@@ -49,11 +68,17 @@ export function ClaudeChoices({
           <T>Sign in to Claude under Manage providers on this machine, then refresh this list.</T>
         </p>
       )}
-      {view.choices.map((row) => {
+      {!current && clear}
+      {choices.map((row) => {
         const selected = view.selected === row.instanceId;
         const confirmation = row.confirmation;
         return (
-          <div key={row.instanceId} className="flex flex-wrap items-center gap-2 border-t pt-2">
+          <div
+            key={row.instanceId}
+            role="group"
+            aria-label={row.label}
+            className="flex flex-wrap items-center gap-2 border-t pt-2"
+          >
             <span className="min-w-0 basis-40 grow wrap-anywhere">
               {row.label} · {row.login ?? <T>Sign-in unavailable</T>}
             </span>
@@ -94,24 +119,10 @@ export function ClaudeChoices({
                 {selected ? <T>Confirm this account</T> : <T>Use this account</T>}
               </Button>
             )}
+            {selected && clear}
           </div>
         );
       })}
-      {view.selected && (
-        <Button
-          className="self-start"
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setConsent(null);
-            change({ kind: "clear" });
-          }}
-        >
-          <T>Clear selection</T>
-        </Button>
-      )}
     </div>
   );
 }

@@ -112,6 +112,33 @@ describe("company sign-ins", () => {
       [{ kind: "clear" }],
     ]);
   });
+  it("keeps Clear selection with the chosen login when another profile is unavailable", async () => {
+    const change = vi.fn();
+    await using _view = await render(
+      <ClaudeChoices
+        view={{
+          selected: "work",
+          choices: [
+            { instanceId: "other", label: "Other", shared: false },
+            {
+              instanceId: "work",
+              label: "Work",
+              shared: false,
+              login: "work@example.invalid",
+              confirmation: "fresh",
+            },
+          ],
+        }}
+        change={change}
+        busy={false}
+      />,
+    );
+    const work = page.getByRole("group", { name: "Work", exact: true });
+    await expect.element(work.getByText("Selected")).toBeVisible();
+    await work.getByRole("button", { name: "Clear selection" }).click();
+    expect(change).toHaveBeenCalledWith({ kind: "clear" });
+  });
+
   it("does not label a changed login as selected before reconfirmation", async () => {
     const change = vi.fn();
     await using screen = await render(
