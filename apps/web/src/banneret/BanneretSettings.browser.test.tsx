@@ -662,9 +662,19 @@ it("keeps Settings → Memory's button inside a phone-width window", async () =>
   using resources = new DisposableStack();
   resources.defer(() => void page.viewport(1280, 800));
   await page.viewport(390, 844);
+  resources.use(answerRpc("memory.getSetting", () => Effect.succeed(false)));
+  resources.use(
+    answerRpc("memory.setSetting", ({ enabled }: { enabled: boolean }) => Effect.succeed(enabled)),
+  );
   const { app } = await start(resources, { thread: {}, personal: {} }, "/settings/memory");
   await using _app = app;
   const open = page.getByRole("button", { name: "Manage memory and workflow reviews" }).first();
+  const toggle = page.getByRole("switch", { name: /Use Banneret memory on/ }).first();
+  await expect.element(toggle).toBeEnabled();
+  await expect.element(open).not.toBeInTheDocument();
+  await toggle.click();
   await expect.element(open).toBeVisible();
   expectUnclipped(open.element(), "the memory button", "x");
+  await toggle.click();
+  await expect.element(open).not.toBeInTheDocument();
 });

@@ -166,7 +166,7 @@ function MemoryRow({
       {checked && <MemoryRoundupSetting environmentId={environmentId} label={label} />}
       {checked && <MemoryLearningRows environmentId={environmentId} label={label} />}
       <MemoryModeSettings environmentId={environmentId} enabled={checked} />
-      {writable && (
+      {checked && writable && (
         <div className="px-3 sm:px-4">
           <MemoryImportSetting environmentId={environmentId} />
         </div>
