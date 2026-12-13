@@ -238,6 +238,16 @@ interface TaskView {
   readonly notFound: boolean;
 }
 
+// Claim changes reach the tracker before the relay refreshes the board and its explanation.
+function ownerChanged(card: TaskView["card"], entry: LeaseEntry | undefined) {
+  const status = entry?.status;
+  return (
+    card !== null &&
+    status?.availability === "available" &&
+    card.lease?.holder.login.toLowerCase() !== status.lease?.holder.toLowerCase()
+  );
+}
+
 function taskFacts(
   view: TaskView,
   options: {
@@ -259,7 +269,7 @@ function taskFacts(
   const restsOn = card === null ? [] : restsOnItems(card.restsOn, view.cards);
   const preview = relayTask?.preview;
   const prs = (relayTask ?? card)?.prs ?? [];
-  const held = card?.lease;
+  const held = ownerChanged(card, options.lease) ? undefined : card?.lease;
   // The relay's snapshot lags a take or release; the tracker's own answer is newer.
   const checked = options.lease?.status?.lease ?? null;
   const release = options.leases
@@ -453,7 +463,10 @@ function TaskHeader(props: {
   const { card, mapTarget } = view;
   const mapItem = mapTarget?.item ?? null;
   const status = card?.status ?? mapItem?.status ?? null;
-  const why = card?.statusWhy ?? (view.notFound ? undefined : mapItem?.statusWhy);
+  const why =
+    props.leases && ownerChanged(card, props.lease)
+      ? undefined
+      : (card?.statusWhy ?? (view.notFound ? undefined : mapItem?.statusWhy));
   const blockedBy =
     card !== null || mapTarget === null ? null : blockedByName(mapTarget.plan.map, mapTarget.item);
   const ref = taskRef({ ...view.task, openedAt: "", closedAt: null });

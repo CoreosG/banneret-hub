@@ -39,6 +39,9 @@ import {
   releaseReasonOptions,
   type ListedReasons,
   releaseForOther,
+  retryLeaseLabel,
+  withdrawLabel,
+  hasLeftoverAssignment,
   releaseInput,
   type ReleaseForOther,
   type ReleaseForm,
@@ -71,7 +74,7 @@ const RUNNING_WORDS: Readonly<Record<LeaseOperation, string>> = {
   take: "Taking… confirming who claimed first.",
   takeover: "Posting the takeover notice…",
   release: "Releasing…",
-  finish: "Finishing…",
+  finish: "Retrying…",
   withdraw: "Withdrawing…",
 };
 
@@ -441,7 +444,7 @@ function MachinePicker(props: {
 const CONFIRM_WORDS = {
   take: { title: "Take task", action: "Take", running: "Taking…" },
   takeover: { title: "Request a takeover", action: "Post notice", running: "Posting…" },
-  finish: { title: "Finish the change", action: "Finish", running: "Finishing…" },
+  finish: { title: "Retry the tracker update", action: "Retry update", running: "Retrying…" },
   withdraw: { title: "Withdraw your claim", action: "Withdraw", running: "Withdrawing…" },
 } as const;
 
@@ -723,11 +726,19 @@ function situationLine(status: TaskLeaseStatus): string | null {
   }
   if (lease === null || viewer === "") return null;
   const mine = (login: string) => login.toLowerCase() === viewer;
+  if (hasLeftoverAssignment(status)) {
+    return `${lease.holder} holds this task. You withdrew your claim but are still assigned.`;
+  }
   if (lease.state === "conflict" && !mine(lease.holder) && lease.claimants.some(mine)) {
     return `${lease.holder} took it first. Withdraw your claim.`;
   }
   if (lease.state === "incomplete" && mine(lease.holder)) {
-    return "Your last take or release stopped half way. Finish it, or Withdraw.";
+    if (!status.actions.finish) return "The tracker only saved part of the change.";
+    if (lease.claimants.length === 0)
+      return "Your release was recorded. Retry to clear the assignment and claim label.";
+    return status.actions.withdraw
+      ? "The tracker only saved part of your claim. Retry to keep it, or withdraw it."
+      : "The tracker only saved part of your claim. Retry to keep it.";
   }
   return null;
 }
@@ -816,12 +827,12 @@ export function LeaseButtons(props: {
       )}
       {status.actions.finish ? (
         <Button size="sm" disabled={disabled} onClick={() => run("finish")}>
-          {running === "finish" ? "Finishing…" : "Finish"}
+          {running === "finish" ? "Retrying…" : retryLeaseLabel(status)}
         </Button>
       ) : null}
       {status.actions.withdraw ? (
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => run("withdraw")}>
-          {running === "withdraw" ? "Withdrawing…" : "Withdraw"}
+          {running === "withdraw" ? "Withdrawing…" : withdrawLabel(status)}
         </Button>
       ) : null}
     </div>

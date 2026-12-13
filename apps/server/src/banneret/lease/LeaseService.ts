@@ -188,6 +188,7 @@ interface Snapshot {
   /** Assignees who hold the unclaimed task against the viewer, when the company counts them. */
   readonly assigneeHold?: ReadonlyArray<string>;
   readonly verifyRelease: boolean;
+  readonly pendingUnassignment: boolean;
 }
 
 const isTrackerError = Schema.is(IssueTrackerError);
@@ -366,6 +367,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       ? "leases.releaseOthers"
       : "relay.admin";
     let releaseId: string | undefined;
+    let withdrawnAgainst: string | undefined;
     const fold = foldLeaseWithClaim(
       {
         comments: foldComments,
@@ -379,6 +381,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       },
       (comment, _holder, release) => {
         if (release) releaseId = comment.id;
+      },
+      (login, winningClaimId) => {
+        if (detail.viewer && same(login, detail.viewer)) withdrawnAgainst = winningClaimId;
       },
     );
     const viewer = detail.viewer;
@@ -403,6 +408,13 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         : fold.lastRelease && releaseId !== undefined
           ? { leaseGeneration: releaseId }
           : {}),
+      // A previous race is not evidence that a later assignment should be undone.
+      pendingUnassignment:
+        viewer !== null &&
+        withdrawnAgainst !== undefined &&
+        fold.claim?.id === withdrawnAgainst &&
+        !fold.lease?.claimants.some((login) => same(login, viewer)) &&
+        detail.assignees.some(({ login }) => same(login, viewer)),
       verifyRelease: takeover !== undefined || attestations.size > 0,
     };
     if (!can.comment || !can.labels || !can.assignees) {
@@ -474,7 +486,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         (lease?.state === "stale" || lease?.state === "expired") && { takeover: true }),
       release: position === 0 && lease?.state !== "incomplete",
       finish: incomplete && (position === 0 || ownRelease(snapshot) !== null),
-      withdraw: incomplete || position > 0,
+      withdraw: incomplete || position > 0 || snapshot.pendingUnassignment,
     };
   };
 
@@ -722,7 +734,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       return yield* result(
         ref,
         "incomplete",
-        `The claim is withdrawn, but unassigning you failed: ${unassigned} Withdraw retries it.`,
+        `The claim is withdrawn, but unassigning you failed: ${unassigned} Retry to remove your assignment.`,
       );
     }
     return yield* result(ref, outcome, detail);
@@ -1063,12 +1075,16 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           );
         }
         // No claim of the viewer's stands, but the tracker still names them: clear what is left.
-        if (lease !== null && lease.state === "incomplete" && same(lease.holder, viewer)) {
-          const claimLabel = yield* claimLabelOf(ref);
+        if (
+          before.pendingUnassignment ||
+          (lease !== null && lease.state === "incomplete" && same(lease.holder, viewer))
+        ) {
+          const claimLabel = before.pendingUnassignment ? null : yield* claimLabelOf(ref);
           const cleared = yield* attempt(
             reconcile(ref, (current) => ({
               assignees: withoutName(current.assignees, viewer),
-              labels: withoutName(current.labels, claimLabel),
+              labels:
+                claimLabel === null ? current.labels : withoutName(current.labels, claimLabel),
             })),
           );
           if (cleared !== null) {

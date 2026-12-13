@@ -477,6 +477,7 @@ describe("Take", () => {
     expect(document.querySelector('[data-testid="lease-progress"]')).toBeNull();
     // The board's snapshot lags the take; the owner fact follows the tracker's answer.
     await expect.element(page.getByTestId("owner-from-tracker")).toBeVisible();
+    expect(page.getByTestId("task-status-why").elements()).toHaveLength(0);
     expect(page.getByTestId("owner-from-tracker").element().textContent).toContain(ME);
   });
 
@@ -542,6 +543,29 @@ describe("Take", () => {
     await userEvent.click(button("Withdraw"));
     expect(rpc.withdraw).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }));
     await expect.element(page.getByText("Your claim is withdrawn.")).toBeVisible();
+  });
+
+  it("lets the loser clear a leftover assignment while the winner stays visible", async () => {
+    const { emit, rpc } = setup();
+    const winner = leaseStatus({
+      lease: { holder: "member-b", state: "active", since: ago(MINUTE), claimants: ["member-b"] },
+      actions: NO_ACTIONS,
+    });
+    rpc.check.mockResolvedValue(ok({ ...winner, actions: { ...NO_ACTIONS, withdraw: true } }));
+    rpc.withdraw.mockResolvedValue(result("withdrawn", winner));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await expect
+      .element(
+        page.getByText("member-b holds this task. You withdrew your claim but are still assigned."),
+      )
+      .toBeVisible();
+    await userEvent.click(button("Unassign me"));
+    await expect.element(page.getByText("Your claim is withdrawn.")).toBeVisible();
+    expect(button("Unassign me").elements()).toHaveLength(0);
+    expect(page.getByTestId("owner-from-tracker").element().textContent).toContain("member-b");
+    expect(rpc.withdraw).toHaveBeenCalledTimes(1);
+    expect(rpc.release).not.toHaveBeenCalled();
   });
 
   it("shows why take and release are off, and a failed call in plain words", async () => {
@@ -907,6 +931,8 @@ describe("Release", () => {
       .element(page.getByRole("dialog", { name: "Release task" }))
       .not.toBeInTheDocument();
     await expect.element(page.getByText("Released.")).toBeVisible();
+    await expect.element(page.getByText("Nobody holds it")).toBeVisible();
+    expect(page.getByTestId("task-status-why").elements()).toHaveLength(0);
   });
 
   it("caps the note at 2 KB with a live counter and sends Goal, Done and Next as plain lines", async () => {
@@ -1106,7 +1132,31 @@ describe("Incomplete", () => {
     }
   });
 
-  it("offers Finish and Withdraw for a take or release that stopped half way", async () => {
+  it("retries a recorded release without asking for a second reason", async () => {
+    const { emit, rpc } = setup();
+    rpc.check.mockResolvedValue(
+      ok(
+        leaseStatus({
+          lease: { holder: ME, state: "incomplete", since: ago(5 * MINUTE), claimants: [] },
+          actions: { ...NO_ACTIONS, finish: true, withdraw: true },
+        }),
+      ),
+    );
+    rpc.finish.mockResolvedValue(result("released", leaseStatus()));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await expect
+      .element(
+        page.getByText("Your release was recorded. Retry to clear the assignment and claim label."),
+      )
+      .toBeVisible();
+    await userEvent.click(button("Retry release"));
+    await expect.element(page.getByText("Released.")).toBeVisible();
+    expect(rpc.finish).toHaveBeenCalledTimes(1);
+    expect(rpc.release).not.toHaveBeenCalled();
+  });
+
+  it("retries a partial claim without marking the task complete", async () => {
     const { emit, rpc } = setup();
     rpc.check.mockResolvedValue(
       ok(
@@ -1121,11 +1171,14 @@ describe("Incomplete", () => {
     await emit(feed([card()]));
     await expect
       .element(
-        page.getByText("Your last take or release stopped half way. Finish it, or Withdraw."),
+        page.getByText(
+          "The tracker only saved part of your claim. Retry to keep it, or withdraw it.",
+        ),
       )
       .toBeVisible();
     await expect.element(button("Withdraw")).toBeVisible();
-    await userEvent.click(button("Finish"));
+    expect(page.getByTestId("task-status-why").elements()).toHaveLength(0);
+    await userEvent.click(button("Retry claim"));
     expect(rpc.finish).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }));
     await expect.element(page.getByText("Taken by you.")).toBeVisible();
     expect(rpc.withdraw).not.toHaveBeenCalled();
@@ -1135,7 +1188,19 @@ describe("Incomplete", () => {
 describe("Task dialog facts", () => {
   it("shows the owner, stage and every pull request with its checks", async () => {
     const { emit, rpc } = setup();
-    rpc.check.mockResolvedValue(ok(heldByMe));
+    rpc.check.mockResolvedValue(
+      ok(
+        leaseStatus({
+          lease: {
+            holder: "member-b",
+            state: "stale",
+            since: ago(3 * 24 * 60 * MINUTE),
+            claimants: ["member-b"],
+          },
+          actions: NO_ACTIONS,
+        }),
+      ),
+    );
     const shown = card({
       column: "taken",
       lease: {

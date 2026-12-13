@@ -17,6 +17,33 @@ import {
 import { takeLine } from "./takeChoice.logic";
 import { humanizeWord } from "./ui/status";
 
+/** A losing withdrawal can leave just the assignment, with the winner still holding the task. */
+export function hasLeftoverAssignment(status: TaskLeaseStatus) {
+  const { lease, viewer } = status;
+  return (
+    status.actions.withdraw &&
+    viewer != null &&
+    lease != null &&
+    lease.holder.toLowerCase() !== viewer.toLowerCase() &&
+    !lease.claimants.some((login) => login.toLowerCase() === viewer.toLowerCase())
+  );
+}
+
+export function withdrawLabel(status: TaskLeaseStatus) {
+  return hasLeftoverAssignment(status) ? "Unassign me" : "Withdraw";
+}
+
+/** A finish repairs the tracker state. The first remaining claimant owns a partial take. */
+export function retryLeaseLabel(status: TaskLeaseStatus) {
+  const { lease, viewer } = status;
+  if (!lease || !viewer || lease.holder.toLowerCase() !== viewer.toLowerCase())
+    return "Retry update";
+  if (lease.claimants.length === 0) return "Retry release";
+  return lease.claimants[0]?.toLowerCase() === viewer.toLowerCase()
+    ? "Retry claim"
+    : "Retry update";
+}
+
 /** The relay's `release.reasons`, as the feed carries it; absent means the shipped list. */
 export type ListedReasons = ReadonlyArray<LeaseReasonEntry> | null | undefined;
 
@@ -184,7 +211,7 @@ export function outcomeMessage(result: TaskLeaseResult): string | null {
       return winner === undefined ? "Someone else took it first." : `${winner} took it first.`;
     }
     case "incomplete":
-      return "A step did not finish. Finish or Withdraw it.";
+      return "The tracker only saved part of the change. Check the task to see your options.";
   }
 }
 
