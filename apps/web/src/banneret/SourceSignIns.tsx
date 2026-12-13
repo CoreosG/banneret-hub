@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { readLocalApi } from "../localApi";
+import { useOpenPluginView } from "./useOpenPluginView";
 import { useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: this machine's sign-ins to company servers, in Settings and in a thread that needs one.
@@ -400,10 +400,6 @@ function MachineSignIns({ environmentId, label }: { environmentId: EnvironmentId
   ) : null;
 }
 
-const viewCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "Open workspace plugin",
-  tag: "plugins.view",
-});
 export function PluginCards({
   entries,
   stale,
@@ -514,21 +510,7 @@ function WorkspaceCards({
   entries: readonly WorkspacePlugin[];
   stale: boolean;
 }) {
-  const [error, setError] = useState(false);
-  async function open(id: string, url: string) {
-    setError(false);
-    const allowed = await runAtomCommand(appAtomRegistry, viewCommand, {
-      environmentId,
-      input: { relayOrigin, id, url },
-    });
-    if (allowed._tag !== "Success" || allowed.value !== url || !workspaceViewAllowed(url))
-      return setError(true);
-    try {
-      await readLocalApi()?.shell.openExternal(url);
-    } catch {
-      setError(true);
-    }
-  }
+  const { open, error } = useOpenPluginView({ environmentId, relayOrigin }, stale);
   return (
     <>
       <PluginCards
