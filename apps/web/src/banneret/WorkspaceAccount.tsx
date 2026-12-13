@@ -29,11 +29,20 @@ export function ClaudeChoices({
   busy: boolean;
   change: (value: NonNullable<WorkspaceAccountInput["change"]>) => void;
 }) {
-  const [share, setShare] = useState<string | null>(null);
+  const [consent, setConsent] = useState<{
+    view: WorkspaceAccountView;
+    confirmation: string;
+  } | null>(null);
+  const share = consent?.view === view ? consent.confirmation : null;
   return (
     <div className="flex flex-col gap-2">
       {view.reason && (view.selected || view.choices.some((row) => row.confirmation)) && (
-        <p role="status">{view.reason}</p>
+        <p
+          role="status"
+          className="rounded-md border border-warning/30 bg-warning-surface px-3 py-2"
+        >
+          {view.reason}
+        </p>
       )}
       {!view.choices.some((row) => row.confirmation || row.instanceId === view.selected) && (
         <p>
@@ -44,11 +53,11 @@ export function ClaudeChoices({
         const selected = view.selected === row.instanceId;
         const confirmation = row.confirmation;
         return (
-          <div key={row.instanceId} className="flex flex-wrap items-center gap-2">
+          <div key={row.instanceId} className="flex flex-wrap items-center gap-2 border-t pt-2">
             <span className="min-w-0 basis-40 grow wrap-anywhere">
               {row.label} · {row.login ?? <T>Sign-in unavailable</T>}
             </span>
-            {selected && (
+            {selected && !view.reason && (
               <strong>
                 <T>Selected</T>
               </strong>
@@ -59,7 +68,9 @@ export function ClaudeChoices({
                   type="checkbox"
                   disabled={busy}
                   checked={share === confirmation}
-                  onChange={(event) => setShare(event.currentTarget.checked ? confirmation : null)}
+                  onChange={(event) =>
+                    setConsent(event.currentTarget.checked ? { view, confirmation } : null)
+                  }
                 />
                 <T>Share this login with another workspace</T>
               </label>
@@ -70,16 +81,17 @@ export function ClaudeChoices({
                 size="sm"
                 variant="outline"
                 disabled={busy || (row.shared && share !== confirmation)}
-                onClick={() =>
+                onClick={() => {
+                  setConsent(null);
                   change({
                     kind: "choose",
                     instanceId: row.instanceId,
                     confirmation,
                     share: row.shared && share === confirmation,
-                  })
-                }
+                  });
+                }}
               >
-                <T>Use this account</T>
+                {selected ? <T>Confirm this account</T> : <T>Use this account</T>}
               </Button>
             )}
           </div>
@@ -92,7 +104,10 @@ export function ClaudeChoices({
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() => change({ kind: "clear" })}
+          onClick={() => {
+            setConsent(null);
+            change({ kind: "clear" });
+          }}
         >
           <T>Clear selection</T>
         </Button>

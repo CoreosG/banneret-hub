@@ -112,6 +112,43 @@ describe("company sign-ins", () => {
       [{ kind: "clear" }],
     ]);
   });
+  it("does not label a changed login as selected before reconfirmation", async () => {
+    const change = vi.fn();
+    await using screen = await render(
+      <ClaudeChoices
+        view={{
+          selected: "work",
+          reason:
+            "The Claude login or home changed. Confirm the account again in Manage workspaces.",
+          choices: [
+            {
+              instanceId: "work",
+              label: "Work",
+              login: "new@example.invalid",
+              confirmation: "new-profile",
+              shared: true,
+            },
+          ],
+        }}
+        busy={false}
+        change={change}
+      />,
+    );
+    await expect.element(screen.getByRole("status")).toBeVisible();
+    await expect.element(screen.getByText("Selected", { exact: true })).not.toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Confirm this account" });
+    await expect.element(confirm).toBeDisabled();
+    await screen.getByRole("checkbox").click();
+    await confirm.click();
+    expect(change).toHaveBeenCalledWith({
+      kind: "choose",
+      instanceId: "work",
+      confirmation: "new-profile",
+      share: true,
+    });
+    await expect.element(confirm).toBeDisabled();
+  });
+
   it("explains how to recover when no local Claude login is available", async () => {
     await using _view = await render(
       <ClaudeChoices
