@@ -62,6 +62,7 @@ function Plugins({
   const [plugins, setPlugins] = useState<
     ReadonlyArray<{
       source: string;
+      endpoint: string;
       description: string;
       auth: string;
       capabilities: readonly string[];
@@ -243,8 +244,31 @@ function Plugins({
         </p>
       )}
       {plugins.map((p) => (
-        <div key={p.source} className="grid min-w-0 gap-1 rounded-lg border p-3">
-          <strong>{p.source}</strong>
+        <div key={p.source} className="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <strong>{p.source}</strong>
+              {URL.canParse(p.endpoint) && (
+                <span className="text-xs text-muted-foreground" dir="ltr">
+                  {new URL(p.endpoint).origin}
+                </span>
+              )}
+            </div>
+            {writable && !review && confirmRemove !== p.source && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={`Remove ${p.source}`}
+                onClick={() => {
+                  clearFeedback();
+                  setConfirmRemove(p.source);
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
           {p.versionStatus ? <PluginVersionBadge status={p.versionStatus} /> : null}
           {p.description.toLowerCase() !== p.source.toLowerCase() && <p>{p.description}</p>}
           <div className="flex flex-wrap gap-1">
@@ -264,18 +288,13 @@ function Plugins({
               serverSentence={p.warning ?? ""}
             />
           ) : null}
-          {writable &&
-            !review &&
-            (confirmRemove === p.source ? (
+          {writable && !review && confirmRemove === p.source && (
+            <div className="grid gap-2 border-t pt-2">
+              <p>
+                Remove <strong>{p.source}</strong> from this workspace? Other workspaces keep their
+                plugins.
+              </p>
               <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => void save(p.source)}
-                >
-                  {pending === "remove" ? "Removing…" : "Confirm removal"}
-                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -284,22 +303,17 @@ function Plugins({
                 >
                   Keep plugin
                 </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => void save(p.source)}
+                >
+                  {pending === "remove" ? "Removing…" : "Confirm removal"}
+                </Button>
               </div>
-            ) : (
-              <Button
-                type="button"
-                className="w-fit"
-                size="sm"
-                variant="outline"
-                aria-label={`Remove ${p.source}`}
-                onClick={() => {
-                  clearFeedback();
-                  setConfirmRemove(p.source);
-                }}
-              >
-                Remove
-              </Button>
-            ))}
+            </div>
+          )}
         </div>
       ))}
       {writable && !review && pending !== "load" && <PluginDirectory />}

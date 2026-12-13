@@ -162,5 +162,5 @@ try {
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
     child.kill("SIGKILL");
   }
-  NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
