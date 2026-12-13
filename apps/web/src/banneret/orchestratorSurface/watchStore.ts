@@ -19,7 +19,7 @@ interface Slot {
   readonly status?: OrchestratorWatchStatus;
   readonly busy: boolean;
   readonly error?: string;
-  /** The read itself failed, so no mode is shown rather than a guessed one. */
+  /** Keep the last known settings visible when a refresh fails. */
   readonly unavailable?: boolean;
 }
 const EMPTY: Slot = { busy: false };
@@ -29,34 +29,45 @@ const keyOf = (target: WatchTarget) =>
 const change = (key: string, fn: (slot: Slot) => Slot) =>
   useSlots.setState(({ slots }) => ({ slots: { ...slots, [key]: fn(slots[key] ?? EMPTY) } }));
 /** Forgets everything read (tests). */
-export const forgetWatch = () => useSlots.setState({ slots: {} });
+export const forgetWatch = () => {
+  pendingReads.clear();
+  useSlots.setState({ slots: {} });
+};
 
 const POLL_MS = 30_000;
 const fields = (error: unknown) => error as { code?: string; message?: string } | null;
 
+// A poll can finish after a save or a newer poll. Only the latest read for this
+// orchestrator may replace what the server last confirmed.
+const pendingReads = new Map<string, symbol>();
 async function read(target: WatchTarget) {
+  const key = keyOf(target);
+  if (useSlots.getState().slots[key]?.busy) return;
+  const request = Symbol();
+  pendingReads.set(key, request);
   try {
     const status = await client().read(target);
-    change(keyOf(target), (slot) => {
+    if (pendingReads.get(key) !== request) return;
+    change(key, (slot) => {
       const { unavailable: _gone, ...rest } = slot;
       return { ...rest, status };
     });
   } catch {
-    change(keyOf(target), (slot) => (slot.status ? slot : { ...slot, unavailable: true }));
+    if (pendingReads.get(key) === request) change(key, (slot) => ({ ...slot, unavailable: true }));
+  } finally {
+    if (pendingReads.get(key) === request) pendingReads.delete(key);
   }
 }
 
 async function save(target: WatchTarget, patch: OrchestratorWatchPatch) {
+  pendingReads.delete(keyOf(target));
   change(keyOf(target), (slot) => {
     const { error: _error, ...rest } = slot;
     return { ...rest, busy: true };
   });
   try {
     const status = await client().save(target, patch);
-    change(keyOf(target), (slot) => {
-      const { error: _error, ...rest } = slot;
-      return { ...rest, status, busy: false };
-    });
+    change(keyOf(target), () => ({ status, busy: false }));
   } catch (error) {
     const problem = fields(error);
     change(keyOf(target), (slot) => ({

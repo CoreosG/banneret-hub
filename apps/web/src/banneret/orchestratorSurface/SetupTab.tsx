@@ -123,9 +123,11 @@ export function SetupTab(props: {
           />
         </SurfaceSection>
       ) : null}
-      {watch.unavailable && !status ? (
+      {watch.unavailable ? (
         <p role="status" className="px-3.5 py-3 text-muted-foreground text-sm">
-          The mode could not be read. It will be tried again.
+          {status
+            ? "Couldn’t refresh. Showing the last saved settings. Retrying automatically."
+            : "The mode could not be read. It will be tried again."}
         </p>
       ) : null}
       {status ? (
