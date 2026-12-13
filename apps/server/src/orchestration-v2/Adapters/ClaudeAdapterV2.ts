@@ -1,3 +1,4 @@
+import { beforeClaudePrompt } from "../../banneret/plugins/claudeRefresh.ts";
 import { chatToolHistoryInput, claudeLaunch } from "../../banneret/sandbox/OutsideClaude.ts";
 import { personaPreapproved } from "../../banneret/personas/toolAccess.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -940,6 +941,7 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {
+  readonly workspacePlugins?: McpProviderSession.McpProviderSessionConfig["soloPlugins"];
   readonly resume?: true;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
@@ -2204,6 +2206,9 @@ export const layerQueryRunner: Layer.Layer<
         ),
       );
 
+      const refreshPlugins = beforeClaudePrompt(input.workspacePlugins, mcpServers, (servers) =>
+        queryRuntime.setMcpServers(servers),
+      );
       return {
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
@@ -2273,7 +2278,7 @@ export const layerQueryRunner: Layer.Layer<
         ),
         offer: (message, onQueued) =>
           Effect.uninterruptibleMask((restore) =>
-            restore(Queue.offer(promptQueue, message)).pipe(
+            restore(refreshPlugins().pipe(Effect.andThen(Queue.offer(promptQueue, message)))).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
                   descendants?.work();
@@ -15486,6 +15491,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
                   options: memory.options(queryOptions),
+                  workspacePlugins: mcpSession?.soloPlugins,
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
