@@ -159,6 +159,7 @@ import {
 } from "@t3tools/provider-core/server/notification";
 import {
   makeProviderFailure,
+  SessionResumeUnsupportedError,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -10316,6 +10317,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (!canLoadSession && !canResumeSession) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
+                cause: new SessionResumeUnsupportedError(),
                 detail: `ACP driver cannot load or resume session ${sessionId}`,
               });
             }

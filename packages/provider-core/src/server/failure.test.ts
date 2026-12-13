@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
+  SessionResumeUnsupportedError,
   makeProviderFailureTurnItem,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
@@ -133,6 +134,23 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
       cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
     }).message,
     unanswered.message,
+  );
+});
+
+it("explains unsupported session recovery without showing internal session details", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const failure = new ProviderAdapter.ProviderAdapterOpenSessionError({
+    driver,
+    providerSessionId: ProviderSessionId.make("provider-session:private-id"),
+    cause: new ProviderAdapter.ProviderAdapterProtocolError({
+      driver,
+      cause: new SessionResumeUnsupportedError(),
+      detail: "Internal session details",
+    }),
+  });
+  assert.equal(
+    makeProviderFailure({ cause: Cause.fail(failure) }).message,
+    "This provider cannot resume a previous session. Start a new thread and include any context you need from this one.",
   );
 });
 
