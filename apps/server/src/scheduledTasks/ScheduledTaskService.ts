@@ -1195,9 +1195,8 @@ export const layer = Layer.effect(
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
-      const run = Hooks.runSchedule(sql, findTask(task.id), trigger, function* (findTask) {
-        // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
-        const active = yield* findTask(task.id);
+      const run = Hooks.runSchedule(sql, findTask(task.id), trigger, function* (active) {
+        // Only the initial snapshot carries verified authorship. Later checks must read the database.
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -1269,11 +1268,10 @@ export const layer = Layer.effect(
           }
         }
         // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
-        if (
-          (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) &&
-          (yield* findTask(active.id))?.updatedAt !== active.updatedAt
-        ) {
-          return { task: active, threadId: null, dispatchFailed: false };
+        if (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) {
+          const current = yield* findTask(active.id);
+          if (!current?.enabled || current.updatedAt !== active.updatedAt)
+            return { task: active, threadId: null, dispatchFailed: false };
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {

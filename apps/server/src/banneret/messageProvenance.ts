@@ -33,9 +33,7 @@ export const runSchedule = Effect.fn("BanneretProvenance.runSchedule")(function*
   sql: SqlClient.SqlClient,
   load: Effect.Effect<ScheduledTask | null, ScheduledTaskError, R>,
   trigger: "manual" | "scheduled" | "webhook",
-  run: (
-    findTask: (id: ScheduledTaskId) => Effect.Effect<ScheduledTask | null>,
-  ) => Generator<Yield, A, never>,
+  run: (task: ScheduledTask | null) => Generator<Yield, A, never>,
 ) {
   const { stored, schedule } = yield* sql
     .withTransaction(
@@ -66,7 +64,7 @@ export const runSchedule = Effect.fn("BanneretProvenance.runSchedule")(function*
     stored !== null && (trigger === "webhook" || (trigger === "manual" && caller !== "user"))
       ? { ...stored, createdBy: "agent" as const }
       : stored;
-  return yield* Effect.gen(() => run((id) => Effect.succeed(task?.id === id ? task : null))).pipe(
+  return yield* Effect.gen(() => run(task)).pipe(
     Effect.provideService(VerifiedInputAuthor, inputAuthor(task?.createdBy === "user")),
     Effect.provideService(DispatchSchedule, schedule),
   );
