@@ -1,3 +1,4 @@
+import { useWorkspaceSubagents } from "../../banneret/workspaceSubagents";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -19,10 +20,7 @@ import {
   workflowMemberModelSelection,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import {
-  deriveThreadSubagentsOverview,
-  type ThreadSubagentOverviewRow,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { type ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
@@ -862,14 +860,18 @@ function EnabledThreadSubagentsPanel({
   const [stoppingId, setStoppingId] = useState<string | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
-  const overview = deriveThreadSubagentsOverview({
-    currentThreadId: threadId,
-    projection,
-    shells: descendantShells,
-    reopenedRemoteTaskIds: reopenedRemoteTasks,
-    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
-    resolve: m,
-  });
+  const overview = useWorkspaceSubagents(
+    {
+      currentThreadId: threadId,
+      projection,
+      shells: descendantShells,
+      reopenedRemoteTaskIds: reopenedRemoteTasks,
+      isThreadHidden: (targetId) =>
+        hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+      resolve: m,
+    },
+    environmentId,
+  );
 
   const projects = allProjects.filter((project) => project.environmentId === environmentId);
   const openInMain = (targetThreadId: ThreadId) => {

@@ -1,3 +1,4 @@
+import { workspaceSubagents } from "../workspaceSubagents";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -91,6 +92,63 @@ describe("workRows", () => {
     });
   const summary = (rows: ReturnType<typeof workRows>) =>
     rows.map((row) => [row.title, row.kind, row.depth, row.word]);
+
+  it("excludes stopped agents and chats in another workspace before counting stuck work", () => {
+    const rows = workRows(
+      tree([agent("audit", "orch", "interrupted"), agent("current", "orch", "running")]),
+      [shell("audit"), shell("current"), chat("old")],
+      orch,
+      NOW,
+      (_environmentId, id) => (id === "current" ? "here" : "other"),
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Agent current"]);
+  });
+
+  it("keeps offline links and provider tasks but excludes another workspace's remote child and nested branch", () => {
+    const remote = { environmentId: "mac", threadId: "remote", label: "Mac", title: "Remote" };
+    const rows = workRows(
+      tree(
+        [agent("former", "orch", "completed"), agent("nested", "former", "failed")],
+        [
+          task("elsewhere", { remoteChild: remote }),
+          task("offline", { remoteChild: { ...remote, environmentId: "away", title: "Offline" } }),
+          task("local", { title: "Provider task" }),
+        ],
+      ),
+      [],
+      orch,
+      NOW,
+      (environment, id) =>
+        environment === "away"
+          ? "absent"
+          : environment === "mac" || id === "former"
+            ? "other"
+            : "here",
+    );
+    expect(rows.map((row) => row.title).sort()).toEqual(["Offline", "Provider task"]);
+  });
+
+  it("removes the old stopped child from the strip count as well as the list", () => {
+    const overview = workspaceSubagents(
+      {
+        currentThreadId: "orch" as never,
+        shells: [agent("audit", "orch", "interrupted"), agent("current", "orch", "running")],
+        projection: {
+          runs: [],
+          subagents: [
+            task("old", { childThreadId: "audit", status: "interrupted" }),
+            task("remote", {
+              remoteChild: { environmentId: "mac", threadId: "away", title: "Other", label: "Mac" },
+            }),
+          ],
+        },
+      },
+      "desk",
+      (_, id) => (id === "current" ? "here" : "other"),
+    );
+    expect(overview.totalCount).toBe(1);
+    expect(overview.rows.map((row) => row.childThreadId)).toEqual(["current"]);
+  });
 
   it("nests agents as the Subagents tab does, with its status words", () => {
     const rows = workRows(

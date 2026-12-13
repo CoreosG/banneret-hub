@@ -27,6 +27,8 @@ import { useOrchestrators } from "../orchestratorStore";
 import { offersSection } from "../relayFeed.logic";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { useWorkflowQuestionNeeds } from "../WorkflowQuestionNeeds";
+import { useWorkspaces } from "../workspacesStore";
+import { useScratchOwners } from "../scratchOwnership";
 import { threadPlace } from "./inWorkspace";
 import {
   feedRows,
@@ -94,9 +96,12 @@ export function useWork(
 
   // Personal is `null`; a held call, a question or a link of another workspace never shows here.
   const here = workspaceId === "personal" ? null : workspaceId;
+  const workspaces = useWorkspaces();
+  const owners = useScratchOwners((state) => state.byEnvironment);
   const knows = {
     environment: (id: string) => connected.includes(id as EnvironmentId),
-    thread: (environmentId: string, threadId: string) => threadPlace(environmentId, threadId, here),
+    thread: (environmentId: string, threadId: string) =>
+      threadPlace(environmentId, threadId, here, workspaces, owners),
   };
   const fromRelay =
     role.relayOrigin !== "" &&
@@ -132,8 +137,11 @@ export function useWork(
 
   const live = [...items].sort(byNewestChange);
   const closed = [...closedItems].sort(byNewestChange);
-  const agents = workRows(tree, shells, thread, now);
-  const prs = pullRequestRows(shells, thread);
+  const agents = workRows(tree, shells, thread, now, knows.thread);
+  const prs = pullRequestRows(
+    children.filter((child) => knows.thread(child.environmentId, child.id) !== "other"),
+    thread,
+  );
   const projects =
     role.role !== "main" || designations === undefined
       ? []

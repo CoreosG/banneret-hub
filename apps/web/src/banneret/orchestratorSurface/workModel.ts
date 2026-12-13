@@ -1,6 +1,7 @@
 // Banneret Hub: the Work tab's agents and chats, project orchestrators and pull requests, read from the
 // thread shells this client already has and the Subagents tab's tree. Pure, so the rows and their words are
 // tested without a screen.
+import type { ThreadPlace } from "./inWorkspace";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -239,8 +240,20 @@ export function workRows(
   shells: ReadonlyArray<Shell>,
   orchestrator: { readonly environmentId: string; readonly threadId: string },
   now: number,
+  place?: (environmentId: string, threadId: string) => ThreadPlace,
 ): WorkRow[] {
-  const agents = agentGroups(tree, shells, orchestrator.environmentId, now);
+  // The family spans moves and legacy scratch folders. Keep offline links, but never
+  // count a known out-of-workspace branch or its provider-only descendants here.
+  const agents = agentGroups(tree, shells, orchestrator.environmentId, now).flatMap((group) => {
+    let hiddenAt = Infinity;
+    const visible = group.filter(({ thread, depth }) => {
+      if (depth > hiddenAt) return false;
+      hiddenAt =
+        thread && place?.(thread.environmentId, thread.threadId) === "other" ? depth : Infinity;
+      return hiddenAt === Infinity;
+    });
+    return visible.length ? [visible] : [];
+  });
   const listed = new Set(
     agents.flat().flatMap((row) => (row.thread && !row.remote ? [row.thread.threadId] : [])),
   );
@@ -252,6 +265,7 @@ export function workRows(
         // A side chat shares the subagent lineage but is a chat, and the tree leaves it out.
         (shell.lineage.relationshipToParent !== "subagent" || shell.lineage.sideChat === true) &&
         !listed.has(shell.id) &&
+        place?.(shell.environmentId, shell.id) !== "other" &&
         !shell.archivedAt &&
         !shell.deletedAt,
     )

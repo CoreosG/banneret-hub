@@ -1,3 +1,4 @@
+import { OwnershipUnclearMark } from "./OwnershipUnclearMark";
 import appCss from "../index.css?inline";
 import * as Atom from "effect/reactivity/Atom";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -209,6 +210,41 @@ const clientWork = (projectKeys: string[]): BanneretWorkspace => ({
 });
 
 describe("WorkspaceSwitcher", () => {
+  it("explains which checkout is missing a company folder assignment", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    const canonicalKey = "github.com/example/shared";
+    const member = {
+      ...project("desktop"),
+      repositoryIdentity: {
+        canonicalKey,
+        rootPath: "/projects/desktop",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/example/shared.git",
+        },
+      },
+      environmentLabel: "Desk",
+    };
+    const company: BanneretWorkspace = {
+      ...clientWork([workspaceProjectKey(member)]),
+      kind: "enterprise",
+      relay: { origin: "https://relay.example", displayName: "Client" },
+    };
+    useWorkspacesStore.setState({ byEnvironment: { [LOCAL]: [company] } });
+    stack.defer(() => useWorkspacesStore.setState({ byEnvironment: {} }));
+    await using screen = await render(
+      <OwnershipUnclearMark group={{ memberProjects: [member] } as never} />,
+    );
+    await userEvent.hover(screen.getByText("Unassigned"));
+    await expect
+      .element(page.getByText(/right-click the project and choose Move to workspace/))
+      .toBeVisible();
+    await expect.element(page.getByText("Desk · /projects/desktop", { exact: true })).toBeVisible();
+  });
+
   it("opens the join wizard for an unreadable saved join with no workspace", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);

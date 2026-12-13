@@ -61,14 +61,30 @@ export function projectOwnership(
 }
 
 /** Whether a sidebar row holds a project whose owning workspace is unclear. */
-export function isOwnershipUnclear(
+export function ownershipIssue(
   group: { readonly isScratch?: boolean; readonly memberProjects: ReadonlyArray<ProjectIdentity> },
   workspaces: ReadonlyArray<BanneretWorkspace>,
 ) {
-  return (
-    !group.isScratch &&
-    group.memberProjects.some((project) => projectOwnership(project, workspaces) === null)
-  );
+  if (group.isScratch) return null;
+  const owners = workspaceOwnersByKey(workspaces);
+  let missing = false;
+  for (const project of group.memberProjects) {
+    const keys = projectIdentityKeys(project);
+    if (uncontestedWorkspaceOwnerOfKeys(owners, keys) !== null) continue;
+    if (
+      keys.some((key) => owners.contested.has(key) || (key.startsWith("path:") && owners.has(key)))
+    )
+      return "conflict";
+    missing = true;
+  }
+  return missing ? "folder" : null;
+}
+
+export function isOwnershipUnclear(
+  group: Parameters<typeof ownershipIssue>[0],
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+) {
+  return ownershipIssue(group, workspaces) !== null;
 }
 
 /** The projects no company has before `changed` is saved, and one has after. */

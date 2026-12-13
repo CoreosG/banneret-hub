@@ -16,6 +16,8 @@ export function threadPlace(
   environmentId: string,
   threadId: string,
   workspaceId: string | null,
+  workspaces = currentWorkspaces(),
+  owners = useScratchOwners.getState().byEnvironment,
 ): ThreadPlace {
   const ref = { environmentId: environmentId as EnvironmentId, threadId: threadId as ThreadId };
   const shell = readThreadShell(ref);
@@ -23,11 +25,6 @@ export function threadPlace(
   const project = readProject({ environmentId: ref.environmentId, projectId: shell.projectId });
   if (project === null) return "absent";
   if (shell.archivedAt || shell.deletedAt) return "other";
-  const of = workspaceIdForThread(
-    shell,
-    project,
-    currentWorkspaces(),
-    useScratchOwners.getState().byEnvironment,
-  );
+  const of = workspaceIdForThread(shell, project, workspaces, owners);
   return of === workspaceId ? "here" : "other";
 }

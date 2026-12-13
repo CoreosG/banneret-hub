@@ -30,6 +30,7 @@ import {
   projectIdentityKeys,
   newlySharedProjects,
   projectOwnership,
+  ownershipIssue,
   sidebarProjectsForWorkspace,
   resolveAllWorkspaces,
   resolveJoinedWorkspaces,
@@ -881,6 +882,17 @@ describe("one row per checkout", () => {
     expect(
       newlySharedProjects([mine, theirs], before, changed).map(({ project }) => project.id),
     ).toEqual([theirs.id]);
+  });
+
+  it("distinguishes an unassigned checkout from competing workspace claims", () => {
+    const group = { memberProjects: [mine] };
+    const repo = { ...company, projectKeys: [repoKey] };
+    expect(ownershipIssue(group, [repo])).toBe("folder");
+    expect(ownershipIssue(group, [repo, workspace({ id: "solo", projectKeys: [minePath] })])).toBe(
+      "conflict",
+    );
+    expect(ownershipIssue(group, [{ ...repo, projectKeys: [repoKey, minePath] }])).toBeNull();
+    expect(ownershipIssue(group, [])).toBeNull();
   });
 
   it("shows a project of unclear ownership in Default too", () => {
