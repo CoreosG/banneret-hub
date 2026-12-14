@@ -26,7 +26,7 @@ export const ChatComposer = memo(function ChatComposer({
   };
 }) {
   const decision = useDecisionBanner();
-  const switching = useSwitchBanner(props);
+  const { banner: switching, preparation } = useSwitchBanner(props);
   const guard = useProviderGuardBanner(props, providerNotice.selectedProviderEntry);
   const notices = useProviderNotices(
     props,
@@ -68,30 +68,33 @@ export const ChatComposer = memo(function ChatComposer({
     openMemoryCommand(props, prompt, detached, workspaceId);
   const capture = props.captureDetachedSend;
   return (
-    <Composer
-      {...props}
-      bannerItems={bannerItems}
-      providerStatuses={providers}
-      onSend={(...args) => {
-        if (intercept(args[4]?.prompt ?? props.promptRef.current)) args[0]?.preventDefault();
-        else props.onSend(...args);
-      }}
-      {...(capture
-        ? {
-            captureDetachedSend: () => {
-              const send = capture();
-              return (...args: Parameters<typeof send>) => {
-                if (
-                  !args[3] &&
-                  intercept(args[4]?.prompt ?? props.promptRef.current, Boolean(args[4]))
-                )
-                  args[0]?.preventDefault();
-                else send(...args);
-              };
-            },
-          }
-        : {})}
-    />
+    <>
+      <Composer
+        {...props}
+        bannerItems={bannerItems}
+        providerStatuses={providers}
+        onSend={(...args) => {
+          if (intercept(args[4]?.prompt ?? props.promptRef.current)) args[0]?.preventDefault();
+          else props.onSend(...args);
+        }}
+        {...(capture
+          ? {
+              captureDetachedSend: () => {
+                const send = capture();
+                return (...args: Parameters<typeof send>) => {
+                  if (
+                    !args[3] &&
+                    intercept(args[4]?.prompt ?? props.promptRef.current, Boolean(args[4]))
+                  )
+                    args[0]?.preventDefault();
+                  else send(...args);
+                };
+              },
+            }
+          : {})}
+      />
+      {preparation}
+    </>
   );
 });
 export { linkOriginLabel } from "./linkOriginLabel";
