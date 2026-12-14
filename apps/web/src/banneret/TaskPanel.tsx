@@ -21,7 +21,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { reviewPullRequest } from "./chat/reviewPr";
+import { pullRequestRef, reviewPullRequest } from "./chat/reviewPr";
 import { TaskReviews } from "./chat/AgentAskCards";
 import { chatRpc } from "./chat/client";
 import { chatHref } from "./chat/ChannelRows";
@@ -104,11 +104,14 @@ function LinkOut(props: { readonly url: string | undefined; readonly children: R
 }
 
 /** One linked pull request: number and state, linked, with its checks when the relay read them. */
-function PrRow(props: { readonly pr: BanneretBoardPr }) {
+function PrRow(props: {
+  readonly pr: BanneretBoardPr;
+  readonly peers: readonly BanneretBoardPr[];
+}) {
   const { pr } = props;
   const Icon = pr.state === "merged" ? PullRequestGlyph.merged : PullRequestGlyph.pullRequest;
   const href = safeLinkOut(pr.url);
-  const label = `#${pr.number} ${PR_WORDS[pr.state] ?? pr.state.replaceAll("_", " ")}`;
+  const label = `${pullRequestRef(pr, props.peers)} ${PR_WORDS[pr.state] ?? pr.state.replaceAll("_", " ")}`;
   const checks = pr.checks?.state;
   return (
     <span
@@ -126,7 +129,7 @@ function PrRow(props: { readonly pr: BanneretBoardPr }) {
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 hover:underline"
+          className="inline-flex items-center gap-1 wrap-anywhere hover:underline"
         >
           <Icon aria-hidden className="size-3.5 shrink-0" />
           {label}
@@ -362,7 +365,7 @@ function taskFacts(
         card === null || card.prs.length === 0 ? undefined : (
           <span className="flex flex-col gap-1">
             {card.prs.map((pr) => (
-              <PrRow key={pr.number} pr={pr} />
+              <PrRow key={pr.url} peers={card.prs} pr={pr} />
             ))}
           </span>
         ),
@@ -372,7 +375,7 @@ function taskFacts(
       value: prs.length ? (
         <span>
           {prs.map((pr) => (
-            <ApprovalLine key={pr.number} pr={pr} detail numbered={prs.length > 1} />
+            <ApprovalLine key={pr.url} pr={pr} detail peers={prs} />
           ))}
         </span>
       ) : undefined,
@@ -711,6 +714,11 @@ function TaskPanelBody(props: {
   const answer = read.kind === "done" ? read.read : null;
   const relayTask = answer?.value ?? null;
   const shown = card ?? relayTask;
+  const linkedPrs = shown?.prs ?? [];
+  const selfChecks =
+    feed.chatFlags?.includes("reviews") && feed.team?.value?.people.length === 1
+      ? linkedPrs.filter((pr) => pr.state === "open" && pr.headSha && reviewPullRequest(pr))
+      : [];
   const boardClaim = shown?.lease;
   const takeoverRevision = JSON.stringify([
     boardClaim?.holder.login,
@@ -844,13 +852,13 @@ function TaskPanelBody(props: {
           owner={feed.chatFlags.includes("promote") ? enrolment?.me?.login : undefined}
         />
       )}
-      {feed.chatFlags?.includes("reviews") &&
-        feed.team?.value?.people.length === 1 &&
-        shown?.prs
-          .filter((pr) => pr.state === "open" && pr.headSha && reviewPullRequest(pr))
-          .map((pr) => (
-            <div key={pr.number} className="px-4 pb-2">
+      {selfChecks.length > 0 && (
+        <div className="space-y-1 px-4 pb-2">
+          <div className="flex flex-wrap gap-2">
+            {selfChecks.map((pr) => (
               <Button
+                key={pr.url}
+                className="h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere"
                 variant="outline"
                 size="sm"
                 disabled={opening}
@@ -879,14 +887,15 @@ function TaskPanelBody(props: {
                   setOpening(false);
                 }}
               >
-                Self-check #{pr.number}
+                Self-check {pullRequestRef(pr, linkedPrs)}
               </Button>
-              <small>
-                {" "}
-                Runs in a fresh thread. A self-check never counts as a second approval.
-              </small>
-            </div>
-          ))}
+            ))}
+          </div>
+          <small className="block text-muted-foreground">
+            Runs in a fresh thread. A self-check never counts as a second approval.
+          </small>
+        </div>
+      )}
       {feed.chatFlags?.includes("task_links") && !notFound && (
         <div className="flex items-center gap-2 px-4 pb-2">
           <Button variant="outline" size="sm" disabled={opening} onClick={() => void discuss()}>
