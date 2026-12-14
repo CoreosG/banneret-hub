@@ -155,6 +155,8 @@ it("shows this chat's own summary as a read-only group, with no Pin, Edit or Del
   expect(screen.getByRole("region", { name: "This chat" }).query()).toBeNull();
   await screen.getByLabelText("Search notes").fill("ship the release");
   await expect.element(screen.getByRole("region", { name: "This chat" })).toBeVisible();
+  await screen.getByRole("radio", { name: "Source chat" }).click();
+  await expect.element(screen.getByText("No matching notes.")).toBeVisible();
   // Without a summary there is no group.
   await using bare = await render(<MemoryPage view={fake()} />);
   expect(bare.getByRole("region", { name: "This chat" }).query()).toBeNull();

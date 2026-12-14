@@ -344,7 +344,12 @@ export function MemoryPage(props: {
   );
   const counts = new Map<string, number>();
   for (const note of settled) counts.set(note.scope, (counts.get(note.scope) ?? 0) + 1);
-  const showChat = !!view.chat && (!query || view.chat.toLowerCase().includes(query.toLowerCase()));
+  const empty = !settled.length && !view.chat;
+  const showChat =
+    groupBy === "layer" &&
+    !layer &&
+    !!view.chat &&
+    (!query || view.chat.toLowerCase().includes(query.toLowerCase()));
   const groups =
     groupBy === "layer"
       ? layers
@@ -387,53 +392,57 @@ export function MemoryPage(props: {
           )}
         </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <input
-          type="search"
-          aria-label="Search notes"
-          placeholder="Search notes"
-          className="min-w-0 flex-1 basis-40 rounded border px-2 py-1"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        {layers.length > 1 && (
-          <select
-            aria-label="Layer"
-            className="rounded border px-2 py-1"
-            value={layer}
-            onChange={(event) => setLayer(event.target.value)}
-          >
-            <option value="">All layers ({settled.length})</option>
-            {layers.map((option) => (
-              <option key={option} value={option}>
-                {groupName(option)} ({counts.get(option) ?? 0})
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+      {!empty && (
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="search"
+            aria-label="Search notes"
+            placeholder="Search notes"
+            className="min-w-0 flex-1 basis-40 rounded border px-2 py-1"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {layers.length > 1 && (
+            <select
+              aria-label="Layer"
+              className="rounded border px-2 py-1"
+              value={layer}
+              onChange={(event) => setLayer(event.target.value)}
+            >
+              <option value="">All layers ({settled.length})</option>
+              {layers.map((option) => (
+                <option key={option} value={option}>
+                  {groupName(option)} ({counts.get(option) ?? 0})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
       {view.error && <p role="alert">{view.off ?? "Could not load notes."}</p>}
       {error && <p role="alert">Could not delete the note. It may have changed.</p>}
-      <div
-        role="radiogroup"
-        aria-label="Group by"
-        className="flex flex-wrap items-center gap-1.5 text-xs"
-      >
-        <span className="text-muted-foreground">Group by</span>
-        {(["layer", "source"] as const).map((by) => (
-          <Button
-            key={by}
-            size="xs"
-            variant={groupBy === by ? "default" : "outline"}
-            role="radio"
-            aria-checked={groupBy === by}
-            onClick={() => setGroupBy(by)}
-          >
-            {by === "layer" ? "Layer" : "Source chat"}
-          </Button>
-        ))}
-      </div>
-      {groupBy === "layer" && !layer && showChat && (
+      {!empty && (
+        <div
+          role="radiogroup"
+          aria-label="Group by"
+          className="flex flex-wrap items-center gap-1.5 text-xs"
+        >
+          <span className="text-muted-foreground">Group by</span>
+          {(["layer", "source"] as const).map((by) => (
+            <Button
+              key={by}
+              size="xs"
+              variant={groupBy === by ? "default" : "outline"}
+              role="radio"
+              aria-checked={groupBy === by}
+              onClick={() => setGroupBy(by)}
+            >
+              {by === "layer" ? "Layer" : "Source chat"}
+            </Button>
+          ))}
+        </div>
+      )}
+      {showChat && (
         <section
           aria-label="This chat"
           data-memory-chat
@@ -478,7 +487,15 @@ export function MemoryPage(props: {
           </ul>
         </section>
       ))}
-      {!shown.length && !showChat && !view.error && <p>No matching notes.</p>}
+      {!shown.length && !showChat && !view.error && (
+        <p className="text-muted-foreground" role="status">
+          {!empty
+            ? "No matching notes."
+            : view.notes.length
+              ? "Confirm proposed notes to see them here."
+              : "No saved notes yet."}
+        </p>
+      )}
       {deleted && (
         <div
           role="status"

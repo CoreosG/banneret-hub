@@ -1648,7 +1648,8 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   const batch = page.getByRole("region", { name: "Memory proposals" });
   await expect.element(batch.getByText(note.text, { exact: true })).toBeVisible();
   expect(page.getByText(note.text, { exact: true }).all()).toHaveLength(1);
-  await batch.getByRole("button", { name: "Confirm all 1" }).click();
+  expect(batch.getByRole("button", { name: /Confirm all/ }).query()).toBeNull();
+  await batch.getByRole("button", { name: "Confirm small-batches" }).click();
   await expect.element(proposal).toBeVisible();
   await expect.element(page.getByText("Memory proposals confirmed", { exact: true })).toBeVisible();
   await first.click();
@@ -1658,7 +1659,7 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   await first.click();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await expect.element(batch.getByText(note.text, { exact: true })).toBeVisible();
-  await batch.getByRole("button", { name: "Confirm all 1" }).click();
+  await batch.getByRole("button", { name: "Confirm small-batches" }).click();
 
   const run = history.runs[1]!;
   await emitThreadEvent(thread.id, {

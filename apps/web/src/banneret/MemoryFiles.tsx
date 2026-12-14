@@ -141,12 +141,30 @@ export function MemoryPageWithFiles({
         lines: [...current.picked],
       });
       setImporting(undefined);
-      const id = toastManager.add(
-        importedNotesToast(imported?.proposed ?? 0, () => {
-          toastManager.close(id);
-          back();
-        }),
-      );
+      if (!imported) {
+        toastManager.add({
+          type: "error",
+          title: "Could not confirm the import",
+          description: "Check the review queue before trying again.",
+        });
+      } else if (!imported.proposed) {
+        toastManager.add({
+          type: "info",
+          title: "No new notes to review",
+          description: "The selected lines were already imported.",
+        });
+      } else {
+        const id = toastManager.add(
+          importedNotesToast(
+            imported.proposed,
+            () => {
+              toastManager.close(id);
+              back();
+            },
+            imported.skipped,
+          ),
+        );
+      }
       view.refresh();
       setRevision((previous) => previous + 1);
     } catch (error) {
