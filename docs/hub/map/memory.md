@@ -353,7 +353,8 @@ one checkbox per box in the existing Memory row and in Settings → Banneret; no
   share one store, so their keys differ. A key held in both the workspace store and Personal is delivered once,
   from the more specific box, and the thread gets one contradiction card (event `layers`). The card keeps the
   Personal note as a local reference (its key and version) and its text is read from the Personal store when the
-  card is shown, only while both boxes are still ticked. Searches and reads of a key follow the same winner. The
+  card is shown, only while both boxes are still ticked. Searches, reads and reminders for matching paths
+  follow the same winner. A queued path reminder checks the choice again before delivery. The
   person settles it with the existing card: their choice is kept per key and overrides the default in every
   thread. The reminder watcher still flags notes it judges to disagree, in orchestrator threads with it on.
 - **Proposals go only to a ticked note box.** `banneret_memory_propose` and `banneret_skills_propose` take `box`

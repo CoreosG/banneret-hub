@@ -68,15 +68,22 @@ interface Clash {
  * Keys held in more than one box, and the box that wins each. Seam: notes with different keys that
  * disagree are the memory models' judgement (docs/hub/map/memory.md#memory-boxes), which this does not make.
  */
-const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Access) {
+const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (
+  access: Access,
+  onlyKey?: string,
+) {
   if (!access.notes || !access.personal) return [] as Clash[];
   const own = new Map(
-    (yield* access.openPersonal((s) => s.liveKeys(), "watcher")).map((n) => [n.key, n.layer]),
+    (yield* access.openPersonal((s) => s.liveKeys(onlyKey), "watcher")).map((n) => [
+      n.key,
+      n.layer,
+    ]),
   );
+  if (!own.size) return [];
   return yield* access.open(
     (s) =>
       s
-        .liveKeys()
+        .liveKeys(onlyKey)
         .filter(({ key }) => own.has(key))
         .map(({ key, layer }) => {
           const layers = [layer, own.get(key)!] as MemoryBox[];
@@ -90,10 +97,23 @@ const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Acce
   );
 });
 
+const losingLayer = ({ winner }: Clash): NoteLayer =>
+  winner === "personal" ? "workspace" : "personal";
+
+/** A path reminder may wait in the queue while the person resolves a conflict. */
+export const losesClash = Effect.fn("BanneretMemory.losesClash")(function* (
+  access: Access,
+  key: string,
+  layer: NoteLayer,
+) {
+  const [clash] = yield* clashes(access, key);
+  return !!clash && losingLayer(clash) === layer;
+});
+
 const indexBudget = 6144;
 
 /** A preview uses exact and cached matches without asking a model or raising a contradiction. */
-const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
+export const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
   access: Access,
   context: ModelNoteScope,
   purpose: "preview" | "delivery",
@@ -102,8 +122,9 @@ const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
   const held = yield* heldByProvider(access, context.thread, context.driver, purpose);
   const workspace = new Set(held.workspace);
   const personal = new Set(held.personal);
-  for (const { winner, key } of clash) (winner === "personal" ? workspace : personal).add(key);
-  return { workspace, personal, clash };
+  const excluded = { workspace, personal, clash };
+  for (const item of clash) excluded[losingLayer(item)].add(item.key);
+  return excluded;
 });
 
 /**

@@ -1331,12 +1331,13 @@ function notes(
       proposalUndo(db, thread, now).restore(confirmationId);
     },
     /** Confirmed notes this view can read: the keys a layer can deliver. */
-    liveKeys() {
+    liveKeys(onlyKey?: string) {
+      const filter = onlyKey === undefined ? "" : "and key=$key";
       return db
         .prepare(
-          `select key,${layer} as layer from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed')`,
+          `select key,${layer} as layer from notes where ${visible} ${filter} and (${trust}) in ('pinned','trusted','confirmed')`,
         )
-        .all(params)
+        .all(onlyKey === undefined ? params : { ...params, key: onlyKey })
         .map((row) => ({
           key: String(row.key),
           layer: String(row.layer) as "project" | "workspace" | "personal",
