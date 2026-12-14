@@ -14,11 +14,18 @@ export function SetupRow(props: {
   readonly id: string;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-x-3 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
-      <label htmlFor={props.id} className="min-w-0 font-medium text-sm">
+    <div className="grid grid-cols-[fit-content(44%)_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
+      <label
+        htmlFor={props.id}
+        className={
+          props.control === null
+            ? "col-span-2 min-w-0 font-medium text-sm"
+            : "min-w-0 font-medium text-sm"
+        }
+      >
         {props.title}
       </label>
-      <div className="flex min-w-0 justify-end">{props.control}</div>
+      {props.control !== null && <div className="flex min-w-0 justify-end">{props.control}</div>}
       {props.hint === undefined ? null : (
         <p className="col-span-2 text-muted-foreground text-xs">{props.hint}</p>
       )}

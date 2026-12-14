@@ -40,6 +40,18 @@ const selectClass = "max-w-full rounded-md border bg-background px-2 py-1 text-s
 const failureMessage = (failure: unknown) =>
   failure instanceof Error ? failure.message : "The settings could not be saved.";
 
+// useChatRead retains its previous result during a refresh. After a successful
+// write, compare edits with the acknowledged value until the new read arrives.
+function useSavedSetting<T>(load: () => Promise<T>, key: string) {
+  const [saved, setSaved] = useState<{ revision: number; value: T }>();
+  const revision = saved?.revision ?? 0;
+  const read = useChatRead(async () => ({ revision, value: await load() }), key + ":" + revision);
+  const value = saved && saved.revision !== read.value?.revision ? saved.value : read.value?.value;
+  const confirm = (next: T) =>
+    setSaved((previous) => ({ revision: (previous?.revision ?? 0) + 1, value: next }));
+  return { value, error: read.error, confirm };
+}
+
 export function MainOrchestratorSettings({
   threadRef,
   scope,
@@ -70,11 +82,10 @@ export function MainOrchestratorSettings({
   const [model, setModel] = useState<ModelSelection | null>(null);
   const [level, setLevel] = useState<ToolLevel | null>(null);
   const [wake, setWake] = useState<Wake | null>(null);
-  const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const levelNow = useChatRead(async () => {
+  const levelNow = useSavedSetting(async () => {
     const result = await runAtomCommand(appAtomRegistry, toolLevelCommands.list, {
       environmentId,
       input: { threadId },
@@ -82,8 +93,8 @@ export function MainOrchestratorSettings({
     return result._tag === "Success"
       ? (result.value.find((row) => row.source === "banneret")?.level ?? "read_write")
       : null;
-  }, `level:${threadId}:${revision}`);
-  const handle = useChatRead(async () => {
+  }, `level:${threadId}`);
+  const handle = useSavedSetting(async () => {
     if (!wakeOffered) return null;
     const value = (await chatRpc.run(scope.target, { kind: "threadChat", thread: threadId })) as {
       wake?: unknown;
@@ -94,7 +105,7 @@ export function MainOrchestratorSettings({
       wake: saved._tag === "Some" ? saved.value : ("owner" as const),
       name: typeof value?.shortName === "string" ? value.shortName : "",
     };
-  }, `wake:${threadId}:${wakeOffered}:${revision}`);
+  }, `wake:${threadId}:${wakeOffered}`);
   const memory = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, memorySetting.read, {
       environmentId,
@@ -123,16 +134,16 @@ export function MainOrchestratorSettings({
         }
         setModel(null);
         setLevel(null);
-        setRevision((n) => n + 1);
+        if (toolLevel) levelNow.confirm(toolLevel);
       }
-      if (wake && handle.value && wake !== handle.value.wake) {
+      if (wakeOffered && wake && handle.value && wake !== handle.value.wake) {
         await chatRpc.run(scope.target, {
           kind: "threadChat",
           thread: threadId,
           settings: { name: handle.value.name, wake },
         });
         setWake(null);
-        setRevision((n) => n + 1);
+        handle.confirm({ ...handle.value, wake });
       }
     } catch (failure) {
       setError(failureMessage(failure));
@@ -219,7 +230,11 @@ export function MainOrchestratorSettings({
           size="xs"
           disabled={
             saving ||
-            !(model || (level && level !== levelNow.value) || (wake && wake !== handle.value?.wake))
+            !(
+              model ||
+              (level && level !== levelNow.value) ||
+              (wakeOffered && wake && handle.value && wake !== handle.value.wake)
+            )
           }
           onClick={() => void save()}
         >
