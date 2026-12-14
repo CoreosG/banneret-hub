@@ -511,6 +511,11 @@ export function makeSetupSync(
     };
   }
 
+  function staleProposal(scope: Scope): never {
+    scope.phase = pending(scope);
+    throw new Error("stale");
+  }
+
   function prepare(scope: Scope, first: boolean) {
     const plan = planSetup(scope.lastScan!, scope.saved.agreed, scope.saved.separate);
     scope.conflicts = plan.conflicts;
@@ -536,10 +541,12 @@ export function makeSetupSync(
     {
       undoOf,
       reviewedSource,
+      proposalRevision,
       kind = "automatic",
     }: {
       undoOf?: string;
       reviewedSource?: Versions;
+      proposalRevision?: string;
       kind?: Preview["kind"];
     } = {},
   ) {
@@ -556,6 +563,7 @@ export function makeSetupSync(
       items: group.map(({ change: { id, provider, approval } }) => ({ id, provider, approval })),
     }));
     const current = reviewedSource || adaptation ? await scan(scope, files) : null;
+    if (adaptation && current?.revision !== proposalRevision) staleProposal(scope);
     const path = `backup-${NodeCrypto.randomUUID()}.json`;
     const store = journal(key);
     const backup: Backup = {
@@ -875,6 +883,19 @@ export function makeSetupSync(
               (item) => item.id === action.id && item.provider === action.provider && item.source,
             );
             if (!scope.saved.enabled || !skip) throw new Error("stale");
+            // The watcher may have scanned a newer file while the old skip is still visible.
+            const source = await scan(scope, files);
+            const plan = planSetup(source, scope.saved.agreed, scope.saved.separate);
+            if (
+              !plan.skips.some(
+                (item) =>
+                  item.id === skip.id &&
+                  item.provider === skip.provider &&
+                  item.source === skip.source,
+              )
+            ) {
+              staleProposal(scope);
+            }
             const translated =
               action.kind === "proposal"
                 ? { proposal: action.proposal }
@@ -886,7 +907,8 @@ export function makeSetupSync(
               );
               break;
             }
-            const result = await scan(scope, files);
+            const result = action.kind === "localAdapter" ? await scan(scope, files) : source;
+            if (result.revision !== source.revision) staleProposal(scope);
             let writes;
             try {
               writes = planProposal(result, action.id, action.provider, translated.proposal);
@@ -1006,6 +1028,7 @@ export function makeSetupSync(
               throw new Error("stale");
             await apply(key, scope, files, writes, {
               kind: batch.preview.kind,
+              proposalRevision: batch.revision,
               ...(candidate ? { undoOf: candidate.path } : {}),
               ...(batch.preview.kind === "proposal" || batch.preview.kind === "undo"
                 ? {}
