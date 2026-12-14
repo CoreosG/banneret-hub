@@ -3285,6 +3285,74 @@ it("keeps the working header in place across worktree setup handoff", () => {
     "user-2",
     "assistant-2",
   ]);
+
+  // Legacy history has messages but no run. A failed script still ends setup
+  // with phase "done", just as a successful script does.
+  for (const status of ["running", "done", "failed"] as const) {
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        userEntry,
+        {
+          ...assistantEntry,
+          message: { ...assistantEntry.message, runId: null, streaming: false },
+        },
+      ],
+      latestRun: null,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      worktreeSetup: {
+        ...asyncSnapshot,
+        startedAt: "2026-01-01T00:00:50Z",
+        endedAt: status === "running" ? null : "2026-01-01T00:01:00Z",
+        phase: status === "running" ? "running" : "done",
+        stages: [{ ...stage("setup-script", "done"), status }, stage("agent", "done")],
+      },
+    });
+    expect(rows.map((row) => row.kind)).toEqual(["message", "message", "worktree-setup"]);
+    expect(rows.at(-1)).toMatchObject({
+      embedded: status !== "running",
+      snapshot: { stages: [{ status }, { id: "agent" }] },
+    });
+  }
+
+  // First turn, setup done with endedAt set, latestRun null, isWorking true:
+  // no history precedes setup, so ordinary first-turn placement is preserved.
+  const firstTurnSettledNoRun = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: null,
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: {
+      ...snapshot,
+      phase: "done",
+      endedAt: "2026-01-01T00:00:11Z",
+      stages: [stage("setup-script", "done"), stage("agent", "done")],
+    },
+  });
+  expect(firstTurnSettledNoRun.map((row) => row.kind)).toEqual([
+    "message",
+    "working",
+    "worktree-setup",
+  ]);
+
+  // A live run with completedAt null and setup ended: the existing latestRun path is unchanged.
+  const liveRunSetupEnded = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: { ...liveTurn, status: "running", completedAt: null },
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:11Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: {
+      ...asyncSnapshot,
+      stages: [stage("setup-script", "done"), stage("agent", "done")],
+    },
+  });
+  expect(liveRunSetupEnded.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
 });
 
 describe("failed turn transcript", () => {

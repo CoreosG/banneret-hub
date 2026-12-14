@@ -2696,11 +2696,22 @@ export function deriveMessagesTimelineRows(
       : -1;
     // A move can start setup after the whole conversation. Keep its progress and any
     // failure below the last reply instead of attaching them to the first prompt.
-    if (
-      input.latestRun?.completedAt &&
-      Date.parse(input.worktreeSetup.startedAt) > Date.parse(input.latestRun.completedAt)
-    ) {
-      nextRows.push(setupRow);
+    // Imported conversations can have replies but no run record. Only a finished
+    // reply counts as history here: the first prompt can precede its own setup.
+    const lastMessage =
+      input.latestRun == null
+        ? input.timelineEntries.findLast((entry) => entry.kind === "message")
+        : undefined;
+    const historyEnd =
+      input.latestRun?.completedAt ??
+      (lastMessage?.message.role === "assistant" && !lastMessage.message.streaming
+        ? lastMessage.createdAt
+        : null);
+    if (historyEnd && Date.parse(input.worktreeSetup.startedAt) > Date.parse(historyEnd)) {
+      // A done setup placed after history is handed off: show only the collapsed summary.
+      nextRows.push(
+        input.worktreeSetup.phase === "done" ? { ...setupRow, embedded: true } : setupRow,
+      );
     } else if (lateTurn > 0) {
       nextRows.splice(userRows[lateTurn + 1]?.index ?? nextRows.length, 0, setupRow);
     } else if (workingRowIndex >= 0) {
