@@ -3,6 +3,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ProjectId,
+  SetupSyncError,
   setupSyncMethod,
   setupSyncThreadPrefix,
   ThreadId,
@@ -11,6 +12,8 @@ import {
   type SetupSyncView,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 
 import {
@@ -60,6 +63,8 @@ const initial: SetupSyncView = {
   canUndo: false,
 };
 
+const isSetupSyncError = Schema.is(SetupSyncError);
+
 export function useSetupSync(
   environmentId: EnvironmentId,
   projectId: ProjectId | null,
@@ -81,7 +86,10 @@ export function useSetupSync(
       },
       { reportFailure: false, reportDefect: false },
     );
-    if (result._tag !== "Success") return null;
+    if (result._tag !== "Success") {
+      const error = Cause.squash(result.cause);
+      return isSetupSyncError(error) && error.reason === "stale" ? ("stale" as const) : null;
+    }
     if (action.kind === "status" && action.includeInstructions)
       setInstructionSkips(result.value.skips.filter(({ id }) => id === "instructions"));
     setView((previous) => ({
