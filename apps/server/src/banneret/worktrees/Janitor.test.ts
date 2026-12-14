@@ -466,6 +466,7 @@ describe("Archive patch and Delete", () => {
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
+        yield* world.command(world.worktree, ["commit", "--allow-empty", "-m", "CI marker"]);
         const before = yield* makeWork(world);
         const head = (yield* world.command(world.worktree, ["rev-parse", "HEAD"])).trim();
         const { archivePath, deletedBranch } = yield* act(world, "archive");
@@ -478,15 +479,16 @@ describe("Archive patch and Delete", () => {
         expect(world.forcedRemovals()).toEqual([]);
 
         const clone = yield* cloneAtBase(world, archivePath!);
-        yield* world.command(clone, ["am", "--keep-cr", archivePath!]);
+        yield* world.command(clone, ["am", "--keep-cr", "--empty=keep", archivePath!]);
         expect(yield* files(world, clone)).toEqual(before);
         expect(
-          (yield* world.command(clone, ["log", "--format=%s", "-4"])).trim().split("\n"),
+          (yield* world.command(clone, ["log", "--format=%s", "-5"])).trim().split("\n"),
         ).toEqual([
           "Uncommitted changes saved by Banneret Hub",
           "Staged changes saved by Banneret Hub",
           "second local commit",
           "first local commit",
+          "CI marker",
         ]);
         expect(yield* world.janitor.needs).toEqual([]);
       }),

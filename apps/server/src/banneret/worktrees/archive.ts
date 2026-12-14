@@ -290,7 +290,11 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
       (yield* run(["write-tree"], replay)) !== stagedTree
     )
       return yield* refuse("The patch would not restore staged changes, so nothing was removed.");
-    yield* run(["apply", "--cached", "--whitespace=nowarn", NodePath.join(mails, mail)], replay);
+    // An empty commit has a mail but no diff. Keep it for git am --empty=keep.
+    yield* run(
+      ["apply", "--cached", "--allow-empty", "--whitespace=nowarn", NodePath.join(mails, mail)],
+      replay,
+    );
   }
   if ((yield* run(["write-tree"], replay)) !== fullTree)
     return yield* refuse("The patch would not restore the files exactly, so nothing was removed.");
