@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, ThreadId, type ScheduledTask } from "@t3tools
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  existingScheduleCopy,
   movedScheduleCount,
   movedThread,
   newlyMoved,
@@ -120,6 +121,29 @@ describe("tasks left behind", () => {
         commandId: before?.commandId,
       });
     }
+  });
+
+  it("finds an edited copy after reload only for its move, thread and project", () => {
+    const destination = {
+      handoffId: "transfer",
+      projectId: ProjectId.make("there"),
+      threadId: moved,
+    };
+    const command = recreatedTask(task("a", old), destination)?.commandId;
+    const saved = {
+      ...task(`scheduled-task:${command}`, moved),
+      projectId: destination.projectId,
+      title: "Edited",
+    };
+    expect(existingScheduleCopy([saved], destination, "a")).toBe(saved);
+    expect(existingScheduleCopy([saved], destination, "b")).toBeUndefined();
+    expect(
+      existingScheduleCopy([saved], { ...destination, handoffId: "other" }, "a"),
+    ).toBeUndefined();
+    expect(existingScheduleCopy([{ ...saved, threadId: old }], destination, "a")).toBeUndefined();
+    expect(
+      existingScheduleCopy([{ ...saved, projectId: ProjectId.make("other") }], destination, "a"),
+    ).toBeUndefined();
   });
 
   it("are made again switched on, sending to the thread where it continues", () => {
