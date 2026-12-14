@@ -422,7 +422,8 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
         const changes = new Map<string, string | undefined>();
         for (const key of new Set([...notes.keys(), ...blobs.keys(), ...base.keys()])) {
           const row = notes.get(key);
-          const local = row ? formatNote({ ...s.read(key), ...s.scopeFor(key) }) : undefined;
+          const stored = row ? s.read(key) : undefined;
+          const local = stored ? formatNote({ ...stored, ...s.scopeFor(key) }) : undefined;
           const remote = blobs.get(key);
           try {
             scan(key);
@@ -438,6 +439,9 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
             issues.add("Review the proposal for " + key + ".");
             continue;
           }
+          // A local proposal is neither a publishable note nor a deletion of a previous copy.
+          // Leave both sides and the baseline alone until the person reviews it.
+          if (stored && stored.confirmedAt === null) continue;
           const l = hash(local),
             r = hash(remote);
           if (l === r) {

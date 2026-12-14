@@ -15,6 +15,9 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
 });
+function confirm(s: NoteStore, key: string) {
+  s.review(key, s.list(true).find((row) => row.key === key)!.version, { kind: "confirm" });
+}
 function setup() {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-memory-test-"));
   dirs.push(dir);
@@ -52,9 +55,10 @@ function setup() {
   a.open((s) =>
     s.propose({ scope: "workspace", key: "style", text: "first", kind: "user", source: "person" }),
   );
+  a.open((s) => confirm(s, "style"));
   return { a, b, url };
 }
-it("pushes personal notes, pulls and keeps two edits for review", async () => {
+it("pushes workspace notes, pulls and keeps two edits for review", async () => {
   const { a, b, url } = setup();
   a.open((s) =>
     s.propose({
@@ -65,6 +69,7 @@ it("pushes personal notes, pulls and keeps two edits for review", async () => {
       source: "person",
     }),
   );
+  a.open((s) => confirm(s, "work"));
   await a.sync();
   expect(
     NodeChildProcess.execFileSync(
@@ -79,7 +84,7 @@ it("pushes personal notes, pulls and keeps two edits for review", async () => {
   expect(b.open((s) => s.read("style").text)).toBe("first");
   a.open((s) =>
     s.review("style", s.list(false).find((n) => n.key === "style")!.version, {
-      kind: "editConfirm",
+      kind: "edit",
       text: "left",
     }),
   );
@@ -96,6 +101,31 @@ it("pushes personal notes, pulls and keeps two edits for review", async () => {
   await a.sync();
   expect(a.open((s) => s.read("style").text)).toBe("chosen");
 });
+it("keeps an unreviewed replacement local without deleting the confirmed copy", async () => {
+  const { a, b, url } = setup();
+  await a.sync();
+  const head = gitOut(url, "rev-parse", "HEAD");
+  a.open((s) => {
+    s.review("style", s.list(false)[0]!.version, { kind: "remove" });
+    s.propose({
+      scope: "workspace",
+      key: "style",
+      text: "pending replacement",
+      kind: "user",
+      source: "person",
+    });
+  });
+  await a.sync();
+  expect(gitOut(url, "rev-parse", "HEAD")).toBe(head);
+  expect(everyObject(url)).not.toContain("pending replacement");
+  await b.sync();
+  expect(b.open((s) => s.read("style").text)).toBe("first");
+  a.open((s) => confirm(s, "style"));
+  await a.sync();
+  await b.sync();
+  expect(b.open((s) => s.read("style").text)).toBe("pending replacement");
+});
+
 it("preserves a remote edit after local deletion", async () => {
   const { a, b } = setup();
   await a.sync();
@@ -142,6 +172,7 @@ it("leaves a flagged secret local while copying other allowed notes", async () =
       text: "ordinary",
       kind: "reference",
     });
+    confirm(s, "safe");
     s.repo.configure(url, true);
   });
   const scan = makeMemoryScan(
@@ -207,6 +238,13 @@ it("syncs Personal notes between the person's own machines through their own rep
       kind: "feedback",
       source: "me",
     });
+  });
+  await a.sync();
+  expect(everyObject(url)).not.toContain("Plain language.");
+  expect(everyObject(url)).not.toContain("note-plain.md");
+  await b.sync();
+  expect(b.own((s) => s.list(false))).toEqual([]);
+  a.own((s) => {
     s.review("plain", s.list(true)[0]!.version, { kind: "confirm" });
   });
   await a.sync();
@@ -220,7 +258,9 @@ it("syncs Personal notes between the person's own machines through their own rep
   // Personal sits in a folder of its own, outside any workspace's.
   expect(files).toEqual(["personal/MEMORY.md", "personal/note-plain.md"]);
   await b.sync();
-  // It arrives on the other machine as a Personal proposal to confirm, and never in a workspace store.
+  // Confirmation is preserved, and neither workspace store contains the note.
+  expect(b.own((s) => s.list(true))).toEqual([]);
+  expect(a.open((s) => s.list(false))).toEqual([]);
   expect(b.own((s) => s.list(false).map((n) => [n.key, n.scope]))).toEqual([["plain", "personal"]]);
   expect(b.open((s) => s.list(false))).toEqual([]);
 });
@@ -300,14 +340,16 @@ it("never gives an encrypted copy's remote any plaintext, and restores it with t
     personalFile,
     "",
     123,
-    (s) =>
+    (s) => {
       s.propose({
         scope: "personal",
         key: "umber-habit",
         text: "teal preference",
         kind: "feedback",
         source: "me",
-      }),
+      });
+      confirm(s, "umber-habit");
+    },
     undefined,
     true,
     undefined,
@@ -326,11 +368,12 @@ it("never gives an encrypted copy's remote any plaintext, and restores it with t
       kind: "project",
       source: "person",
     });
+    confirm(s, "quartz-plan");
   });
   await A.sync();
   a.open((s) =>
     s.review("style", s.list(false).find((n) => n.key === "style")!.version, {
-      kind: "editConfirm",
+      kind: "edit",
       text: "amber second draft",
     }),
   );
