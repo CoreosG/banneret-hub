@@ -8,7 +8,7 @@ import { toastManager } from "../components/ui/toast";
 import { moveThread, planThreadMove } from "./threadMoveStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn(), close: vi.fn() } }));
 
 const ref = { environmentId: "local" as EnvironmentId, threadId: "t1" as ThreadId };
 const target = { projectId: "p1" as ProjectId, label: "Personal · My app" };
@@ -126,3 +126,34 @@ it("a quiet plan turns a failure into a refusal with its reason, and raises no t
   });
   expect(toastManager.add).not.toHaveBeenCalled();
 });
+
+it.each(["move", "copy"] as const)(
+  "only shows progress during a slow %s and clears it on settlement",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const pending = Promise.withResolvers<unknown>();
+      vi.mocked(runAtomCommand).mockReturnValueOnce(pending.promise as never);
+      vi.mocked(toastManager.add).mockReturnValueOnce("active-" + mode);
+      const done = moveThread(ref, target, { plan: { mode, endedRoles: [] } });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(toastManager.add).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(800);
+      expect(toast()).toMatchObject({
+        type: "loading",
+        timeout: 0,
+        title: mode === "move" ? "Moving to Personal · My app…" : "Copying into Personal · My app…",
+      });
+      pending.resolve(
+        mode === "move"
+          ? AsyncResult.success({ threadId: "t1" })
+          : AsyncResult.failure(Cause.fail(new Error("Busy"))),
+      );
+      await done;
+      expect(toastManager.close).toHaveBeenCalledWith("active-" + mode);
+      expect(toast(1)?.type).toBe(mode === "move" ? "success" : "error");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
