@@ -1,9 +1,11 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip";
 import { useQuietThreadShell } from "../state/entities";
 import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { useFeature } from "./featuresStore";
-import { relayKey, useEnrolmentView } from "./enrolmentStore";
+import { useEnrolmentView } from "./enrolmentStore";
+import { parseRoleKey, roleKeyOf } from "./orchestratorSurface/role";
 import { OrchestratorIcon } from "./orchestratorSurface/OrchestratorIcon";
 
 export const isInactiveDesignation = (shell: ReturnType<typeof useQuietThreadShell>) =>
@@ -29,15 +31,9 @@ function useRefreshInactiveDesignation(
 }
 
 export function OrchestratorMarker({ thread }: { thread: ScopedThreadRef }) {
-  const prefix = relayKey({ environmentId: thread.environmentId, relayOrigin: "" });
-  const key = useOrchestrators(
-    (state) =>
-      Object.entries(state.byRelay).find(
-        ([key, state]) =>
-          key.startsWith(prefix) && Object.values(state.projects).includes(thread.threadId),
-      )?.[0],
-  );
-  const origin = key?.slice(prefix.length);
+  const key = useOrchestrators((state) => roleKeyOf(state.byRelay, thread));
+  const role = parseRoleKey(thread.environmentId, key);
+  const origin = role?.relayOrigin;
   const scope = useEnrolmentView(thread.environmentId, origin || null);
   const enabled = useFeature(thread.environmentId, scope?.workspaceId ?? null, "orchestrators");
   const shell = useQuietThreadShell(key && enabled ? thread : null);
@@ -46,17 +42,22 @@ export function OrchestratorMarker({ thread }: { thread: ScopedThreadRef }) {
     thread.environmentId,
     enabled ? origin : undefined,
   );
-  const projectId = useOrchestrators((state) =>
-    key
-      ? (Object.entries(state.byRelay[key]?.projects ?? {}).find(
-          ([, id]) => id === thread.threadId,
-        )?.[0] ?? null)
-      : null,
+  if (!role || !enabled || inactive) return null;
+  const label = role.role === "main" ? "Main orchestrator" : "Project orchestrator";
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            className="mr-1 inline-flex align-middle text-muted-foreground"
+          />
+        }
+      >
+        <OrchestratorIcon project={role.role === "project" ? { id: role.projectId } : undefined} />
+      </TooltipTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
   );
-  return key && enabled && !inactive ? (
-    <small className="ml-1 inline-flex items-center gap-1 text-muted-foreground">
-      <OrchestratorIcon project={{ id: projectId }} />
-      Project orchestrator
-    </small>
-  ) : null;
 }

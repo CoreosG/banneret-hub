@@ -23,6 +23,7 @@ import * as localApi from "../localApi";
 import { readThreadShell, useQuietThreadShell } from "../state/entities";
 import { groupSidebarThreadsByProject } from "../components/Sidebar.logic";
 import { relayKey } from "./enrolmentStore";
+import { OrchestratorMarker } from "./OrchestratorMarker";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { keepEmptyFolder } from "./projectOrchestrators";
@@ -284,4 +285,27 @@ it("leaves a thread that is also the main orchestrator to the main orchestrator'
   await expect
     .element(page.getByRole("list", { name: "Threads" }).getByText("Notes planning"))
     .toBeVisible();
+});
+
+it("marks a linked main in the thread list only on the machine that owns it", async () => {
+  using _clean = cleanUp();
+  designate({ main: orchestrator }, shell(orchestrator, "Notes planning"));
+  await using screen = await mount(
+    <>
+      <OrchestratorMarker thread={{ environmentId, threadId: orchestrator }} />
+      <OrchestratorMarker
+        thread={{ environmentId: EnvironmentId.make("another"), threadId: orchestrator }}
+      />
+    </>,
+  );
+  await expect.element(screen.getByRole("img", { name: "Main orchestrator" })).toBeVisible();
+  await screen.getByRole("img", { name: "Main orchestrator" }).hover();
+  await expect.element(page.getByText("Main orchestrator", { exact: true })).toBeVisible();
+  await act(() =>
+    designate({ projects: { [projectId]: orchestrator } }, shell(orchestrator, "Notes planning")),
+  );
+  await expect.element(screen.getByRole("img", { name: "Project orchestrator" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("img", { name: "Main orchestrator" }))
+    .not.toBeInTheDocument();
 });
