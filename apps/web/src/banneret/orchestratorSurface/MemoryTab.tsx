@@ -87,7 +87,7 @@ export function MemoryTab(props: {
         id="memory-notes"
         title="Notes"
         count={settled.length}
-        summary={layerCounts(settled) || undefined}
+        summary={open("memory-notes") ? undefined : layerCounts(settled) || undefined}
         folded={!open("memory-notes")}
         onToggle={() => props.toggle("memory-notes")}
       >

@@ -93,7 +93,7 @@ export function FunnelLine({
       {note.funnel?.kind === "candidate" && note.funnel.reason && (
         <p>Why it is here: {note.funnel.reason}</p>
       )}
-      <p>
+      <div>
         Saves into <span data-memory-layer={note.scope}>{layerLabel(note.scope)}</span>
         {note.scope === "personal" && ". Applies in all your workspaces."}
         {change && targets.length > 0 && (
@@ -123,7 +123,7 @@ export function FunnelLine({
             </span>
           </details>
         )}
-      </p>
+      </div>
       {failed && (
         <p role="alert">
           It could not be moved. It may have changed, or that layer is not allowed.

@@ -164,7 +164,7 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     if (result._tag !== "Success") throw new Error("Could not save note.");
   };
   const proposals = useMemoryProposalReview(
-    key.split(":").slice(0, 2).join(":"),
+    JSON.stringify([environmentId, threadId]),
     async (request) => {
       const result = await runAtomCommand(appAtomRegistry, confirm, {
         environmentId,

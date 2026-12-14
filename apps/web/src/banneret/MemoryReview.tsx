@@ -489,6 +489,8 @@ export function MemoryNotes({
   const kindSelect = useRef<HTMLSelectElement>(null);
   const [kind, setKind] = useState("");
   const [scope, setScope] = useState("");
+  // The read-only Notes section shares the queue's state but cannot act on its receipts.
+  const confirmations = writable ? proposals.undo : [];
   const [undoError, setUndoError] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const matching = notes.filter(
@@ -567,7 +569,7 @@ export function MemoryNotes({
           onConfirm={proposals.confirm}
         />
       )}
-      {proposals.undo.map((item) => (
+      {confirmations.map((item) => (
         <div
           key={item.id}
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm text-card-foreground"
@@ -576,7 +578,7 @@ export function MemoryNotes({
           <Button
             size="xs"
             variant="outline"
-            disabled={undoing || !writable}
+            disabled={undoing}
             onClick={async () => {
               setUndoing(true);
               setUndoError(false);

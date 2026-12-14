@@ -84,11 +84,13 @@ function serve(person: boolean, dropped: object[] = [], held: object[] = []) {
         ? { main: true, total: 3, proposed: 1, disputed: 0, place: "p", person }
         : tag === "memory.list"
           ? [queued, ...settled]
-          : tag === "memory.dropped"
-            ? dropped
-            : tag === "memory.held"
-              ? held
-              : null,
+          : tag === "memory.confirmProposals"
+            ? { id: "receipt", expiresAt: Date.now() + 5000 }
+            : tag === "memory.dropped"
+              ? dropped
+              : tag === "memory.held"
+                ? held
+                : null,
   }));
 }
 const ref = { environmentId: "machine" as never, threadId: "main" as never };
@@ -104,8 +106,10 @@ it("holds the review queue at the main orchestrator, with a quiet count and the 
   await expect.element(queue.getByText("Change")).toBeVisible();
   // The count beside To review is a plain number, and the tab says nothing pings.
   await expect.element(screen.getByText(/Memory never sends a notification/)).toBeVisible();
-  await expect.element(screen.getByText("Project 1 · Personal 1").first()).toBeVisible();
+  await expect.element(screen.getByText("Project 1 · Personal 1")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Open the Memory page" })).toBeVisible();
+  await screen.rerender(<MemoryTab threadRef={ref} main folded={["memory-notes"]} toggle={noop} />);
+  await expect.element(screen.getByText("Project 1 · Personal 1")).toBeVisible();
 });
 
 it("shows the controls only when the server verified a person", async () => {
@@ -302,4 +306,24 @@ it("reads To review again when memory changes elsewhere or the window comes back
   proposals = [{ ...queued, key: "tabs", text: "Use tabs for indentation." }];
   document.dispatchEvent(new Event("visibilitychange"));
   await expect.element(screen.getByText("Use tabs for indentation.")).toBeVisible();
+});
+
+it("keeps confirmation and Undo in the original review queue", async () => {
+  serve(true);
+  const tab = (id: string) => (
+    <MemoryTab threadRef={{ ...ref, threadId: id as never }} main folded={[]} toggle={noop} />
+  );
+  await using screen = await render(tab("mcp:one"));
+  const confirm = screen.getByRole("button", { name: "Confirm small-prs" });
+  const undo = screen.getByRole("button", { name: "Undo" });
+  await confirm.click();
+  await expect.element(undo).toBeVisible();
+  await screen.rerender(tab("mcp:two"));
+  expect(undo.all()).toHaveLength(0);
+  await expect.element(confirm).toBeVisible();
+  await screen.rerender(tab("mcp:one"));
+  expect(undo.all()).toHaveLength(1);
+  await undo.click();
+  await expect.element(confirm).toBeVisible();
+  expect(undo.all()).toHaveLength(0);
 });
