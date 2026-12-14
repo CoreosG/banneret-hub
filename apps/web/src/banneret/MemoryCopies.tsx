@@ -5,7 +5,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
-import { Children, useId, useState, type ReactNode } from "react";
+import { Children, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import {
@@ -125,24 +125,48 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const view = latest ?? loaded.value;
+  const unlocking = useRef<Action | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a late relay preview if settings unmount while unlocking
+  useEffect(
+    () => () => {
+      unlocking.current = null;
+    },
+    [],
+  );
 
   async function call(action: Action) {
+    if (action.action === "unlock") unlocking.current = action;
     setBusy(true);
     setError(undefined);
     const result = await runAtomCommand(appAtomRegistry, relayCopy, {
       environmentId,
       input: { threadId, ...action } as MemoryRelayCopyInput,
     });
+    if (action.action === "unlock") {
+      // Cancel can win while the relay is still preparing a preview. Release its one-use
+      // step without reopening the dialog or showing an error from the abandoned request.
+      if (unlocking.current !== action) {
+        if (result._tag === "Success" && result.value.pendingId)
+          await runAtomCommand(appAtomRegistry, relayCopy, {
+            environmentId,
+            input: { threadId, action: "cancel", pendingId: result.value.pendingId },
+          });
+        setBusy(false);
+        return undefined;
+      }
+      unlocking.current = null;
+    }
     setBusy(false);
     if (result._tag !== "Success") {
       setError("The relay copy could not be reached. Try again.");
       return undefined;
     }
-    setLatest(result.value);
+    setLatest({ state: result.value.state, status: result.value.status });
     if (result.value.error) setError(result.value.error);
     return result.value;
   }
   const close = () => {
+    unlocking.current = null;
     if (dialog?.kind === "setup") void call({ action: "cancel", pendingId: dialog.pendingId });
     if (dialog?.kind === "restore" && dialog.pendingId)
       void call({ action: "cancel", pendingId: dialog.pendingId });
@@ -303,12 +327,13 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
                 <Button
                   disabled={!dialog.saved || busy}
                   onClick={async () => {
-                    const next = await call({
+                    await call({
                       action: "confirm",
                       pendingId: dialog.pendingId,
                       acknowledged: true,
                     });
-                    if (next && !next.error) setDialog(undefined);
+                    // Confirm consumes the setup step even on refusal. Show the error on the row.
+                    setDialog(undefined);
                   }}
                 >
                   Enable encrypted copy
@@ -354,6 +379,7 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
                         spellCheck={false}
                         autoCapitalize="off"
                         autoCorrect="off"
+                        disabled={busy}
                         rows={3}
                         value={dialog.phrase}
                         onChange={(event) => setDialog({ ...dialog, phrase: event.target.value })}
@@ -376,7 +402,12 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
                     disabled={busy}
                     onClick={async () => {
                       const next = await call({ action: "restore", pendingId: dialog.pendingId! });
-                      if (next && !next.error) setDialog(undefined);
+                      // A submitted preview cannot be reused, even if the restore failed.
+                      setDialog((current) =>
+                        current === dialog && next?.state === "off" && next.error
+                          ? { kind: "restore", phrase: "" }
+                          : undefined,
+                      );
                     }}
                   >
                     Restore notes

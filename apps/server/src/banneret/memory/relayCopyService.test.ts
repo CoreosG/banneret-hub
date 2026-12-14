@@ -113,6 +113,13 @@ it("never stores, logs or sends the recovery phrase through setup, sync and rest
   expect((await b.copy.unlock(Redacted.make("not the phrase"))).error).toBe(
     "This recovery phrase does not open the relay copy.",
   );
+  const cancelled = await b.copy.unlock(Redacted.make(phrase));
+  await b.copy.cancel(cancelled.pendingId!);
+  expect((await b.copy.restore(cancelled.pendingId!)).error).toBe(
+    "This step expired. Start again.",
+  );
+  expect((await b.copy.view()).state).toBe("off");
+  expect(b.notes()).toEqual([]);
   const unlocked = await b.copy.unlock(Redacted.make(phrase));
   expect(unlocked.preview).toEqual({ restore: 1, same: 0, review: 0, upload: 0, unreadable: 0 });
   expect(b.notes()).toEqual([]);

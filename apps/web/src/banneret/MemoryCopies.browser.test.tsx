@@ -153,6 +153,59 @@ it("sets up a relay copy only after the phrase is acknowledged, and keeps no cop
   await expect.element(screen.getByRole("button", { name: "Remove relay copy…" })).toBeVisible();
 });
 
+it.each(["cancel", "unmount"])("releases a late restore preview after %s", async (exit) => {
+  const calls = hub("off");
+  const relay = respond.getMockImplementation()!;
+  const reply = Promise.withResolvers<void>();
+  respond.mockImplementation(async (registry, command, args) => {
+    if (args.input.action === "unlock") await reply.promise;
+    return relay(registry, command, args);
+  });
+  await using screen = await render(<MemoryCopies {...ref} />);
+  const start = screen.getByRole("button", { name: "Restore copy" });
+  await start.click();
+  await screen.getByRole("textbox", { name: "Recovery phrase" }).fill(PHRASE);
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  if (exit === "cancel") await screen.getByRole("button", { name: "Cancel" }).click();
+  else await screen.unmount();
+  reply.resolve();
+  if (exit === "cancel") await expect.element(start).toBeEnabled();
+  await expect
+    .poll(() => calls.at(-1))
+    .toEqual({
+      threadId: ref.threadId,
+      action: "cancel",
+      pendingId: "restore-1",
+    });
+  expect(document.querySelector('[data-testid="restore-preview"]')).toBeNull();
+  expect(calls.some((call) => call.action === "restore")).toBe(false);
+});
+
+it("lets a person unlock again after an expired preview", async () => {
+  const calls = hub("off");
+  const relay = respond.getMockImplementation()!;
+  respond.mockImplementation(async (registry, command, args) =>
+    args.input.action === "restore"
+      ? { _tag: "Success", value: { state: "off", error: "This step expired. Start again." } }
+      : relay(registry, command, args),
+  );
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await screen.getByRole("button", { name: "Restore copy" }).click();
+  const field = screen.getByRole("textbox", { name: "Recovery phrase" });
+  await field.fill(PHRASE);
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  await screen.getByRole("button", { name: "Restore notes" }).click();
+  await expect.element(screen.getByText("This step expired. Start again.")).toBeVisible();
+  await expect.element(field).toHaveValue("");
+  await expect.element(screen.getByRole("button", { name: "Unlock copy" })).toBeDisabled();
+  respond.mockImplementation(relay);
+  await field.fill(PHRASE);
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  await screen.getByRole("button", { name: "Restore notes" }).click();
+  await expect.element(screen.getByRole("button", { name: "Turn off" })).toBeVisible();
+  expect(calls.filter((call) => call.action === "unlock")).toHaveLength(2);
+});
+
 it("restores through a preview and sends the phrase only as a redacted value", async () => {
   const calls = hub("off");
   await using screen = await render(<MemoryCopies {...ref} />);
