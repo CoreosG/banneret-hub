@@ -11,15 +11,10 @@ Approved PRD · 2026-12-01. Partially built.
 
 ## Current behaviour
 
-- Every default is written as an order and carries trust `trusted`, the same word as a note the person
-  confirmed [apps/server/src/banneret/skills/catalog.ts:13-17].
-- All eight are listed wherever the Hub serves skills, even when the tools they need are absent (for example
-  lease tools in a Solo chat) [apps/server/src/banneret/skills/catalog.ts:116].
-- A company can override a default by name but cannot remove one [apps/server/src/banneret/skills/catalog.ts:25-32].
-- `lease-rules` repeats rules the join page states in code, so replacing it changes nothing that binds
-  [apps/server/src/banneret/agents/join.ts:85-102].
-- `start-a-task` starts with routing to a project orchestrator and never covers working in the current thread.
-- No document lists the defaults or says how to replace one.
+The [default skills table](../../banneret/agents.md#default-skills) lists each example and what it needs.
+A Solo chat without a task plugin has no task guides. In a company, withdrawing a default removes it
+from the next catalog read. A replacement with the same name can still supply the procedure.
+The join page keeps the claim protocol and refers to available guides for the rest.
 
 ## Requirements
 
