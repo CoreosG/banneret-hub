@@ -7185,6 +7185,10 @@ components:
       type: object
       required: [skills]
       properties:
+        disabledDefaults:
+          type: array
+          description: Shipped skill names to omit before applying company and local replacements. Defaults to an empty list.
+          items: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'}
         bundleSha:
           type: string
           pattern: '^[0-9a-f]{40}$'

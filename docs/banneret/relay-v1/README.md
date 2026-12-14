@@ -206,6 +206,11 @@ file contents. Shared threads and messages explicitly posted to chat use separat
 
 Admins edit the company's skills in the relay's storage. The set holds no secrets.
 
+- The optional `disabledDefaults` array in `GET /skills` names shipped examples the company removes.
+  A Hub omits these before applying the other layers. A same-name replacement still works. Removing
+  that replacement leaves the example absent until the company clears its name from the array.
+  Missing or empty means all eligible examples are available. Unknown names have no effect. The Hub
+  reads this setting on each catalog request. It leaves the installed files and their hash unchanged.
 - `bundleSha` in `GET /skills` is the first 40 hex characters of the SHA-256 of these UTF-8 bytes: the skills
   ordered by name, each as name, lock (`1` or `0`), text length in bytes and text, every part followed by a
   newline. A Hub recomputes it and installs nothing from a set that does not match.
