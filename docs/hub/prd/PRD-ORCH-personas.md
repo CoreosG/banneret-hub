@@ -25,8 +25,9 @@ Approved PRD · 2026-12-01. Partly built.
 - R2, R17, R23 and R29 are built on the Hub side: company settings approve versions, set model tier, repository
   scope, request rules (added, replaced or removed), buffering and usage display, review proposed memory, and add
   personas from templates. They also edit a persona's name, model list (R4) and whole bundle (R1): instructions,
-  skills, tools and settings. An edited bundle is a new version that waits for approval, and so is a copy of an
-  earlier version that a manager restores. A manager can read an earlier version before restoring it.
+  skills, tools and settings, and, where the duty loop is on, how often it checks and which machines its work runs
+  on. An edited bundle is a new version that waits for approval, and so is a copy of an earlier version that a
+  manager restores. A manager can read an earlier version before restoring it.
 - R26 and R27 are partly built on the Hub side: company settings edit what a persona may delegate and on what
   conditions, and Needs you shows grants to approve.
 - R11 is built: [personal persona sessions](../map/orchestrators.md#personal-persona-sessions).
@@ -101,6 +102,9 @@ Approved PRD · 2026-12-01. Partly built.
 - Agent decision, pending review: `dutyRunsOn` (`shared` or `sandbox`) is matched against the machine the duty is
   held from, instead of the Hub starting a run elsewhere: a booked sandbox needs its owner to pair it within three
   minutes, and a run on another Hub would not have the persona's tool limits. Judging happens anywhere.
+- Agent decision, pending review: company settings show the two duty settings only on a Hub whose own duty loop is
+  on. When a save would repeat an earlier version's content, it also records the time of the save, so a manager can
+  turn a setting back off.
 - Agent decision, pending review: the loop writes only a request's kind, requester and state into the hand-off note,
   so nothing a run wrote leaves the machine before the holder releases it.
 - Agent decision, pending review: each duty request gets a new supervised thread, one at a time per persona, once a
