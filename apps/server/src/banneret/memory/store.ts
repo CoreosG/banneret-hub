@@ -1612,7 +1612,7 @@ function notes(
     },
     pathRules(thread: string, driver: string, paths: readonly string[]) {
       return db
-        .prepare(`select notes.key,substr(text,1,512) as text from notes ${scopes}
+        .prepare(`select notes.key,text from notes ${scopes}
         where ${visible} and globs is not null and (${trust}) in ('pinned','trusted','confirmed')
         and not exists(select 1 from note_path_delivery d where d.thread=$thread and d.key=notes.key)
         order by pinned desc,useCount desc,notes.key`)
@@ -1630,7 +1630,7 @@ function notes(
           `select text from notes join note_path_delivery d on d.key=notes.key where d.thread=?`,
         )
         .all(thread)
-        .reduce((sum, row) => sum + Buffer.byteLength(String(row.text).slice(0, 512)), 0);
+        .reduce((sum, row) => sum + Buffer.byteLength(String(row.text)), 0);
     },
     markPathRule(thread: string, key: string) {
       return (

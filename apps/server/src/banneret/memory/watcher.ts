@@ -385,19 +385,19 @@ export const setupWatcher = Effect.gen(function* () {
               current.providerInstanceId !== access.providerInstanceId
             )
               return null;
-            if (
-              note.scoped &&
-              !store.pathRules(event.threadId, driver!, paths).some(({ key }) => key === note.key)
-            )
-              return null;
+            if (note.scoped) {
+              // Recheck the path, provider, trust and delivery state when the provider asks.
+              const rule = store
+                .pathRules(event.threadId, driver!, paths)
+                .find(({ key }) => key === note.key);
+              return rule
+                ? `Standing rule confirmed by the person (${note.key})\n${rule.text}`
+                : null;
+            }
             const live = store.modelNote(note.key, { thread: event.threadId, driver, paths });
             if (!live || !["confirmed", "pinned", "trusted"].includes(String(live.trust)))
               return null;
-            return note.scoped
-              ? `Standing rule confirmed by the person (${note.key})\n${String(live.text).slice(0, 512)}`
-              : note.text.includes(String(live.text))
-                ? note.text
-                : null;
+            return note.text.includes(String(live.text)) ? note.text : null;
           }, "watcher"),
         ).pipe(
           Effect.map(({ value }) => value),

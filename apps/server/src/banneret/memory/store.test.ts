@@ -100,8 +100,11 @@ it("includes fresh confirmed rules and counts every eligible note left out", () 
 
 it("delivers a scoped note after the first matching path for the selected provider", () => {
   withNotes(fixture(), "app", 1, (store) => {
+    const text =
+      proposal.text + " Keep the existing translations.".repeat(20) + " Except for 日本語.";
     store.propose({
       ...proposal,
+      text,
       pathGlobs: ["apps/web/**"],
       providers: ["codex"],
       file: "apps/web/rules.md",
@@ -112,10 +115,11 @@ it("delivers a scoped note after the first matching path for the selected provid
     );
     expect(store.pathRules("a", "codex", ["apps/server/api.ts"])).toEqual([]);
     expect(store.pathRules("a", "claudeAgent", ["apps/web/ui.ts"])).toEqual([]);
-    expect(store.pathRules("a", "codex", ["apps/web/ui.ts"])).toEqual([
-      { key: "style", text: proposal.text },
-    ]);
+    expect(store.pathRules("a", "codex", ["apps/web/ui.ts"])).toEqual([{ key: "style", text }]);
+    expect(store.pathDeliveredBytes("a")).toBe(0);
     expect(store.markPathRule("a", "style")).toBe(true);
+    expect(store.pathDeliveredBytes("a")).toBe(Buffer.byteLength(text));
+    expect(store.pathDeliveredBytes("b")).toBe(0);
     expect(store.pathRules("a", "codex", ["apps/web/ui.ts"])).toEqual([]);
     expect(store.pathRules("b", "codex", ["apps/web/ui.ts"])).toHaveLength(1);
     expect(store.exportFiles()[0]!.content).toContain("apps/web/rules.md");
