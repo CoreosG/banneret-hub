@@ -116,8 +116,9 @@ function PatchReceipt({
         ) : (
           "To restore, start in a new empty Git repository."
         )}{" "}
-        Run <code className="whitespace-nowrap">git am --keep-cr</code> followed by the patch path
-        in quotes.
+        Run{" "}
+        <code className="inline-block max-w-full break-words">git am --keep-cr --empty=keep</code>{" "}
+        followed by the patch path in quotes.
       </p>
     </div>
   );

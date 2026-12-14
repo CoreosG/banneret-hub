@@ -356,7 +356,7 @@ const receiptLayout = async (at: AtViewport) => {
   await card.getByRole("button", { name: "Archive patch" }).click();
   await expect.element(card.getByText("Saved patch on Ada laptop")).toBeVisible();
   await expect.element(card.getByText("abc123def456")).toBeVisible();
-  await expect.element(card.getByText("git am --keep-cr")).toBeVisible();
+  await expect.element(card.getByText("git am --keep-cr --empty=keep")).toBeVisible();
   await expect.element(card.getByText(ITEM.path)).not.toBeInTheDocument();
   expectClickable(
     card.getByRole("button", { name: "Copy patch path" }).element(),

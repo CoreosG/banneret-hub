@@ -49,15 +49,18 @@ An idle worktree with unsaved work appears in **Needs you**:
 - **Delete**: saves the same patch, removes the worktree, and deletes its branch if the branch was never
   pushed.
 
-Patches are kept until you delete them. The 12 characters after `-on-` in a patch's name are the commit it
-applies to:
+Patches are kept until you delete them. If the filename includes `-on-` followed by a 12-character commit
+ID, start a clean branch at that commit in the original repository. Otherwise the patch includes the
+initial commit. Start in a new empty Git repository in that case.
+
+To restore the commits, including empty commits and files with Windows line endings, run the following
+with the saved patch path.
 
 ```sh
-git checkout --detach <commit>
-git am --keep-cr <patch>
+git am --keep-cr --empty=keep "<patch>"
 ```
 
-`git apply <patch>` restores the files without the commits. If a patch cannot hold everything (submodules,
+To restore just the files, use `git apply --allow-empty "<patch>"`. If a patch cannot hold everything (submodules,
 another repository inside, a merge in progress), nothing is removed.
 
 While either action runs, the worktree is at its path plus `.banneret-removing`, so a program that opens it by
