@@ -111,13 +111,15 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
   const setting = loaded.value?.setting;
   const url = draftUrl ?? setting?.url ?? "";
   const projects = draftProjects ?? setting?.projects ?? false;
+  const changed =
+    setting !== undefined && (url.trim() !== setting.url || projects !== setting.projects);
   const row = loaded.value
     ? gitCopyState(loaded.value.setting.url, loaded.value.encryption)
     : "empty";
   const problem =
     failure ||
     loaded.error ||
-    (loaded.value ? gitCopyProblem(row, loaded.value.encryption.status) : "");
+    (!changed && loaded.value ? gitCopyProblem(row, loaded.value.encryption.status) : "");
 
   /** Holds the row while one step runs, then reads it again. */
   async function step(run: () => Promise<void>) {
@@ -134,6 +136,7 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
 
   const save = (privateConfirmed: boolean) =>
     step(async () => {
+      if (privateConfirmed) setDialog(undefined);
       const address = url.trim();
       const result = await runAtomCommand(appAtomRegistry, saveSetting, {
         environmentId,
@@ -146,9 +149,9 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
       });
       if (result._tag !== "Success") throw refusal(result);
       if (result.value === MEMORY_REMOTE_UNCONFIRMED) return setDialog({ kind: "private" });
-      setDialog(undefined);
-      // The Hub answers a refusal in words and keeps the old address.
-      if ((await read()).url !== address) return setFailure(result.value);
+      // A refused change can keep the same address and leave project notes unchanged.
+      const saved = await read();
+      if (saved.url !== address || saved.projects !== projects) return setFailure(result.value);
       setUrl(undefined);
       setProjects(undefined);
       // At once, so the row says whether this repository is already encrypted.
@@ -181,8 +184,20 @@ export function MemoryGitCopy({ environmentId, threadId }: ScopedThreadRef) {
           upToDate={loaded.value !== undefined && !problem}
           projectNotes={setting?.enterprise === true}
           includeProjects={projects}
-          onAddressChange={setUrl}
-          onIncludeProjectsChange={setProjects}
+          changed={changed}
+          onDiscard={() => {
+            setUrl(undefined);
+            setProjects(undefined);
+            setFailure("");
+          }}
+          onAddressChange={(value) => {
+            setFailure("");
+            setUrl(value);
+          }}
+          onIncludeProjectsChange={(value) => {
+            setFailure("");
+            setProjects(value);
+          }}
           onSave={() => void save(false)}
           onEncrypt={() => void newPhrase(false)}
           onChangePhrase={() => void newPhrase(true)}

@@ -47,6 +47,8 @@ function Layer({ state }: { readonly state: string }) {
       <Inject anchor={gitRow} place="replace">
         <GitCopyRow
           state={row}
+          changed={false}
+          onDiscard={noop}
           address={row === "empty" ? "" : ADDRESS}
           upToDate
           projectNotes

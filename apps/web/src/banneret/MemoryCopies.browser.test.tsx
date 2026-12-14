@@ -85,6 +85,11 @@ function gitHub(refuse?: string) {
   const relay = respond.getMockImplementation()!;
   const saved: string[] = [];
   respond.mockImplementation(async (registry, command, args) => {
+    if (command.tag === "memory.repoSetting" && saved.length)
+      return {
+        _tag: "Success",
+        value: { url: saved[0], projects: false, enterprise: true, status: "" },
+      };
     if (command.tag !== "memory.setRepo") return relay(registry, command, args);
     if (refuse)
       return {
@@ -107,6 +112,8 @@ it("asks whether a repository it cannot check is private, then saves it", async 
   await screen.getByRole("button", { name: "Save" }).click();
   await screen.getByRole("button", { name: "Yes, it's private" }).click();
   await expect.poll(() => saved).toEqual([ADDRESS]);
+  await expect.element(screen.getByText("Unencrypted", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Discard changes" }).query()).toBeNull();
 });
 
 it("shows the Hub's reason when it refuses to save the repository", async () => {
@@ -283,3 +290,47 @@ forEachViewport(
   },
   [{ id: "1920x1080", width: 1920, height: 1080, deviceScaleFactor: 1 }],
 );
+
+function savedGitCopy() {
+  hub("unavailable");
+  const relay = respond.getMockImplementation()!;
+  respond.mockImplementation(async (registry, command, args) => {
+    if (command.tag === "memory.repoSetting")
+      return {
+        _tag: "Success",
+        value: { url: ADDRESS, projects: false, enterprise: true, status: "" },
+      };
+    if (command.tag === "memory.gitCopyKey")
+      return { _tag: "Success", value: { state: "on", status: "" } };
+    if (command.tag === "memory.setRepo")
+      return { _tag: "Success", value: "Git copy is disabled for this workspace." };
+    return relay(registry, command, args);
+  });
+}
+
+it("keeps saved Git copy actions away from an edited address until reverted", async () => {
+  savedGitCopy();
+  await using screen = await render(<MemoryCopies {...ref} />);
+  const address = screen.getByRole("textbox", { name: "Repository address" });
+  const change = screen.getByRole("button", { name: "Change phrase…" });
+  await expect.element(change).toBeVisible();
+  await address.fill("");
+  await expect.element(screen.getByText(/Save to stop copying/)).toBeVisible();
+  await address.fill("https://git.example/other.git");
+  expect(change.query()).toBeNull();
+  expect(screen.getByText("Encrypted", { exact: true }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Discard changes" }).click();
+  await expect.element(address).toHaveValue(ADDRESS);
+  await expect.element(change).toBeVisible();
+});
+
+it("shows a refused project notes change even when the address matches", async () => {
+  savedGitCopy();
+  await using screen = await render(<MemoryCopies {...ref} />);
+  const toggle = screen.getByRole("switch", { name: "Include project notes" });
+  await expect.element(screen.getByRole("button", { name: "Change phrase…" })).toBeVisible();
+  await toggle.click();
+  await screen.getByRole("button", { name: "Save" }).click();
+  await expect.element(screen.getByText("Git copy is disabled for this workspace.")).toBeVisible();
+  expect(respond.mock.calls.some(([, command]) => command.tag === "memory.sync")).toBe(false);
+});

@@ -44,6 +44,8 @@ export type GitCopyState =
 export function GitCopyRow({
   state,
   address,
+  changed,
+  onDiscard,
   upToDate,
   projectNotes,
   includeProjects,
@@ -59,6 +61,8 @@ export function GitCopyRow({
 }: {
   readonly state: GitCopyState;
   readonly address: string;
+  readonly changed: boolean;
+  readonly onDiscard: () => void;
   /** The last sync of an encrypted copy worked. */
   readonly upToDate: boolean;
   /** A company workspace chooses whether project notes are copied. */
@@ -148,14 +152,19 @@ export function GitCopyRow({
       actions: button("Update Banneret Hub", onUpdate),
     },
   };
+  const draft = !address.trim()
+    ? "Save to stop copying. The saved settings still apply until then."
+    : state === "empty" || state === "plain"
+      ? "Unsaved changes. Saving can copy notes as plain text."
+      : "Unsaved changes. The saved settings still apply.";
   return (
     <div className="grid min-w-0 gap-2 px-3 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-56">
           <h4 className="font-medium text-sm">Private Git repository</h4>
-          <p className="text-muted-foreground text-xs">{row[state].text}</p>
+          <p className="text-muted-foreground text-xs">{changed ? draft : row[state].text}</p>
         </div>
-        {row[state].actions ? (
+        {!changed && row[state].actions ? (
           <div className="flex flex-wrap gap-2">{row[state].actions}</div>
         ) : null}
       </div>
@@ -177,7 +186,9 @@ export function GitCopyRow({
         <Button size="sm" variant="outline" onClick={onSave}>
           Save
         </Button>
-        {state === "empty" ? null : (
+        {changed ? (
+          button("Discard changes", onDiscard)
+        ) : state === "empty" ? null : (
           <span className="text-muted-foreground text-xs">
             Clear the address and save to stop copying.
           </span>
