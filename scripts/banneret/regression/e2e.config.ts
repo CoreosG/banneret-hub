@@ -2,7 +2,9 @@
 // the real dev stack (server, HTTP/WS, Vite, Chromium) on a fresh T3 home. It reuses the upstream
 // scenario web target and its `t3` fixture, and leaves out the iOS target.
 // Run from scripts/: `E2E_TELEMETRY_DISABLED=1 e2e run --config banneret/regression/e2e.config.ts`.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { E2EConfig } from "e2e";
+import * as Effect from "effect/Effect";
 
 import upstream, { T3_HOME } from "../../e2e.config.ts";
 import { HUB_HOME } from "./hub.ts";
@@ -23,7 +25,12 @@ export default {
         ...web.app,
         command: {
           ...command,
-          args: command.args.map((arg) => (arg === T3_HOME ? HUB_HOME : arg)),
+          args: [
+            ...(Effect.runSync(HostProcess.isWindows)
+              ? ["--import", new URL("./windows-job.mjs", import.meta.url).href]
+              : []),
+            ...command.args.map((arg) => (arg === T3_HOME ? HUB_HOME : arg)),
+          ],
           log: ".e2e/app.log",
         },
       },
