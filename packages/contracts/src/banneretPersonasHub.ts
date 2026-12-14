@@ -207,6 +207,8 @@ export const PersonaHubBundle = Schema.Struct({
   tools: Schema.Array(PersonaHubTool),
   /** Its settings as JSON text; empty when it has none. */
   settings: Schema.String,
+  /** What this version may delegate; nothing listed means it grants nothing. */
+  delegations: Schema.Array(PersonaHubDelegation),
 });
 export type PersonaHubBundle = typeof PersonaHubBundle.Type;
 const proposal = Schema.Struct({ id, text: Schema.String, proposedBy: person });
@@ -228,13 +230,17 @@ export const PersonaHubSettings = Schema.Struct({
   minimumTier: Schema.NullOr(Schema.Int),
   repositories: Schema.Array(Schema.String),
   rules: Schema.Array(PersonaHubRule),
-  /** What the persona may delegate; nothing listed means it grants nothing. */
-  delegations: Schema.Array(PersonaHubDelegation),
   bufferWhileHeld: Schema.Boolean,
   showUsage: Schema.Boolean,
   approvedVersion: Schema.NullOr(Schema.Int),
   /** A newer version than the approved one, waiting for review. */
-  pending: Schema.NullOr(bundleRef),
+  pending: Schema.NullOr(
+    Schema.Struct({
+      ...bundleRef.fields,
+      /** Approving it changes what the persona may delegate. */
+      changesDelegations: Schema.Boolean,
+    }),
+  ),
   /** What the newest version holds: the one a manager would approve. */
   bundle: Schema.NullOr(PersonaHubBundle),
   /** Every version before the newest one, newest first. */
@@ -259,8 +265,6 @@ export const PersonaHubSettingsChange = Schema.Struct({
   removeRule: Schema.optionalKey(
     Schema.Struct({ requestType: PersonaHubRule.fields.requestType, role: id }),
   ),
-  /** Replaces everything the persona may delegate. */
-  delegations: Schema.optionalKey(Schema.Array(PersonaHubDelegation).check(Schema.isMaxLength(50))),
   bufferWhileHeld: Schema.optionalKey(Schema.Boolean),
   showUsage: Schema.optionalKey(Schema.Boolean),
 });
@@ -336,6 +340,16 @@ export const PersonaHubAction = Schema.Union([
     ).check(Schema.isMaxLength(50)),
     tools: Schema.Array(PersonaHubTool).check(Schema.isMaxLength(200)),
     settings: Schema.String.check(Schema.isMaxLength(100_000)),
+  }),
+  /**
+   * Stores a new version that differs from `baseHash` only in everything the persona may
+   * delegate. It waits for approval like any other.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("saveDelegations"),
+    ...on,
+    baseHash: id,
+    delegations: Schema.Array(PersonaHubDelegation).check(Schema.isMaxLength(50)),
   }),
   /** One version's content, to read before restoring it. */
   Schema.Struct({ kind: Schema.Literal("bundleVersion"), ...on, bundleHash: id }),

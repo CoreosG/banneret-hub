@@ -39,16 +39,18 @@ export const PersonaCapability = Schema.Struct({
   /** The relay takes `tool_used` with `callId` and `calledAt`, also after its session ended. */
   lateToolCalls: Schema.optionalKey(Schema.Boolean),
 });
+const condition = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
+  Schema.Struct({ kind: Schema.Literal("requester_role"), role: id }),
+]).annotate({ identifier: "PersonaGrantCondition" });
 export const PersonaBundle = Schema.Struct({
   instructions: text,
   skills: Schema.Array(Schema.Struct({ name: text, text })),
   tools: Schema.Array(tool),
   settings: Schema.Record(Schema.String, Schema.Json),
+  /** The permissions the persona may grant, each with its conditions. Absent means none. */
+  delegatePermissions: Schema.optionalKey(Schema.Record(text, Schema.Array(condition))),
 }).annotate({ identifier: "PersonaBundle" });
-const condition = Schema.Union([
-  Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
-  Schema.Struct({ kind: Schema.Literal("requester_role"), role: id }),
-]).annotate({ identifier: "PersonaGrantCondition" });
 const usagePercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 export const PersonaConfig = Schema.Struct({
   name: text,
@@ -64,7 +66,6 @@ export const PersonaConfig = Schema.Struct({
   ),
   bufferWhileHeld: Schema.Boolean,
   showUsage: Schema.Boolean,
-  delegatePermissions: Schema.Record(text, Schema.Array(condition)),
 }).annotate({ identifier: "PersonaConfig" });
 const identity = Schema.Struct({ provider: text, id: text });
 const holder = Schema.Struct({

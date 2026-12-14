@@ -156,6 +156,10 @@ const bundleView = ({ bundleHash, bundle }: Extract<PersonaResult, { op: "bundle
   skills: bundle.skills,
   tools: bundle.tools,
   settings: settingsText(bundle.settings),
+  delegations: Object.entries(bundle.delegatePermissions ?? {}).map(([permission, conditions]) => ({
+    permission,
+    conditions,
+  })),
 });
 
 const decodeResult = Schema.decodeUnknownOption(PersonaResult);
@@ -312,6 +316,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
           : Effect.fail(refused({ kind: "unavailable" }));
       }),
     );
+  const readBundle = (personaId: string, bundleHash: string) =>
+    send(personaId, { op: "read_bundle", bundleHash }, "bundle_content");
   const proofOf = (personaId: string): Effect.Effect<Session, Refused> => {
     const session = sessions.get(personaId);
     return session ? Effect.succeed(session) : Effect.fail(refused({ kind: "notHolding" }));
@@ -629,13 +635,11 @@ export function makePersonaDesk(relay: PersonaRelay) {
     );
     const newest = versions.items.at(-1);
     const approved = versions.items.find(({ bundleHash }) => bundleHash === entry.approvedHash);
-    const content = newest
-      ? yield* send(
-          personaId,
-          { op: "read_bundle", bundleHash: newest.bundleHash },
-          "bundle_content",
-        )
-      : null;
+    const content = newest ? yield* readBundle(personaId, newest.bundleHash) : null;
+    const waiting = newest && newest.version > (approved?.version ?? 0) ? newest : null;
+    // What is delegated now, to say whether approving the waiting version would change it.
+    const inForce =
+      waiting && approved ? yield* readBundle(personaId, approved.bundleHash) : undefined;
     return {
       kind: "settings",
       settings: {
@@ -645,17 +649,18 @@ export function makePersonaDesk(relay: PersonaRelay) {
         minimumTier: config.minimumTier ?? null,
         repositories: config.repositories,
         rules: config.requestPolicies,
-        delegations: Object.entries(config.delegatePermissions).map(([permission, conditions]) => ({
-          permission,
-          conditions,
-        })),
         bufferWhileHeld: config.bufferWhileHeld,
         showUsage: config.showUsage,
         approvedVersion: approved?.version ?? null,
-        pending:
-          newest && newest.version > (approved?.version ?? 0)
-            ? { bundleHash: newest.bundleHash, version: newest.version }
-            : null,
+        pending: waiting
+          ? {
+              bundleHash: waiting.bundleHash,
+              version: waiting.version,
+              changesDelegations:
+                canonicalJson(content?.bundle.delegatePermissions ?? {}) !==
+                canonicalJson(inForce?.bundle.delegatePermissions ?? {}),
+            }
+          : null,
         bundle: content && bundleView(content),
         earlierVersions: versions.items
           .slice(0, -1)
@@ -712,14 +717,6 @@ export function makePersonaDesk(relay: PersonaRelay) {
           ...(tier !== undefined && tier !== null && { minimumTier: tier }),
           repositories: change.repositories ?? config.repositories,
           requestPolicies: rule ? [...kept, rule] : kept,
-          delegatePermissions: change.delegations
-            ? Object.fromEntries(
-                change.delegations.map(({ permission, conditions }) => [
-                  permission.trim(),
-                  conditions,
-                ]),
-              )
-            : config.delegatePermissions,
           bufferWhileHeld: change.bufferWhileHeld ?? config.bufferWhileHeld,
           showUsage: change.showUsage ?? config.showUsage,
         },
@@ -730,28 +727,52 @@ export function makePersonaDesk(relay: PersonaRelay) {
     return yield* settings(personaId);
   });
 
-  /** A new version of the bundle as edited. Nobody runs it until a manager approves it. */
+  /**
+   * Stores the newest version with one change. Nobody runs it until a manager approves it.
+   * `duplicate` is the earlier version that already has this content, which the relay stores no
+   * second time.
+   */
+  const putVersion = Effect.fn("BanneretPersonas.putVersion")(function* (
+    personaId: string,
+    baseHash: string,
+    edit: (base: typeof PersonaBundle.Type) => typeof PersonaBundle.Type,
+  ) {
+    const versions = yield* send(personaId, { op: "bundles" }, "bundles");
+    if (versions.items.at(-1)?.bundleHash !== baseHash) return yield* refused({ kind: "changed" });
+    const { bundle: base } = yield* readBundle(personaId, baseHash);
+    const stored = yield* send(
+      personaId,
+      { op: "put_bundle", bundle: edit(base) },
+      "bundle",
+      typed,
+    );
+    const earlier = versions.items.some(({ bundleHash }) => bundleHash === stored.bundleHash);
+    return {
+      duplicate: earlier && stored.bundleHash !== baseHash ? stored.bundleHash : null,
+    };
+  });
+
+  /** The bundle as edited. What it may delegate stays as it was. */
   const saveBundle = Effect.fn("BanneretPersonas.saveBundle")(function* (
     personaId: string,
     edit: Extract<PersonaHubAction, { kind: "saveBundle" }>,
   ) {
-    const versions = yield* send(personaId, { op: "bundles" }, "bundles");
-    const newest = versions.items.at(-1);
-    if (newest?.bundleHash !== edit.baseHash) return yield* refused({ kind: "changed" });
     // Nothing typed means no settings.
     const parsed = decodeBundleSettings(edit.settings.trim() || "{}");
     if (Option.isNone(parsed)) return yield* refused({ kind: "invalid" });
     const { instructions, skills, tools } = edit;
-    const stored = yield* send(
+    const { duplicate } = yield* putVersion(
       personaId,
-      { op: "put_bundle", bundle: { instructions, skills, tools, settings: parsed.value } },
-      "bundle",
-      typed,
+      edit.baseHash,
+      ({ delegatePermissions }) => ({
+        instructions,
+        skills,
+        tools,
+        settings: parsed.value,
+        ...(delegatePermissions && { delegatePermissions }),
+      }),
     );
-    // The relay adds no version for content it already has, so the newest would not be this one.
-    const earlier = versions.items.some(({ bundleHash }) => bundleHash === stored.bundleHash);
-    if (earlier && stored.bundleHash !== edit.baseHash)
-      return yield* refused({ kind: "duplicate" });
+    if (duplicate !== null) return yield* refused({ kind: "duplicate" });
     return yield* settings(personaId);
   });
 
@@ -768,7 +789,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const newest = items.at(-1);
     const from = items.find((item) => item.bundleHash === bundleHash);
     if (!newest || !from || from === newest) return yield* refused({ kind: "invalid" });
-    const { bundle } = yield* send(personaId, { op: "read_bundle", bundleHash }, "bundle_content");
+    const { bundle } = yield* readBundle(personaId, bundleHash);
     const settingsAsRestored = {
       ...bundle.settings,
       restoredFromVersion: from.version,
@@ -781,6 +802,33 @@ export function makePersonaDesk(relay: PersonaRelay) {
       typed,
     );
     return yield* settings(personaId);
+  });
+
+  /** The bundle with everything it may delegate replaced. */
+  const saveDelegations = Effect.fn("BanneretPersonas.saveDelegations")(function* (
+    personaId: string,
+    edit: Extract<PersonaHubAction, { kind: "saveDelegations" }>,
+  ) {
+    const { duplicate } = yield* putVersion(
+      personaId,
+      edit.baseHash,
+      ({ delegatePermissions: _, ...rest }) =>
+        // No delegations is no field, so the content matches a bundle that never had any.
+        edit.delegations.length === 0
+          ? rest
+          : {
+              ...rest,
+              delegatePermissions: Object.fromEntries(
+                edit.delegations.map(({ permission, conditions }) => [
+                  permission.trim(),
+                  conditions,
+                ]),
+              ),
+            },
+    );
+    // Taking a permission away often gives an earlier version's content. That must still make a
+    // version to approve, so it is restored.
+    return yield* duplicate === null ? settings(personaId) : restoreBundle(personaId, duplicate);
   });
 
   /**
@@ -803,7 +851,6 @@ export function makePersonaDesk(relay: PersonaRelay) {
           requestPolicies: [],
           bufferWhileHeld: false,
           showUsage: false,
-          delegatePermissions: {},
         },
       },
       "configured",
@@ -1146,12 +1193,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
         return lockFor("config:" + action.personaId).withPermits(1)(
           saveBundle(action.personaId, action),
         );
+      case "saveDelegations":
+        return lockFor("config:" + action.personaId).withPermits(1)(
+          saveDelegations(action.personaId, action),
+        );
       case "bundleVersion":
-        return send(
-          action.personaId,
-          { op: "read_bundle", bundleHash: action.bundleHash },
-          "bundle_content",
-        ).pipe(
+        return readBundle(action.personaId, action.bundleHash).pipe(
           Effect.map((content): PersonaHubResult => ({
             kind: "bundleVersion",
             bundle: bundleView(content),
