@@ -123,9 +123,11 @@ workspace whose tasks are not off, or a Solo workspace with a tasks plugin, with
 and needs are in the [default skills table](../../banneret/agents.md#default-skills). A company replaces one by
 shipping a skill of the same name.
 
-When a skill of the workspace's own replaces `take-a-task`, the join page keeps only how leases work (tool
-names, take before editing, release reasons, data rule) and tells the agent to read that skill. With the
-default, or when the catalog cannot be read, the page states its rules as before
+With a readable company catalog, the join page keeps claim requirements and refers to the effective
+`take-a-task` and `release-a-task` skills when their tools are offered. It also names available workspace,
+authoring and memory guides. Unavailable catalogs fall back to built-in task advice. A company can select
+locked [answer guides](../../banneret/agents.md#default-skills) separately for reviews and questions
+[apps/server/src/banneret/chat/AnswerGuidance.ts],
 [apps/server/src/banneret/agents/join.ts], [apps/server/src/banneret/agents/mcp.ts].
 
 ### Instructions today

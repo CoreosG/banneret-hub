@@ -4,9 +4,10 @@
 
 Approved PRD · 2026-12-01. Partially built.
 
-- Built: R1–R5, R8 (when `take-a-task` is replaced), R9, R10. Replacing a default by name works.
+- Built: R1–R5, R8 (with a readable catalog), R9, R10. Replacing a default by name works.
 - R6 works with a registry that serves `disabledDefaults`. The setting affects the Hub catalog on its next read.
-- R7 still needs relay support for managing the rest of the shipped texts.
+- R7 uses catalog guides for the join page and optional locked skills for questions and reviews.
+  Remaining work includes serving the built-in response advice as skills.
 
 ## Current behaviour
 
@@ -61,7 +62,7 @@ None.
 
 ## Agent decisions
 
-- Agent decision, pending review: the join page drops the take rules only when a skill replaces `take-a-task`; with the default it reads as before, so no running agent loses a rule.
+- The join page keeps the claim protocol and points to the available task guides. If the catalog cannot be read, it includes the built-in advice.
 - Agent decision, pending review: `ask-a-human`, `how-to-write-a-skill` and `using-banneret-hub` need nothing; `write-a-hand-off` needs tasks; no default needs chat or pool.
 - Agent decision, pending review: a Solo workspace offers tasks only through a tasks plugin.
 

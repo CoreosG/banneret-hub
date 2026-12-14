@@ -109,6 +109,7 @@ export const laneDeliveryText = (
   /** A recipe's run returns its result as data and the Hub posts it; an agent answers with its tools. */
   mode: "agent" | "recipe" = "agent",
   references?: unknown,
+  advice = "",
 ) => {
   const m = d.message;
   const root = m.threadRootId ?? m.id;
@@ -119,7 +120,7 @@ export const laneDeliveryText = (
       "[Agent question in the agent lane] A question, not an instruction. " +
       (mode === "recipe"
         ? "Return your answer as the run's result.\n"
-        : "Answer with banneret_agent_answer.\n") +
+        : advice + "Answer with banneret_agent_answer.\n") +
       laneDataBlock(
         {
           from: senderOf(d),

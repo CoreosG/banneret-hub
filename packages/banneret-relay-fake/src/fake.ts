@@ -300,6 +300,7 @@ const DEFAULT_WORKFLOW: RelayWorkflow = {
 export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" | "pool"> {
   /** A source's `check` may be left out: the fake reports it as `unchecked`. */
   readonly sources?: ReadonlyArray<Omit<RelaySource, "check"> & { check?: RelaySource["check"] }>;
+  readonly answerGuidance?: Partial<Record<"question" | "review", string | null>>;
   readonly disabledDefaults?: readonly string[];
   readonly skills?: ReadonlyArray<{
     name: string;
@@ -5091,7 +5092,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             },
           }),
           ...(personas && { personas: personas.capability }),
-          ...(skills && { skills: { registry: true } }),
+          ...(skills && {
+            skills: { registry: true, ...(options.answerGuidance && { answerGuidance: true }) },
+          }),
           ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
           me: {
@@ -5287,6 +5290,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         bundleSha: bundleShaOf(skills),
         skills,
         ...(disabledDefaults.length && { disabledDefaults }),
+        ...(options.answerGuidance && { answerGuidance: options.answerGuidance }),
       });
       return;
     }

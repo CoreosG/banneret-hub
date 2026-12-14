@@ -206,6 +206,14 @@ file contents. Shared threads and messages explicitly posted to chat use separat
 
 Admins edit the company's skills in the relay's storage. The set holds no secrets.
 
+- A company can publish `skills.answerGuidance: true` alongside `skills.registry: true` in enrolled
+  capabilities when it owns skills. The optional `answerGuidance` object in `GET /skills` then selects
+  guidance for `question` and `review` turns independently. For example,
+  `{"question":null,"review":"review-style"}` omits optional question advice and uses the body of
+  the locked company skill `review-style` for reviews. The name must identify one locked entry in
+  that response. Missing settings, unavailable catalogs and invalid references use shipped advice.
+  Guidance concerns the response only. The owner's brief, tool limits, read-only review, verdict and
+  human posting requirements still apply. A recipe run uses its own instructions.
 - The optional `disabledDefaults` array in `GET /skills` names shipped examples the company removes.
   A Hub omits these before applying the other layers. A same-name replacement still works. Removing
   that replacement leaves the example absent until the company clears its name from the array.
