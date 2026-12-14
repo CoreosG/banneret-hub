@@ -55,7 +55,7 @@ const storeRules =
       return [
         {
           key,
-          text: String(note.text).slice(0, 512),
+          text: String(note.text),
           kind,
           layer,
           standing: layer === "personal" && (kind === "user" || kind === "feedback"),

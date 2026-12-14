@@ -1,6 +1,8 @@
 // Banneret Hub: what `memory.chatFollows` answered, in the server's order: the instruction files,
 // the checks on them, the Hub's memory rules, then the company's rules.
 import type { ChatFollows } from "@t3tools/contracts";
+import { useId, useState } from "react";
+import { Button } from "../components/ui/button";
 import {
   boxList,
   checkTitle,
@@ -10,6 +12,35 @@ import {
   providerMemoryLine,
   unknownLevelsLine,
 } from "./chatFollows.logic";
+
+function RuleText({ text }: { readonly text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const preview = Array.from(text).slice(0, 220).join("");
+  const long = preview.length < text.length;
+  const space = preview.lastIndexOf(" ");
+  const excerpt = space > 160 ? preview.slice(0, space) : preview;
+  return (
+    <>
+      <span id={id} className="block whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {long && !expanded ? excerpt.trimEnd() + "…" : text}
+      </span>
+      {long ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="-ml-1"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "Show less" : "Show full rule"}
+        </Button>
+      ) : null}
+    </>
+  );
+}
 
 export function ChatFollowsList({ follows }: { readonly follows: ChatFollows }) {
   const { provider, files, checks, memory, company } = follows;
@@ -71,7 +102,7 @@ export function ChatFollowsList({ follows }: { readonly follows: ChatFollows }) 
           <ol className="grid gap-1.5">
             {memory.rules.map((rule) => (
               <li key={`${rule.layer}:${rule.key}`}>
-                <span className="whitespace-pre-wrap break-words">{rule.text}</span>
+                <RuleText text={rule.text} />
                 <span className="block text-muted-foreground text-xs">
                   {boxList([rule.layer])}
                   {rule.standing ? " · Standing rule" : ""}

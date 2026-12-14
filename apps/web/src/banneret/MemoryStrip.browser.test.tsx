@@ -1,7 +1,7 @@
 import { type ChatFollows, EnvironmentId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import { formatBytes } from "../lib/formatBytes";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { setMemoryPanel } from "./chat/memoryPanel";
 import { useMemoryAvailability, memoryThreadKey } from "./memoryCommand";
@@ -457,6 +457,45 @@ it("says so when what the chat follows cannot be read", async () => {
   await openPanel(ref);
   await screen.getByText("What this chat follows").click();
   await expect.element(screen.getByText("Could not read what this chat follows.")).toBeVisible();
+});
+
+it("lets a keyboard user read the end of a long memory rule without expanding the others", async () => {
+  const text = "Check the shipping address. ".repeat(22) + "Do not ship cancelled orders.";
+  const short = follows.memory.rules[0]!;
+  const other =
+    "Check the order for duplicate charges. ".repeat(15) + "Ask before issuing a refund.";
+  await using screen = await render(
+    <ChatFollowsList
+      follows={{
+        ...follows,
+        memory: {
+          ...follows.memory,
+          rules: [
+            short,
+            { ...short, key: "shipping", text },
+            { ...short, key: "billing", text: other },
+          ],
+        },
+      }}
+    />,
+  );
+  const more = screen.getByRole("button", { name: "Show full rule" }).first();
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText(text).query()).toBeNull();
+  (more.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const less = screen.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveFocus();
+  expect(screen.getByText(other).query()).toBeNull();
+  await expect
+    .element(screen.getByRole("button", { name: "Show full rule" }))
+    .toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText(text)).toBeVisible();
+  await expect.element(less).toHaveAttribute("aria-controls", screen.getByText(text).element().id);
+  await userEvent.keyboard(" ");
+  await expect.element(more).toHaveFocus();
+  await expect.element(screen.getByText(short.text)).toBeVisible();
+  expect(screen.getByText(text).query()).toBeNull();
 });
 
 forEachViewport("what this chat follows", async (at) => {
