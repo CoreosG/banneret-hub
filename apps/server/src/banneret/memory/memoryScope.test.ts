@@ -762,9 +762,6 @@ it.effect("reads and searches honour the person's choice on a key held in two bo
           scope: "personal",
           source: "chat",
         });
-        store.review("dotfiles", store.list(true).find((n) => n.key === "dotfiles")!.version, {
-          kind: "confirm",
-        });
       },
       undefined,
       false,
@@ -772,17 +769,31 @@ it.effect("reads and searches honour the person's choice on a key held in two bo
     const agent = yield* agentAccess(threadId, environmentId);
     const read = () =>
       inNoteLayer(agent, "dotfiles", (store) => String(store.read("dotfiles").text));
-    const search = () =>
-      searchLayers(agent, "Dotfiles", { thread: "t" }).pipe(
+    const search = (query = "Dotfiles") =>
+      searchLayers(agent, query, { thread: "t" }).pipe(
         Effect.map((found) => found.map((note) => String(note.text))),
       );
+    // Search includes proposals too. A proposal must not shadow the workspace rule.
+    expect(yield* search()).toEqual([expect.stringContaining("home repo")]);
+    expect(yield* search("private repo")).toEqual([]);
+    yield* access.openPersonal(
+      (store) => {
+        store.review("dotfiles", store.list(true).find((n) => n.key === "dotfiles")!.version, {
+          kind: "confirm",
+        });
+      },
+      undefined,
+      false,
+    );
     // By default the more specific box wins: the workspace's note.
     expect(yield* read()).toContain("home repo");
     expect(yield* search()).toEqual([expect.stringContaining("home repo")]);
+    expect(yield* search("private repo")).toEqual([]);
     // After the person chooses Personal, reads and searches follow it.
     yield* access.open((store) => store.settleLayers("dotfiles", "personal"));
     expect(yield* read()).toContain("private repo");
     expect(yield* search()).toEqual([expect.stringContaining("private repo")]);
+    expect(yield* search("home repo")).toEqual([]);
   }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 

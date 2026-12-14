@@ -1567,13 +1567,21 @@ function notes(
 
       return read(key);
     },
-    search(query: string, context: ModelNoteScope = {}) {
+    /** Search and direct reads also see proposals, unlike the confirmed prompt index. */
+    searchableKeys() {
+      return db
+        .prepare(`select key from notes where ${visible}`)
+        .all({ project })
+        .map(({ key }) => String(key));
+    },
+    search(query: string, context: ModelNoteScope = {}, skip?: ReadonlySet<string>) {
       const phrase = '"' + query.replaceAll('"', '""') + '"';
       return db
         .prepare(`select notes.key from search join notes on notes.rowid=search.rowid
         where search match $phrase and ${visible} order by rank`)
         .all({ project, phrase })
         .flatMap(({ key }) => {
+          if (skip?.has(String(key))) return [];
           const note = modelNote(String(key), context);
           return note ? [note] : [];
         })
