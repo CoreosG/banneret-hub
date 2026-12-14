@@ -4878,6 +4878,7 @@ describe("agent toolkit listing", () => {
           chat: { agentAsks: { enabled: true }, reviews: { enabled: true } },
         });
         let unavailable = false;
+        let mismatch = false;
         relayDevice = {
           ...relayDevice!,
           secretScanner: Effect.succeed(builtInSecrets),
@@ -4887,6 +4888,13 @@ describe("agent toolkit listing", () => {
                 unavailable && route === "/relay/v1/skills"
                   ? { status: 503, body: null }
                   : await call("GET", route.slice("/relay/v1/".length));
+              if (mismatch && route === "/relay/v1/skills")
+                return {
+                  ...reply,
+                  body: { ...(reply.body as object), bundleSha: "0".repeat(40) },
+                  bytes: new Uint8Array(),
+                  etag: undefined,
+                };
               return { ...reply, bytes: new Uint8Array(), etag: undefined };
             }),
         };
@@ -4913,6 +4921,30 @@ describe("agent toolkit listing", () => {
         expect(before).toContain("Read release-a-task");
         expect(before).toContain("using-banneret-hub");
         expect(before).toContain("save-memory");
+        const guide = {
+          name: "company-instructions",
+          description: "Company instructions.",
+          text: "---\nname: company-instructions\ndescription: Company instructions.\n---\nRead the release board.",
+          locked: true,
+        };
+        fake.setSkills([guide]);
+        expect(JSON.stringify((yield* company.read).result)).toContain("Read company-instructions");
+        expect(
+          (yield* company.call("banneret_skills_get", { name: guide.name })).result
+            ?.structuredContent,
+        ).toMatchObject({ ...guide, layer: "company" });
+        expect(JSON.stringify((yield* solo.read).result)).not.toContain(guide.name);
+        expect((yield* solo.readSkill(guide.name)).error).toBeDefined();
+        mismatch = true;
+        expect(JSON.stringify((yield* company.read).result)).not.toContain(
+          "Read company-instructions",
+        );
+        expect((yield* company.readSkill(guide.name)).error).toBeDefined();
+        mismatch = false;
+        fake.setSkills([{ ...guide, locked: false }]);
+        expect(JSON.stringify((yield* company.read).result)).not.toContain(
+          "Read company-instructions",
+        );
         const hidden = [
           name,
           "write-a-hand-off",

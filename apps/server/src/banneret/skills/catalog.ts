@@ -13,6 +13,7 @@ import { BanneretRelayFeed, sectionFlags } from "../relay/RelayFeed.ts";
 import { memoryAccess, offeredToSkills, unavailable, type SkillNeed } from "../memory/access.ts";
 import { agentMemoryBoxes, notesFor } from "../memory/agentAccess.ts";
 import type { NoteScope } from "../memory/store.ts";
+import { verifyBundle } from "./served.ts";
 import { defaultText } from "./defaults.ts";
 import { parseSkill, skillName } from "./format.ts";
 
@@ -76,6 +77,7 @@ export async function projectSkills(root: string) {
 
 const guideChoice = Schema.optional(Schema.NullOr(Schema.String));
 const companyCatalog = Schema.Struct({
+  bundleSha: Schema.optional(Schema.String),
   answerGuidance: Schema.optional(Schema.Struct({ question: guideChoice, review: guideChoice })),
   disabledDefaults: Schema.optional(Schema.Array(Schema.String.check(Schema.isPattern(skillName)))),
   skills: Schema.Array(
@@ -122,6 +124,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
     );
     let chatFlags: readonly string[] = [];
     let company: Skill[] = [];
+    let verified = false;
     const disabledDefaults = new Set<string>();
     if (access.origin && registry) {
       const relay = yield* (yield* BanneretEnrolment).relay(access.origin);
@@ -133,16 +136,23 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
         const reply = yield* relay.signedGet("/relay/v1/skills");
         if (reply.status !== 200) return yield* unavailable();
         const data = yield* Schema.decodeUnknownEffect(companyCatalog)(reply.body);
+        if (data.bundleSha !== undefined) {
+          yield* Effect.try({ try: () => verifyBundle(data), catch: unavailable });
+          verified = true;
+        }
         for (const name of data.disabledDefaults ?? []) disabledDefaults.add(name);
         if (data.answerGuidance?.question !== undefined) disabledDefaults.add("answer-a-question");
         if (data.answerGuidance?.review !== undefined) disabledDefaults.add("review-a-change");
         company = yield* Effect.try({
           try: () =>
             data.skills.map((entry) => {
-              const skill = parseSkill(entry.text);
-              if (entry.name !== skill.name || entry.description !== skill.description)
-                throw new Error("Invalid company skill.");
-              return { ...skill, locked: entry.locked, layer: "company", trust: "trusted" };
+              // Versioned bundles already checked every document against its metadata.
+              if (!verified) {
+                const skill = parseSkill(entry.text);
+                if (entry.name !== skill.name || entry.description !== skill.description)
+                  throw new Error("Invalid company skill.");
+              }
+              return { ...entry, layer: "company", trust: "trusted" };
             }),
           catch: unavailable,
         });
@@ -193,7 +203,9 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       readsPersonal
         ? access.openPersonal(run, undefined, !options?.person)
         : Effect.fail(unavailable());
-    return { access, skills, open, openPersonal };
+    const guide = skills.get("company-instructions");
+    const companyInstructions = verified && guide?.layer === "company" && guide.locked === true;
+    return { access, skills, open, openPersonal, companyInstructions };
   },
   Effect.mapError(() => unavailable()),
 );

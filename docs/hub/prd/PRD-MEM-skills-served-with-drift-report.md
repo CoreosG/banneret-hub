@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4, R5 and R6, with their screens.
+Approved PRD · 2026-12-01. Built in the Hub and tested with a local reference relay. Live relay rollout is separate.
 
 ## Current behaviour
 
@@ -12,13 +12,10 @@ Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4, R5 and R6, wit
   drift report, take latest, keep mine and turn off, in Settings → Agent setup sync. The installed `bundleSha`
   and the machine's setup state go to the relay. Behaviour and states:
   [map/skills-and-instructions.md](../map/skills-and-instructions.md#served-skills-on-a-machine).
-- Built in the fake relay only: `bundleSha` on `GET /skills`, an admin edit that emits `bundle.changed`, and
-  `setup` on `GET /machines`.
-- Not built on the live relay (follow-up): relay storage for the skills with an admin edit, `bundleSha`,
-  `bundle.changed` on a real change, and `setup` on the facts and machine routes.
-- Built: the Team page's [Setup view](../map/team-and-office.md#setup-view) of each machine's state (R6).
-- Not built: instructions in the set (they wait for
-  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)).
+- The fake and reference relays support versioned skills, update events and machine setup reports.
+  The Team page's [Setup view](../map/team-and-office.md#setup-view) shows the reported states.
+- Company instructions travel in the same set as a locked guide. The join page points to the live company
+  copy. Opted-in machines use the same preview, edit checks and undo as other company skills.
 - Built for opted-in providers: setup sync skips locked company skills even before the Hub installs them.
 
 ## Requirements
@@ -71,7 +68,7 @@ Persona bundles and their exact-version rule ([orchestrators](../map/orchestrato
 ## Decisions pending review
 
 - Agent decision, pending review: no periodic check; the Hub checks when the relay stream opens, on `bundle.changed` and `reset`, and when a turn ends.
-- Agent decision, pending review: the set is the company skill catalog; instructions join it with the canonical instructions work.
+- Agent decision, pending review: company instructions use a locked guide so they do not replace personal or project instructions.
 - Agent decision, pending review: `bundleSha` is the first 40 hex characters of SHA-256, keeping the contract's 40-character field.
 - Agent decision, pending review: writes wait until no turn is running anywhere on the machine, not only for the provider concerned.
 - Agent decision, pending review: one company per machine installs, because provider skill folders are personal and shared by every workspace.
