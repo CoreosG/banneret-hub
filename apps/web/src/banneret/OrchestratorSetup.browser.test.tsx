@@ -1221,3 +1221,40 @@ it.each([
     );
   },
 );
+
+it("keeps the saved wake setting visible during a pending read and lets me change it back", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const scope = joinedCompany();
+  const held = ThreadId.make("held");
+  server.state.slot = { main: held, projects: {} };
+  useOrchestrators.setState({ byRelay: { [relayKey(scope.target)]: server.state.slot } });
+  const pending = Promise.withResolvers<void>();
+  const reads = vi.fn();
+  const writes: string[] = [];
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind !== "threadChat") throw new Error("unexpected");
+    if (action.settings) {
+      writes.push(action.settings.wake);
+      return {};
+    }
+    reads();
+    if (writes.length) await pending.promise;
+    return { wake: writes.at(-1) ?? "everyone", shortName: "chief" };
+  });
+  await using _screen = await render(app(scope).view);
+  const wake = page.getByLabelText("Who can wake it");
+  const save = page.getByRole("button", { name: "Save changes" });
+  await expect.element(wake).toHaveValue("everyone");
+  await wake.selectOptions("nobody");
+  await save.click();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  expect((wake.element() as HTMLSelectElement).value).toBe("nobody");
+  await expect.element(save).toBeDisabled();
+  await wake.selectOptions("everyone");
+  await expect.element(save).toBeEnabled();
+  pending.resolve();
+  await save.click();
+  await vi.waitFor(() => expect(writes).toEqual(["nobody", "everyone"]));
+});
