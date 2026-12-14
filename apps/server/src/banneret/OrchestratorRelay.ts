@@ -59,7 +59,7 @@ export const joinedRelay = Effect.fn("BanneretOrchestratorRelay.joinedRelay")(fu
 });
 
 /** The slot for each project (by its repository) that has a project orchestrator here. */
-const projectSlots = Effect.fn("BanneretOrchestratorRelay.projectSlots")(function* () {
+export const projectSlots = Effect.fn("BanneretOrchestratorRelay.projectSlots")(function* () {
   const slots = new Map<ProjectId, string>();
   for (const project of yield* (yield* ProjectService).listShells()) {
     const remote = project.repositoryIdentity?.locator.remoteUrl;
