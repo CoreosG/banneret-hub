@@ -1,10 +1,17 @@
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { MemoryPage } from "./memoryPage/MemoryPage";
-import type { MemoryView } from "./memoryView";
-import { expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
+import type { MemoryView, NewNote } from "./memoryView";
+import {
+  type AtViewport,
+  expectUnclipped,
+  forEachViewport,
+  NARROW_VIEWPORT,
+  windowRect,
+} from "./test/viewports";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -56,6 +63,184 @@ function fake(over: Partial<MemoryView> = {}): MemoryView {
     ...over,
   } as MemoryView;
 }
+
+/** A page whose saved notes show up in its list, as they do once the server has been read again. */
+function Saving(props: {
+  readonly add?: (input: NewNote) => Promise<void>;
+  readonly layers?: readonly NewNote["scope"][];
+  readonly start?: readonly object[];
+}) {
+  const [rows, setRows] = useState<readonly object[]>(props.start ?? (notes as never));
+  const view = fake({
+    notes: rows as never,
+    async add(input) {
+      await props.add?.(input);
+      const saved = note("added", input.scope, input.text, {
+        source: "added by you",
+        pathGlobs: input.pathGlobs,
+      });
+      setRows((current) => [saved, ...current]);
+    },
+  });
+  return <MemoryPage view={view} {...(props.layers ? { layers: props.layers } : {})} />;
+}
+
+type Screen = Awaited<ReturnType<typeof render>>;
+
+async function fillNewNote(screen: Screen, text: string, paths = "") {
+  await screen.getByRole("button", { name: "New note" }).click();
+  const dialog = screen.getByRole("dialog");
+  await dialog.getByLabelText("Note", { exact: true }).fill(text);
+  await dialog.getByLabelText(/Only when touching these paths/).fill(paths);
+  return dialog;
+}
+
+it("shows where a saved note applies", async () => {
+  const view = fake({
+    notes: [
+      note("scoped", "project", "Check the lockfile.", {
+        file: "package.json",
+        pathGlobs: ["src/example.ts", "migrations/**"],
+        providers: ["codex"],
+      }),
+    ] as never,
+  });
+  await using screen = await render(<MemoryPage view={view} />);
+  await expect.element(screen.getByText("package.json")).toBeVisible();
+  await expect.element(screen.getByText("src/example.ts, migrations/**")).toBeVisible();
+  await expect.element(screen.getByText("codex")).toBeVisible();
+});
+
+it("reveals a new note that the search would have hidden", async () => {
+  await using screen = await render(
+    <Saving layers={["personal"]} start={[note("sum", "personal", "Summarize changes first.")]} />,
+  );
+  await screen.getByLabelText("Search notes").fill("summarize");
+  const dialog = await fillNewNote(screen, "Keep fixtures small.", "src/example.ts");
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  await expect.element(screen.getByText("Keep fixtures small.")).toBeVisible();
+  await expect.element(screen.getByText("src/example.ts")).toBeVisible();
+  await expect.element(screen.getByLabelText("Search notes")).toHaveValue("");
+});
+
+it("lifts a layer filter that would hide a new note, and keeps a search that shows it", async () => {
+  await using screen = await render(<Saving />);
+  await screen.getByLabelText("Layer").selectOptions("workspace");
+  await screen.getByLabelText("Search notes").fill("staging");
+  const dialog = await fillNewNote(screen, "Staging is rebuilt nightly.");
+  await dialog.getByRole("radio", { name: "Project" }).click();
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  await expect.element(screen.getByText("Staging is rebuilt nightly.")).toBeVisible();
+  await expect.element(screen.getByLabelText("Layer")).toHaveValue("");
+  await expect.element(screen.getByLabelText("Search notes")).toHaveValue("staging");
+});
+
+it("keeps the draft and filters when a save fails, and drops the draft on Cancel", async () => {
+  const save = Promise.withResolvers<void>();
+  await using screen = await render(<Saving add={() => save.promise} />);
+  await screen.getByLabelText("Layer").selectOptions("workspace");
+  await screen.getByLabelText("Search notes").fill("dotfiles");
+  const dialog = await fillNewNote(screen, "Unrelated words.", "src/example.ts");
+  const saveButton = dialog.getByRole("button", { name: "Save note" });
+  await saveButton.click();
+  await expect.element(saveButton).toBeDisabled();
+  save.reject(new Error("SQLITE_BUSY: raw detail"));
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Could not save the note. Check it for secrets and try again.");
+  expect(screen.getByText(/SQLITE_BUSY/).query()).toBeNull();
+  await expect.element(saveButton).toBeEnabled();
+  // Once filled, the textarea's text is part of its wrapping label.
+  await expect.element(dialog.getByLabelText(/^Note/)).toHaveValue("Unrelated words.");
+  await expect
+    .element(dialog.getByLabelText(/Only when touching these paths/))
+    .toHaveValue("src/example.ts");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => screen.getByRole("dialog").query(), { timeout: 5_000 }).toBeNull();
+  await expect.element(screen.getByLabelText("Layer")).toHaveValue("workspace");
+  await expect.element(screen.getByLabelText("Search notes")).toHaveValue("dotfiles");
+  await screen.getByRole("button", { name: "New note" }).click();
+  await expect.element(dialog.getByLabelText("Note", { exact: true })).toHaveValue("");
+  await expect.element(dialog.getByLabelText(/Only when touching these paths/)).toHaveValue("");
+  expect(dialog.getByRole("alert").query()).toBeNull();
+});
+
+it("drops the draft on Escape", async () => {
+  await using screen = await render(<MemoryPage view={fake()} />);
+  const dialog = await fillNewNote(screen, "Half written.", "/abs");
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => screen.getByRole("dialog").query(), { timeout: 5_000 }).toBeNull();
+  await screen.getByRole("button", { name: "New note" }).click();
+  await expect.element(dialog.getByLabelText("Note", { exact: true })).toHaveValue("");
+  await expect.element(dialog.getByLabelText(/Only when touching these paths/)).toHaveValue("");
+  expect(dialog.getByRole("alert").query()).toBeNull();
+});
+
+it("keeps the draft after a press beside the dialog", async () => {
+  await using screen = await render(<MemoryPage view={fake()} />);
+  const dialog = await fillNewNote(screen, "Half written.", "src/example.ts");
+  await userEvent.click(document.querySelector('[data-slot="dialog-viewport"]')!, {
+    position: { x: 5, y: 5 },
+  });
+  await expect.poll(() => screen.getByRole("dialog").query(), { timeout: 5_000 }).toBeNull();
+  await screen.getByRole("button", { name: "New note" }).click();
+  await expect.element(dialog.getByLabelText(/^Note/)).toHaveValue("Half written.");
+  await expect
+    .element(dialog.getByLabelText(/Only when touching these paths/))
+    .toHaveValue("src/example.ts");
+});
+
+it("refuses paths the server would refuse, says why and keeps them to correct", async () => {
+  const view = fake();
+  await using screen = await render(<MemoryPage view={view} />);
+  const dialog = await fillNewNote(screen, "Keep fixtures small.");
+  const input = dialog.getByLabelText(/Only when touching these paths/);
+  const outside = (entry: string) =>
+    `“${entry}” is not a path inside the project. Use one such as src/example.ts or migrations/**.`;
+  const cases = [
+    ["/etc/hosts", outside("/etc/hosts")],
+    ["C:\\repo\\src\\a.ts", outside("C:\\repo\\src\\a.ts")],
+    ["\\\\server\\share\\a.ts", outside("\\\\server\\share\\a.ts")],
+    ["src/ok.ts, ../sibling/a.ts", outside("../sibling/a.ts")],
+    ["src\\..\\..\\a.ts", outside("src\\..\\..\\a.ts")],
+    ["./", outside("./")],
+    [
+      Array.from({ length: 17 }, (_, i) => `f${i}`).join(","),
+      "Use at most 16 paths. You listed 17.",
+    ],
+    [
+      `ok, ${"a".repeat(257)}`,
+      "Path 2 is longer than 256 characters. Use a shorter pattern, such as src/**.",
+    ],
+  ] as const;
+  for (const [paths, message] of cases) {
+    await input.fill(paths);
+    await dialog.getByRole("button", { name: "Save note" }).click();
+    await expect.element(dialog.getByRole("alert")).toHaveTextContent(message);
+    await expect.element(input).toHaveValue(paths);
+    await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  }
+  expect(view.add).not.toHaveBeenCalled();
+});
+
+it("accepts Windows separators and the longest allowed list", async () => {
+  const view = fake();
+  await using screen = await render(<MemoryPage view={view} />);
+  const paths = [
+    "src\\example.ts",
+    ".\\docs\\a.md",
+    "a".repeat(256),
+    ...Array.from({ length: 13 }, (_, i) => `f${i}`),
+  ];
+  const dialog = await fillNewNote(screen, "Keep fixtures small.", paths.join(", "));
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  // Sent as typed: the server turns the separators around.
+  await vi.waitFor(() =>
+    expect(view.add).toHaveBeenCalledWith(expect.objectContaining({ pathGlobs: paths })),
+  );
+});
 
 it("lists settled notes per layer with counts, and searches and filters them", async () => {
   await using screen = await render(<MemoryPage view={fake()} />);
@@ -232,3 +417,32 @@ forEachViewport("memory page with notes per layer", async ({ screenshot }) => {
     html.classList.toggle("dark", original);
   }
 });
+
+// Captures only what a person does, so it also runs against the old page for a before picture.
+async function captureNotePaths({ screenshot }: AtViewport) {
+  await using screen = await render(
+    <div className="chat-content-lane">
+      <Saving
+        layers={["personal"]}
+        start={[note("sum", "personal", "Summarize changes first.")]}
+        add={async (input) => {
+          if (input.pathGlobs?.some((path) => path.includes(":"))) throw new Error("refused");
+        }}
+      />
+    </div>,
+  );
+  await screen.getByLabelText("Search notes").fill("summarize");
+  let dialog = await fillNewNote(screen, "Keep fixtures small.", "src/example.ts");
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  // Its closing animation can outlast the default wait on a large window.
+  await expect.poll(() => screen.getByRole("dialog").query(), { timeout: 5_000 }).toBeNull();
+  await screenshot("after-save");
+  dialog = await fillNewNote(screen, "Keep builds quick.", "C:\\repo\\src\\example.ts");
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  expectUnclipped(dialog.getByRole("alert").element(), "the refusal", "x");
+  await screenshot("refused-path");
+}
+
+forEachViewport("memory note paths", captureNotePaths);
+forEachViewport("memory note paths narrow", captureNotePaths, [NARROW_VIEWPORT]);
