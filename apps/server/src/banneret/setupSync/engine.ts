@@ -972,10 +972,18 @@ export function makeSetupSync(
                   });
                 }
               } catch (error) {
-                scope.skips = [
-                  ...scope.skips,
-                  ...items.map(({ id, provider }) => ({ id, provider, reason: refusal(error) })),
-                ];
+                // Cancelling an undo keeps the existing notices for the next preview.
+                const reason = refusal(error);
+                for (const { id, provider } of items) {
+                  if (
+                    !scope.skips.some(
+                      (skip) =>
+                        skip.id === id && skip.provider === provider && skip.reason === reason,
+                    )
+                  ) {
+                    scope.skips = [...scope.skips, { id, provider, reason }];
+                  }
+                }
               }
             }
             setPreview(

@@ -534,6 +534,27 @@ describe("agent setup sync", () => {
     },
   );
 
+  it("reports a changed file once across undo retries and still restores other files", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(f.skill(".claude"), "Original");
+    await f.write(f.skill(".claude", "other"), "Independent");
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(f.skill(".agents"), "Edited by hand");
+
+    const undo = await run({ kind: "undo" });
+    await run({ kind: "cancel", token: undo.preview!.token });
+    const retry = await run({ kind: "undo" });
+    expect(retry.skips).toEqual([{ id: "skill:review", provider: "codex", reason: "changed" }]);
+    expect(retry.hooks.map(({ id }) => id)).toEqual(["skill:other"]);
+    expect(await f.read(f.skill(".agents", "other"))).toBe("Independent");
+    await run({ kind: "approveHook", token: retry.preview!.token, id: "skill:other" });
+    expect(await f.read(f.skill(".agents", "other"))).toBeNull();
+    expect(await f.read(f.skill(".agents"))).toBe("Edited by hand");
+  });
+
   it("checks mtime again just before apply and preserves unrelated writes", async () => {
     const f = await fixture();
     const engine = f.make();
