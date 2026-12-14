@@ -23150,5 +23150,5 @@
   "cad6bdfa85fa1bc3": "Claude account",
   "0ce717a2a31031c8": "Sign in to Claude under Manage providers on this machine, then refresh this list.",
   "a91554ae06c947c1": "Manage providers",
-  "4f27cc83ac18580a": "Choose which Claude login this workspace uses on each machine. Changes apply immediately. Start a new thread after changing accounts or profiles."
+  "95a7d70bd50ce5f0": "Choose which Claude login this workspace uses on each machine. Changes apply immediately. You can continue in the same thread after your first choice. Start a new thread if this one already used a different Claude login or profile."
 }

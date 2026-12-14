@@ -8,6 +8,7 @@ import type {
   ProjectId,
   ProviderInstanceId,
   ServerProvider,
+  SwitchDraft,
   ThreadId,
 } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -93,8 +94,35 @@ type Phase =
       readonly text: string;
       readonly note?: string;
     }
-  // "Check again" leaves stale and unreadable. Blocked only closes.
-  | { readonly name: "stale" | "blocked" | "unreadable" };
+  // Check again only previews. A refusal with no known remedy can only close.
+  | { readonly name: "stale" | "unreadable" }
+  | { readonly name: "blocked"; readonly remedy: SwitchDraft["remedy"] };
+
+// A refused request can carry provider or policy text. Only show our own instructions.
+const guidance = {
+  account_required:
+    "Close this dialog and choose a Claude account for the thread’s machine in Manage workspaces → Claude. Then prepare the summary again in this thread.",
+  account_changed:
+    "Confirm the changed login in Manage workspaces → Claude on the thread’s machine, then try again.",
+  account_unavailable:
+    "Check the Claude sign-in on the thread’s machine in Settings → Providers, then try again.",
+  selection_conflict:
+    "Select the workspace’s Claude account again. If this thread used a different Claude login or profile, start a new thread.",
+  usage_held: "This Claude account is on hold. Try again when usage resets or the hold is lifted.",
+  workspace_unknown:
+    "Check the project’s workspace on the machine running this thread, then try again.",
+  quota:
+    "This account has reached its usage limit. Choose another model or try again after the limit resets.",
+  model_unavailable:
+    "This model or account is unavailable. Choose another model or check Settings → Providers.",
+  scanner_unavailable:
+    "The relay cannot check this chat for secrets right now. Try again when it reconnects.",
+  policy: "This machine’s policy blocks that model. Choose a permitted model.",
+} satisfies Record<NonNullable<SwitchDraft["remedy"]>, string>;
+
+function refusal(answer: SwitchDraft): Phase {
+  return answer.status === "stale" ? { name: "stale" } : { name: "blocked", remedy: answer.remedy };
+}
 
 /** Whether this machine may offer the preparation at all. */
 export const useCanPrepareSwitch = (environmentId: EnvironmentId) =>
@@ -240,7 +268,7 @@ export function SwitchPreparation({
         answer?.status === "ready"
           ? { name: "ready", source: { ...answer, includeEarlier } }
           : answer?.status === "stale" || answer?.status === "blocked"
-            ? { name: answer.status }
+            ? refusal(answer)
             : { name: "unreadable" },
       );
     });
@@ -257,7 +285,9 @@ export function SwitchPreparation({
     });
     if (answer === undefined) return;
     if (answer?.status === "stale" || answer?.status === "blocked") {
-      setPhase({ name: answer.status });
+      if (answer.status === "blocked" && answer.remedy && answer.revision === source.revision) {
+        setPhase({ name: "ready", source, note: guidance[answer.remedy] });
+      } else setPhase(refusal(answer));
     } else if (answer?.status === "generated" && answer.text?.trim()) {
       const { includeEarlier } = source;
       setPhase({ name: "review", source: { ...answer, includeEarlier }, text: answer.text });
@@ -279,7 +309,7 @@ export function SwitchPreparation({
     });
     if (answer === undefined) return;
     if (answer?.status === "stale" || answer?.status === "blocked") {
-      setPhase({ name: answer.status });
+      setPhase(refusal(answer));
     } else if (answer?.status !== "ready" && answer?.status !== "generated") {
       setPhase({ name: "review", source, text, note: "Could not check the summary. Try again." });
     } else if (composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true })) {
@@ -350,6 +380,11 @@ export function SwitchPreparation({
               </span>
             </label>
           )}
+          {phase.name === "ready" && phase.note && (
+            <p role="alert" className="text-sm wrap-anywhere">
+              {phase.note}
+            </p>
+          )}
           {phase.name === "previewing" && (
             <p role="status" className="text-muted-foreground text-sm">
               Checking what would be summarised…
@@ -362,7 +397,10 @@ export function SwitchPreparation({
           )}
           {phase.name === "blocked" && (
             <p role="alert" className="text-sm">
-              A summary can't be prepared for this chat any more. Nothing was added.
+              {phase.remedy
+                ? guidance[phase.remedy]
+                : "A summary can't be prepared for this chat any more."}{" "}
+              Nothing was added.
             </p>
           )}
           {phase.name === "unreadable" && (
@@ -488,11 +526,6 @@ export function SwitchPreparation({
                   Writing the summary…
                 </p>
               )}
-              {phase.name === "ready" && phase.note && (
-                <p role="alert" className="text-sm wrap-anywhere">
-                  {phase.note}
-                </p>
-              )}
             </>
           )}
           {reviewing && (
@@ -543,7 +576,9 @@ export function SwitchPreparation({
               {phase.name === "blocked" ? "Close" : "Cancel"}
             </Button>
           )}
-          {(phase.name === "stale" || phase.name === "unreadable") && (
+          {(phase.name === "stale" ||
+            phase.name === "unreadable" ||
+            (phase.name === "blocked" && phase.remedy)) && (
             <Button
               onClick={() => {
                 setPhase({ name: "previewing" });

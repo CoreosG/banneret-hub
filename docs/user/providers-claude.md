@@ -34,8 +34,9 @@ and select **Use this account**. Sharing one login across workspaces requires an
 Choose **Clear selection** to hold new Claude work until you choose again.
 
 Each machine keeps its own selection. Company membership and plugin sign-in are separate. Choose an
-account again on a linked machine before handing work to it. Use a new thread after changing the
-login or Claude home. A conflicting model choice, an unverified login or an exhausted usage window
+account again on a linked machine before handing work to it. You can keep the same thread after your
+first choice. Start a new thread if this one already used a different Claude login or home.
+A conflicting model choice, an unverified login or an exhausted usage window
 holds the work. Refresh the provider in **Settings → Providers**, check the workspace selection and
 retry once the cause is resolved. If a submission may already have reached Claude, check its result first.
 

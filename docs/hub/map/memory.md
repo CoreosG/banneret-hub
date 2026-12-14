@@ -876,6 +876,10 @@ the chat, its role, the accounts, the picked destination, the selection and what
 again after the model answers, so a change while it writes gives `stale` and no text. The writing model may be
 any available account, the destination included.
 
+For known account and usage holds the dialog shows instructions chosen by the client from a remedy code.
+It never displays raw refusal text. **Check again** only previews. A blocked writer can be changed without
+changing the destination. Generating again takes another click.
+
 Agent decisions:
 
 - A draft is only for a move to another account. A model change on the same account has none.
