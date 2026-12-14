@@ -250,6 +250,9 @@ receive the note unless their own files match. Search and read still find it [ap
 | Codex `memories/memory_summary.md`                                                             |        | reads | only in a session launched Layered |
 | Claude memory topic files; Codex `MEMORY.md` in `memories/` or `memories_v2/` (read on demand) | reads  | reads | never; they can be imported        |
 
+Codex uses the first nonempty instruction file in its home folder. A blank home override falls back to
+`AGENTS.md`. In a project, even a blank `AGENTS.override.md` takes precedence.
+
 An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
 or personal file, and never more than the first 64 KiB.
 

@@ -91,6 +91,31 @@ it("tells what a provider loads at the start from what it reads on demand", asyn
     expect(await providerFiles({ root: undefined, claudeHome: undefined, codexHome })).toHaveLength(
       2,
     );
+    // A blank override shadows project instructions, but falls through at home.
+    await NodeFSP.writeFile(NodePath.join(codexHome, "AGENTS.md"), "- A home rule.");
+    for (const blank of ["", "  \n"]) {
+      for (const folder of [root, codexHome])
+        await NodeFSP.writeFile(NodePath.join(folder, "AGENTS.override.md"), blank);
+      const instructions = (await providerFiles({ root, claudeHome, codexHome })).filter(
+        (file) => file.driver === "codex" && !file.learned,
+      );
+      expect(instructions.map((file) => NodePath.basename(file.path))).toEqual([
+        "AGENTS.override.md",
+        "AGENTS.md",
+      ]);
+      expect(
+        (await loadedFiles(instructions, false)).flatMap((file) =>
+          file.entries.map((entry) => entry.text),
+        ),
+      ).toEqual(["A home rule."]);
+    }
+    for (const content of ["- A different rule.", " ".repeat(65536) + "Rule beyond the limit."]) {
+      await NodeFSP.writeFile(NodePath.join(codexHome, "AGENTS.override.md"), content);
+      const home = await providerFiles({ root: undefined, claudeHome: undefined, codexHome });
+      expect(
+        home.filter((file) => !file.learned).map((file) => NodePath.basename(file.path)),
+      ).toEqual(["AGENTS.override.md"]);
+    }
   } finally {
     await NodeFSP.rm(dir, { force: true, recursive: true });
   }

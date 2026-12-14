@@ -77,10 +77,21 @@ async function openPlain(path: string) {
   return null;
 }
 
-const exists = async (path: string) => {
+const exists = async (path: string, requireContent: boolean) => {
   const file = await openPlain(path);
-  await file?.close();
-  return !!file;
+  if (!file) return false;
+  try {
+    if (!requireContent) return true;
+    const { size } = await file.stat();
+    // A blank prefix cannot prove that a longer file is empty. Avoid matching the fallback.
+    if (size > readLimit) return true;
+    if (size === 0) return false;
+    const buffer = Buffer.alloc(size);
+    const { bytesRead } = await file.read(buffer, 0, size, 0);
+    return bytesRead < size || !!buffer.toString("utf8").trim();
+  } finally {
+    await file.close();
+  }
 };
 
 export const digestOf = (text: string) =>
@@ -153,8 +164,8 @@ export async function providerFiles(input: {
     ),
   );
   const found: ProviderFile[] = [];
-  const add = async (file: ProviderFile) => {
-    if (!(await exists(file.path))) return false;
+  const add = async (file: ProviderFile, requireContent = false) => {
+    if (!(await exists(file.path, requireContent))) return false;
     found.push(file);
     return true;
   };
@@ -165,14 +176,17 @@ export async function providerFiles(input: {
     const rule = where === "project" ? known(instructions.project.names) : known(instructions.user);
     const homeName = known(instructions.homeFolder)?.path;
     for (const name of rule?.names ?? []) {
-      const added = await add({
-        driver,
-        path: NodePath.join(folder, name),
-        label: where === "project" ? name : `${homeName}/${name}`,
-        where,
-        learned: false,
-        atStart: instructionsAtStart(driver, where === "project" ? "project" : "user"),
-      });
+      const added = await add(
+        {
+          driver,
+          path: NodePath.join(folder, name),
+          label: where === "project" ? name : `${homeName}/${name}`,
+          where,
+          learned: false,
+          atStart: instructionsAtStart(driver, where === "project" ? "project" : "user"),
+        },
+        rule?.take === "firstNonEmpty",
+      );
       if (added && rule?.take !== "all") break;
     }
   };
