@@ -73,6 +73,7 @@ export async function projectSkills(root: string) {
 }
 
 const companyCatalog = Schema.Struct({
+  disabledDefaults: Schema.optional(Schema.Array(Schema.String.check(Schema.isPattern(skillName)))),
   skills: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -116,6 +117,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       access.origin && (yield* (yield* BanneretRelayFeed).elsewhere(access.origin))?.skills
     );
     let company: Skill[] = [];
+    const disabledDefaults = new Set<string>();
     if (access.origin && registry) {
       const relay = yield* (yield* BanneretEnrolment).relay(access.origin);
       if (!relay) return yield* unavailable();
@@ -125,6 +127,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
         const reply = yield* relay.signedGet("/relay/v1/skills");
         if (reply.status !== 200) return yield* unavailable();
         const data = yield* Schema.decodeUnknownEffect(companyCatalog)(reply.body);
+        for (const name of data.disabledDefaults ?? []) disabledDefaults.add(name);
         company = yield* Effect.try({
           try: () =>
             data.skills.map((entry) => {
@@ -160,7 +163,11 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       : [];
     // Later layers win: personal, workspace, the checkout's skills, then the project's notes.
     const skills = mergeSkills(
-      registry ? defaultsFor(yield* offeredToSkills(thread, environment)) : [],
+      registry
+        ? defaultsFor(yield* offeredToSkills(thread, environment)).filter(
+            (skill) => !disabledDefaults.has(skill.name),
+          )
+        : [],
       company,
       own,
       stored.filter((s) => s.layer === "workspace"),

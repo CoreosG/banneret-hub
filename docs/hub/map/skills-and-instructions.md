@@ -368,7 +368,8 @@ untracked files only is applied and undone like the personal one. The rules are 
 - No instructions are served from the relay. A relay whose
   `GET /skills` carries no `bundleSha` shows **Not available yet**, and nothing installs against it.
   See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- A company cannot remove a default or edit the shipped texts from the relay. See
+- A company registry can omit a shipped example through `disabledDefaults` on [the skill catalog](../../banneret/relay-v1/README.md#served-skills).
+  Switching the rest of the shipped texts still needs relay support. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
 - The app server does not write the [`AGENTS.md` setting](#reaching-a-provider-that-does-not-read-agentsmd) into a
   provider's own settings, and sends no instructions through a hook. See

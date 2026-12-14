@@ -690,4 +690,9 @@ To replace one, add a skill of the same name in the company registry, the checko
 own skills. Replacing `take-a-task` also removes its rules from the join page, which then tells agents to read
 your skill.
 
+A company registry can also withdraw a shipped example. For example, returning
+`"disabledDefaults": ["write-a-hand-off"]` from [the skill catalog](relay-v1/README.md#served-skills)
+hides that example on the next read. A skill of the same name from another layer remains available.
+Clear the entry to restore the example. This setting leaves Solo workspaces and installed files alone.
+
 The effective catalog is resolved for the calling thread. Reading the catalog in chat does not count as a use.

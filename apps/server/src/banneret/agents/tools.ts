@@ -588,7 +588,7 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_skills_get", {
       ...poolOptions,
       description:
-        "Read the effective SKILL.md by name. Before writing a skill, read how-to-write-a-skill.",
+        "Read the effective SKILL.md by name. Before writing a skill, read how-to-write-a-skill if listed.",
       parameters: Schema.Struct({ name: bounded(96) }),
       success: Schema.Struct({ ...skillInfo, text: Schema.String }),
     }),
@@ -597,7 +597,7 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_skills_propose", {
       ...poolOptions,
       description:
-        "First read how-to-write-a-skill with banneret_skills_get. Propose a complete SKILL.md for its owner to approve in chat. Name the box with `box`. Shared repository skills go through repository review.",
+        "If listed, first read how-to-write-a-skill with banneret_skills_get. Propose a complete SKILL.md for its owner to approve in chat. Name the box with `box`. Shared repository skills go through repository review.",
       parameters: Schema.Struct({
         text: bounded(4096),
         why: bounded(512),
