@@ -203,3 +203,28 @@ it.live(
       ),
     ),
 );
+it.live("asks for a commit before moving to an untracked or staged project folder", () =>
+  Effect.gen(function* () {
+    const { fs, root, run, write, init } = yield* fixture;
+    yield* init;
+
+    const pkg = `${root}/pkg`;
+    yield* fs.makeDirectory(pkg);
+    yield* write(pkg, "index.ts", "export {}\n");
+    const nested = { projectId, workspaceRoot: pkg };
+
+    const untrackedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
+    assert.include(untrackedErr.message, "commit them");
+    assert.notInclude(untrackedErr.message, root);
+
+    yield* run(root, "add", "pkg");
+    const stagedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
+    assert.include(stagedErr.message, "commit them");
+    assert.notInclude(stagedErr.message, root);
+
+    yield* run(root, "commit", "-m", "add pkg");
+    const worktree = yield* createMoveWorktree(threadId, nested);
+    assert.isNotNull(worktree);
+    yield* worktree!.remove;
+  }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
+);

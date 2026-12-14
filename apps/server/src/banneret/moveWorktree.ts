@@ -159,13 +159,29 @@ export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")
     ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: base })
     : null;
   const token = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).slice(0, 8);
-  const { worktree } = yield* git.createWorktree({
-    cwd,
-    refName: remote?.commitSha ?? base,
-    newRefName: `${branchPrefix(threadId, projectId)}${token}`,
-    baseRefName: remote ? `refs/remotes/${remote.remoteRefName}` : base,
-    path: null,
-  });
+  const { worktree } = yield* git
+    .createWorktree({
+      cwd,
+      refName: remote?.commitSha ?? base,
+      newRefName: `${branchPrefix(threadId, projectId)}${token}`,
+      baseRefName: remote ? `refs/remotes/${remote.remoteRefName}` : base,
+      path: null,
+    })
+    .pipe(
+      Effect.mapError((error) =>
+        error._tag === "GitCommandError" &&
+        error.operation === "GitVcsDriver.createWorktree" &&
+        error.command === "git worktree add" &&
+        error.detail.startsWith(
+          `Cannot create a worktree from "${error.cwd}" because it is not tracked by the Git repository`,
+        )
+          ? new BanneretThreadMoveError({
+              message:
+                "The current commit doesn’t include this project folder. If its files belong in the containing repository, commit them there, then try Move to… again.",
+            })
+          : error,
+      ),
+    );
   return {
     path: worktree.path,
     branch: worktree.refName,
