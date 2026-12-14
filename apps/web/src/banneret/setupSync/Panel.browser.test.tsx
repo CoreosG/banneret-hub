@@ -61,7 +61,10 @@ const preview = (kind: Preview["kind"], changes: Preview["changes"] = [change]):
   deadline: kind === "automatic" ? 1_800_000_030_000 : null,
 });
 
-function harness(initial: SetupSyncView, replies: (action: Action) => SetupSyncView = () => on) {
+function harness(
+  initial: SetupSyncView,
+  replies: (action: Action) => SetupSyncView | "stale" = () => on,
+) {
   const send = vi.fn(replies);
   const fix = vi.fn(async (): Promise<boolean | "unavailable"> => true);
   function Example() {
@@ -74,7 +77,7 @@ function harness(initial: SetupSyncView, replies: (action: Action) => SetupSyncV
         disabled={false}
         send={async (action) => {
           const updated = send(action);
-          setView(updated);
+          if (updated !== "stale") setView(updated);
           return updated;
         }}
         fix={fix}
@@ -383,4 +386,41 @@ it("keeps stale sync details hidden until a failed read recovers", async () => {
   await screen.rerender(panel("failed"));
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+it("reloads stale proposals without starting sync or applying a replacement", async () => {
+  const { Example, send } = harness({ ...on, preview: preview("proposal") }, (action) =>
+    action.kind === "status" ? on : "stale",
+  );
+  await using screen = await render(<Example />);
+  await details();
+  await screen.getByRole("button", { name: "Review changes" }).click();
+  await screen.getByRole("button", { name: "Apply proposal" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Setup changed. Choose Sync now to check the latest files.");
+  await expect.element(screen.getByRole("button", { name: "Sync now" })).toBeVisible();
+  expect(send.mock.calls).toEqual([
+    [{ kind: "apply", token: "proposal-preview" }],
+    [{ kind: "status" }],
+  ]);
+});
+
+it("keeps pasted text available to copy when setup changes", async () => {
+  const { Example } = harness({ ...on, skips: [{ ...skip, id: "skill:review" }] }, (action) =>
+    action.kind === "status" ? on : "stale",
+  );
+  await using screen = await render(<Example />);
+  await details();
+  await screen.getByRole("button", { name: "Adapter or paste" }).click();
+  const field = screen.getByRole("textbox", { name: "Agent proposal" });
+  const draft = '{"text":"Review locally."}';
+  await field.fill(draft);
+  await screen.getByRole("button", { name: "Review proposal" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Setup changed. Copy your proposal before choosing Cancel to review the latest files.",
+    );
+  await expect.element(field).toHaveValue(draft);
 });

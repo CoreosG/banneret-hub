@@ -219,16 +219,26 @@ export function SetupSyncPanel({
   onRetry?: () => void;
   initialDetails?: boolean;
   showProjectPicker?: boolean;
-  send: (action: Action) => Promise<SetupSyncView | null>;
+  send: (action: Action) => Promise<SetupSyncView | "stale" | null>;
   fix: (skip: Skip) => Promise<boolean | "unavailable">;
 }) {
   const [mode, setMode] = useState<DialogMode | null>(initialDetails ? { kind: "details" } : null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<boolean | string>(false);
-  const failure =
-    failed === true ? "Could not update agent setup. Refresh the preview and try again." : failed;
   const [proposal, setProposal] = useState("");
   const preview = view.preview;
+  const canSync = view.enabled && !preview && !view.referenceOnly;
+  const stale = failed === "stale";
+  const recovery = preview?.changes.length
+    ? "Setup changed. Choose Review changes to check the latest preview."
+    : canSync
+      ? "Setup changed. Choose Sync now to check the latest files."
+      : "Setup changed. Check the current settings before trying again.";
+  const failure = stale
+    ? recovery
+    : failed === true
+      ? "Could not update agent setup. Refresh the preview and try again."
+      : failed;
   const reviewingHook = mode?.kind === "hook" && mode.token === preview?.token;
   const place = `${project ?? "Global setup"} · ${machine}`;
   const manual = view.skips.filter((skip) => skip.source);
@@ -272,6 +282,25 @@ export function SetupSyncPanel({
     setFailed(false);
     setBusy(true);
     const updated = await send(action).catch(() => null);
+    if (updated === "stale") {
+      const latest = await send({ kind: "status" }).catch(() => null);
+      setBusy(false);
+      if (mode?.kind === "proposal" && proposal.trim()) {
+        setFailed(
+          "Setup changed. Copy your proposal before choosing Cancel to review the latest files.",
+        );
+        return;
+      }
+      setMode({ kind: "details" });
+      if (!latest || latest === "stale") {
+        setFailed(
+          "Setup changed. Could not load the latest files. Check the connection and reopen setup.",
+        );
+      } else {
+        setFailed("stale");
+      }
+      return;
+    }
     setBusy(false);
     setFailed(updated === null);
     if (updated && (action.kind === "localAdapter" || action.kind === "proposal")) {
@@ -674,7 +703,13 @@ export function SetupSyncPanel({
                       <p className="text-sm">Another edit restarts the wait.</p>
                     )}
                     {preview?.changes.length ? (
-                      <Button variant="outline" onClick={() => setMode({ kind: "preview" })}>
+                      <Button
+                        variant={stale ? "default" : "outline"}
+                        onClick={() => {
+                          setFailed(false);
+                          setMode({ kind: "preview" });
+                        }}
+                      >
                         Review changes
                       </Button>
                     ) : null}
@@ -772,9 +807,9 @@ export function SetupSyncPanel({
                     ))}
                   </DialogPanel>
                   <DialogFooter>
-                    {view.enabled && !preview && !view.referenceOnly && (
+                    {canSync && (
                       <Button
-                        variant="ghost"
+                        variant={stale ? "default" : "ghost"}
                         disabled={busy || disabled}
                         onClick={() => void act({ kind: "syncNow" })}
                       >
@@ -791,6 +826,9 @@ export function SetupSyncPanel({
                       </Button>
                     )}
                     <Button
+                      variant={
+                        stale && (canSync || preview?.changes.length) ? "outline" : "default"
+                      }
                       onClick={() => {
                         setFailed(false);
                         setMode(null);
