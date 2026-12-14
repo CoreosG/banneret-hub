@@ -349,6 +349,31 @@ it.effect.each(table)(
     }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
+it.effect("reserves room for Personal standing rules when workspace excerpts fill the prompt", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    yield* saveThreadMemory(threadId, ["workspace", "personal"]);
+    const access = yield* memoryAccess(threadId, environmentId);
+    yield* access.open((store) => {
+      for (let i = 0; i < 48; i++)
+        store.addNote({
+          key: "group-" + i,
+          text: "Group " + i + " " + "語".repeat(100),
+          kind: "reference",
+          scope: "workspace",
+        });
+    });
+    const text = yield* hookText;
+    expect(text).toContain("Answer in plain language.");
+    expect(text).toContain('"key":"group-');
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(6144);
+    const { memory } = yield* rpcHandlers["memory.chatFollows"]({ threadId });
+    expect(memory.rules.map((rule) => rule.key)).toContain("plain");
+    expect(memory.omitted).toBe(50 - (text.match(/"key":/g)?.length ?? 0));
+    expect(memory.omitted).toBeGreaterThan(0);
+  }).pipe(Effect.provide(layers), withCompanyPolicy),
+);
+
 it("refuses a proposal for any box that is not ticked, and names the ticked ones", () => {
   expect(chooseProposalBox(["chat", "project"], "personal")).toEqual({
     refused: expect.stringContaining("Personal is not ticked for this chat"),

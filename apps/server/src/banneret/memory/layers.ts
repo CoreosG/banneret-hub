@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { unavailable } from "./access.ts";
 import type { agentAccess } from "./agentAccess.ts";
 import { heldByProvider } from "./providerMatch.ts";
-import type { ModelNoteScope, NoteStore } from "./store.ts";
+import { indexHeader, type ModelNoteScope, type NoteStore } from "./store.ts";
 
 type Access = Effect.Success<ReturnType<typeof agentAccess>>;
 export type NoteLayer = Extract<MemoryBox, "workspace" | "personal">;
@@ -90,10 +90,10 @@ const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Acce
   );
 });
 
-export const indexBudget = 6144;
+const indexBudget = 6144;
 
 /** A preview uses exact and cached matches without asking a model or raising a contradiction. */
-export const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
+const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
   access: Access,
   context: ModelNoteScope,
   purpose: "preview" | "delivery",
@@ -118,9 +118,6 @@ export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
   options: { readonly personal?: boolean } = {},
 ) {
   const mode = readMode === "preview" ? "watcher" : readMode;
-  const parts: string[] = [];
-  let used = 0;
-  let omitted = 0;
   const reads = {
     workspace: !!access.notes,
     personal: access.personal && options.personal !== false,
@@ -130,23 +127,40 @@ export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
     context,
     readMode === "preview" ? "preview" : "delivery",
   );
-  const merge = (read: { parts: string[]; omitted: number; bytes: number }) => {
-    parts.push(...read.parts);
-    used += read.bytes;
-    omitted += read.omitted;
-  };
-  if (reads.workspace)
-    merge(yield* access.open((s) => s.index(context, indexBudget, true, excluded.workspace), mode));
-  if (reads.personal)
-    merge(
-      yield* access.openPersonal(
-        (s) => s.index(context, indexBudget - used, !reads.workspace, excluded.personal),
+  // Reserve complete instructions before spending the remaining bytes on excerpts.
+  // Render rules last so the standing-rules heading never applies to ordinary notes.
+  const rules = reads.personal
+    ? yield* access.openPersonal(
+        (s) =>
+          s.index(
+            context,
+            indexBudget - Buffer.byteLength(indexHeader),
+            false,
+            excluded.personal,
+            "rules",
+          ),
         mode,
-      ),
-    );
+      )
+    : undefined;
+  const room = indexBudget - (rules?.bytes ?? 0);
+  const shared = reads.workspace
+    ? yield* access.open((s) => s.index(context, room, true, excluded.workspace), mode)
+    : undefined;
+  const own = reads.personal
+    ? yield* access.openPersonal(
+        (s) => s.index(context, room - (shared?.bytes ?? 0), !shared, excluded.personal, "notes"),
+        mode,
+      )
+    : undefined;
+  const sections = [shared, own, rules];
   if (readMode !== "preview" && excluded.clash.length && context.thread)
     yield* flagClashes(access, context.thread, excluded.clash).pipe(Effect.ignoreCause);
-  return { parts, omitted };
+  return {
+    parts: sections.flatMap((section) => section?.parts ?? []),
+    omitted: sections.reduce((sum, section) => sum + (section?.omitted ?? 0), 0),
+    workspace: { keys: shared?.keys ?? [], skip: excluded.workspace },
+    personal: { keys: [...(own?.keys ?? []), ...(rules?.keys ?? [])], skip: excluded.personal },
+  };
 });
 
 /**

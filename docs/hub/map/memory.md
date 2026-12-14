@@ -550,7 +550,8 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
   through the turn hook. The index identifies relevant
   rules as standing instructions the person confirmed. The 6,144-byte limit includes the header, and entries
   are split into parts of at most 4,000 bytes. Ordinary notes use 128-character excerpts. Confirmed,
-  undisputed Personal standing rules include the full text, in numbered parts when needed. If a whole
+  undisputed Personal standing rules get space before ordinary excerpts. They still appear last under
+  their own heading and include the full text, in numbered parts when needed. If a whole
   rule cannot fit in the remaining budget, it counts as one omission. The agent never gets a truncated
   instruction from this index. The Memory panel reports the number of eligible notes omitted.
 - Codex and Claude use their native app context delivery. Antigravity, Grok, Kiro, fx and ACP Registry agents
