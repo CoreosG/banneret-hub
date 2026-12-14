@@ -8,6 +8,8 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { projectOwnership, workspaceProjectKey } from "./workspaces.logic";
+import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
 import { render } from "../../test/render";
 import Sidebar from "../components/Sidebar";
 import { Sidebar as SidebarFrame, SidebarProvider } from "../components/ui/sidebar";
@@ -182,6 +184,74 @@ forEachViewport(
     ]);
   },
 );
+
+it("settles an unassigned checkout through the sidebar project menu", async () => {
+  using stack = new DisposableStack();
+  const before = useWorkspacesStore.getState();
+  stack.defer(() => useWorkspacesStore.setState(before));
+  const project: Project = {
+    id: ProjectId.make("site"),
+    environmentId: PC,
+    title: "Site",
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+    workspaceRoot: "/projects/site",
+    repositoryIdentity: {
+      canonicalKey: "github.com/example/site",
+      rootPath: "/projects/site",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/site.git",
+      },
+    },
+  };
+  useWorkspacesStore.setState({
+    activeId: null,
+    byEnvironment: {},
+    local: [
+      {
+        id: "company",
+        name: "Company",
+        kind: "enterprise",
+        relay: { origin: "https://relay.example", displayName: "Company" },
+        projectKeys: [workspaceProjectKey(project)],
+        updatedAt: "2026-11-26T10:00:00.000Z",
+      },
+    ],
+  });
+  expect(projectOwnership(project, currentWorkspaces())).toBeNull();
+  await folderNames(PC, [project], async () => {
+    const warning = page.getByRole("button", { name: /Unassigned/ });
+    warning.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Open project menu" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    const actions = Array.from(document.querySelectorAll('[role="menuitem"]:not([disabled])'));
+    const move = page.getByRole("menuitem", { name: "Move to workspace" });
+    const index = actions.indexOf(move.element());
+    expect(index).toBeGreaterThanOrEqual(0);
+    await userEvent.keyboard("{Home}" + "{ArrowDown}".repeat(index));
+    await expect.element(move).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect
+      .element(page.getByRole("menuitem", { name: "Default", exact: true }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    expect(projectOwnership(project, currentWorkspaces())).toBeNull();
+    await expect.element(warning).toHaveFocus();
+    await warning.click();
+    await page.getByRole("button", { name: "Open project menu" }).click();
+    await userEvent.hover(page.getByRole("menuitem", { name: "Move to workspace" }));
+    await page.getByRole("menuitem", { name: "Default", exact: true }).click();
+    await expect.element(warning).not.toBeInTheDocument();
+    expect(projectOwnership(project, currentWorkspaces())).toBeUndefined();
+  });
+});
 
 describe("No project folders across machines", () => {
   it("merges every scratch root on a machine into one folder named after it", async () => {

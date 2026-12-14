@@ -1,5 +1,6 @@
 // Banneret Hub: marks a project row whose owning workspace is unclear, which refuses a launch there.
 // "Move to workspace" in the row's menu settles it.
+import { useRef } from "react";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -22,6 +23,7 @@ export function OwnershipUnclearMark({
   readonly group: SidebarProjectSnapshot;
   readonly onReview?: (position: { x: number; y: number }, source: ContextMenuSource) => void;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const workspaces = useWorkspaces();
   const issue = ownershipIssue(group, workspaces);
   if (!issue) return null;
@@ -41,7 +43,7 @@ export function OwnershipUnclearMark({
     return (
       <Popover>
         <PopoverTrigger
-          render={<Button size="xs" variant="link" />}
+          render={<Button ref={trigger} size="xs" variant="link" />}
           aria-label={label + " · " + group.displayName}
         >
           <span className="underline decoration-dotted underline-offset-4">{label}</span>
@@ -61,6 +63,8 @@ export function OwnershipUnclearMark({
             render={<Button size="sm" variant="outline" />}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
+              // The context menu restores focus to its opener. The popover button unmounts.
+              trigger.current?.focus({ preventScroll: true });
               onReview({ x: rect.left, y: rect.bottom }, contextMenuSourceOf(event));
             }}
           >
