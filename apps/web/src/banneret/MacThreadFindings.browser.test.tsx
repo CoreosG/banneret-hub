@@ -1346,6 +1346,9 @@ it("keeps a pending call approval reachable after scrolling to the top", async (
 it("references a foreign proposal in the decision banner and omits it from history", async () => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
+  const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-03-17T19:12:32.000Z"));
+  vi.setSystemTime(now);
+  stack.defer(() => vi.useRealTimers());
   const thread = threadWithHistory("Orchestrator", 2);
   const source = threadWithHistory("Source thread", 1);
   stack.use(installFakeEnvironment([thread, source]));
@@ -1369,10 +1372,20 @@ it("references a foreign proposal in the decision banner and omits it from histo
   );
   stack.use(answerRpc("memory.list", () => Effect.succeed([{ ...note, place: "p" }])));
   stack.use(
-    answerRpc("memory.review", () =>
-      Effect.sync(() => {
-        note.trust = "confirmed";
-      }),
+    answerRpc(
+      "memory.confirmProposals",
+      (
+        input: { notes: readonly { key: string; version: string }[] } | { confirmationId: string },
+      ) =>
+        Effect.sync(() => {
+          if ("confirmationId" in input) {
+            note.trust = "proposed";
+            return null;
+          }
+          expect(input.notes).toEqual([{ key: note.key, version: note.version }]);
+          note.trust = "confirmed";
+          return { id: "foreign-receipt", expiresAt: now + 5000 };
+        }),
     ),
   );
   await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
@@ -1386,6 +1399,8 @@ it("references a foreign proposal in the decision banner and omits it from histo
   await expect
     .element(page.getByText("Memory proposals to review", { exact: true }))
     .not.toBeInTheDocument();
+  await expect.element(page.getByText("Memory proposals confirmed", { exact: true })).toBeVisible();
+  expect(note.trust).toBe("confirmed");
   expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
 });
 
