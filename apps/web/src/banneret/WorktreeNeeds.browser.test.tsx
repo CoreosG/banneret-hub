@@ -175,6 +175,32 @@ function Count() {
   return <output>{worktreeCount} pending worktrees</output>;
 }
 
+it("checks for newly kept worktrees when returning to the sidebar without opening Needs you", async () => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  const pending = Promise.withResolvers<readonly KeptWorktree[]>();
+  const needs = stack
+    .use(vi.spyOn(worktreeRpc, "needs"))
+    .mockResolvedValueOnce([])
+    .mockReturnValue(pending.promise);
+  await using screen = await render(
+    <>
+      <Count />
+      <Count />
+    </>,
+  );
+  await vi.waitFor(() => expect(needs).toHaveBeenCalledWith(LOCAL, "personal"));
+  window.dispatchEvent(new Event("focus"));
+  expect(needs).toHaveBeenCalledTimes(1);
+  const now = Date.now;
+  stack.use(vi.spyOn(Date, "now").mockImplementation(() => now() + 60_000));
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("focus"));
+  pending.resolve([ITEM]);
+  await expect.element(screen.getByText("1 pending worktrees").first()).toBeVisible();
+  expect(needs).toHaveBeenCalledTimes(2);
+});
+
 it("does not count a late reply from the previous workspace", async () => {
   using stack = new DisposableStack();
   prepare(stack);

@@ -344,6 +344,11 @@ idle longer than the project's inactive-days rule. No rule, no item. A deleted t
 too when **Remove with deleted threads** is on. Only linked worktrees in the managed folders are asked about, so
 multi-repository task folders get none [apps/server/src/banneret/worktrees/Janitor.ts:223-299, 317-362].
 
+Kept worktrees count toward **Needs you** in the active workspace. In Default, the sidebar entry appears
+when something needs attention. Returning to the window rechecks readings older than 30 seconds, even
+when the inbox is closed. The sidebar and inbox share a check per machine and workspace
+[apps/web/src/banneret/WorktreeNeeds.tsx] [apps/web/src/banneret/useInboxSummary.ts].
+
 | State     | When                                                                                                | Saved                     |
 | --------- | --------------------------------------------------------------------------------------------------- | ------------------------- |
 | not asked | in use, not idle long enough, or nothing unsaved                                                    | nothing                   |
@@ -438,8 +443,6 @@ Remove flow:
 
 - A wake command is offered only in **Continue on another machine**: not on the offline orchestrator line or the
   agent's move request card, and an agent's delegation never wakes a machine.
-- In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
-  page is opened another way.
 - Janitor.test.ts reads disk usage from real worktree folders. On macOS and Windows, the
   **Banneret macOS tests** and **Windows Tests** workflows run on demand. The macOS process check runs
   against real processes only where the tests run on a Mac.
