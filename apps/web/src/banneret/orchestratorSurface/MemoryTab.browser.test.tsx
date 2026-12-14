@@ -13,6 +13,12 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
   readPrimaryEnvironmentTarget: () => null,
 }));
 
+const shell = vi.hoisted(() => vi.fn());
+vi.mock("../../state/entities", async (load) => ({
+  ...(await load<typeof import("../../state/entities")>()),
+  useQuietThreadShell: shell,
+}));
+
 const respond = vi.hoisted(() => vi.fn());
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
   const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
@@ -271,6 +277,21 @@ it("reads To review again when memory changes elsewhere or the window comes back
   }));
   await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
   await expect.element(screen.getByText("Nothing is waiting for you.")).toBeVisible();
+
+  // Starting work does not read again. Once the orchestrator finishes, its decision is visible
+  // without a tab change, a local memory action or the periodic refresh.
+  proposals = [{ ...queued, key: "review", text: "Ask for review." }];
+  const reads = () =>
+    respond.mock.calls.filter(([, command]) => command.tag === "memory.list").length;
+  const initial = reads();
+  shell.mockReturnValue({ latestRun: { runId: "triage", completedAt: null } });
+  await screen.rerender(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  expect(reads()).toBe(initial);
+  shell.mockReturnValue({ latestRun: { runId: "triage", completedAt: "2026-01-02T00:00:00Z" } });
+  await screen.rerender(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Ask for review.")).toBeVisible();
+  expect(reads()).toBe(initial + 1);
+  shell.mockReset();
 
   // The chat's memory card confirmed or received something: the open panel follows.
   proposals = [queued];
