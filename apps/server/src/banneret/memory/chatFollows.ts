@@ -24,7 +24,7 @@ import { isOutsideThread } from "../sandbox/OutsideThread.ts";
 import { hubServes, unavailable } from "./access.ts";
 import { agentAccess, readsNotes } from "./agentAccess.ts";
 import { instructionChain } from "./instructionChain.ts";
-import { indexBudget, indexExclusions } from "./layers.ts";
+import { layeredIndex } from "./layers.ts";
 import { observedMemoryMode, sessionInstructions } from "./modeLaunch.ts";
 import { instanceHomeFolder } from "./providerMatch.ts";
 import type { NoteStore } from "./store.ts";
@@ -36,9 +36,8 @@ type Rule = ChatFollows["memory"]["rules"][number];
 
 /** One store's rules: those its index sends, then those waiting for a matching path. */
 const storeRules =
-  (thread: ThreadId, driver: string, room: number, first: boolean, skip: Set<string>) =>
+  (driver: string, { keys, skip }: { keys: string[]; skip: Set<string> }) =>
   (store: NoteStore) => {
-    const index = store.index({ thread, driver }, room, first, skip);
     const byPath = new Map(
       store.deliverableNotes(driver).flatMap(({ key }) => {
         const paths = store.scopeFor(key).pathGlobs;
@@ -63,10 +62,8 @@ const storeRules =
       ];
     };
     return {
-      sent: index.keys.filter((key) => !byPath.has(key)).flatMap(rule),
+      sent: keys.filter((key) => !byPath.has(key)).flatMap(rule),
       waiting: [...byPath.keys()].flatMap(rule),
-      omitted: index.omitted,
-      bytes: index.bytes,
     };
   };
 
@@ -79,18 +76,12 @@ const memoryRules = Effect.fn("BanneretMemory.chatFollows.memory")(function* (
   if (!(yield* hubServes(thread, environment, "memory"))) return none;
   const access = yield* agentAccess(thread, environment);
   if (!readsNotes(access.boxes)) return { ...none, boxes: access.boxes };
-  const excluded = yield* indexExclusions(access, { thread, driver }, "preview");
+  const index = yield* layeredIndex(access, { thread, driver }, "preview");
   const shared = access.notes
-    ? yield* access.open(
-        storeRules(thread, driver, indexBudget, true, excluded.workspace),
-        "watcher",
-      )
+    ? yield* access.open(storeRules(driver, index.workspace), "watcher")
     : undefined;
   const own = access.personal
-    ? yield* access.openPersonal(
-        storeRules(thread, driver, indexBudget - (shared?.bytes ?? 0), !shared, excluded.personal),
-        "watcher",
-      )
+    ? yield* access.openPersonal(storeRules(driver, index.personal), "watcher")
     : undefined;
   return {
     boxes: access.boxes,
@@ -100,7 +91,7 @@ const memoryRules = Effect.fn("BanneretMemory.chatFollows.memory")(function* (
       ...(shared?.waiting ?? []),
       ...(own?.waiting ?? []),
     ],
-    omitted: (shared?.omitted ?? 0) + (own?.omitted ?? 0),
+    omitted: index.omitted,
   };
 });
 

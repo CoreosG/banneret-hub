@@ -22,6 +22,7 @@ import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAcce
 import { setupChatMemory } from "./chatSummary.ts";
 import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
+import { indexExclusions, losesClash } from "./layers.ts";
 import { fileMatchingEnabled, heldByProvider, setupProviderMatching } from "./providerMatch.ts";
 import { personalMessage } from "./corrections.ts";
 import { effectiveWorkAuthor } from "../workAuthority.ts";
@@ -342,10 +343,12 @@ export const setupWatcher = Effect.gen(function* () {
             );
         }
       }
-      // A path note the provider already has in its own files is not sent to it again.
+      // Use the same winning layer and provider matches as the prompt index.
       const held = scoped.length
         ? yield* agentAccess(event.threadId, environment).pipe(
-            Effect.flatMap((current) => heldByProvider(current, event.threadId, driver)),
+            Effect.flatMap((current) =>
+              indexExclusions(current, { thread: event.threadId, driver }, "delivery"),
+            ),
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
@@ -363,7 +366,7 @@ export const setupWatcher = Effect.gen(function* () {
           ).pipe(Effect.ensuring(Effect.sync(() => checking.delete(event.threadId))));
       for (const note of [
         ...scoped
-          .filter((note) => !held?.[note.layer].has(note.key))
+          .filter((note) => held && !held[note.layer].has(note.key))
           .map((note) => ({
             key: note.key,
             text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
@@ -378,27 +381,33 @@ export const setupWatcher = Effect.gen(function* () {
           : `memory:${run}:${event.payload.id}:${note.key}`;
         const messageId = MessageId.make(id);
         const resolve = modelOutput(event.threadId, environment, (current) =>
-          (note.layer === "personal" ? current.openPersonal : current.open)((store) => {
+          Effect.gen(function* () {
             if (
               current.storeId !== access.storeId ||
               current.root !== access.root ||
               current.providerInstanceId !== access.providerInstanceId
             )
               return null;
-            if (note.scoped) {
-              // Recheck the path, provider, trust and delivery state when the provider asks.
-              const rule = store
-                .pathRules(event.threadId, driver!, paths)
-                .find(({ key }) => key === note.key);
-              return rule
-                ? `Standing rule confirmed by the person (${note.key})\n${rule.text}`
-                : null;
-            }
-            const live = store.modelNote(note.key, { thread: event.threadId, driver, paths });
-            if (!live || !["confirmed", "pinned", "trusted"].includes(String(live.trust)))
-              return null;
-            return note.text.includes(String(live.text)) ? note.text : null;
-          }, "watcher"),
+            if (note.scoped && (yield* losesClash(current, note.key, note.layer))) return null;
+            return yield* (note.layer === "personal" ? current.openPersonal : current.open)(
+              (store) => {
+                if (note.scoped) {
+                  // Recheck the path, provider, trust and delivery state when the provider asks.
+                  const rule = store
+                    .pathRules(event.threadId, driver!, paths)
+                    .find(({ key }) => key === note.key);
+                  return rule
+                    ? `Standing rule confirmed by the person (${note.key})\n${rule.text}`
+                    : null;
+                }
+                const live = store.modelNote(note.key, { thread: event.threadId, driver, paths });
+                if (!live || !["confirmed", "pinned", "trusted"].includes(String(live.trust)))
+                  return null;
+                return note.text.includes(String(live.text)) ? note.text : null;
+              },
+              "watcher",
+            );
+          }),
         ).pipe(
           Effect.map(({ value }) => value),
           Effect.catchCause(() => Effect.succeed(null)),

@@ -353,7 +353,8 @@ one checkbox per box in the existing Memory row and in Settings → Banneret; no
   share one store, so their keys differ. A key held in both the workspace store and Personal is delivered once,
   from the more specific box, and the thread gets one contradiction card (event `layers`). The card keeps the
   Personal note as a local reference (its key and version) and its text is read from the Personal store when the
-  card is shown, only while both boxes are still ticked. Searches and reads of a key follow the same winner. The
+  card is shown, only while both boxes are still ticked. Searches, reads and reminders for matching paths
+  follow the same winner. A queued path reminder checks the choice again before delivery. The
   person settles it with the existing card: their choice is kept per key and overrides the default in every
   thread. The reminder watcher still flags notes it judges to disagree, in orchestrator threads with it on.
 - **Proposals go only to a ticked note box.** `banneret_memory_propose` and `banneret_skills_propose` take `box`
@@ -550,7 +551,8 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
   through the turn hook. The index identifies relevant
   rules as standing instructions the person confirmed. The 6,144-byte limit includes the header, and entries
   are split into parts of at most 4,000 bytes. Ordinary notes use 128-character excerpts. Confirmed,
-  undisputed Personal standing rules include the full text, in numbered parts when needed. If a whole
+  undisputed Personal standing rules get space before ordinary excerpts. They still appear last under
+  their own heading and include the full text, in numbered parts when needed. If a whole
   rule cannot fit in the remaining budget, it counts as one omission. The agent never gets a truncated
   instruction from this index. The Memory panel reports the number of eligible notes omitted.
 - Codex and Claude use their native app context delivery. Antigravity, Grok, Kiro, fx and ACP Registry agents

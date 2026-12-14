@@ -1331,12 +1331,13 @@ function notes(
       proposalUndo(db, thread, now).restore(confirmationId);
     },
     /** Confirmed notes this view can read: the keys a layer can deliver. */
-    liveKeys() {
+    liveKeys(onlyKey?: string) {
+      const filter = onlyKey === undefined ? "" : "and key=$key";
       return db
         .prepare(
-          `select key,${layer} as layer from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed')`,
+          `select key,${layer} as layer from notes where ${visible} ${filter} and (${trust}) in ('pinned','trusted','confirmed')`,
         )
-        .all(params)
+        .all(onlyKey === undefined ? params : { ...params, key: onlyKey })
         .map((row) => ({
           key: String(row.key),
           layer: String(row.layer) as "project" | "workspace" | "personal",
@@ -1616,15 +1617,23 @@ function notes(
         .get({ project, key });
     },
     /** `room` is the index budget still free; the Personal index follows the workspace's within one. */
-    index(context: ModelNoteScope = {}, room = 6144, first = true, skip = new Set<string>()) {
+    index(
+      context: ModelNoteScope = {},
+      room = 6144,
+      first = true,
+      skip = new Set<string>(),
+      section?: "rules" | "notes",
+    ) {
       const parts = first ? [indexHeader] : [""];
       let bytes = first ? Buffer.byteLength(indexHeader) : 0;
       let omitted = 0;
       const delivered: string[] = [];
       const standing = personal ? standingRule : "0";
+      const filter =
+        section === "rules" ? `and ${standing}` : section === "notes" ? `and not ${standing}` : "";
       let labelled = false;
       for (const { standing: isStanding, ...row } of db
-        .prepare(`select key,case when ${standing} then text else substr(text,1,128) end as excerpt,${standing} as standing from notes where ${visible}
+        .prepare(`select key,case when ${standing} then text else substr(text,1,128) end as excerpt,${standing} as standing from notes where ${visible} ${filter}
         and (${trust}) in ('pinned','trusted','confirmed') order by standing,pinned desc,useCount desc,key`)
         .iterate(params)) {
         if (skip.has(String(row.key)) || !modelNote(String(row.key), context)) continue;
