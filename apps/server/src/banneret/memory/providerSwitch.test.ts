@@ -288,6 +288,27 @@ it.effect("offers a builder's confirmed notes when switching between Codex and C
         },
       ]);
     }
+    // A cached handoff can still advertise the old index when memory is disabled mid-session.
+    const [notice] = yield* noteFor(switched({ runs: ["claudeAgent", "codex"] }));
+    const [index] = yield* hook(threadId, RunId.make("run-2"), MessageId.make("before"));
+    const cached = {
+      [notice!.key]: { kind: "untrusted", value: notice!.text },
+      [index!.key]: { kind: "untrusted", value: index!.text },
+      workspace: { kind: "developer", value: "workspace context" },
+    };
+    expect(notice!.text).toContain("memory index");
+    yield* installHook(bothHooks(yield* setupSwitchNote(noChatMemory), hook), hook);
+    yield* memorySettingsHandlers["memory.setSetting"]({ enabled: false });
+    records = switched({ runs: ["claudeAgent", "codex", "claudeAgent", "codex"], resumed: true });
+    expect((yield* ask).notes).toBeNull();
+    expect((yield* noteFor(records))[0]!.text).not.toContain("memory index");
+    const turn = {
+      threadId,
+      runId: RunId.make("run-4"),
+      message: { messageId: MessageId.make("resume") },
+    };
+    expect(yield* replayContextEntries(cached, turn)).toEqual([["workspace", cached.workspace]]);
+    expect(yield* replayContextEntries(cached)).toEqual([["workspace", cached.workspace]]);
     const picked = yield* switchNotice({ threadId, from: driver("codex"), to: driver("kiro") });
     expect(picked.carried).toBeNull();
   }).pipe(Effect.provide(layers)),
