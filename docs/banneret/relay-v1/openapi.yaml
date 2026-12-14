@@ -7185,6 +7185,13 @@ components:
       type: object
       required: [skills]
       properties:
+        answerGuidance:
+          type: object
+          description: Optional response guidance. Each entry names a locked skill in this catalog. Null disables the shipped advice.
+          additionalProperties: false
+          properties:
+            question: {type: [string, "null"], pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'}
+            review: {type: [string, "null"], pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'}
         disabledDefaults:
           type: array
           description: Shipped skill names to omit before applying company and local replacements. Defaults to an empty list.
@@ -7614,6 +7621,7 @@ components:
           required: [registry]
           properties:
             registry: {const: true}
+            answerGuidance: {const: true, description: "The skill catalog configures question or review guidance."}
         displayName: { type: string, minLength: 1, maxLength: 80, description: "The company's name, for \"Join <name>\"." }
         iconUrl: { type: [string, "null"], format: uri, maxLength: 2048 }
         enrolment:
