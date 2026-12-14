@@ -3,7 +3,11 @@
 // tab reads again every half minute while it is open. The server refuses a session that is not a person's.
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type { OrchestratorWatchPatch, OrchestratorWatchStatus } from "@t3tools/contracts";
+import {
+  orchestratorWatchSettingsProblem,
+  type OrchestratorWatchPatch,
+  type OrchestratorWatchStatus,
+} from "@t3tools/contracts";
 
 import { rpcWatchClient, type WatchClient, type WatchTarget } from "./watchRpc";
 import { watchProblemWord } from "./watchModel";
@@ -18,7 +22,7 @@ const client = () => installed ?? rpcWatchClient;
 interface Slot {
   readonly status?: OrchestratorWatchStatus;
   readonly busy: boolean;
-  readonly error?: string;
+  readonly error?: { patch: OrchestratorWatchPatch; message: string };
   /** Keep the last known settings visible when a refresh fails. */
   readonly unavailable?: boolean;
 }
@@ -60,6 +64,16 @@ async function read(target: WatchTarget) {
 }
 
 async function save(target: WatchTarget, patch: OrchestratorWatchPatch) {
+  const slot = useSlots.getState().slots[keyOf(target)];
+  if (!slot?.status || slot.busy) return;
+  const message = orchestratorWatchSettingsProblem({ ...slot.status.settings, ...patch });
+  if (message) {
+    change(keyOf(target), (current) => ({
+      ...current,
+      error: { patch, message: "Change not saved. " + message },
+    }));
+    return;
+  }
   pendingReads.delete(keyOf(target));
   change(keyOf(target), (slot) => {
     const { error: _error, ...rest } = slot;
@@ -73,7 +87,7 @@ async function save(target: WatchTarget, patch: OrchestratorWatchPatch) {
     change(keyOf(target), (slot) => ({
       ...slot,
       busy: false,
-      error: watchProblemWord(problem?.code, problem?.message),
+      error: { patch, message: watchProblemWord(problem?.code, problem?.message) },
     }));
   }
 }

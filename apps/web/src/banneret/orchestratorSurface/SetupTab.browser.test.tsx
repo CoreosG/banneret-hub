@@ -170,10 +170,18 @@ it("will not save quiet hours that start and end together, or a Proactive mode w
   await screen.getByLabelText("Quiet hours to").fill("22:00");
   await expect
     .element(screen.getByRole("alert"))
-    .toHaveTextContent("Quiet hours start and end at the same time.");
+    .toHaveTextContent("Change not saved. Quiet hours start and end at the same time.");
+  const section = () => screen.getByRole("alert").element().closest("section")?.dataset.section;
+  expect(section()).toBe("quiet");
   await screen.getByLabelText("Mentions").click();
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Choose at least one check.");
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Change not saved. Choose at least one check.");
+  expect(section()).toBe("checks");
   expect(watch.saved).toEqual([]);
+  await screen.getByLabelText("Quiet hours to").fill("08:00");
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(watch.saved).toEqual([{ quietHours: { start: "22:00", end: "08:00" } }]);
 });
 
 it("leaves out a check the machine has nothing to read for, and says so", async () => {
@@ -364,4 +372,29 @@ it("marks saved settings as stale until the machine responds again", async () =>
   setWatchClient(watch.client);
   await vi.advanceTimersByTimeAsync(30_000);
   await expect.element(warning).not.toBeInTheDocument();
+});
+
+it("a folded Mode does not hide a rejected notification change", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const watch = arrange(watchStatus({ mode: "proactive" }));
+  watch.refuseWith("not_a_person");
+  await using screen = await mount({ folded: ["mode"] });
+  await screen.getByLabelText("Notify me").click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Only you can change this, from the Hub.");
+  expect(screen.getByRole("alert").element().closest("section")?.dataset.section).toBe("notify");
+});
+
+it("leaves a quiet hours warning behind on a workspace switch", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  arrange(watchStatus({ mode: "proactive", quietHours: { start: "22:00", end: "07:00" } }));
+  await using screen = await render(<Tab />);
+  await screen.getByLabelText("Quiet hours to").fill("22:00");
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await screen.rerender(<Tab workspaceId="personal" />);
+  await expect.element(screen.getByLabelText("Quiet hours to")).toBeVisible();
+  expect(screen.getByRole("alert").elements()).toHaveLength(0);
 });
