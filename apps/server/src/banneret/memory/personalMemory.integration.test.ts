@@ -356,7 +356,22 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
     const summary = rpcHandlers["memory.summary"](input);
     const workflow = (action: "run" | "read") =>
       rpcHandlers["memory.workflow"]({ ...input, action });
-    const profile = openProfile(baseDir, relayLookup);
+    const profile = openProfile(
+      baseDir,
+      relayLookup,
+      [],
+      undefined,
+      [],
+      [
+        {
+          id: ProviderThreadId.make("reminder-session"),
+          providerSessionId: ProviderSessionId.make("codex-test"),
+          providerInstanceId: shell.providerInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+        } as OrchestrationV2ProviderThread,
+      ],
+      { runs: [messageRun] },
+    );
     yield* Effect.scoped(
       Effect.gen(function* () {
         expect(yield* (yield* BanneretEnrolment).list).toEqual([]);
@@ -445,6 +460,18 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
             ),
           ),
         );
+        // A rule already supplied at session start should not return as a reminder either.
+        const instructions = path.join(baseDir, "AGENTS.md");
+        yield* fs.writeFileString(instructions, "- " + noteText + "\n");
+        yield* rpcHandlers["memory.providerFiles"]({
+          kind: "setMatching",
+          threadId,
+          enabled: true,
+        });
+        const matched = yield* promptReminders(threadId, shell.activeRunId!, message.id);
+        expect(matched.map((entry) => entry.text).join("\n")).not.toContain(noteText);
+        expect(model).not.toHaveBeenCalled();
+        yield* fs.remove(instructions);
         expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toMatchObject([
           { key: "banneret_memory_index_0_0", text: expect.stringContaining(noteText) },
           { key: "banneret_memory_rule_" + key, text: expect.stringContaining(noteText) },

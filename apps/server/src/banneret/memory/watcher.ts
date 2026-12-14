@@ -22,7 +22,7 @@ import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAcce
 import { setupChatMemory } from "./chatSummary.ts";
 import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
-import { heldByProvider, setupProviderMatching } from "./providerMatch.ts";
+import { fileMatchingEnabled, heldByProvider, setupProviderMatching } from "./providerMatch.ts";
 import { personalMessage } from "./corrections.ts";
 import { effectiveWorkAuthor } from "../workAuthority.ts";
 import {
@@ -101,33 +101,49 @@ export const setupWatcher = Effect.gen(function* () {
       const scan = yield* access.secretScan;
       yield* Effect.sync(() => scan(content));
       const value = content.slice(0, 2000);
-      const learnedRules = Effect.gen(function* () {
+      const runProvider = Effect.gen(function* () {
         const { runs, providerThreads } = yield* threads.getThreadRecords(
           thread,
           ["runs", "providerThreads"],
           { runIds: [run] },
         );
-        const providerThreadId = runs.find(({ id }) => id === run)?.providerThreadId;
-        const provider = providerThreads.find(({ id }) => id === providerThreadId);
-        return (
-          !!provider &&
-          provider.providerInstanceId === access.providerInstanceId &&
-          allowsLearnedRules(thread, provider.providerInstanceId, provider.providerSessionId)
-        );
+        const active = runs.find(({ id }) => id === run);
+        if (!active || active.providerInstanceId !== access.providerInstanceId) return undefined;
+        const session = providerThreads.find(({ id }) => id === active.providerThreadId);
+        const instance =
+          session ??
+          providerThreads.find((p) => p.providerInstanceId === active.providerInstanceId);
+        if (!instance || instance.providerInstanceId !== active.providerInstanceId)
+          return undefined;
+        return {
+          driver: instance.driver,
+          learned:
+            !!session &&
+            allowsLearnedRules(thread, session.providerInstanceId, session.providerSessionId),
+        };
       });
       const root = access.root;
-      const includeLearned = compareRules && !!root && (yield* learnedRules);
+      const matching = yield* fileMatchingEnabled;
+      const provider = matching || (compareRules && root) ? yield* runProvider : undefined;
+      const includeLearned = compareRules && !!root && !!provider?.learned;
       const rules =
         compareRules && root
           ? yield* Effect.promise(() => providerRules(root, value, undefined, scan, includeLearned))
           : [];
+      // The reminder model may differ from the chat provider. Match against the chat's files.
+      const held =
+        matching && provider
+          ? yield* heldByProvider({ ...access, personal: false }, thread, provider.driver)
+          : undefined;
       const currentScan = yield* access.secretScan;
       const { notes, recent } = yield* access.open((s) => {
         const watcher = s.reminders(thread);
         const notes =
           watcher.remaining(run) > 0
             ? candidates(
-                s.list(false).filter((note) => !s.isScoped(note.key)),
+                s
+                  .list(false)
+                  .filter((note) => !s.isScoped(note.key) && !held?.workspace.has(note.key)),
                 value,
                 watcher.muted(),
                 currentScan,
@@ -141,7 +157,8 @@ export const setupWatcher = Effect.gen(function* () {
       if (!prompt) return [];
       const checkedPrompt = yield* modelOutput(thread, environment, (current) =>
         Effect.gen(function* () {
-          if (includeLearned && !(yield* learnedRules)) throw new Error("Memory mode changed.");
+          if (includeLearned && !(yield* runProvider)?.learned)
+            throw new Error("Memory mode changed.");
           return yield* current.open((store) => {
             if (
               current.storeId !== access.storeId ||
