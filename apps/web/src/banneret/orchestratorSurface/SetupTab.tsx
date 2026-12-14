@@ -5,10 +5,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import type { OrchestratorWatchPatch, ScopedThreadRef } from "@t3tools/contracts";
-import { orchestratorWatchSettingsProblem } from "@t3tools/contracts";
 import { SlidersHorizontalIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
@@ -83,19 +81,27 @@ export function SetupTab(props: {
   const person = useCanChangeUsageGuard(threadRef.environmentId);
   const allowed = operate && person;
   const now = useClock(props.now);
-  const [draftProblem, setDraftProblem] = useState<string | undefined>();
   const status = watch.status;
   const disabled = watch.busy;
   const folded = (id: string) => props.folded.includes(id);
   const toggle = (id: string) => () => props.toggle(id);
   const kind = role.role === "main" ? "main orchestrator" : "project orchestrator";
 
-  /** Saves only what changed; the server merges it. A change that would leave the settings invalid is not sent. */
   function change(patch: OrchestratorWatchPatch) {
-    if (!status) return;
-    const problem = orchestratorWatchSettingsProblem({ ...status.settings, ...patch });
-    setDraftProblem(problem);
-    if (!problem) void watch.save(patch);
+    void watch.save(patch);
+  }
+
+  // Only Mode is always visible. Keep any refusal visible if another machine
+  // has since switched the orchestrator back to Reactive.
+  function problem(section: "mode" | "checks" | "quiet" | "notify") {
+    if (!watch.error) return undefined;
+    const { patch, message } = watch.error;
+    if (status?.settings.mode !== "proactive" || patch.mode !== undefined)
+      return section === "mode" ? message : undefined;
+    if (patch.notify !== undefined) return section === "notify" ? message : undefined;
+    if (patch.quietHours !== undefined || patch.maxWakesPerHour !== undefined)
+      return section === "quiet" ? message : undefined;
+    return section === "checks" ? message : undefined;
   }
 
   const accounts = (usage?.accounts ?? []).filter(
@@ -136,6 +142,7 @@ export function SetupTab(props: {
             id="mode"
             title="Mode"
             summary={status.settings.mode === "proactive" ? "Proactive" : "Reactive"}
+            problem={problem("mode")}
             folded={folded("mode")}
             onToggle={toggle("mode")}
           >
@@ -195,11 +202,6 @@ export function SetupTab(props: {
               This is the {kind} in {workspaceName}. Each orchestrator has its own mode. Templates
               and company settings never turn Proactive on.
             </Note>
-            {(watch.error ?? draftProblem) ? (
-              <p role="alert" className="px-1 py-1 text-destructive-foreground text-xs">
-                {watch.error ?? draftProblem}
-              </p>
-            ) : null}
             {!allowed ? (
               <Note>Only you can change the mode, from the Hub on your own machine.</Note>
             ) : null}
@@ -239,6 +241,7 @@ export function SetupTab(props: {
                 id="checks"
                 title="Checks"
                 summary={checksSummary(status.settings)}
+                problem={problem("checks")}
                 folded={folded("checks")}
                 onToggle={toggle("checks")}
               >
@@ -302,6 +305,7 @@ export function SetupTab(props: {
                 id="quiet"
                 title="Quiet hours and limits"
                 summary={quietSummary(status.settings)}
+                problem={problem("quiet")}
                 folded={folded("quiet")}
                 onToggle={toggle("quiet")}
               >
@@ -398,6 +402,7 @@ export function SetupTab(props: {
                 id="notify"
                 title="Notifications"
                 summary={status.settings.notify ? "On" : "Off"}
+                problem={problem("notify")}
                 folded={folded("notify")}
                 onToggle={toggle("notify")}
               >

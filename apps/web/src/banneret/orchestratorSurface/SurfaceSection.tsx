@@ -21,6 +21,7 @@ export function SurfaceSection(props: {
   readonly count?: number | undefined;
   readonly summary?: string | undefined;
   readonly warn?: boolean | undefined;
+  readonly problem?: string | undefined;
   readonly folded: boolean;
   readonly onToggle: () => void;
   readonly children: ReactNode;
@@ -60,6 +61,11 @@ export function SurfaceSection(props: {
           </span>
         ) : null}
       </button>
+      {props.problem && (
+        <p role="alert" className="px-2.5 pb-2 text-destructive-foreground text-xs wrap-anywhere">
+          {props.problem}
+        </p>
+      )}
       {props.folded ? null : (
         <div id={bodyId} className="px-1.5 pb-2">
           {props.children}
