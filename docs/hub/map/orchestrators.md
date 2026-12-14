@@ -306,11 +306,13 @@ move threads over links, and no turn is running. Searching "machine" or "continu
 T3 hides the old copy from lists and search, opening it jumps to where the thread continues, and a scheduled task
 that sends to it is switched off the next time it runs. On top of that, in the web app:
 
-- **Needs you** lists those tasks under **Paused after a move**, per thread, each with **Recreate on `<machine>`**
+- **Needs you** lists those tasks under **Schedules after a move**, per thread, each with **Recreate on `<machine>`**
   and **Delete task**. Recreating makes the same task on that machine, sending to the moved thread, then deletes
   the one here. If cleanup fails, a retry reuses the matching destination task. If either copy has changed,
   the destination refuses the retry so the person can compare both copies. Webhook tasks are not listed
   [apps/web/src/banneret/MovedTaskNeeds.tsx].
+  When the linked machine already has a copy for the same move, thread and project, **Review schedule**
+  opens that copy and **Delete old copy** removes only the original.
 - When a move the app watched finishes and left such tasks, a toast says how many, with **Review tasks** and **Show
   old copy**. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].
 - A shown old copy stays open instead of jumping, with a notice in place of the composer: **Hide again** and

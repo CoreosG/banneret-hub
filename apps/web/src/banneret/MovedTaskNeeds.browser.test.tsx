@@ -2,6 +2,7 @@ import "../index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
+import { type AtViewport, expectUnclipped, forEachViewport } from "./test/viewports";
 import { PausedAfterMove, type PausedTask } from "./MoveFollowUps";
 
 async function mount(state: Partial<PausedTask>) {
@@ -93,3 +94,57 @@ it("keeps future one-time tasks runnable and expired gated copies paused", async
     .toBeVisible();
   await expect.element(expired.getByRole("button", { name: "Copy to Laptop" })).toBeVisible();
 });
+
+it("reviews an existing copy after reload without recreating it or deleting either task", async () => {
+  const review = vi.fn();
+  const view = await mount({ failed: true, gate: "review", copy: { enabled: false, review } });
+  await using screen = view.screen;
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Paused on Laptop.");
+  expect(screen.getByRole("alert").elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Copy to Laptop" }).elements()).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "Review schedule" }));
+  expect(review).toHaveBeenCalledOnce();
+  expect(view.onRecreate).not.toHaveBeenCalled();
+  expect(view.onDelete).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Delete old copy" }));
+  expect(view.onDelete).toHaveBeenCalledExactlyOnceWith("daily");
+});
+
+const recoveryLayout = async (at: AtViewport) => {
+  await using screen = await render(
+    <div className="mx-auto max-w-3xl p-4">
+      <PausedAfterMove
+        source="Office PC"
+        thread="Review invoices"
+        machine="Laptop"
+        tasks={[
+          {
+            id: "morning",
+            name: "Review overdue invoices",
+            schedule: "Every morning",
+            failed: true,
+            copy: { enabled: true, review: vi.fn() },
+          },
+          {
+            id: "weekly",
+            name: "Prepare weekly report",
+            schedule: "Friday at 09:00",
+            createdThere: true,
+            copy: { enabled: false, review: vi.fn() },
+          },
+        ]}
+        onDelete={vi.fn()}
+        onRecreate={vi.fn()}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("Review overdue invoices")).toBeVisible();
+  for (const button of screen.getByRole("button").elements()) {
+    expectUnclipped(button, "schedule action", "x");
+  }
+  await at.screenshot();
+};
+forEachViewport("Moved schedule recovery", recoveryLayout);
+forEachViewport("Moved schedule recovery phone", recoveryLayout, [
+  { width: 390, height: 844, id: "390x844", deviceScaleFactor: 1 },
+]);

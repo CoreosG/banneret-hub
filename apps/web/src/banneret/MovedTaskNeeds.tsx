@@ -1,5 +1,6 @@
 // Banneret Hub: Needs you lists the scheduled tasks that still send to a thread which moved to another
 // machine. Each is made again where the thread went, or deleted, one at a time.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -14,7 +15,7 @@ import { useState } from "react";
 import { scheduleLabel } from "../components/settings/scheduledTasksSettings.logic";
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings } from "../hooks/useSettings";
-import { readThreadShell, useThreadShells } from "../state/entities";
+import { readThreadShell, useThreadShell, useThreadShells } from "../state/entities";
 import { useEnvironment, useEnvironmentIdentities } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -23,6 +24,7 @@ import { InboxCheck } from "./ui/InboxCheck";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { PausedAfterMove } from "./MoveFollowUps";
 import {
+  existingScheduleCopy,
   movedScheduleCount,
   movedThread,
   recreatedTask,
@@ -116,7 +118,21 @@ function ThreadTasks({
   readonly timeZone: string | undefined;
 }) {
   const navigate = useNavigate();
+  const source = useEnvironmentIdentities().find(
+    (entry) => entry.environmentId === thread.environmentId,
+  );
   const destination = useEnvironment(thread.to.environmentId);
+  const arrival = useThreadShell(scopeThreadRef(thread.to.environmentId, thread.to.threadId));
+  const copies = useEnvironmentQuery(
+    destination?.connection.phase === "connected" && arrival?.projectId != null
+      ? serverEnvironment.scheduledTasksLive({ environmentId: thread.to.environmentId, input: {} })
+      : null,
+  );
+  const review = (task: ScheduledTask) =>
+    void navigate({
+      to: "/settings/scheduled-tasks",
+      search: { environmentId: thread.to.environmentId, taskId: task.id },
+    });
   const supportsGateScripts =
     destination?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -180,11 +196,7 @@ function ThreadTasks({
           : "Pick a future time before enabling it.",
         actionProps: {
           children: "Edit schedule",
-          onClick: () =>
-            void navigate({
-              to: "/settings/scheduled-tasks",
-              search: { environmentId: thread.to.environmentId, taskId: saved.id },
-            }),
+          onClick: () => review(saved),
         },
       });
     }
@@ -203,18 +215,34 @@ function ThreadTasks({
 
   return (
     <PausedAfterMove
+      source={source?.label}
       thread={thread.title}
       machine={thread.to.label}
-      tasks={tasks.map((task) => ({
-        id: task.id,
-        name: task.title,
-        schedule: scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt),
-        runAt: task.schedule.type === "once" ? task.schedule.runAt : undefined,
-        failed: failed.has(task.id),
-        gate: task.gateScript ? (supportsGateScripts ? "review" : "unavailable") : undefined,
-        createdThere: createdThere.has(task.id),
-        busy: busy.has(task.id),
-      }))}
+      tasks={tasks.map((task) => {
+        const copy =
+          copies.data && arrival?.projectId != null
+            ? existingScheduleCopy(
+                copies.data.tasks,
+                {
+                  handoffId: thread.handoffId,
+                  threadId: thread.to.threadId,
+                  projectId: arrival.projectId,
+                },
+                task.id,
+              )
+            : undefined;
+        return {
+          ...(copy ? { copy: { enabled: copy.enabled, review: () => review(copy) } } : {}),
+          id: task.id,
+          name: task.title,
+          schedule: scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt),
+          runAt: task.schedule.type === "once" ? task.schedule.runAt : undefined,
+          failed: failed.has(task.id),
+          gate: task.gateScript ? (supportsGateScripts ? "review" : "unavailable") : undefined,
+          createdThere: createdThere.has(task.id),
+          busy: busy.has(task.id),
+        };
+      })}
       onRecreate={(id) => void once(id, recreate)}
       onDelete={(id) => void once(id, deleteHere)}
     />

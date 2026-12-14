@@ -71,6 +71,27 @@ export function movedScheduleCount(
   return tasksLeftBehind(tasks, ids).length;
 }
 
+// Keep the same bounded command id after a reload or a lost reply.
+function copyCommand(handoffId: string, threadId: ThreadId, taskId: string) {
+  const key = JSON.stringify([handoffId, threadId, taskId]);
+  return CommandId.make("move-task-" + bytesToHex(sha256(new TextEncoder().encode(key))));
+}
+
+/** Match the server's scheduledTaskIdForCommand only in the arrival thread and its project. */
+export function existingScheduleCopy(
+  tasks: readonly ScheduledTask[],
+  destination: { handoffId: string; threadId: ThreadId; projectId: ProjectId },
+  taskId: string,
+) {
+  const id = `scheduled-task:${copyCommand(destination.handoffId, destination.threadId, taskId)}`;
+  return tasks.find(
+    (task) =>
+      task.id === id &&
+      task.threadId === destination.threadId &&
+      task.projectId === destination.projectId,
+  );
+}
+
 /** The same task, sending to the thread where it continues. Never turn a gated task into an unconditional one. */
 export function recreatedTask(
   task: ScheduledTask,
@@ -84,11 +105,8 @@ export function recreatedTask(
 ): ScheduledTaskUpsertInput | null {
   if (task.schedule.type === "webhook" || (task.gateScript && !destination.supportsGateScripts))
     return null;
-  // A lost response or a failed cleanup can lead to a retry after reload.
-  // The server reuses the task for a command id. Hash to bound its size across repeated moves.
-  const key = JSON.stringify([destination.handoffId, destination.threadId, task.id]);
   return {
-    commandId: CommandId.make("move-task-" + bytesToHex(sha256(new TextEncoder().encode(key)))),
+    commandId: copyCommand(destination.handoffId, destination.threadId, task.id),
     title: task.title,
     prompt: task.prompt,
     // A script written for the old folder needs review in its new location.
