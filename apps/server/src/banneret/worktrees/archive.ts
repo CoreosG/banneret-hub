@@ -198,17 +198,6 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
   } = yield* takeSnapshot(git, input.cwd, scratch);
   const contents = { head, stagedTree, tree: fullTree };
 
-  let tip = head;
-  let tipTree = headTree;
-  const carry = Effect.fnUntraced(function* (tree: string, message: string) {
-    tip = yield* run(["commit-tree", tree, "-p", tip, "-m", message], staging);
-    tipTree = tree;
-  });
-  // Staged and unstaged versions of a file can both differ from HEAD; keep both.
-  if (stagedTree !== headTree && stagedTree !== fullTree)
-    yield* carry(stagedTree, "Staged changes saved by Banneret Hub");
-  if (fullTree !== tipTree) yield* carry(fullTree, "Uncommitted changes saved by Banneret Hub");
-
   const lines = (text: string) => text.split("\n").filter(Boolean);
   const unpushed = lines(yield* run(["rev-list", "--first-parent", head, "--not", "--remotes"]));
   if (unpushed.length === 0 && stagedTree === headTree && fullTree === headTree)
@@ -225,13 +214,14 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
     "--not",
     "--remotes",
   ]);
+  let tip = head;
   if (merges !== "") {
-    // A patch series cannot express a merge, so everything becomes one commit with the same files.
+    // Flatten only the committed history. The index and working files may each hold different edits.
     const subjects = yield* run(["log", "--format=- %s", head, "--not", "--remotes"]);
     tip = yield* run(
       [
         "commit-tree",
-        fullTree,
+        headTree,
         ...(base === null ? [] : ["-p", base]),
         "-m",
         "Unpushed work saved by Banneret Hub",
@@ -241,6 +231,13 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
       staging,
     );
   }
+  const carry = Effect.fnUntraced(function* (tree: string, message: string) {
+    tip = yield* run(["commit-tree", tree, "-p", tip, "-m", message], staging);
+  });
+  const separateIndex = stagedTree !== headTree && stagedTree !== fullTree;
+  if (separateIndex) yield* carry(stagedTree, "Staged changes saved by Banneret Hub");
+  if (separateIndex || fullTree !== headTree)
+    yield* carry(fullTree, "Uncommitted changes saved by Banneret Hub");
   if (tip === base) return yield* refuse("There is nothing to save in this worktree.");
 
   const patches = NodePath.join(scratch, "patches");
@@ -284,10 +281,17 @@ export const savePatch = Effect.fn("BanneretWorktrees.savePatch")(function* (
   yield* run(["mailsplit", "--keep-cr", `-o${mails}`, draft]);
   const replay = { GIT_INDEX_FILE: NodePath.join(scratch, "replay-index") };
   yield* run(["read-tree", base === null ? "--empty" : base], replay);
-  for (const mail of (yield* io("Could not read the patch back.", () =>
-    NodeFSP.readdir(mails),
-  )).sort())
+  const series = (yield* io("Could not read the patch back.", () => NodeFSP.readdir(mails))).sort();
+  for (const [index, mail] of series.entries()) {
+    // Before the final patch, replay must also reproduce any staged-only version.
+    if (
+      separateIndex &&
+      index === series.length - 1 &&
+      (yield* run(["write-tree"], replay)) !== stagedTree
+    )
+      return yield* refuse("The patch would not restore staged changes, so nothing was removed.");
     yield* run(["apply", "--cached", "--whitespace=nowarn", NodePath.join(mails, mail)], replay);
+  }
   if ((yield* run(["write-tree"], replay)) !== fullTree)
     return yield* refuse("The patch would not restore the files exactly, so nothing was removed.");
 

@@ -474,15 +474,19 @@ describe("Archive patch and Delete", () => {
     ),
   );
 
+  const makeMerge = Effect.fnUntraced(function* (world: World) {
+    yield* world.command(world.worktree, ["checkout", "-b", "side"]);
+    yield* world.commit("side.txt", "side\n");
+    yield* world.command(world.worktree, ["checkout", "feature"]);
+    yield* world.commit("main-line.txt", "main line\n");
+    yield* world.command(world.worktree, ["merge", "--no-ff", "-m", "merge side", "side"]);
+  });
+
   it.live("saves unpushed merge commits as one commit with the same files", () =>
     run(
       Effect.gen(function* () {
         const world = yield* janitorWorld();
-        yield* world.command(world.worktree, ["checkout", "-b", "side"]);
-        yield* world.commit("side.txt", "side\n");
-        yield* world.command(world.worktree, ["checkout", "feature"]);
-        yield* world.commit("main-line.txt", "main line\n");
-        yield* world.command(world.worktree, ["merge", "--no-ff", "-m", "merge side", "side"]);
+        yield* makeMerge(world);
         const before = yield* files(world, world.worktree);
         const { archivePath } = yield* act(world, "archive");
         const clone = yield* cloneAtBase(world, archivePath!);
@@ -490,6 +494,39 @@ describe("Archive patch and Delete", () => {
         expect(yield* files(world, clone)).toEqual(before);
       }),
     ),
+  );
+
+  it.live.each(["archive", "delete"] as const)(
+    "%s preserves staged and unstaged versions after an unpushed merge",
+    (action) =>
+      run(
+        Effect.gen(function* () {
+          const world = yield* janitorWorld();
+          yield* makeMerge(world);
+          const committed = (yield* world.command(world.worktree, [
+            "rev-parse",
+            "HEAD^{tree}",
+          ])).trim();
+          const path = NodePath.join(world.worktree, "tracked.txt");
+          yield* world.fs.writeFileString(path, "staged only\n");
+          yield* world.command(world.worktree, ["add", "tracked.txt"]);
+          const staged = (yield* world.command(world.worktree, ["write-tree"])).trim();
+          // A file can look unchanged on disk while the index holds the only copy of an edit.
+          yield* world.fs.writeFileString(
+            path,
+            action === "delete" ? "original\n" : "working version\n",
+          );
+          const before = yield* files(world, world.worktree);
+          const { archivePath } = yield* act(world, action);
+          const clone = yield* cloneAtBase(world, archivePath!);
+          yield* world.command(clone, ["am", "--keep-cr", archivePath!]);
+          expect(yield* files(world, clone)).toEqual(before);
+          expect((yield* world.command(clone, ["rev-parse", "HEAD~2^{tree}"])).trim()).toBe(
+            committed,
+          );
+          expect((yield* world.command(clone, ["rev-parse", "HEAD~1^{tree}"])).trim()).toBe(staged);
+        }),
+      ),
   );
 
   it.live("Delete also removes a branch that was never pushed, keeping a patch", () =>
