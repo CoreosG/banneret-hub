@@ -874,7 +874,11 @@ The main orchestrator handles proposal review. The Memory page is for browsing a
   memory."), shows this chat's own running summary; it has no Pin, Edit or Delete, and **+ New note** offers no
   This chat layer. **Group by** switches the cards from layer to source chat: one card per chat a note came from
   ("From chat · <title>"), and one per other source (for example "Added by you"). Search and the layer filter
-  apply to either.
+  apply to either. Saved notes show any file, path and provider restrictions.
+  **New note** accepts up to 16 comma-separated project-relative paths, each at most 256 characters.
+  An invalid path gets a correction example such as `src/example.ts`. Failed saves keep the draft and
+  filters. A successful save clears only filters that would hide the new note.
+  _Agent decision:_ Cancel, Escape and the close button discard the draft. Clicking outside keeps it.
 - **Settings › Memory** appears under Agents and in Settings search. Each connected machine has the
   memory switch and its own notes and models. With memory off, the page explains how to turn it on.
   A verified person can add, edit, pin and unpin settled Personal notes or delete them with a five-second

@@ -24,7 +24,8 @@ type ProposalAction = (
   input: { notes: readonly MemoryReviewNote[] } | { confirmationId: string },
 ) => Promise<MemoryProposalConfirmation | null>;
 
-function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
+/** Where a note applies, beyond its layer: a file, paths or providers. Nothing when it is unrestricted. */
+export function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
   if (!note.file && !note.pathGlobs?.length && !note.providers?.length) return null;
   return (
     <dl className="grid gap-1 text-xs text-muted-foreground">

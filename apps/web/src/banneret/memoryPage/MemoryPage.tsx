@@ -3,7 +3,7 @@
 // server-verified person sees the controls that change a note. A deleted note is kept five seconds by
 // the server; Undo brings it back, and after that it is gone.
 import { ArrowLeftIcon, PlusIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { LayerBadge, layerLabel } from "../MemoryFunnel";
+import { NoteRestrictions } from "../MemoryReview";
 import type { MemoryView, NewNote } from "../memoryView";
 import type { MemoryReviewNote } from "@t3tools/contracts";
 
@@ -49,43 +50,100 @@ function sourceGroup(note: MemoryReviewNote) {
   return { id: `source:${how}`, label: how.charAt(0).toUpperCase() + how.slice(1) };
 }
 
+/**
+ * Why the server would refuse these paths, in words the person can act on. Mirrors `relativeNotePath`
+ * in the server's memory store and the limits of `memory.addNote` and `memory.personalNotes`.
+ */
+function pathProblem(paths: readonly string[]) {
+  if (paths.length > 16) return `Use at most 16 paths. You listed ${paths.length}.`;
+  for (const [index, entry] of paths.entries()) {
+    if (entry.length > 256)
+      return `Path ${index + 1} is longer than 256 characters. Use a shorter pattern, such as src/**.`;
+    const path = entry.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (
+      !path ||
+      path.startsWith("/") ||
+      /[:\x00-\x1f]/u.test(path) ||
+      path.split("/").includes("..")
+    )
+      return `“${entry}” is not a path inside the project. Use one such as src/example.ts or migrations/**.`;
+  }
+  return undefined;
+}
+
+/** Why the last Save did not go through; `field` says what to correct. */
+interface Refusal {
+  readonly field: "paths" | "note";
+  readonly message: string;
+}
+
 function NewNoteDialog(props: {
   readonly open: boolean;
   readonly layers: readonly NewNote["scope"][];
   readonly onClose: () => void;
   readonly save: (note: NewNote) => Promise<void>;
+  readonly onSaved: (note: NewNote) => void;
 }) {
   const [scope, setScope] = useState<NewNote["scope"]>(props.layers[0] ?? "personal");
   const [kind, setKind] = useState<NewNote["kind"]>("rule");
   const [text, setText] = useState("");
   const [paths, setPaths] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<"editing" | "saving" | Refusal>("editing");
+  const busy = status === "saving";
+  const refusal = typeof status === "object" ? status : undefined;
+  const refusalId = useId();
   const { layers } = props;
   async function submit() {
-    setBusy(true);
-    setFailed(false);
-    try {
-      const pathGlobs = paths
-        .split(",")
-        .map((path) => path.trim())
-        .filter(Boolean);
-      await props.save({
-        scope,
-        kind,
-        text: text.trim(),
-        ...(pathGlobs.length ? { pathGlobs } : {}),
-      });
-      setText("");
-      setPaths("");
-      props.onClose();
-    } catch {
-      setFailed(true);
+    const pathGlobs = paths
+      .split(",")
+      .map((path) => path.trim())
+      .filter(Boolean);
+    const problem = pathProblem(pathGlobs);
+    if (problem) {
+      setStatus({ field: "paths", message: problem });
+      return;
     }
-    setBusy(false);
+    const note = {
+      scope,
+      kind,
+      text: text.trim(),
+      ...(pathGlobs.length ? { pathGlobs } : {}),
+    };
+    setStatus("saving");
+    try {
+      await props.save(note);
+    } catch {
+      setStatus({
+        field: "note",
+        message: "Could not save the note. Check it for secrets and try again.",
+      });
+      return;
+    }
+    setStatus("editing");
+    setText("");
+    setPaths("");
+    props.onSaved(note);
+    props.onClose();
+  }
+  /** Cancel, Escape and the close button throw the draft away. */
+  function discard() {
+    setScope(props.layers[0] ?? "personal");
+    setKind("rule");
+    setText("");
+    setPaths("");
+    setStatus("editing");
+    props.onClose();
   }
   return (
-    <Dialog open={props.open} onOpenChange={(open) => !open && !busy && props.onClose()}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open, details) => {
+        if (open || busy) return;
+        // A press beside the dialog is easy to make by accident, so it keeps the draft.
+        if (details.reason === "outside-press") props.onClose();
+        else discard();
+      }}
+    >
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>New note</DialogTitle>
@@ -138,18 +196,22 @@ function NewNoteDialog(props: {
               Only when touching these paths (optional, comma separated)
               <input
                 className="rounded border p-2"
+                aria-invalid={refusal?.field === "paths"}
+                aria-describedby={refusal?.field === "paths" ? refusalId : undefined}
                 value={paths}
                 onChange={(event) => setPaths(event.target.value)}
                 placeholder="migrations/**"
               />
             </label>
-            {failed && (
-              <p role="alert">Could not save the note. Check it for secrets and try again.</p>
+            {refusal && (
+              <p id={refusalId} role="alert" className="[overflow-wrap:anywhere]">
+                {refusal.message}
+              </p>
             )}
           </div>
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={props.onClose}>
+          <Button variant="outline" disabled={busy} onClick={discard}>
             Cancel
           </Button>
           <Button disabled={busy || !text.trim()} onClick={() => void submit()}>
@@ -211,6 +273,7 @@ function Row(props: {
         <span>· {note.trust}</span>
         <span>· {note.source}</span>
       </p>
+      <NoteRestrictions note={note} />
       {props.extra}
       {props.writable && (
         <div className="flex flex-wrap gap-1.5 text-xs">
@@ -361,6 +424,11 @@ export function MemoryPage(props: {
           }))
           .filter((group) => group.rows.length)
       : bySource(shown);
+  /** A new note must not land out of sight: lift only the filters that would hide it. */
+  function reveal(note: NewNote) {
+    if (layer && layer !== note.scope) setLayer("");
+    if (!note.text.toLowerCase().includes(query.toLowerCase())) setQuery("");
+  }
   async function remove(note: MemoryReviewNote) {
     setBusy(true);
     setError(false);
@@ -523,6 +591,7 @@ export function MemoryPage(props: {
         layers={layers}
         onClose={() => setAdding(false)}
         save={view.add}
+        onSaved={reveal}
       />
     </div>
   );
