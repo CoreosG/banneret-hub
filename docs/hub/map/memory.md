@@ -818,6 +818,75 @@ show nothing [docs/banneret/provider-profiles.md:17].
 The new agent gets one note on the first turn after the switch, keyed per switch so it is sent once
 [apps/server/src/banneret/memory/switchNote.ts:4-17], [apps/server/src/banneret/memory/providerSwitch.ts:135-149].
 Profiles themselves are described on [providers](providers.md).
+For a picked, not yet made switch on a main or project orchestrator, the notice also says that a
+[switch draft](#switch-draft) may be asked for, also while memory is off.
+
+### Switch draft
+
+Before moving a main or project orchestrator's chat to another account, the person may ask a model they
+pick for a short hand-off draft of it. `memory.switchDraft` does this for a person on their own device only;
+agents have no tool for it. It sends nothing, changes no setting, mode or memory, and stores nothing. The
+person reads the draft and inserts it themselves. The stock provider switch and its handoff are unchanged
+[apps/server/src/banneret/memory/switchDraft.ts].
+
+What it reads:
+
+- At most 24 messages, normally the latest, of finished turns the person started by typing in the app, with
+  the replies. Long messages are cut to 1,500 characters and messages that may hold a secret are left out.
+- By default, only turns that chat memory recorded as on the record. **Include earlier history**
+  (`includeEarlier`) also reads turns with no such record, for this request only. The record does not say
+  why it is missing, so this covers memory being off for any reason. Those turns stay out all the same while **This chat**
+  memory is off for the chat, or while its settings or company memory rule cannot be read.
+- Never: turns before the last cleared context, rolled back or unfinished turns, turns started by agents,
+  schedules, guests, linked machines or company chat, and turns someone else wrote into. Attachments, tool
+  output, files and notes are not read.
+
+With earlier history included and more than 24 messages that qualify, it reads the first four messages the
+person typed since the context was last cleared and fills the rest with the newest ones, in order, so the
+goal and first decisions are not lost. The writing model is told that messages in between are missing.
+
+The answer names how many messages are read, how many of them are those first ones, and how many are left
+out and why. With earlier history asked for, it also says when history is left out or a message is shortened,
+and asks the person to check the draft for decisions that changed later.
+
+| Action     | Result                                                                                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preview`  | `ready` with a revision and the count, which may be 0. No model is asked.                                                                                  |
+| `validate` | `ready` if the revision is still current, else `stale`.                                                                                                    |
+| `generate` | Needs consent, the current revision, a message to read and a picked account and model. One call, no fallback: `generated`, `failed`, `blocked` or `stale`. |
+
+`blocked` covers a chat that is not an open orchestrator chat (also shared, linked, moving or persona chats),
+an account or model that is gone, held or out of usage, a signed company policy that refuses the model, and a
+draft that looks like it holds a secret. A secret check that cannot run blocks everything. The revision covers
+the chat, its role, the accounts, the picked destination, the selection and what was left out. It is checked
+again after the model answers, so a change while it writes gives `stale` and no text. The writing model may be
+any available account, the destination included.
+
+Agent decisions:
+
+- A draft is only for a move to another account. A model change on the same account has none.
+- Only turns the person typed are read, with or without earlier history, so an orchestrator's turns woken by
+  other agents are not in the draft.
+- The destination is checked against the workspace's account rules with the chat's current account, as the
+  real switch is, so a move the switch would hold has no draft.
+
+State. Nothing is stored; the revision is worked out again on every call. One mark per chat lives in memory:
+
+| State   | Event                                | Next                      |
+| ------- | ------------------------------------ | ------------------------- |
+| Idle    | `generate` passes its checks         | Writing                   |
+| Writing | another `generate` for the chat      | Writing; answer `blocked` |
+| Writing | the call ends, fails or is cancelled | Idle                      |
+| Any     | the server restarts                  | Idle                      |
+
+Limits:
+
+- Only accounts of agent providers can write a draft, not model APIs.
+- Claude writes it with tools off. Codex's text runner uses a read-only sandbox in an empty folder, which is
+  not the same as having no tools.
+- A turn the person typed while a guest link was open cannot be told apart after the link closes.
+- Once **This chat** memory is on again, **Include earlier history** also reads turns from when it was off.
+- History without a saved turn, such as imported history, is not read.
 
 ### Where memory appears in the UI
 
@@ -917,6 +986,7 @@ RPCs (web → app server) [apps/server/src/banneret/lease/LeaseService.ts]:
 | `memory.skills`                                                                                             | 906                                                                 | orchestrator thread         |
 | `memory.providerFiles`                                                                                      | [apps/server/src/banneret/memory/providerLinks.ts]                  | orchestrator, person        |
 | `memory.switchNotice`                                                                                       | 945                                                                 | any                         |
+| `memory.switchDraft`                                                                                        | [apps/server/src/banneret/memory/switchDraft.ts]                    | orchestrator chat, person   |
 | `memory.workflow`, `memory.workflowNeeds`                                                                   | 1036, [apps/server/src/banneret/memory/workflowHandlers.ts:121-134] | main orchestrator           |
 | `memory.repoSetting`, `memory.setRepo`, `memory.sync`                                                       | 767, 774, 797                                                       | orchestrator thread         |
 

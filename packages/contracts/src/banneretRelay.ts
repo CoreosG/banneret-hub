@@ -560,6 +560,8 @@ export {
   isProviderHandoff,
   providerHandoffEnds,
   type SwitchNotice,
+  type SwitchDraft,
+  type SwitchDraftInput,
   type ProviderSwitchSide,
   type MemoryReviewAction,
   type MemoryContradiction,

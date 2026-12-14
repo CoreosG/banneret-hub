@@ -8,7 +8,7 @@ import {
 } from "./auth.ts";
 import { ContextHandoffId, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "./orchestrationV2.ts";
-import { ProviderDriverKind, type ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { memoryProviderFilesRequest, memoryProviderFilesView } from "./banneretMemoryFiles.ts";
 import { ChatFollows } from "./banneretChatFollows.ts";
 import { TaskLeaseError } from "./taskLeases.ts";
@@ -257,7 +257,37 @@ const switchNotice = Schema.Struct({
   notes: Schema.NullOr(NonNegativeInt),
   /** How much of the earlier conversation the handoff took along, when it is recorded. */
   carried: Schema.NullOr(Schema.Struct({ items: NonNegativeInt, of: NonNegativeInt })),
+  /** Set only for a picked switch on a main or project orchestrator: a switch draft may be asked for. */
+  continuity: Schema.optional(Schema.Boolean),
 });
+const switchDraftInput = Schema.Struct({
+  threadId: ThreadId,
+  /** The account that ran the chat's last turn, and the account and model picked for the next one. */
+  fromInstanceId: ProviderInstanceId,
+  toInstanceId: ProviderInstanceId,
+  toModel: bounded(256),
+  action: Schema.Literals(["preview", "generate", "validate"]),
+  /** Also read the person's own finished turns that chat memory holds no record of. Off unless set. */
+  includeEarlier: Schema.optional(Schema.Boolean),
+  /** From `preview`; `generate` and `validate` are refused without the current one. */
+  revision: Schema.optional(bounded(64)),
+  /** The account and model the person picked to write the draft. `generate` only. */
+  instanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(bounded(256)),
+  consent: Schema.optional(Schema.Boolean),
+});
+const switchDraft = Schema.Struct({
+  status: Schema.Literals(["ready", "generated", "blocked", "stale", "failed"]),
+  /** Set when `ready` or `generated`, also with nothing selected; also kept on a refused write. */
+  revision: Schema.String,
+  /** For `ready` and `generated`, what is read and left out; otherwise why there is no draft. */
+  scope: Schema.String,
+  /** Messages the draft reads. */
+  count: NonNegativeInt,
+  text: Schema.optional(Schema.String),
+});
+export type SwitchDraftInput = typeof switchDraftInput.Type;
+export type SwitchDraft = typeof switchDraft.Type;
 export type SwitchNotice = typeof switchNotice.Type;
 export type ProviderSwitchSide = typeof providerSwitchSide.Type;
 
@@ -510,6 +540,8 @@ export const MEMORY_RPCS = [
     success: switchNotice,
     error,
   }),
+  /** A hand-off draft of an orchestrator's chat before an account switch. Person only; sends nothing. */
+  Rpc.make("memory.switchDraft", { payload: switchDraftInput, success: switchDraft, error }),
   Rpc.make("memory.summary", {
     payload: Schema.Struct({ threadId: ThreadId }),
     success: Schema.NullOr(
@@ -724,6 +756,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.skills": AuthOrchestrationOperateScope,
   "memory.list": AuthOrchestrationOperateScope,
   "memory.switchNotice": AuthOrchestrationOperateScope,
+  "memory.switchDraft": AuthSettingsWriteScope,
   "memory.summary": AuthOrchestrationOperateScope,
   "memory.importProvider": AuthSettingsWriteScope,
   "memory.providerFiles": AuthSettingsWriteScope,
@@ -764,6 +797,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.skills": "leases",
   "memory.list": "leases",
   "memory.switchNotice": "leases",
+  "memory.switchDraft": "leases",
   "memory.summary": "leases",
   "memory.importProvider": "leases",
   "memory.providerFiles": "leases",

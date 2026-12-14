@@ -23,6 +23,7 @@ import { hubServes } from "./access.ts";
 import { agentAccess, agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
 import { acrossNoteLayers } from "./layers.ts";
 import type { PromptHook } from "./promptHook.ts";
+import { offersSwitchDraft } from "./switchDraft.ts";
 import { switchNoteText } from "./switchNote.ts";
 
 const profileOf = (driver: ProviderDriverKind) =>
@@ -102,7 +103,11 @@ export const switchNotice = Effect.fn("BanneretMemory.switchNotice")(
             "contextHandoffs",
           ])).contextHandoffs.find((candidate) => candidate.id === input.handoffId);
     const history = handoff?.history;
+    // A recorded handoff is a switch already made: only a picked one can still be drafted for.
+    const continuity =
+      input.handoffId === undefined && (yield* offersSwitchDraft(input.threadId, environment));
     return {
+      ...(continuity ? { continuity } : {}),
       from: switchSide(input.from),
       to: switchSide(input.to),
       notes: yield* indexedNotes(input.threadId, environment),

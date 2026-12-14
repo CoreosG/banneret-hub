@@ -301,6 +301,7 @@ export const wsSensitive = [
   "memory.setMode",
   "memory.setRepo",
   "memory.setSetting",
+  "memory.switchDraft",
   "memory.sync",
   "memory.undoDelete",
   "memory.workflow",
