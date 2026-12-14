@@ -173,7 +173,7 @@ const measure = Effect.fn("BanneretMemory.budget.measure")(function* (thread: Th
       const { parts } = yield* layeredIndex(
         access,
         { thread, driver: provider?.driver },
-        "watcher",
+        "preview",
       );
       Object.assign(bytes, splitIndexBytes(parts));
       bytes.paths = yield* pathBytesAcross(access, thread);

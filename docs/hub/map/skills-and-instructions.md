@@ -232,7 +232,9 @@ Read-only checks on any machine:
   as a `remote` note, without its password or query. The personal and organization configs are not read.
 - Folders below the chat's folder are not searched. Limits are each provider's default; its settings files are
   not read, so a changed limit or an added fallback name is not seen.
-- Notes held back because the provider's file already says them are still listed.
+- The memory list and omitted count exclude notes the provider already loads when file matching is on.
+  **Send anyway** puts the note back. Opening the list uses exact and previously confirmed matches.
+  It does not ask a model to compare files or raise a new contradiction.
 - A chat run outside the workspace sandbox lists no files.
 
 ### Served skills on a machine

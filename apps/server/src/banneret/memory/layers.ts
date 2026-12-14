@@ -68,7 +68,7 @@ interface Clash {
  * Keys held in more than one box, and the box that wins each. Seam: notes with different keys that
  * disagree are the memory models' judgement (docs/hub/map/memory.md#memory-boxes), which this does not make.
  */
-export const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Access) {
+const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Access) {
   if (!access.notes || !access.personal) return [] as Clash[];
   const own = new Map(
     (yield* access.openPersonal((s) => s.liveKeys(), "watcher")).map((n) => [n.key, n.layer]),
@@ -90,6 +90,22 @@ export const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (acces
   );
 });
 
+export const indexBudget = 6144;
+
+/** A preview uses exact and cached matches without asking a model or raising a contradiction. */
+export const indexExclusions = Effect.fn("BanneretMemory.indexExclusions")(function* (
+  access: Access,
+  context: ModelNoteScope,
+  purpose: "preview" | "delivery",
+) {
+  const clash = yield* clashes(access);
+  const held = yield* heldByProvider(access, context.thread, context.driver, purpose);
+  const workspace = new Set(held.workspace);
+  const personal = new Set(held.personal);
+  for (const { winner, key } of clash) (winner === "personal" ? workspace : personal).add(key);
+  return { workspace, personal, clash };
+});
+
 /**
  * The note index: workspace and project layers, then Personal, within one budget. `personal: false`
  * leaves Personal out, as for a turn the company relay started. A note the chat's provider already has
@@ -98,10 +114,10 @@ export const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (acces
 export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
   access: Access,
   context: ModelNoteScope,
-  mode?: "watcher",
+  readMode?: "watcher" | "preview",
   options: { readonly personal?: boolean } = {},
 ) {
-  const budget = 6144;
+  const mode = readMode === "preview" ? "watcher" : readMode;
   const parts: string[] = [];
   let used = 0;
   let omitted = 0;
@@ -109,35 +125,27 @@ export const layeredIndex = Effect.fn("BanneretMemory.layeredIndex")(function* (
     workspace: !!access.notes,
     personal: access.personal && options.personal !== false,
   };
-  const clash = yield* clashes(reads.personal ? access : { ...access, personal: false });
-  // Both layers hold these keys; the winner delivers it and the other layer leaves it out.
-  const workspaceLoses = new Set(clash.filter((c) => c.winner === "personal").map((c) => c.key));
-  const personalLoses = new Set(clash.filter((c) => c.winner !== "personal").map((c) => c.key));
-  const held = yield* heldByProvider(
+  const excluded = yield* indexExclusions(
     { ...access, personal: reads.personal },
-    context.thread,
-    context.driver,
+    context,
+    readMode === "preview" ? "preview" : "delivery",
   );
   const merge = (read: { parts: string[]; omitted: number; bytes: number }) => {
     parts.push(...read.parts);
     used += read.bytes;
     omitted += read.omitted;
   };
-  if (reads.workspace) {
-    const skip = new Set([...workspaceLoses, ...held.workspace]);
-    merge(yield* access.open((s) => s.index(context, budget, true, skip), mode));
-  }
-  if (reads.personal) {
-    const skip = new Set([...personalLoses, ...held.personal]);
+  if (reads.workspace)
+    merge(yield* access.open((s) => s.index(context, indexBudget, true, excluded.workspace), mode));
+  if (reads.personal)
     merge(
       yield* access.openPersonal(
-        (s) => s.index(context, budget - used, !reads.workspace, skip),
+        (s) => s.index(context, indexBudget - used, !reads.workspace, excluded.personal),
         mode,
       ),
     );
-  }
-  if (clash.length && context.thread)
-    yield* flagClashes(access, context.thread, clash).pipe(Effect.ignoreCause);
+  if (readMode !== "preview" && excluded.clash.length && context.thread)
+    yield* flagClashes(access, context.thread, excluded.clash).pipe(Effect.ignoreCause);
   return { parts, omitted };
 });
 
