@@ -7,6 +7,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   EnvironmentId,
   mergeBanneretWorkspaces,
+  withWorkspaceClaims,
   ProjectId,
   ThreadId,
   type BanneretWorkspace,
@@ -906,6 +907,64 @@ describe("loadEnvironmentWorkspaces", () => {
       expect(copy()).toEqual([workspace]);
       expect(workspacesRpc.put).not.toHaveBeenCalled();
     }
+  });
+
+  it.each(["peer", "local"])(
+    "synchronizes a released folder when %s answers first",
+    async (first) => {
+      setup();
+      const peer = EnvironmentId.make("peer");
+      const key = "path:local:/projects/site";
+      const active = withWorkspaceClaims(workspace, new Map([[key, false]]), workspace.updatedAt);
+      const updatedAt = "2026-11-26T10:01:00.000Z";
+      const released = withWorkspaceClaims(
+        { ...active, updatedAt },
+        new Map([[key, true]]),
+        updatedAt,
+      );
+      const copies = new Map([
+        [LOCAL, [released]],
+        [peer, [active]],
+      ]);
+      vi.mocked(workspacesRpc.list).mockImplementation(async (id) => ({
+        workspaces: copies.get(id)!,
+      }));
+      const ready = new Set<EnvironmentId>();
+      for (const id of first === "peer" ? [peer, LOCAL] : [LOCAL, peer]) {
+        await loadEnvironmentWorkspaces(id, 0, ready);
+      }
+      expect(workspacesRpc.put).toHaveBeenCalledTimes(1);
+      expect(workspacesRpc.put).toHaveBeenCalledWith(peer, [released]);
+      expect(useWorkspacesStore.getState().byEnvironment[peer]).toEqual([released]);
+    },
+  );
+
+  it("does not send a later answer to a timed-out, disconnected or departed peer", async () => {
+    setup();
+    const left = EnvironmentId.make("left");
+    const offline = EnvironmentId.make("offline");
+    const missing = EnvironmentId.make("missing");
+    const connected = new Set([LOCAL, left, offline, missing]);
+    const ready = new Set<EnvironmentId>();
+    const company: BanneretWorkspace = {
+      ...workspace,
+      kind: "enterprise",
+      relay: { origin: "https://relay.example", displayName: "Company" },
+    };
+    vi.mocked(workspacesRpc.list)
+      .mockResolvedValueOnce({ workspaces: [{ ...company, deleted: true }] })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ workspaces: [] })
+      .mockResolvedValueOnce({ workspaces: [company] });
+    await loadEnvironmentWorkspaces(left, 0, ready, connected);
+    await loadEnvironmentWorkspaces(missing, 3, ready, connected);
+    await loadEnvironmentWorkspaces(offline, 0, ready, connected);
+    connected.delete(offline);
+    ready.delete(offline);
+    vi.mocked(workspacesRpc.put).mockClear();
+    await loadEnvironmentWorkspaces(LOCAL, 0, ready, connected);
+    expect(workspacesRpc.put).not.toHaveBeenCalled();
+    expect(useWorkspacesStore.getState().byEnvironment[left]?.[0]?.deleted).toBe(true);
   });
 
   it("sends an environment that is behind the workspaces it lacks", async () => {
