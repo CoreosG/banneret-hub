@@ -489,7 +489,8 @@ every thread of that project, so a move leaves them where they are, and a copy w
 **A move into a project that asks for worktrees makes one.** When the project's new-thread workspace is
 **New worktree** (its own setting, the machine's, else its `t3.json`), the move creates a worktree of it on a new
 branch `banneret/move-<thread>-<project>-<random>`, from the branch the project's checkout is on (from the remote's
-copy when new worktrees start from origin). The thread works there. The project's checkout is used instead when its
+copy when new worktrees start from origin). If the fetched commit lacks the project's folder, the move stops
+before creating a branch or worktree. The project's checkout is used instead when its
 folder is not a Git repository on a branch with a commit, or the project tracks repositories of its own. If the
 Hub cannot check the repository because Git is unavailable, or cannot create the worktree, it refuses the move
 and nothing changes. A later move of that thread is still a move

@@ -39,6 +39,9 @@ const hostService = <I, S>(key: Context.Key<I, S>) =>
     ),
   );
 
+const uncommittedFolder =
+  "This folder isn’t in the current commit. If it belongs in this repository, commit its files and retry Move to…";
+
 /** A move names its branch for the thread and the project, so the same move can find it again. */
 const threadPrefix = (threadId: string) => `banneret/move-${threadFolderMark(threadId)}-`;
 const branchPrefix = (threadId: string, projectId: string) =>
@@ -158,6 +161,26 @@ export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")
   const remote = settings.newWorktreesStartFromOrigin
     ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: base })
     : null;
+  if (remote !== null) {
+    const driver = yield* hostService(GitVcsDriver);
+    const treeType = (ref: string) =>
+      driver
+        .execute({
+          operation: "moveWorktree.checkProjectTree",
+          cwd,
+          args: ["cat-file", "-t", `${ref}:./`],
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+    if ((yield* treeType(remote.commitSha)) !== "tree") {
+      return yield* new BanneretThreadMoveError({
+        message:
+          (yield* treeType("HEAD")) === "tree"
+            ? "This folder is missing on the remote branch. Add it there or turn off “Start new worktrees from remote” and retry Move to…"
+            : uncommittedFolder,
+      });
+    }
+  }
   const token = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).slice(0, 8);
   const { worktree } = yield* git
     .createWorktree({
@@ -176,8 +199,7 @@ export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")
           `Cannot create a worktree from "${error.cwd}" because it is not tracked by the Git repository`,
         )
           ? new BanneretThreadMoveError({
-              message:
-                "This folder isn’t in the current commit. If it belongs in this repository, commit its files and retry Move to…",
+              message: uncommittedFolder,
             })
           : error,
       ),
