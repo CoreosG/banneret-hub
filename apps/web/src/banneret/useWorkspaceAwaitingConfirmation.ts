@@ -2,8 +2,8 @@
 // screens ask for the confirmation instead (docs/hub/map/safety.md#safeguards).
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnrolmentStore } from "./enrolmentStore";
-import { useFirstDeviceStatus } from "./firstDeviceStatus";
-import { machineAskingConfirmation } from "./workspaces.logic";
+import { useUnconfirmedMachine } from "./firstDeviceStatus";
+import { machinesAskingConfirmation } from "./workspaces.logic";
 import { useWorkspaces } from "./workspacesStore";
 import { useScopedWorkspaceChoice } from "./workspaceScope";
 
@@ -12,11 +12,17 @@ export function useWorkspaceAwaitingConfirmation() {
   const activeId = useScopedWorkspaceChoice();
   const workspace = useWorkspaces().find((entry) => entry.id === activeId);
   const primary = usePrimaryEnvironmentId();
-  const environmentId = useEnrolmentStore((state) =>
-    machineAskingConfirmation(state.views, workspace?.relay?.origin, primary),
+  const views = useEnrolmentStore((state) => state.views);
+  const origin = workspace?.relay?.origin;
+  const candidates = machinesAskingConfirmation(views, origin, primary);
+  const environmentId = useUnconfirmedMachine(candidates);
+  if (!workspace || !environmentId) return null;
+  const machine = views[environmentId]?.find(
+    (view) => view.state === "configured" && view.relayOrigin === origin,
   );
-  const unconfirmed = useFirstDeviceStatus(environmentId)?.unconfirmed === true;
-  return workspace && environmentId && unconfirmed
-    ? { environmentId, workspace: workspace.name }
-    : null;
+  return {
+    environmentId,
+    workspace: workspace.name,
+    machineLabel: machine?.state === "configured" ? machine.label : undefined,
+  };
 }
