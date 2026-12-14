@@ -140,7 +140,7 @@ locked [answer guides](../../banneret/agents.md#default-skills) separately for r
 - The join page points to `banneret_skills_list` and `banneret_skills_get`. When the proposal tool is available,
   it tells agents to read `how-to-write-a-skill` before writing a skill and submit proposals for approval in chat
   [apps/server/src/banneret/agents/join.ts:17-21], [apps/server/src/banneret/agents/mcp.ts:318-375].
-- The provider switch notice names the instruction files each provider's profile lists. It reads none of them
+- The provider switch notice names the instruction files each provider's profile lists. Open **What this chat follows now** for the current files
   [docs/banneret/provider-profiles.md:9-19]. See [memory](memory.md#provider-switch-notice).
 - The fork's own repository uses `AGENTS.md` as the source, and its `CLAUDE.md` holds only `@AGENTS.md`
   [CLAUDE.md:1].
@@ -174,7 +174,10 @@ can call it. It writes nothing, asks no model, keeps no state and returns no fil
 
 The chat's [Memory panel](memory.md) shows it as a closed group named **What this chat follows**
 [apps/web/src/banneret/ChatFollows.tsx], [apps/web/src/banneret/ChatFollowsList.tsx]. Opening it reads the files,
-and it reads them again when a turn ends. It lists the files with their size and state, the checks under **Worth a
+and it reads them again when a turn ends. The current provider switch card offers the same check.
+Settings → Memory shows it for the visible chat when its machine is in scope. Opening Settings from
+elsewhere or from a draft does not select a chat. These checks describe current files, not a historical
+record of what a provider loaded. The group lists the files with their size and state, the checks under **Worth a
 look**, the memory rules, and in a company workspace the company's rules.
 
 1. **Instruction files** the chat's provider reads for the chat's folder, from its
@@ -377,8 +380,7 @@ untracked files only is applied and undone like the personal one. The rules are 
 - The app server does not write the [`AGENTS.md` setting](#reaching-a-provider-that-does-not-read-agentsmd) into a
   provider's own settings, and sends no instructions through a hook. See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
-- **What this chat follows** is only in a chat's Memory panel, not in the switch notice or Settings → Memory, and
-  nothing compares it with what a running session reports loading.
+- **What this chat follows** does not compare the files with what a running session reports loading.
 - The join page writes the lease and workflow rules in code [apps/server/src/banneret/agents/join.ts:85-102].
   Covered by PRD-PLUG-neutral-1-provider-seams ([providers](providers.md)).
 
