@@ -21123,6 +21123,8 @@
   "84f8299ec3ca6406": "Mise à jour disponible : installez la dernière version du fournisseur.",
   "34eb59d0956c8bd9": "Sur webhook",
   "2b216db27a077978": ["Une fois, ", ["time"]],
+  "ea11cc4b2e5853c4": "Toutes les heures",
+  "fb362967364c7e78": ["Toutes les ", ["hours"], " heures"],
   "40373ae98a848e74": ["Toutes les ", ["minutes"], " min"],
   "e072db7a156409f6": ["Toutes les ", ["seconds"], " s"],
   "6b3d4217064fa954": ["Tous les jours à ", ["time"]],

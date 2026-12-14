@@ -22521,6 +22521,8 @@
   "84f8299ec3ca6406": "Dostępna aktualizacja: zainstaluj najnowszą wersję dostawcy.",
   "34eb59d0956c8bd9": "Przy webhooku",
   "2b216db27a077978": ["Jednorazowo, ", ["time"]],
+  "ea11cc4b2e5853c4": "Co godzinę",
+  "fb362967364c7e78": ["Co ", ["hours"], " godz."],
   "40373ae98a848e74": ["Co ", ["minutes"], " min"],
   "e072db7a156409f6": ["Co ", ["seconds"], " s"],
   "6b3d4217064fa954": ["Codziennie o ", ["time"]],

@@ -20997,6 +20997,8 @@
   "84f8299ec3ca6406": "Actualización disponible: instala la última versión del proveedor.",
   "34eb59d0956c8bd9": "Al recibir un webhook",
   "2b216db27a077978": ["Una vez, ", ["time"]],
+  "ea11cc4b2e5853c4": "Cada hora",
+  "fb362967364c7e78": ["Cada ", ["hours"], " horas"],
   "40373ae98a848e74": ["Cada ", ["minutes"], " min"],
   "e072db7a156409f6": ["Cada ", ["seconds"], " s"],
   "6b3d4217064fa954": ["Cada día a las ", ["time"]],

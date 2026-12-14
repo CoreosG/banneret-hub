@@ -20752,6 +20752,8 @@
   "84f8299ec3ca6406": "Update available: install the latest provider version.",
   "34eb59d0956c8bd9": "On webhook",
   "2b216db27a077978": ["Once, ", ["time"]],
+  "ea11cc4b2e5853c4": "Every hour",
+  "fb362967364c7e78": ["Every ", ["hours"], " hours"],
   "40373ae98a848e74": ["Every ", ["minutes"], " min"],
   "e072db7a156409f6": ["Every ", ["seconds"], " sec"],
   "6b3d4217064fa954": ["Daily at ", ["time"]],
