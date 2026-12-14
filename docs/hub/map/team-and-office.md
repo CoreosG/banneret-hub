@@ -184,26 +184,26 @@ open List. A saved value other than Office, List or Setup (an earlier release sa
 
 ### Setup view
 
-Offered while the workspace's `skills` feature is on. It reads once when opened and changes nothing
+Offered while the workspace's `skills` feature is on. It reads on open and on Refresh. Both are read-only
 [apps/web/src/banneret/TeamSetupPanel.tsx]: the set the company offers now (`bundleSha`) and `GET /machines`,
 whose `setup {state, bundleSha}` each machine reports once its person turns on
 [company skills](skills-and-instructions.md#served-skills-on-a-machine). Revoked machines are left out; an
 outside member without `hub.machinesAll` sees their own.
 
-| Row     | Second line                     | When                                      |
-| ------- | ------------------------------- | ----------------------------------------- |
-| In sync |                                 | Up to date, on the set offered now        |
-| In sync | Updating after the current turn | The machine says `updating`               |
-| Drift   | Behind the latest version       | `outdated`, or up to date on an older set |
-| Drift   | Changed on this machine         | The machine says `changed`                |
-| Off     | Not turned on                   | No `setup`                                |
+| Row      | Second line               | When                                      |
+| -------- | ------------------------- | ----------------------------------------- |
+| In sync  |                           | Up to date, on the set offered now        |
+| Updating |                           | The machine says `updating`               |
+| Drift    | Behind the latest version | `outdated`, or up to date on an older set |
+| Drift    | Changed on this machine   | The machine says `changed`                |
+| Off      | Not turned on             | No `setup`                                |
 
 Drifted machines come first, machines without company skills last. Each row shows the first 7 characters of its
 version, with the full value on hover. Instead of the table:
 
 | Shown                                                | When                     | Action                   |
 | ---------------------------------------------------- | ------------------------ | ------------------------ |
-| "No machine installs company skills yet."            | Every machine is off     | Turn on for this machine |
+| "No visible machine reports company skills."         | Every machine is off     | Turn on for this machine |
 | "Your company doesn't serve skills to machines yet." | No installable set       | Open company settings    |
 | "Couldn't load machine setup"                        | The relay did not answer | Try again                |
 
