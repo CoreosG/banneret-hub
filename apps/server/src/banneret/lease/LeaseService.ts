@@ -1845,22 +1845,23 @@ export const rpcHandlers = {
     );
     // Personal proposals wait in the Personal store, so their confirmation runs there. A group
     // never mixes the two stores, and an undo goes to the store that holds the confirmation.
-    const own = access.orchestrator
-      ? yield* access.openPersonal(
-          (store) =>
-            "confirmationId" in input
-              ? store.hasUndo(threadId, input.confirmationId)
-              : input.notes.map((note) => store.has(note.key)),
+    // Only Project proposals can be confirmed in a batch. Single proposals may share a key
+    // with a proposal in the other store, so use the version the person reviewed.
+    let personal = false;
+    if (access.orchestrator) {
+      if ("confirmationId" in input) {
+        personal = yield* access.openPersonal(
+          (store) => store.hasUndo(threadId, input.confirmationId),
           undefined,
           false,
-        )
-      : false;
-    const personal = Array.isArray(own) ? own.every(Boolean) : own;
-    if (Array.isArray(own) && !personal && own.some(Boolean))
-      return yield* new TaskLeaseError({
-        reason: "unavailable",
-        detail: "Confirm Personal notes on their own.",
-      });
+        );
+      } else if (input.notes.length === 1) {
+        const { key, version } = input.notes[0]!;
+        const holder = yield* holderOf(access, key, version);
+        if (!holder) return yield* unavailable();
+        personal = holder === "personal";
+      }
+    }
     const confirm = (store: NoteStore) => {
       if ("confirmationId" in input) {
         store.undoProposals(threadId, input.confirmationId);
@@ -2075,9 +2076,12 @@ export const rpcHandlers = {
       return { failed: [] };
     }
     const { key, version, scope } = input;
+    const holder = yield* holderOf(access, key, version);
+    if (!holder) return yield* unavailable();
     const note =
-      (yield* access.open((s) => s.queuedNote(key))) ??
-      (yield* access.openPersonal((s) => s.queuedNote(key), undefined, false));
+      holder === "personal"
+        ? yield* access.openPersonal((s) => s.queuedNote(key), undefined, false)
+        : yield* access.open((s) => s.queuedNote(key));
     if (!note?.funnel) return yield* unavailable();
     const allowed = yield* changeTargets(note, environment);
     if (!allowed.includes(scope))
@@ -2130,7 +2134,7 @@ export const rpcHandlers = {
     version: string;
   }) {
     const access = yield* mainAccess(threadId);
-    const holder = yield* holderOf(access, key);
+    const holder = yield* holderOf(access, key, version);
     if (!holder) return yield* unavailable();
     const undoId = newNoteKey("undo");
     return yield* holder === "personal"
@@ -2183,13 +2187,13 @@ export const rpcHandlers = {
     );
     const review = (s: NoteStore) =>
       s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main);
-    // A key the workspace store does not hold may be a Personal note, which only its owner's
-    // orchestrator reviews.
-    const mine =
-      access.orchestrator && !(yield* access.open((s) => s.has(key)))
-        ? yield* access.openPersonal((s) => s.has(key), undefined, false)
-        : false;
-    return yield* mine ? access.openPersonal(review, undefined, false) : access.open(review);
+    // Conflict cards belong to the thread's workspace, even when the other side is Personal.
+    if ("id" in action || !access.orchestrator) return yield* access.open(review);
+    const holder = yield* holderOf(access, key, version);
+    if (!holder) return yield* unavailable();
+    return yield* holder === "personal"
+      ? access.openPersonal(review, undefined, false)
+      : access.open(review);
   }, Effect.mapError(memoryRpcError)),
   ...levelHandlers,
   ...pluginHandlers,

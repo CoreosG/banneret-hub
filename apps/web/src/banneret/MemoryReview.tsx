@@ -276,6 +276,7 @@ function ProposalCard({
 }) {
   const rowsId = useId();
   const [expanded, setExpanded] = useState(false);
+  const rowId = (note: MemoryReviewNote) => JSON.stringify([note.scope, note.key, note.version]);
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -306,10 +307,10 @@ function ProposalCard({
       </header>
       <ul id={rowsId} className="mt-3 divide-y border-y">
         {notes.slice(0, expanded ? notes.length : 5).map((note) => (
-          <li key={note.key + ":" + note.version} className="min-w-0 py-2">
+          <li key={rowId(note)} className="min-w-0 py-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1 basis-44 break-words text-sm">
-                {selected !== note.key && (
+                {selected !== rowId(note) && (
                   <>
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
                     <p className="text-xs text-muted-foreground">
@@ -330,10 +331,10 @@ function ProposalCard({
                 <Button
                   size="xs"
                   variant="outline"
-                  aria-expanded={selected === note.key}
-                  onClick={() => setSelected(selected === note.key ? undefined : note.key)}
+                  aria-expanded={selected === rowId(note)}
+                  onClick={() => setSelected(selected === rowId(note) ? undefined : rowId(note))}
                 >
-                  {selected === note.key ? "Close review" : "Review"}
+                  {selected === rowId(note) ? "Close review" : "Review"}
                 </Button>
                 {writable && (
                   <Button
@@ -358,7 +359,7 @@ function ProposalCard({
                 )}
               </div>
             </div>
-            {selected === note.key && (
+            {selected === rowId(note) && (
               <MemoryReview
                 note={note}
                 from={from(note)}

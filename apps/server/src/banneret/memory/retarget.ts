@@ -54,9 +54,21 @@ const open =
   <T>(run: (s: NoteStore) => T) =>
     store === "personal" ? raw.openPersonal(run, undefined, false) : raw.open(run);
 
-const sourceOf = Effect.fn("BanneretMemory.sourceOf")(function* (raw: Raw, key: string) {
-  if (yield* raw.open((s) => s.isQueued(key))) return "workspace" as const;
-  if (yield* raw.openPersonal((s) => s.isQueued(key), undefined, false)) return "personal" as const;
+const sourceOf = Effect.fn("BanneretMemory.sourceOf")(function* (
+  raw: Raw,
+  key: string,
+  version: string,
+) {
+  if (yield* raw.open((s) => s.isQueued(key) && s.hasReviewVersion(key, version)))
+    return "workspace" as const;
+  if (
+    yield* raw.openPersonal(
+      (s) => s.isQueued(key) && s.hasReviewVersion(key, version),
+      undefined,
+      false,
+    )
+  )
+    return "personal" as const;
   return undefined;
 });
 
@@ -65,7 +77,7 @@ export const retarget = Effect.fn("BanneretMemory.retarget")(function* (
   raw: Raw,
   input: { readonly key: string; readonly version: string; readonly scope: Layer },
 ) {
-  const source = yield* sourceOf(raw, input.key);
+  const source = yield* sourceOf(raw, input.key, input.version);
   if (!source) return yield* refuse("That proposal is no longer waiting for review.");
   const from = open(raw, source);
   // Project <-> Workspace stays in this store, as one update.
@@ -111,9 +123,22 @@ export const recoverMoves = Effect.fn("BanneretMemory.recoverMoves")(function* (
   }
 });
 
-/** Which store holds a confirmed or pending note, for the main orchestrator to delete it. */
-export const holderOf = Effect.fn("BanneretMemory.holderOf")(function* (raw: Raw, key: string) {
-  if (yield* raw.open((s) => s.reviewable(key, true) !== undefined)) return "workspace" as const;
-  if (yield* raw.openPersonal((s) => s.has(key), undefined, false)) return "personal" as const;
-  return undefined;
+/** A name can occur in both boxes. Never guess if the same revision is visible in both. */
+export const holderOf = Effect.fn("BanneretMemory.holderOf")(function* (
+  raw: Raw,
+  key: string,
+  version: string,
+) {
+  const shared = yield* raw.open(
+    (s) => !!s.reviewable(key, raw.main) && s.hasReviewVersion(key, version),
+  );
+  const personal =
+    raw.orchestrator &&
+    (yield* raw.openPersonal(
+      (s) => s.has(key) && s.hasReviewVersion(key, version),
+      undefined,
+      false,
+    ));
+  if (shared === personal) return undefined;
+  return personal ? ("personal" as const) : ("workspace" as const);
 });

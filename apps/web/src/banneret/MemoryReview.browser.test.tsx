@@ -88,6 +88,16 @@ it("reviews restrictions, expands in place and offers a quick dismissal", async 
   await expect.element(card.getByText("Proposal 8")).not.toBeInTheDocument();
 });
 
+it("opens only the selected proposal when two boxes share a key", async () => {
+  const notes = [note, { ...note, scope: "personal", version: "2", text: "Four spaces" }];
+  await using screen = await render(
+    <ReviewNotes expanded={false} notes={notes} apply={vi.fn()} writable />,
+  );
+  await screen.getByRole("button", { name: "Review", exact: true }).nth(1).click();
+  expect(screen.getByRole("button", { name: "Close review" }).elements()).toHaveLength(1);
+  await expect.element(screen.getByText("Two spaces")).toBeVisible();
+});
+
 it("confirms hidden proposals too and undoes the entire batch", async () => {
   const confirm = vi
     .fn()
