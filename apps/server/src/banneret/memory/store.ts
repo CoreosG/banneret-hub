@@ -38,6 +38,33 @@ export const indexHeader =
 import { parseSkill } from "../skills/format.ts";
 export const standingRulesLabel =
   "Your standing rules (read-only here; the person keeps them in their personal memory):";
+
+const indexPartBytes = 4000;
+
+/** Keep each prompt part independently readable. Count escaped JSON bytes and never split a code point. */
+function ruleLines(key: string, text: string) {
+  const line = JSON.stringify({ key, text });
+  if (Buffer.byteLength(line) <= indexPartBytes) return [line];
+  const lines: string[] = [];
+  let chunk = "";
+  let used = 0;
+  const encode = () => JSON.stringify({ key, part: lines.length + 1, text: chunk });
+  let room = indexPartBytes - Buffer.byteLength(encode());
+  for (const char of text) {
+    const size = Buffer.byteLength(JSON.stringify(char)) - 2;
+    if (used + size > room) {
+      lines.push(encode());
+      chunk = "";
+      used = 0;
+      room = indexPartBytes - Buffer.byteLength(encode());
+    }
+    chunk += char;
+    used += size;
+  }
+  lines.push(encode());
+  return lines;
+}
+
 const day = 86400000;
 /** How long a candidate an orchestrator dropped stays visible before it is removed. */
 export const droppedKeepMs = 7 * day;
@@ -1589,21 +1616,33 @@ function notes(
       const standing = personal ? standingRule : "0";
       let labelled = false;
       for (const { standing: isStanding, ...row } of db
-        .prepare(`select key,substr(text,1,128) as excerpt,${standing} as standing from notes where ${visible}
+        .prepare(`select key,case when ${standing} then text else substr(text,1,128) end as excerpt,${standing} as standing from notes where ${visible}
         and (${trust}) in ('pinned','trusted','confirmed') order by standing,pinned desc,useCount desc,key`)
         .iterate(params)) {
         if (skip.has(String(row.key)) || !modelNote(String(row.key), context)) continue;
-        const label = isStanding && !labelled ? "\n" + standingRulesLabel : "";
-        const line = label + "\n" + JSON.stringify(row);
-        const size = Buffer.byteLength(line);
-        if (omitted || bytes + size > room) {
+        // Once ordinary excerpts fill their allocation, only try complete standing rules.
+        if ((omitted && !isStanding) || bytes >= room) {
           omitted++;
           continue;
         }
-        const last = parts.length - 1;
-        if (parts[last] === "") parts[last] = line.slice(1);
-        else if (Buffer.byteLength(parts[last]!) + size > 4000) parts.push(line.slice(1));
-        else parts[last] += line;
+        const label = isStanding && !labelled;
+        const lines = isStanding
+          ? ruleLines(String(row.key), String(row.excerpt))
+          : [JSON.stringify(row)];
+        if (label) lines.unshift(standingRulesLabel);
+        // Admit all fragments together. A partial rule could reverse the person's intent.
+        const size = lines.reduce((total, line) => total + 1 + Buffer.byteLength(line), 0);
+        if (bytes + size > room) {
+          omitted++;
+          continue;
+        }
+        for (const line of lines) {
+          const last = parts.length - 1;
+          if (parts[last] === "") parts[last] = line;
+          else if (Buffer.byteLength(parts[last]!) + 1 + Buffer.byteLength(line) > indexPartBytes)
+            parts.push(line);
+          else parts[last] += "\n" + line;
+        }
         bytes += size;
         delivered.push(String(row.key));
         if (label) labelled = true;
