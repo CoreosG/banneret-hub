@@ -1,13 +1,15 @@
 import type { BanneretBoardPr } from "@t3tools/contracts";
 
+import { pullRequestRef } from "./chat/reviewPr";
+
 export function ApprovalLine({
   pr,
   detail = false,
-  numbered = false,
+  peers,
 }: {
   readonly pr: BanneretBoardPr;
   readonly detail?: boolean;
-  readonly numbered?: boolean;
+  readonly peers: readonly BanneretBoardPr[];
 }) {
   const rules = pr.rules;
   const approvals = rules?.approvals;
@@ -35,8 +37,8 @@ export function ApprovalLine({
       );
   }
   return (
-    <span className="block text-xs">
-      {numbered && `#${pr.number} · `}
+    <span className="block text-xs wrap-anywhere">
+      {peers.length > 1 && `${pullRequestRef(pr, peers)} · `}
       {detail && rules && `Branch rule on ${rules.baseBranch}: `}
       {parts.join(detail ? ", " : " · ")}
       {pr.state === "open" && rules?.youCanApprove && " · You can approve"}

@@ -247,9 +247,7 @@ function BoardCard(props: {
               {card.column === "validating" &&
                 card.prs
                   .filter((pr) => pr.state === "open")
-                  .map((pr) => (
-                    <ApprovalLine key={pr.number} pr={pr} numbered={card.prs.length > 1} />
-                  ))}
+                  .map((pr) => <ApprovalLine key={pr.url} pr={pr} peers={card.prs} />)}
             </span>
           )
         }

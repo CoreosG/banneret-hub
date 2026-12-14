@@ -471,7 +471,7 @@ function TaskReviewsContent({
           ),
         )
       ).filter((a) => a.kind === "review" && card.prs.some((p) => matchesReview(p, a.pr))),
-    [card.task.id, card.prs.map((p) => p.number).join(","), revision].join(":"),
+    [card.task.id, JSON.stringify(card.prs.map((p) => [p.url, p.number])), revision].join(":"),
   );
   const feed = useEnvironmentFeed(target);
   const trackerActions =

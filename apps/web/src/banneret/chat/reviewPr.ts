@@ -12,6 +12,21 @@ export function reviewPullRequest(pr: BanneretBoardPr) {
       }
     : undefined;
 }
+/** Keep short references unless the same number occurs in another repository. */
+export function pullRequestRef(pr: BanneretBoardPr, peers: readonly BanneretBoardPr[]) {
+  const number = "#" + pr.number;
+  if (!peers.some((other) => other.number === pr.number && other.url !== pr.url)) return number;
+  const source = reviewPullRequest(pr);
+  if (!source) return pr.url;
+  const samePath = peers.some(
+    (other) =>
+      other.number === pr.number &&
+      other.url !== pr.url &&
+      reviewPullRequest(other)?.repo === source.repo,
+  );
+  return (samePath ? source.host + "/" : "") + source.repo + number;
+}
+
 /**
  * A review the Hub can offer to post: one on a tracker it knows. The ask's host is another agent's word, so the
  * server posts only through the person's own login on that host.

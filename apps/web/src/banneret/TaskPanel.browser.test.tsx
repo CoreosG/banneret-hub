@@ -244,6 +244,39 @@ const headerLinkOut = () =>
   document.querySelector<HTMLAnchorElement>('[data-testid="task-link-out-icon"]');
 
 describe("Task tab", () => {
+  it("names each repository when linked pull requests share a number", async () => {
+    const { emit } = setup();
+    const shown = card("2", "Roll out workspace plugins", {
+      prs: ["platform", "operations"].map((name, i) => ({
+        number: 17,
+        url: "https://github.com/acme/" + name + "/pull/17",
+        state: "open" as const,
+        headSha: (i ? "b" : "a").repeat(40),
+        checks: { state: i ? "failing" : "passing" },
+      })),
+    });
+    using _rpc = vi.spyOn(chatRpc, "run").mockResolvedValue({ items: [], nextCursor: null });
+    await using _panel = await openPanel(taskSurface(RELAY, shown.task));
+    await emit({
+      ...state(["board"], [shown]),
+      chatFlags: ["reviews"],
+      team: {
+        fetchedAt: null,
+        value: { people: [{ ...founder.me!, machines: [], sessions: [] }] },
+      },
+    });
+    await expect.element(page.getByText("Roll out workspace plugins").first()).toBeVisible();
+    expect(page.getByText(/A self-check never counts/).elements()).toHaveLength(1);
+    for (const name of ["platform", "operations"]) {
+      const ref = "acme/" + name + "#17";
+      expect(
+        header().querySelector('a[href="https://github.com/acme/' + name + '/pull/17"]')
+          ?.textContent,
+      ).toContain(ref);
+      await expect.element(page.getByRole("button", { name: "Self-check " + ref })).toBeVisible();
+      expect(header().textContent).toContain(ref + " · Approval rules unavailable");
+    }
+  });
   it("labels the solo review as a self-check and keeps it separate from merge approvals", async () => {
     const { emit } = setup();
     const shown = card("2", "Review", {
