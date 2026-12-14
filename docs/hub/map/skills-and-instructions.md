@@ -200,6 +200,11 @@ look**, the memory rules, and in a company workspace the company's rules.
 | `notLoaded` | On disk, but this provider does not read it from here      |
 | `unknown`   | The profile cannot say. The level is also named as unknown |
 
+For a matching active Codex session, the Hub uses the reported instruction paths and project byte
+limit when available. A reported empty list means no files loaded. The Hub matches paths only against
+files it already checks. Sizes reflect the current files on disk. Without a matching report the Hub
+uses the provider profile. A join link beyond the loaded part of a file does not count.
+
 Read-only checks on any machine:
 
 | Check              | Raised when                                                                       |

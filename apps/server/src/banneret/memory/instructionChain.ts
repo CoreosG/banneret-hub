@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- bounded, read-only access to instruction files.
 // Banneret Hub: the instruction files a provider reads for a folder, in order, with read-only checks
-// on them (docs/hub/map/skills-and-instructions.md#what-this-chat-follows). Everything about a
-// provider comes from its profile. It writes nothing and returns no file contents.
+// on them (docs/hub/map/skills-and-instructions.md#what-this-chat-follows). Session reports refine
+// the profile when available. It writes nothing and returns no file contents.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -155,6 +155,8 @@ async function matching(
 
 export interface ChainInput {
   readonly driver: string;
+  /** Instruction paths and project byte budget from this provider session, when reported. */
+  readonly session?: { readonly sources?: readonly string[]; readonly bytes?: number } | undefined;
   /** The folder the chat runs in. Without one, no project file is looked for. */
   readonly startFolder: string | undefined;
   readonly home: string;
@@ -376,7 +378,11 @@ export async function instructionChain(input: ChainInput) {
     }
   };
 
-  const atStart = resolved.atStart.map(native);
+  // Only match paths we already inspected. A launch report must never expand the file walk.
+  // An explicit empty list means the session started without any instruction files.
+  const sources = input.session?.sources;
+  const atStart =
+    sources === undefined ? resolved.atStart.map(native) : reportedFiles(sources, seen.keys());
   const levelOf = (path: string): Level =>
     managed && fileKey(path) === fileKey(native(managed))
       ? "managed"
@@ -398,7 +404,12 @@ export async function instructionChain(input: ChainInput) {
     }
     if (level === "managed") continue;
     await ruleFiles(level);
-    applyLimit(profile, level, files.slice(before));
+    applyLimit(
+      profile,
+      level,
+      files.slice(before),
+      level === "project" ? input.session?.bytes : undefined,
+    );
   }
 
   // Files a project's own setting names come after the rest. Only their size is looked at.
@@ -483,7 +494,9 @@ export async function instructionChain(input: ChainInput) {
         level: "user",
         state: "notLoaded",
         bytes: found.bytes,
-        detail: "Another personal file is read instead.",
+        detail: sources
+          ? "The provider did not report this file at session start."
+          : "Another personal file is read instead.",
       });
   }
   for (const { folder, path } of projectFiles) {
@@ -501,9 +514,11 @@ export async function instructionChain(input: ChainInput) {
       level: "project",
       state: "notLoaded",
       bytes: found.bytes,
-      detail: instead
-        ? `${NodePath.basename(instead.path)} is read instead.`
-        : `${profile.name} does not read this file from here.`,
+      detail: sources
+        ? "The provider did not report this file at session start."
+        : instead
+          ? `${NodePath.basename(instead.path)} is read instead.`
+          : `${profile.name} does not read this file from here.`,
     });
   }
 
@@ -595,10 +610,20 @@ export async function instructionChain(input: ChainInput) {
     }
 
   let found = false;
-  if (input.find)
-    for (const file of files)
-      if (!bySetting.has(file) && (file.state === "loaded" || file.state === "cut"))
-        found ||= !!(await read(file.path))?.text.includes(input.find);
+  if (input.find) {
+    for (const file of files) {
+      if (bySetting.has(file) || (file.state !== "loaded" && file.state !== "cut")) continue;
+      const text = (await read(file.path))?.text ?? "";
+      const loaded =
+        file.loadedBytes === undefined
+          ? text
+          : Buffer.from(text).toString("utf8", 0, file.loadedBytes);
+      if (loaded.includes(input.find)) {
+        found = true;
+        break;
+      }
+    }
+  }
 
   return {
     files,
@@ -608,16 +633,30 @@ export async function instructionChain(input: ChainInput) {
   };
 }
 
+function reportedFiles(sources: readonly string[], inspected: Iterable<string>) {
+  const candidates = new Map(Array.from(inspected, (path) => [fileKey(path), path]));
+  return sources.flatMap((source) => {
+    const path = candidates.get(fileKey(NodePath.normalize(source)));
+    return path === undefined ? [] : [path];
+  });
+}
+
 /** Marks what the provider's size limit for a level cuts or leaves out. An unknown limit marks nothing. */
-function applyLimit(profile: ProviderProfile, level: "user" | "project", files: Entry[]) {
+function applyLimit(
+  profile: ProviderProfile,
+  level: "user" | "project",
+  files: Entry[],
+  sessionLimit?: number,
+) {
   const cap = profile.instructions.sizeCaps[level];
   const size = known(cap.limit);
-  const limit = size?.amounts.find(
-    ({ unit, when }) => !when && (unit === "bytes" || unit === "characters"),
-  )?.amount;
+  const limit =
+    sessionLimit ??
+    size?.amounts.find(({ unit, when }) => !when && (unit === "bytes" || unit === "characters"))
+      ?.amount;
   const counts = known(cap.counts);
   const over = known(cap.over);
-  if (!limit || !counts || !over) return;
+  if (limit === undefined || !counts || !over) return;
   let left = limit;
   for (const file of files) {
     if (file.state !== "loaded") continue;
