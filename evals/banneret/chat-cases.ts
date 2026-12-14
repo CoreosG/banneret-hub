@@ -1,3 +1,6 @@
+// Enter the server module graph through the handlers, as the MCP server does.
+// Loading tools first reads AgentToolkit before initialization on Node 26.
+import "../../apps/server/src/banneret/agents/handlers.ts";
 import { AgentToolkit } from "../../apps/server/src/banneret/agents/tools.ts";
 import { Tool } from "effect/ai";
 import { BANNERET_CHAT_TOOLS } from "../../packages/contracts/src/leaseProtocol.ts";
