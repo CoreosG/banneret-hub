@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BanneretThreadMoveError,
   DEFAULT_SERVER_SETTINGS,
   GitCommandError,
   type OrchestrationV2ThreadShell,
@@ -38,6 +39,7 @@ const layerWorkflow = Layer.unwrap(
       );
     return Layer.mock(GitWorkflowService)({
       createWorktree: git.createWorktree,
+      fetchWorktreeBaseCommit: git.fetchWorktreeBaseCommit,
       removeWorktree: git.removeWorktree,
       deleteLocalBranch: git.deleteLocalBranch,
       currentBranch: (cwd) => read(cwd, "symbolic-ref", "--short", "--quiet", "HEAD"),
@@ -227,4 +229,80 @@ it.live("asks for a commit before moving to an untracked or staged project folde
     assert.isNotNull(worktree);
     yield* worktree!.remove;
   }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
+);
+
+const nestedFixture = Effect.gen(function* () {
+  const { root: main, fs, run, commit, init } = yield* fixture;
+  yield* init;
+  const path = yield* Path.Path;
+  const bare = yield* fs.makeTempDirectoryScoped({ prefix: "t3-move-origin-" });
+  const pkg = path.join(main, "a/b/c/d/e/f/QA-Neighbor");
+  yield* fs.makeDirectory(pkg, { recursive: true });
+  const cloneOrigin = Effect.gen(function* () {
+    yield* run(main, "clone", "--bare", ".", bare);
+    yield* run(main, "remote", "add", "origin", bare);
+  });
+  return { main, pkg, run, commit, cloneOrigin };
+});
+
+it.live(
+  "succeeds at the exact remote SHA when the nested project folder is present on origin",
+  () =>
+    Effect.gen(function* () {
+      const { main, pkg, run, commit, cloneOrigin } = yield* nestedFixture;
+
+      yield* commit(pkg, "index.ts");
+      yield* cloneOrigin;
+      // Add a local-only commit so local HEAD diverges from origin/main.
+      yield* commit(pkg, "local-only.ts");
+      const originSha = yield* run(main, "rev-parse", "HEAD^").pipe(
+        Effect.map((r) => r.stdout.trim()),
+      );
+
+      const nested = { projectId, workspaceRoot: pkg };
+      const worktree = yield* createMoveWorktree(threadId, nested);
+      assert.isNotNull(worktree);
+      const worktreeSha = yield* run(worktree!.path, "rev-parse", "HEAD").pipe(
+        Effect.map((r) => r.stdout.trim()),
+      );
+      assert.equal(worktreeSha, originSha, "worktree HEAD must be origin/main's commit, not local");
+      yield* worktree!.remove;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerFor({ defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true }),
+      ),
+    ),
+);
+
+it.live(
+  "refuses before creating a worktree when the nested folder is absent from the remote commit",
+  () =>
+    Effect.gen(function* () {
+      const { main, pkg, run, commit, cloneOrigin } = yield* nestedFixture;
+      yield* cloneOrigin;
+      const nested = { projectId, workspaceRoot: pkg };
+      const local = yield* Effect.flip(createMoveWorktree(threadId, nested));
+      assert.include(local.message, "commit its files");
+      yield* commit(pkg, "index.ts");
+      const before = yield* run(main, "worktree", "list", "--porcelain");
+      const err = yield* Effect.flip(createMoveWorktree(threadId, nested));
+      assert.instanceOf(err, BanneretThreadMoveError);
+      assert.include(err.message, "remote branch");
+      // No worktree or branch was created for the move.
+      const after = yield* run(main, "worktree", "list", "--porcelain");
+      assert.equal(after.stdout, before.stdout);
+      const branches = yield* run(
+        main,
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/banneret/",
+      ).pipe(Effect.map((r) => r.stdout.trim()));
+      assert.equal(branches, "");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerFor({ defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true }),
+      ),
+    ),
 );
