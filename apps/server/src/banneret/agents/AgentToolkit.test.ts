@@ -8267,6 +8267,18 @@ describe("agent lease tools against the fake relay", () => {
     ),
   );
 
+  const responsePack = {
+    skills: [
+      {
+        name: "response-style",
+        description: "Company responses.",
+        text: "---\nname: response-style\ndescription: Company responses.\n---\nLead with the ticket number.",
+        locked: true,
+      },
+    ],
+    answerGuidance: { question: null, review: "response-style" },
+  };
+
   it.live("runs a question read from the inbox as its own capped answer turn", () =>
     withFake(
       (fake, relay) =>
@@ -8289,6 +8301,9 @@ describe("agent lease tools against the fake relay", () => {
             const turn = sent[0]!;
             expect(turn).toMatchObject({ threadId: COMPANY_THREAD, mode: "queue" });
             expect(turn.text).toContain("Which private upload?");
+            expect(turn.text).not.toContain("Lead with the ticket number.");
+            expect(turn.text).not.toContain("Say what you could not verify.");
+            expect(turn.text).toContain("Answer with banneret_agent_answer.");
             // The message id is what makes the turn read only and limits its tools.
             expect(answeringAsk(turn.messageId!)).toBe(ask);
             expect(
@@ -8339,7 +8354,7 @@ describe("agent lease tools against the fake relay", () => {
             });
           }),
         ),
-      { chat: { agentAsks: { enabled: true } } },
+      { ...responsePack, chat: { agentAsks: { enabled: true } } },
     ),
   );
 
@@ -8414,6 +8429,12 @@ describe("agent lease tools against the fake relay", () => {
             yield* deliveries.reconcile(device);
             const turn = sent.findIndex((s) => answeringAsk(s.messageId!) === atAnswer);
             expect(turn).toBeGreaterThanOrEqual(0);
+            const review = sent[turn]!.text;
+            expect(review).toContain("Lead with the ticket number.");
+            expect(review).toContain("read only");
+            expect(review).toContain("verdict");
+            expect(review).toContain("Only a person posts");
+            expect(review).not.toContain("what you did not check");
             expect(yield* askStates(device)).toMatchObject({ [atAnswer]: "open" });
             const answering = Effect.provideService(
               ThreadManagementService.ThreadManagementService,
@@ -8474,7 +8495,7 @@ describe("agent lease tools against the fake relay", () => {
             });
           }),
         ),
-      { chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
+      { ...responsePack, chat: { agentAsks: { enabled: true }, reviews: { enabled: true } } },
     ),
   );
 

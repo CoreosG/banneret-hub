@@ -190,6 +190,15 @@ const Pending = {
   startedAt: Schema.String,
 };
 
+const advertisesGuidance = Schema.is(
+  Schema.Struct({
+    skills: Schema.Struct({ registry: Schema.Literal(true), answerGuidance: Schema.Literal(true) }),
+    owners: Schema.optional(
+      Schema.Struct({ skills: Schema.Struct({ owner: Schema.Literal("banneret") }) }),
+    ),
+  }),
+);
+
 // A stale identity retains only its display login. The next successful heartbeat refreshes it.
 const CachedMe = Schema.Union([RelayMe, Schema.Struct({ login: Schema.String })]).pipe(
   Schema.catchDecoding(() => Effect.succeedSome({ login: "" })),
@@ -789,6 +798,7 @@ export interface RelayEnrolment {
   readonly snapshotEtag: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the last heartbeat's `capabilitiesVersion`, the hint to reread capabilities. */
   readonly capabilitiesVersion: Effect.Effect<string | undefined>;
+  readonly hasAnswerGuidance: Effect.Effect<boolean>;
   /** Runs a heartbeat now (rate-limited, bounded wait) and returns the version it reported. */
   readonly confirmCapabilitiesVersion?: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the saved pool rule, kept across restarts and replacement approvals. */
@@ -1016,6 +1026,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
   let capabilitiesVersion: string | undefined;
+  let hasAnswerGuidance = false;
   let staleCapabilities = 0;
   /** The machine policy fingerprint the last capabilities answer named. */
   let advertisedPolicy: string | undefined;
@@ -1080,6 +1091,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       secretPolicy.clear();
       chatPolicy.clear();
       capabilitiesVersion = undefined;
+      hasAnswerGuidance = false;
       advertisedPolicy = undefined;
     }
     current = next;
@@ -1914,6 +1926,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           me: previousMe,
           ...state
         } = current;
+        hasAnswerGuidance = read !== undefined && advertisesGuidance(reply.body);
         if (read === undefined) {
           // Unpinned only: an answer that does not decode suspends advertised policy, as before.
           etag = undefined;
@@ -2947,6 +2960,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
+    hasAnswerGuidance: Effect.sync(() => hasAnswerGuidance),
     // The driver sends the heartbeat, so two facts calls never race. Callers join one refresh, and
     // each waits at most `confirmMs` from its own start.
     confirmCapabilitiesVersion: Effect.gen(function* () {
