@@ -486,14 +486,17 @@ export function MemoryNotes({
   writable: boolean;
   apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
 }) {
+  const kindSelect = useRef<HTMLSelectElement>(null);
   const [kind, setKind] = useState("");
   const [scope, setScope] = useState("");
   const [undoError, setUndoError] = useState(false);
   const [undoing, setUndoing] = useState(false);
-  const pending = notes.filter((note) => note.trust === "proposed" && !proposals.resolved(note));
-  const matches = (note: MemoryReviewNote) =>
-    !expanded || ((!kind || note.kind === kind) && (!scope || note.scope === scope));
-  const shown = pending.filter(matches);
+  const matching = notes.filter(
+    (note) =>
+      (note.trust !== "proposed" || !proposals.resolved(note)) &&
+      (!expanded || ((!kind || note.kind === kind) && (!scope || note.scope === scope))),
+  );
+  const shown = matching.filter((note) => note.trust === "proposed");
   const from = (note: MemoryReviewNote) =>
     note.origin?.threadId !== threadId ? note.origin?.title : undefined;
   const row = (note: MemoryReviewNote) => (
@@ -509,25 +512,45 @@ export function MemoryNotes({
   return (
     <div className="grid gap-2">
       {expanded && (
-        <div className="flex flex-wrap gap-3 p-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-2 text-xs">
           <label>
             Kind{" "}
-            <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select
+              ref={kindSelect}
+              aria-label="Kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
               <option value="">All kinds</option>
-              {["user", "feedback", "project", "reference", "skill"].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
+              <option value="feedback">Rule</option>
+              <option value="reference">Fact</option>
+              <option value="user">Preference</option>
+              <option value="project">Project context</option>
+              <option value="skill">Skill</option>
             </select>
           </label>
           <label>
             Scope{" "}
             <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
               <option value="">All scopes</option>
-              {["workspace", "project", "personal"].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
+              <option value="workspace">Workspace</option>
+              <option value="project">Project</option>
+              <option value="personal">Personal</option>
             </select>
           </label>
+          {(kind || scope) && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setKind("");
+                setScope("");
+                kindSelect.current?.focus();
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
         </div>
       )}
       {shown.length > 0 && (
@@ -570,17 +593,21 @@ export function MemoryNotes({
         </div>
       ))}
       {undoError && <p role="alert">Could not undo this confirmation.</p>}
-      {expanded && !notes.length && <p>No matching notes.</p>}
-      {expanded && notes.length > 0 && (
+      {expanded && !matching.length && (
+        <p role="status" className="px-2 text-sm text-muted-foreground">
+          No matching notes.
+        </p>
+      )}
+      {expanded && matching.length > 0 && (
         <p className="px-2 text-xs text-muted-foreground" data-memory-layer-counts>
-          {layerCounts(notes)}
+          {layerCounts(matching)}
         </p>
       )}
       {(expanded
         ? ["disputed", "pinned", "trusted", "confirmed", "stale", "archived"]
         : ["disputed"]
       ).map((trust) => {
-        const group = notes.filter((note) => note.trust === trust && matches(note));
+        const group = matching.filter((note) => note.trust === trust);
         return (
           group.length > 0 && (
             <Section

@@ -260,8 +260,15 @@ it("filters the expanded trust groups by kind and scope", async () => {
   await screen.getByLabelText("Scope").selectOptions("personal");
   expect(screen.getByText("Format").query()).toBeNull();
   await expect.element(screen.getByText("Reviews")).toBeVisible();
+  await expect.element(screen.getByText("Personal 1")).toBeVisible();
   await screen.getByLabelText("Kind").selectOptions("reference");
   expect(screen.getByText("Reviews").query()).toBeNull();
+  await expect.element(screen.getByText("No matching notes.")).toBeVisible();
+  await screen.getByRole("button", { name: "Clear filters" }).click();
+  await expect.element(screen.getByLabelText("Kind")).toHaveFocus();
+  await expect.element(screen.getByText("Project 1 · Personal 1")).toBeVisible();
+  await expect.element(screen.getByText("Reviews")).toBeVisible();
+  await expect.element(screen.getByText("Format")).toBeVisible();
 });
 
 it("opens both citations and submits a scope decision only after Save", async () => {
