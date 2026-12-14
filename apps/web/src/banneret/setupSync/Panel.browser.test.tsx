@@ -63,7 +63,7 @@ const preview = (kind: Preview["kind"], changes: Preview["changes"] = [change]):
 
 function harness(initial: SetupSyncView, replies: (action: Action) => SetupSyncView = () => on) {
   const send = vi.fn(replies);
-  const fix = vi.fn(async () => true);
+  const fix = vi.fn(async (): Promise<boolean | "unavailable"> => true);
   function Example() {
     const [view, setView] = useState(initial);
     return (
@@ -252,6 +252,22 @@ it("previews undo and opens an agent draft without applying a skipped item", asy
   await page.getByRole("button", { name: "Fix with agent" }).click();
   expect(fix).toHaveBeenCalledExactlyOnceWith(skip);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("explains an unavailable draft provider and clears that advice after a retry", async () => {
+  const { Example, fix, send } = harness({ ...on, skips: [{ ...skip, provider: "example" }] });
+  fix.mockResolvedValueOnce("unavailable").mockRejectedValueOnce(new Error("offline"));
+  await using screen = await render(<Example />);
+  await details();
+  const button = screen.getByRole("button", { name: "Fix with Codex" });
+  await button.click();
+  await expect.element(screen.getByText(/Codex.*Fixture machine/)).toBeVisible();
+  await button.click();
+  await expect.element(screen.getByText(/Could not open the draft/)).toBeVisible();
+  await button.click();
+  await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("previews a pasted skill proposal before enabling its apply button", async () => {

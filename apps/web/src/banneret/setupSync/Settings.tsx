@@ -171,7 +171,7 @@ function ScopePanel({
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const navigate = useNavigate();
   const scratch = useScratchProject();
-  async function fix(skip: SetupSyncView["skips"][number]) {
+  async function fix(skip: SetupSyncView["skips"][number]): Promise<boolean | "unavailable"> {
     const settings = env?.serverConfig?.settings;
     const available = readEnvironmentProviders(environmentId) ?? [];
     if (!settings || !skip.source) return false;
@@ -180,7 +180,7 @@ function ScopePanel({
       (entry) => entry.driverKind === driver && entry.enabled && entry.isAvailable,
     );
     const model = instance && getDefaultProviderInstanceModel(available, instance.instanceId);
-    if (!instance || !model) return false;
+    if (!instance || !model) return "unavailable";
     const target = projectId ?? (await scratch.openScratchProject(environmentId))?.id;
     if (!target) return false;
     const composer = useComposerDraftStore.getState();
