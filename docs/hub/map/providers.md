@@ -149,6 +149,19 @@ workspaces participate in account selection separately from orchestrator designa
 shows the local choices. Voluntary company usage reports include only an eligible local Claude
 instance for that enrollment.
 
+**Agent decision.** Before Send, the composer shows why Claude work is held. It never picks an account
+or sends for the person.
+
+| Hold                                                    | What the composer offers                                                           |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| No account chosen, or the chosen account changed        | A link to that workspace's Claude settings, with the thread's machine listed first |
+| Another instance picked, and the chosen one still works | The instance to select. The person selects it and sends in the same thread         |
+| The thread's login or history does not match the choice | The advice to use the chosen account in a new thread                               |
+
+The settings link appears only when the machine reports a workspace this client knows and the client may
+manage providers there. Otherwise the composer says where to make the choice.
+[apps/web/src/banneret/ClaudeHoldNotice.tsx] [apps/server/src/banneret/accounts/preview.ts]
+
 ### Usage guard
 
 On desktop and web, open **Settings → Banneret → Usage guard**. Each provider account has its own switch and

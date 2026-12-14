@@ -32,7 +32,7 @@ import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
-import { remedies } from "./accounts/selection.ts";
+import { previewClaudeSelection } from "./accounts/preview.ts";
 import { WorkspaceAccounts } from "./accounts/Gate.ts";
 import {
   AuthSettingsWriteScope,
@@ -112,17 +112,8 @@ export const handlers = Effect.fnUntraced(function* (
     "banneretWorkspaces.claudePreview": Effect.fn("WorkspaceAccount.preview")(function* (
       input: WorkspaceClaudePreview,
     ) {
-      // No binding material, catalog or account details cross the read-only API.
       if (!accounts || !(yield* person)) return {};
-      const result = yield* accounts.resolve({
-        projectId: input.projectId,
-        threadId: input.threadId,
-        launchWorkspace: input.threadId ? undefined : input.launchWorkspace,
-        instanceId: input.instanceId,
-        model: input.model,
-        implicit: input.implicit,
-      });
-      return "hold" in result ? { hold: remedies[result.hold] } : { instanceId: result.id };
+      return yield* previewClaudeSelection(accounts.resolve, input);
     }),
     "banneretWorkspaces.claudeAccount": Effect.fn("WorkspaceAccount.person")(function* (
       input: WorkspaceAccountInput,

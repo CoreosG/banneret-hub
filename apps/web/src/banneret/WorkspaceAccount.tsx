@@ -20,7 +20,7 @@ import {
   useEnvironmentProviders,
 } from "../state/environments";
 
-const account = createEnvironmentRpcCommand(connectionAtomRuntime, {
+export const claudeAccountCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Manage workspace Claude account",
   tag: "banneretWorkspaces.claudeAccount",
 });
@@ -183,7 +183,7 @@ function MachineAccount({
   environmentId: EnvironmentId;
   label: string;
 }) {
-  const allowed = useAtomValue(account.permissionAtom(environmentId));
+  const allowed = useAtomValue(claudeAccountCommand.permissionAtom(environmentId));
   const [view, setView] = useState<WorkspaceAccountView | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -193,7 +193,7 @@ function MachineAccount({
     setBusy(true);
     setFailed(false);
     try {
-      const result = await runAtomCommand(appAtomRegistry, account, {
+      const result = await runAtomCommand(appAtomRegistry, claudeAccountCommand, {
         environmentId,
         input: { workspaceId, ...(change && { change }) },
       });
@@ -239,8 +239,17 @@ function MachineAccount({
   );
 }
 
-export function WorkspaceAccount({ workspaceId }: { workspaceId: PluginTarget }) {
-  const connected = useConnectedEnvironmentIds();
+export function WorkspaceAccount({
+  workspaceId,
+  heldOn,
+}: {
+  workspaceId: PluginTarget;
+  /** The machine of the held thread, listed first. */
+  heldOn?: EnvironmentId | undefined;
+}) {
+  const connected = useConnectedEnvironmentIds().toSorted(
+    (left, right) => Number(right === heldOn) - Number(left === heldOn),
+  );
   const identities = useEnvironmentIdentities();
   if (!connected.length) return <p>Connect a machine to choose a Claude account.</p>;
   return (
@@ -259,7 +268,10 @@ export function WorkspaceAccount({ workspaceId }: { workspaceId: PluginTarget })
           key={JSON.stringify([workspaceId, environmentId])}
           environmentId={environmentId}
           workspaceId={workspaceId}
-          label={identities.find((i) => i.environmentId === environmentId)?.label ?? environmentId}
+          label={
+            (identities.find((i) => i.environmentId === environmentId)?.label ?? environmentId) +
+            (environmentId === heldOn ? " · this thread’s machine" : "")
+          }
         />
       ))}
     </section>

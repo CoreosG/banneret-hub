@@ -170,6 +170,8 @@ export const WorkspaceClaudePreview = Schema.Struct({
   instanceId: Schema.NonEmptyString,
   model: Schema.optionalKey(Schema.NonEmptyString),
   implicit: Schema.Boolean,
+  /** The instance an existing thread runs on. It can only add a hold. */
+  previousId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type WorkspaceClaudePreview = typeof WorkspaceClaudePreview.Type;
 export const PLUGIN_RPCS = [
@@ -177,7 +179,13 @@ export const PLUGIN_RPCS = [
     payload: WorkspaceClaudePreview,
     success: Schema.Struct({
       instanceId: Schema.optionalKey(Schema.String),
+      /** Text for the person. Clients decide from `code`, never from this. */
       hold: Schema.optionalKey(Schema.String),
+      code: Schema.optionalKey(Schema.String),
+      /** "personal" is the Default workspace. Absent when the machine could not tell. */
+      workspace: Schema.optionalKey(Schema.String),
+      /** The workspace's instance for this thread, set only when the pick is why it is held. */
+      reselect: Schema.optionalKey(Schema.String),
     }),
     error: levels.error,
   }),

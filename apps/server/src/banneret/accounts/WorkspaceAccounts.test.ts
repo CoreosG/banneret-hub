@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
   ThreadId,
@@ -25,6 +26,8 @@ import { put } from "../Workspaces.ts";
 import { recordScratchOwner } from "../ScratchOwnership.ts";
 import { provider } from "../usageGuard/fixtures.testkit.ts";
 import { WorkspaceAccounts, type Request } from "./Gate.ts";
+import { previewClaudeSelection } from "./preview.ts";
+import { remedies } from "./selection.ts";
 import { make } from "./WorkspaceAccounts.ts";
 
 const origin = (key: string) => "https://" + key + ".example.invalid";
@@ -287,7 +290,7 @@ it.live(
             transferred: true,
             requiredWorkspace: workspace("a"),
           }),
-        ).toEqual({ hold: "account_required" });
+        ).toEqual({ hold: "account_required", workspace: workspace("a") });
       }).pipe(Effect.provide(fixture(base, world, "linked")));
       yield* Effect.gen(function* () {
         const gate = (yield* WorkspaceAccounts)!;
@@ -295,13 +298,81 @@ it.live(
         yield* choose("a", "two", true);
         expect(yield* gate.resolve({ ...A, instanceId: "two" })).toEqual({
           hold: "selection_conflict",
+          workspace: workspace("a"),
         });
         yield* gate.manage({ workspaceId: workspace("a"), change: { kind: "clear" } });
-        expect(yield* gate.resolve(A)).toEqual({ hold: "account_required" });
+        expect(yield* gate.resolve(A)).toEqual({
+          hold: "account_required",
+          workspace: workspace("a"),
+        });
         yield* choose("a", "one");
         yield* gate.forget(origin("a"));
         expect(yield* gate.eligible(workspace("a"), origin("a"))).toBeUndefined();
         expect(yield* gate.resolve(B)).toEqual({ id: "two", workspace: workspace("b") });
       }).pipe(Effect.provide(profile));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("previews which pick clears a hold and which needs a new thread", () =>
+  Effect.gen(function* () {
+    const base = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "workspace-preview-",
+    });
+    const now = yield* DateTime.now;
+    const claude = (id: string) =>
+      provider(id, "claudeAgent", undefined, {
+        status: "ready",
+        checkedAt: DateTime.formatIso(now),
+        auth: { status: "authenticated", type: "max", email: id + "@example.invalid" },
+        continuation: { groupKey: "claude:home:" + id },
+        models: [
+          { slug: "sonnet", name: "Sonnet", isDefault: true, isCustom: false, capabilities: null },
+        ],
+      });
+    const world = { providers: [claude("one"), claude("two")] };
+    yield* Effect.gen(function* () {
+      yield* setup(base);
+      const gate = (yield* WorkspaceAccounts)!;
+      const threadId = ThreadId.make("held");
+      const preview = (instanceId: string, previousId?: string) =>
+        previewClaudeSelection(gate.resolve, {
+          projectId: ProjectId.make("a"),
+          threadId,
+          instanceId,
+          model: "sonnet",
+          implicit: false,
+          ...(previousId && { previousId }),
+        });
+      expect(yield* preview("one")).toEqual({
+        hold: remedies.account_required,
+        code: "account_required",
+        workspace: workspace("a"),
+      });
+      yield* choose("a", "one");
+      yield* gate.resolve({ projectId: "a", threadId, instanceId: "one", remember: true });
+      expect(yield* preview("two", "one")).toEqual({
+        hold: "This workspace uses another Claude instance. Select it, then press Send.",
+        code: "selection_conflict",
+        workspace: workspace("a"),
+        reselect: "one",
+      });
+      expect(yield* preview("one", "one")).toEqual({ instanceId: "one" });
+      world.providers.shift();
+      expect(yield* preview("two", "one")).toEqual({
+        hold: remedies.account_unavailable,
+        code: "account_unavailable",
+        workspace: workspace("a"),
+      });
+      world.providers.unshift(claude("one"));
+      // The workspace moves to another login, so neither pick can continue this thread.
+      yield* choose("a", "two");
+      const newThread = {
+        hold: remedies.selection_conflict,
+        code: "selection_conflict",
+        workspace: workspace("a"),
+      };
+      expect(yield* preview("one", "one")).toEqual(newThread);
+      expect(yield* preview("two", "one")).toEqual(newThread);
+    }).pipe(Effect.provide(fixture(base, world)));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
