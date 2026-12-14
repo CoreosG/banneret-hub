@@ -1,3 +1,4 @@
+import { SidebarProjectFolderHeader } from "../components/sidebar/SidebarProjectFolderHeader";
 import { OwnershipUnclearMark } from "./OwnershipUnclearMark";
 import { observeRoute, useTabsStore, keep } from "./tabs/tabsStore";
 import appCss from "../index.css?inline";
@@ -236,6 +237,40 @@ describe("WorkspaceSwitcher", () => {
     };
     useWorkspacesStore.setState({ byEnvironment: { [LOCAL]: [company] } });
     stack.defer(() => useWorkspacesStore.setState({ byEnvironment: {} }));
+    const onToggle = vi.fn();
+    const onContextMenu = vi.fn();
+    const group = {
+      ...member,
+      projectKey: canonicalKey,
+      displayName: "Shared project",
+      memberProjects: [member],
+    } as never;
+    await using row = await render(
+      <ul className="dark w-[272px] bg-sidebar text-sidebar-foreground p-2">
+        <SidebarProjectFolderHeader
+          group={group}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={onToggle}
+          onNewThread={vi.fn()}
+          onContextMenu={onContextMenu}
+        />
+      </ul>,
+    );
+    await page.viewport(320, 280);
+
+    const warning = row.getByRole("button", { name: "Unassigned · Shared project" });
+    await warning.click();
+    expect(onToggle).not.toHaveBeenCalled();
+    await expect.element(page.getByText("Desk · /projects/desktop", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(warning).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("button", { name: "Open project menu" }).click();
+    expect(onContextMenu).toHaveBeenCalledWith(group, expect.anything(), "mouse");
+    await row.getByRole("button", { name: "Shared project", exact: true }).click();
+    expect(onToggle).toHaveBeenCalledOnce();
+    await row.unmount();
     await using screen = await render(
       <OwnershipUnclearMark group={{ memberProjects: [member] } as never} />,
     );
