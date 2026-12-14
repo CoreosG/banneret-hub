@@ -944,6 +944,70 @@ forEachViewport("the setup card on a machine that has not joined the company", a
   await at.screenshot();
 });
 
+it("shows the archived-locally notice only when mainArchivedLocally is set", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  const target = personal.target;
+  const key = relayKey(target);
+  useOrchestrators.setState({
+    byRelay: { [key]: { ...empty, mainOffline: true, mainArchivedLocally: true as const } },
+  });
+  const { router, view } = app();
+  await using _screen = await render(view);
+  openSetupCard({ kind: "setup", scope: personal });
+  await expect
+    .element(page.getByText("Your previous main orchestrator is archived."))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Go to Settings → Archived" }).click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/archived"));
+  await expect.element(card()).not.toBeInTheDocument();
+});
+
+it("does not show the archived-locally notice when mainOffline has no archived cause", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  machine();
+  const target = personal.target;
+  const key = relayKey(target);
+  useOrchestrators.setState({ byRelay: { [key]: { ...empty, mainOffline: true } } });
+  await using _screen = await render(app().view);
+  openSetupCard({ kind: "setup", scope: personal });
+  await expect.element(card()).toBeVisible();
+  await expect
+    .element(page.getByText("Your previous main orchestrator is archived."))
+    .not.toBeInTheDocument();
+});
+
+it("[layout] the archived-locally card at 390px keeps its notice and does not scroll the page", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const target = personal.target;
+  const key = relayKey(target);
+  server.state.slot = { ...empty, mainOffline: true, mainArchivedLocally: true as const };
+  useOrchestrators.setState({ byRelay: { [key]: server.state.slot } });
+  await page.viewport(390, 844);
+  try {
+    await using _screen = await render(app().view);
+    openSetupCard({ kind: "setup", scope: personal });
+    await expect.element(card()).toBeVisible();
+    expectInside(card().element(), windowRect(), "the card");
+    if (import.meta.env.VITE_LAYOUT_SHOTS)
+      await page.screenshot({ path: "../../../../.vitest-viewports/archived-main/390x844.png" });
+    for (const name of [
+      "Go to Settings → Archived",
+      "I don't want one",
+      "Not now",
+      "Create my main orchestrator",
+    ])
+      expectInside(page.getByRole("button", { name }).element(), windowRect(), name);
+    expectNoPageScroll();
+  } finally {
+    await page.viewport(1280, 720);
+  }
+});
+
 it("[layout] the setup card at a narrow width keeps its buttons and does not scroll the page", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();

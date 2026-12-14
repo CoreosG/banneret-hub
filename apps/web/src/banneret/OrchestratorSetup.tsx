@@ -40,7 +40,7 @@ import { readFeature, useFeature } from "./featuresStore";
 import { memorySetting } from "./MemorySettings";
 import { resolveNewThreadModel } from "./newThreadModel";
 import { showModelSettings } from "./noModel";
-import { callOrchestrator } from "./orchestratorStore";
+import { callOrchestrator, useOrchestrators } from "./orchestratorStore";
 import {
   closeSetupCard,
   lendSetupOpener,
@@ -136,6 +136,9 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   const { target } = scope;
   const { environmentId } = target;
   const company = target.relayOrigin !== "";
+  const navigate = useNavigate();
+  const archivedLocally =
+    useOrchestrators((s) => s.byRelay[relayKey(target)]?.mainArchivedLocally) === true;
   const id = useId();
   const [view, setView] = useState<"form" | "pick">(card.project ? "pick" : "form");
   const [project, setProject] = useState<{ id: ProjectId; title: string } | null>(
@@ -334,6 +337,25 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                   />
                 ) : (
                   <>
+                    {archivedLocally ? (
+                      <QuietLine
+                        className="max-sm:flex-col max-sm:items-start"
+                        fact="Your previous main orchestrator is archived."
+                        hint="Unarchive it in Settings to use it again."
+                        action={
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              closeSetupCard();
+                              void navigate({ to: "/settings/archived" });
+                            }}
+                          >
+                            Go to Settings → Archived
+                          </Button>
+                        }
+                      />
+                    ) : null}
                     <p className="text-muted-foreground text-sm">
                       Your main orchestrator coordinates your project orchestrators, receives the
                       tasks you hand it, and keeps your memory and rules.

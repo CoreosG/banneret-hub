@@ -438,6 +438,18 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     const project = projects.find((candidate) => candidate.id === projectId);
     return project !== undefined && scope.contains(project);
   });
+  const isArchivedLocally = Effect.fn(function* (id: ThreadId) {
+    const shell = yield* threads.getThreadShell(id);
+    return (
+      shell !== null &&
+      !!shell.archivedAt &&
+      !shell.deletedAt &&
+      !shell.settledAt &&
+      shell.settledOverride !== "settled" &&
+      shell.handoff?.state !== "departed" &&
+      (yield* inside(shell.projectId, shell.id))
+    );
+  });
   const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
     const thread = yield* activeThread(id);
     if (!thread) return false;
@@ -459,9 +471,18 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   });
   const { all, state, ...current } = yield* read();
   let { currentProjects, main } = current;
-  const scopedView = () => ({
-    ...designationView(state, { main, projects: currentProjects }),
-    ...(state.main !== null && main === null ? { mainOffline: true as const } : {}),
+  const scopedView = Effect.fn(function* () {
+    const offline = state.main !== null && main === null;
+    const archivedLocally =
+      asker === "person" &&
+      state.main !== null &&
+      main === null &&
+      (yield* isArchivedLocally(state.main));
+    return {
+      ...designationView(state, { main, projects: currentProjects }),
+      ...(offline ? { mainOffline: true as const } : {}),
+      ...(archivedLocally ? { mainArchivedLocally: true as const } : {}),
+    };
   });
   if (
     input.action === "set" &&
@@ -469,11 +490,11 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     expectedHolder !== undefined &&
     (projectId ? currentProjects[projectId] : state.main) !== expectedHolder
   )
-    return scopedView();
+    return yield* scopedView();
   if (input.action === "get") {
     const elsewhere = yield* rolesElsewhereQuietly(scope);
     return {
-      ...scopedView(),
+      ...(yield* scopedView()),
       ...(elsewhere.length > 0 ? { elsewhere } : {}),
     };
   }
@@ -615,7 +636,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
         return yield* unavailable(refusal);
       }
     }
-    saved = scopedView();
+    saved = yield* scopedView();
   } else {
     // A role in a project that has no owner for now stays on file; a claim on its folder restores it.
     const byKey = ownersByKey(workspaces);

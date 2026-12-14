@@ -500,7 +500,12 @@ it.effect.each(["archivedAt", "settledAt", "deletedAt"] as const)(
             projects: { scratch: companyThread },
           });
           w.gone.set(companyThread, unavailable);
-          expect(yield* get(company)).toEqual({ ...empty, mainOffline: true, choice: "deferred" });
+          expect(yield* get(company)).toEqual({
+            ...empty,
+            mainOffline: true,
+            choice: "deferred",
+            ...(unavailable === "archivedAt" ? { mainArchivedLocally: true } : {}),
+          });
           expect(yield* readDesignations).toMatchObject({
             company: { main: companyThread, projects: { scratch: companyThread } },
           });
@@ -515,6 +520,45 @@ it.effect.each(["archivedAt", "settledAt", "deletedAt"] as const)(
     });
   },
 );
+
+it.effect("sets mainArchivedLocally only when archive is the sole reason a main is offline", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* selection({ ...company, action: "set", threadId: companyThread });
+        yield* saveDesignations("company", { main: companyThread, projects: {} });
+
+        // archived only → mainArchivedLocally set
+        w.gone.set(companyThread, "archivedAt");
+        const archived = yield* get(company);
+        expect(archived).toMatchObject({ mainOffline: true });
+        expect(archived.mainArchivedLocally).toBe(true);
+
+        w.gone.delete(companyThread);
+        expect((yield* get(company)).main).toBe(companyThread);
+        // settled only → no mainArchivedLocally
+        w.gone.set(companyThread, "settledAt");
+        const settled = yield* get(company);
+        expect(settled).toMatchObject({ mainOffline: true });
+        expect(settled.mainArchivedLocally).toBeUndefined();
+
+        // deleted only → no mainArchivedLocally
+        w.gone.set(companyThread, "deletedAt");
+        const deleted = yield* get(company);
+        expect(deleted).toMatchObject({ mainOffline: true });
+        expect(deleted.mainArchivedLocally).toBeUndefined();
+
+        // after a mutation that clears main: flag absent
+        w.gone.set(companyThread, "archivedAt");
+        const after = yield* selection({ ...company, action: "set", threadId: null });
+        expect(after.mainArchivedLocally).toBeUndefined();
+      }),
+      dir,
+    );
+  });
+});
 
 it.effect("A choice does not touch project orchestrators, and a main is never asked about", () => {
   const w = world();
