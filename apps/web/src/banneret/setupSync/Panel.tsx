@@ -204,6 +204,8 @@ export function SetupSyncPanel({
   machine,
   project,
   disabled,
+  readState,
+  onRetry,
   initialDetails = false,
   showProjectPicker = false,
   send,
@@ -213,6 +215,8 @@ export function SetupSyncPanel({
   machine: string;
   project: string | null;
   disabled: boolean;
+  readState?: "denied" | "failed" | "loading" | undefined;
+  onRetry?: () => void;
   initialDetails?: boolean;
   showProjectPicker?: boolean;
   send: (action: Action) => Promise<SetupSyncView | null>;
@@ -260,7 +264,7 @@ export function SetupSyncPanel({
     }
   }
 
-  if (!view.supported)
+  if (!view.supported && !readState)
     return (
       <p className="text-sm text-muted-foreground">
         Agent setup sync is not supported on this machine.
@@ -303,7 +307,7 @@ export function SetupSyncPanel({
           }
           control={
             <div className="flex items-center gap-2">
-              {view.enabled && <StatusButton view={view} onClick={details} />}
+              {view.enabled && !readState && <StatusButton view={view} onClick={details} />}
               <Switch
                 aria-label={project ? "Sync project agent setup" : "Sync global agent setup"}
                 checked={view.enabled}
@@ -318,11 +322,30 @@ export function SetupSyncPanel({
             </div>
           }
         />
-        {(disabled || view.referenceOnly) && (
+        {readState === "failed" ? (
           <SettingsRow
-            title="Reference-only machine"
-            description="Sync is unavailable on this machine."
+            title="Couldn’t check setup sync"
+            description={`Check your connection to ${machine} and try again.`}
+            control={
+              <Button variant="outline" onClick={onRetry}>
+                Try again
+              </Button>
+            }
           />
+        ) : readState === "loading" ? (
+          <SettingsRow title="Checking setup sync…" />
+        ) : readState === "denied" ? (
+          <SettingsRow
+            title="Access required"
+            description="This connection can’t manage setup sync."
+          />
+        ) : (
+          view.referenceOnly && (
+            <SettingsRow
+              title="Reference-only machine"
+              description="Sync is unavailable on this machine."
+            />
+          )
         )}
         <SettingsRow
           title="Check instruction files"
@@ -399,7 +422,7 @@ export function SetupSyncPanel({
         </p>
       )}
       <Dialog
-        open={mode !== null}
+        open={mode !== null && !readState}
         onOpenChange={(open) => {
           if (!open) {
             if (preview?.kind === "first") void act({ kind: "cancel", token: preview.token }, null);

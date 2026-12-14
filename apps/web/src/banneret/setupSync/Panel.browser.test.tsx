@@ -299,3 +299,33 @@ it("requests an instruction scan only when the person refreshes from the panel",
   await screen.getByRole("button", { name: "Refresh instructions" }).click();
   expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "status", includeInstructions: true });
 });
+
+it("keeps stale sync details hidden until a failed read recovers", async () => {
+  const retry = vi.fn();
+  const panel = (readState?: "loading" | "failed") => (
+    <SetupSyncPanel
+      view={on}
+      project={null}
+      machine="Desk"
+      initialDetails
+      disabled={!!readState}
+      readState={readState}
+      onRetry={retry}
+      send={vi.fn()}
+      fix={vi.fn()}
+    />
+  );
+  await using screen = await render(panel("loading"));
+  await expect.element(screen.getByText("Checking setup sync…")).toBeVisible();
+  await screen.rerender(panel("failed"));
+  expect(page.getByRole("dialog").query()).toBeNull();
+  expect(screen.getByText("Reference-only machine").query()).toBeNull();
+  expect(screen.getByRole("button", { name: /Sync details ·/ }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Try again" }).click();
+  expect(retry).toHaveBeenCalledTimes(1);
+  await screen.rerender(panel());
+  await expect.element(page.getByRole("dialog", { name: "Sync details" })).toBeVisible();
+  await screen.rerender(panel("failed"));
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+});
