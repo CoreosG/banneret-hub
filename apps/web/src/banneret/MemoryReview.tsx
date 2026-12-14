@@ -49,6 +49,10 @@ function NoteRestrictions({ note }: { note: MemoryReviewNote }) {
     </dl>
   );
 }
+// Generated note and capture IDs and linked-file hashes identify records, not titles.
+const generatedNoteKey =
+  /^(?:(?:note|captured)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|linked-[a-z0-9-]{1,48}-[a-f0-9]{16})$/;
+
 export function MemoryReview({
   note,
   locked,
@@ -68,6 +72,7 @@ export function MemoryReview({
   const [error, setError] = useState("");
   const cancel = useRef<HTMLButtonElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const generated = note.kind !== "skill" && generatedNoteKey.test(note.key);
   const proposed = note.trust === "proposed";
   const disputed = note.trust === "disputed";
   async function save(action: MemoryReviewAction) {
@@ -96,12 +101,14 @@ export function MemoryReview({
   }
   return (
     <article className="grid gap-1.5 break-words border-b px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <strong>
-          {note.kind === "skill" ? `Skill · ${note.scope} · ${note.source}` : note.key}
-        </strong>
-        <LayerBadge scope={note.scope} />
-      </div>
+      {!generated && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <strong className="min-w-0 [overflow-wrap:anywhere]">
+            {note.kind === "skill" ? `Skill · ${note.scope} · ${note.source}` : note.key}
+          </strong>
+          <LayerBadge scope={note.scope} />
+        </div>
+      )}
       {from && !note.funnel && <p className="text-xs text-muted-foreground">From {from}</p>}
       {locked && <p>Not used: locked by the company.</p>}
       {note.previousSkill && (
@@ -111,6 +118,14 @@ export function MemoryReview({
         </details>
       )}
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
+      {generated && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <LayerBadge scope={note.scope} />
+          {!proposed && note.key.startsWith("linked-") && (
+            <span className="min-w-0 [overflow-wrap:anywhere]">{note.source}</span>
+          )}
+        </div>
+      )}
       <NoteRestrictions note={note} />
       {proposed && <FunnelLine note={note} />}
       {proposed && (
