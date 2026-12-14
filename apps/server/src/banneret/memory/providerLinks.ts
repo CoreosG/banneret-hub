@@ -23,6 +23,7 @@ import { memoryAccess } from "./access.ts";
 import { safeMemoryPayload, type MemoryScan } from "./files.ts";
 import type { NoteLink } from "./fileLinkState.ts";
 import { nearTexts } from "./memoryModels.ts";
+import { allowsLearnedRules } from "./modeLaunch.ts";
 import { readMemoryMode } from "./modeStore.ts";
 import {
   digestOf,
@@ -127,7 +128,10 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
   const open = <T>(layer: Layer, use: (store: NoteStore) => T) =>
     layer === "personal" ? access.openPersonal(use, undefined, false) : access.open(use);
 
-  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(input.threadId, []);
+  const { thread, providerThreads } = yield* (yield* ThreadManagementService).getThreadRecords(
+    input.threadId,
+    ["providerThreads"],
+  );
   const settings = yield* (yield* ServerSettingsService).getSettings;
   const own = thread.providerInstanceId;
   const ownDriver = own ? (settings.providerInstances[own]?.driver ?? own) : undefined;
@@ -289,6 +293,15 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       ),
     { concurrency: 8 },
   );
+  // A Codex summary on disk can still be imported even when the session does not use it.
+  const mine = providerThreads.filter((provider) => provider.providerInstanceId === own);
+  const session = mine.find(({ id }) => id === thread.activeProviderThreadId) ?? mine.at(-1);
+  const codexLearned = !!(
+    own &&
+    ownDriver === "codex" &&
+    session &&
+    allowsLearnedRules(input.threadId, own, session.providerSessionId)
+  );
   const loaded = yield* Effect.promise(async () => {
     const byDriver = new Map<string, LoadedFile[]>();
     for (const driver of fileDrivers)
@@ -296,7 +309,7 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
         driver,
         await loadedFiles(
           files.filter((file) => file.driver === driver),
-          mode === "layered",
+          mode === "layered" && (driver !== "codex" || codexLearned),
         ),
       );
     return byDriver;

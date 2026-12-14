@@ -1855,6 +1855,7 @@ const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
 const CODEX_DIRECT_ONLY_T3_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_T3_TOOLS];
 
 interface CodexMcpServerNames {
+  readonly memory?: ReturnType<typeof Memory.codexMemorySettings>;
   /** The stdio servers, the ones Codex starts per thread. */
   readonly stdio: ReadonlyArray<string>;
   /** Every server, the ones a per-name override can reach. */
@@ -1875,6 +1876,13 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
     all: entries.map(([name]) => name),
+  };
+}
+
+function codexLaunchConfig(config: CodexSchema.V2ConfigReadResponse__Config): CodexMcpServerNames {
+  return {
+    ...codexMcpServerNames(config.mcp_servers),
+    memory: Memory.codexMemorySettings(config),
   };
 }
 
@@ -2616,7 +2624,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config.mcp_servers)),
+            Effect.map((response) => codexLaunchConfig(response.config)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -8731,7 +8739,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
-          const resume = memory.resume(threadId, params, appThreadByNativeThread);
+          const resume = memory.resume(
+            threadId,
+            params,
+            appThreadByNativeThread,
+            mcpServerNames.memory,
+          );
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
@@ -8841,8 +8854,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames =
-              config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
+            const mcpServerNames = config === undefined ? undefined : codexLaunchConfig(config);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
@@ -9486,20 +9498,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
               Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
                 memory
-                  .start(threadInput.threadId, {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
+                  .start(
+                    threadInput.threadId,
+                    {
+                      ...codexThreadRuntimeParams({
+                        backgroundCompaction,
+                        threadId: threadInput.threadId,
+                        mcpSession,
+                        mcpServerNames,
+                        modelSelection: threadInput.modelSelection,
+                        runtimePolicy: threadInput.runtimePolicy,
+                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                      }),
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    },
+                    mcpServerNames.memory,
+                  )
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() => {
@@ -10835,29 +10851,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
-              const fork = memory.fork(threadInput.targetThreadId, {
-                threadId,
-                excludeTurns: true,
-                ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction: forkBackgroundCompaction,
-                  threadId: threadInput.targetThreadId,
-                  mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
-                  mcpServerNames,
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : {
-                        modelSelection: threadInput.modelSelection,
-                        reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                          threadInput.modelSelection,
-                        ),
-                      }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
-              });
+              const fork = memory.fork(
+                threadInput.targetThreadId,
+                {
+                  threadId,
+                  excludeTurns: true,
+                  ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
+                  ...codexThreadRuntimeParams({
+                    backgroundCompaction: forkBackgroundCompaction,
+                    threadId: threadInput.targetThreadId,
+                    mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
+                    mcpServerNames,
+                    ...(threadInput.modelSelection === undefined
+                      ? {}
+                      : {
+                          modelSelection: threadInput.modelSelection,
+                          reasoningEffort: codexReasoningEffort(
+                            adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                            threadInput.modelSelection,
+                          ),
+                        }),
+                    ...(threadInput.runtimePolicy === undefined
+                      ? {}
+                      : { runtimePolicy: threadInput.runtimePolicy }),
+                  }),
+                },
+                mcpServerNames.memory,
+              );
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
                   fork.pipe(

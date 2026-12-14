@@ -1,3 +1,4 @@
+import { readClaudeMemoryDisabled } from "../../banneret/memory/claude.ts";
 import { beforeClaudePrompt } from "../../banneret/plugins/claudeRefresh.ts";
 import { chatToolHistoryInput, claudeLaunch } from "../../banneret/sandbox/OutsideClaude.ts";
 import { personaPreapproved } from "../../banneret/personas/toolAccess.ts";
@@ -15410,7 +15411,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const memory = yield* claudeLaunch(turnInput, adapterOptions, input);
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
@@ -15466,6 +15466,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
+          const memory = yield* claudeLaunch(
+            turnInput,
+            adapterOptions,
+            input,
+            readClaudeMemoryDisabled(queryOptions, customHome, homePath).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+          );
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,

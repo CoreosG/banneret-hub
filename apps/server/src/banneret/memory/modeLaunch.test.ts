@@ -1,4 +1,4 @@
-import { codexMemoryRequests } from "./codex.ts";
+import { codexMemoryRequests, codexMemorySettings } from "./codex.ts";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import type { CodexAppServerClient } from "effect-codex-app-server/client";
@@ -109,6 +109,40 @@ it.effect(
     }),
 );
 
+it.effect("Layered Codex only holds learned notes when the session configuration uses them", () =>
+  Effect.gen(function* () {
+    yield* installMemoryMode(() => Effect.succeed("layered"));
+    const read = () => Effect.succeed({ thread: { id: "native" } });
+    const client = {
+      request: read,
+      raw: { request: read },
+    } as unknown as CodexAppServerClient["Service"];
+    const memory = codexMemoryRequests(client, { providerSessionId: session }, instance);
+    const allowed = () => allowsLearnedRules(thread, instance, session);
+    const on = codexMemorySettings({ features: { memories: true } });
+    yield* memory.start(
+      thread,
+      {},
+      codexMemorySettings({ features: { memories: false }, memories: { use_memories: true } }),
+    );
+    expect(allowed()).toBe(false);
+    yield* memory.fork(thread, { threadId: "old" }, on);
+    expect(allowed()).toBe(true);
+    yield* memory.resume(
+      "other",
+      { memoryThread: thread },
+      undefined,
+      codexMemorySettings({ features: { memories: true }, memories: { use_memories: false } }),
+    );
+    expect(allowed()).toBe(false);
+    yield* memory.start(thread, { config: { "memories.use_memories": false } }, on);
+    expect(allowed()).toBe(false);
+    yield* memory.start(thread, {});
+    expect(allowed()).toBe(false);
+    expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
+  }),
+);
+
 it("uses no provider memory override where the adapter has no verified switch", () => {
   for (const driver of [
     "cursor",
@@ -143,5 +177,22 @@ it.effect("requires a matching Layered launch to read learned rules after receip
     expect(allowsLearnedRules(thread, instance, ProviderSessionId.make("other"))).toBe(false);
     for (let n = 0; n < 4096; n++) yield* (yield* start(ThreadId.make(`thread-${n}`))).record;
     expect(allowsLearnedRules(thread, instance, session)).toBe(false);
+  }),
+);
+
+it.effect("keeps notes when a layered Claude launch has learned memory off", () =>
+  Effect.gen(function* () {
+    yield* installMemoryMode(() => Effect.succeed("layered"));
+    for (const disabled of [true, false]) {
+      const launch = yield* claudeMemoryLaunch(
+        thread,
+        { instanceId: instance },
+        { providerSessionId: session },
+        Effect.succeed(disabled),
+      );
+      yield* launch.record;
+      expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
+      expect(allowsLearnedRules(thread, instance, session)).toBe(!disabled);
+    }
   }),
 );
