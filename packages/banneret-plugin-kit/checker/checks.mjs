@@ -20,14 +20,17 @@ async function discover(list, field) {
   return entries;
 }
 
+export function versionFailure(hint) {
+  return { passed: false, checks: [{ name: "contractVersion", status: "fail", hint }] };
+}
+
 export async function check(
   manifest,
   client,
   { peer, taskId, personId, workflow, today, versions } = {},
 ) {
   const { refused, warning } = checkContractVersion(manifest.contractVersion, today, versions);
-  if (refused)
-    return { passed: false, checks: [{ name: "contractVersion", status: "fail", hint: refused }] };
+  if (refused) return versionFailure(refused);
   const checks = [];
   const prefix = manifest.toolPrefix ?? "";
   async function run(name, fn) {

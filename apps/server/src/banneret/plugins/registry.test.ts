@@ -247,6 +247,9 @@ it("accepts a deprecated contract version until its removal date, then refuses i
   expect(checkContractVersion(1, "2027-06-30", versions).warning).toContain("2027-06-30");
   expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("accepts version 2.");
   expect(checkContractVersion(2, "2027-07-01", versions)).toEqual({});
+  expect(checkContractVersion(1, "2027-07-01", versions.slice(0, 1)).refused).toContain(
+    "Update Banneret Hub",
+  );
   expect(versionNotice(1, "2027-06-30", versions)).toMatchObject({
     versionStatus: "retiring",
     worksUntil: "2027-06-30",

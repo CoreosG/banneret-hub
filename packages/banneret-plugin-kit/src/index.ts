@@ -35,6 +35,10 @@ export function checkContractVersion(
   const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
   const match = accepted.find((v) => v.version === version);
   if (!match) {
+    if (accepted.length === 0)
+      return {
+        refused: `This plugin uses contract version ${version}. No supported versions remain. Update the checker.`,
+      };
     const numbers = accepted.map((v) => v.version);
     return {
       refused: `This plugin uses contract version ${version}. The checker accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`,

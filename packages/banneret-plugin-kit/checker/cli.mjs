@@ -4,13 +4,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { companyManifestSchema, manifestSchema, parseWorkflow } from "../src/index.ts";
+import {
+  checkContractVersion,
+  companyManifestSchema,
+  manifestSchema,
+  parseWorkflow,
+} from "../src/index.ts";
 import {
   checkProviderProfile,
   providerProfile,
   providerProfileSchema,
 } from "../src/providerProfile/index.ts";
-import { check } from "./checks.mjs";
+import { check, versionFailure } from "./checks.mjs";
 
 const usage = `node banneret-plugin-check.mjs --manifest FILE [--company] [--json] [--task-id ID] [--person-id ID] [--workflow FILE]
   (--url URL | -- COMMAND [ARG ...])
@@ -86,24 +91,29 @@ try {
       await client.connect(transport);
       return client;
     }
-    const token = process.env.BANNERET_CHECK_TOKEN;
-    const peerToken = process.env.BANNERET_CHECK_PEER_TOKEN;
-    if (
-      manifest.capabilities.includes("tasks") &&
-      (!token || !peerToken || token === peerToken || !values["task-id"])
-    )
-      throw new Error(usage);
-    const client = await connect(token);
-    const peer = manifest.capabilities.includes("tasks") ? await connect(peerToken) : undefined;
-    const workflow = values.workflow
-      ? parseWorkflow(JSON.parse(await NodeFSP.readFile(values.workflow, "utf8")))
-      : undefined;
-    report = await check(manifest, client, {
-      peer,
-      taskId: values["task-id"],
-      personId: values["person-id"],
-      workflow,
-    });
+    const { refused } = checkContractVersion(manifest.contractVersion);
+    if (refused) {
+      report = versionFailure(refused);
+    } else {
+      const token = process.env.BANNERET_CHECK_TOKEN;
+      const peerToken = process.env.BANNERET_CHECK_PEER_TOKEN;
+      if (
+        manifest.capabilities.includes("tasks") &&
+        (!token || !peerToken || token === peerToken || !values["task-id"])
+      )
+        throw new Error(usage);
+      const client = await connect(token);
+      const peer = manifest.capabilities.includes("tasks") ? await connect(peerToken) : undefined;
+      const workflow = values.workflow
+        ? parseWorkflow(JSON.parse(await NodeFSP.readFile(values.workflow, "utf8")))
+        : undefined;
+      report = await check(manifest, client, {
+        peer,
+        taskId: values["task-id"],
+        personId: values["person-id"],
+        workflow,
+      });
+    }
   }
 } catch (error) {
   report = { passed: false, checks: [{ name: "setup", status: "fail", hint: error.message }] };
