@@ -4,6 +4,7 @@
 // follow a thread to another machine yet.
 import { CalendarClockIcon, CopyIcon, CrownIcon, MonitorUpIcon, PowerIcon } from "lucide-react";
 
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
@@ -126,6 +127,7 @@ export interface PausedTask {
   readonly id: string;
   readonly name: string;
   readonly schedule: string;
+  readonly runAt?: string | undefined;
   /** Recreating it on the new machine did not work; it stays paused here. */
   readonly failed?: boolean;
   readonly createdThere?: boolean;
@@ -134,19 +136,19 @@ export interface PausedTask {
 }
 
 /** Needs you: the scheduled tasks a move paused, recreated or deleted one at a time. */
-export function PausedAfterMove({
-  thread,
-  machine,
-  tasks,
-  onRecreate,
-  onDelete,
-}: {
+interface MovedTaskActions {
   readonly thread: string;
   readonly machine: string;
-  readonly tasks: ReadonlyArray<PausedTask>;
   readonly onRecreate: (id: string) => void;
   readonly onDelete: (id: string) => void;
-}) {
+}
+
+export function PausedAfterMove({
+  tasks,
+  ...actions
+}: MovedTaskActions & { readonly tasks: ReadonlyArray<PausedTask> }) {
+  const { thread, machine } = actions;
+
   return (
     <Section title="Paused after a move" icon={CalendarClockIcon} count={tasks.length}>
       <p className="px-3 py-2 text-muted-foreground text-sm">
@@ -154,55 +156,73 @@ export function PausedAfterMove({
       </p>
       <ul className="divide-y border-t">
         {tasks.map((task) => (
-          <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="font-medium text-sm">{task.name}</span>
-              <span className="text-muted-foreground text-xs">
-                {task.schedule} · sends to {thread}
-              </span>
-              {task.gate && !task.createdThere ? (
-                <span className="text-muted-foreground text-xs">
-                  {task.gate === "review"
-                    ? "The copy starts paused. Review the gate script in Settings → Scheduled tasks before enabling it."
-                    : `Can't confirm gate script support on ${machine}. Connect or update that machine to copy this task.`}
-                </span>
-              ) : null}
-              {task.createdThere && !task.busy ? (
-                <span role="status" className="text-muted-foreground text-xs">
-                  Created on {machine}. Delete the old copy here.
-                </span>
-              ) : null}
-              {task.failed ? (
-                <span role="alert" className="text-destructive text-xs">
-                  {task.gate
-                    ? `Couldn't verify the paused copy on ${machine}. Check Scheduled tasks there. The original is still paused here.`
-                    : `Couldn't create it on ${machine}. The task is still paused here.`}
-                </span>
-              ) : null}
-            </span>
-            <span className="flex min-w-0 flex-wrap items-center gap-2">
-              {!task.createdThere && task.gate !== "unavailable" && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={task.busy}
-                  onClick={() => onRecreate(task.id)}
-                >
-                  {task.gate ? "Copy to" : "Recreate on"} {machine}
-                </Button>
-              )}
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={task.busy}
-                onClick={() => onDelete(task.id)}
-              >
-                {task.createdThere ? "Delete old copy" : "Delete task"}
-              </Button>
-            </span>
-          </li>
+          <PausedTaskRow key={task.id} task={task} {...actions} />
         ))}
       </ul>
     </Section>
+  );
+}
+
+function PausedTaskRow({
+  task,
+  thread,
+  machine,
+  onRecreate,
+  onDelete,
+}: MovedTaskActions & { readonly task: PausedTask }) {
+  const expired = useDeadlinePassed(task.runAt ? Date.parse(task.runAt) : null);
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="font-medium text-sm">{task.name}</span>
+        <span className="text-muted-foreground text-xs">
+          {task.schedule} · sends to {thread}
+        </span>
+        {task.gate === "unavailable" && !task.createdThere ? (
+          <span className="text-muted-foreground text-xs">
+            Can't confirm gate script support on {machine}. Connect or update that machine to copy
+            this task.
+          </span>
+        ) : !task.createdThere && (expired || task.gate) ? (
+          <span className="text-muted-foreground text-xs">
+            {expired
+              ? "The scheduled time has passed. The copy starts paused. "
+              : "The copy starts paused. "}
+            {expired && task.gate
+              ? "Review the gate script and pick a new time in Scheduled tasks before enabling it."
+              : expired
+                ? "Pick a new time in Scheduled tasks before enabling it."
+                : "Review the gate script in Settings → Scheduled tasks before enabling it."}
+          </span>
+        ) : null}
+        {task.createdThere && !task.busy ? (
+          <span role="status" className="text-muted-foreground text-xs">
+            Created on {machine}. Delete the old copy here.
+          </span>
+        ) : null}
+        {task.failed ? (
+          <span role="alert" className="text-destructive text-xs">
+            {task.gate || expired
+              ? `Couldn't verify the paused copy on ${machine}. Check Scheduled tasks there. The original is still paused here.`
+              : `Couldn't create it on ${machine}. The task is still paused here.`}
+          </span>
+        ) : null}
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-2">
+        {!task.createdThere && task.gate !== "unavailable" && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={task.busy}
+            onClick={() => onRecreate(task.id)}
+          >
+            {task.gate || expired ? "Copy to" : "Recreate on"} {machine}
+          </Button>
+        )}
+        <Button size="xs" variant="ghost" disabled={task.busy} onClick={() => onDelete(task.id)}>
+          {task.createdThere ? "Delete old copy" : "Delete task"}
+        </Button>
+      </span>
+    </li>
   );
 }

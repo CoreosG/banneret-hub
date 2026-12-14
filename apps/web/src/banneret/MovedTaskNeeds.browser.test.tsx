@@ -1,5 +1,6 @@
+import "../index.css";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { PausedAfterMove, type PausedTask } from "./MoveFollowUps";
 
@@ -65,4 +66,30 @@ it("keeps the old task when gate support cannot be confirmed", async () => {
   expect(screen.getByRole("button", { name: /Copy to|Recreate/ }).elements()).toHaveLength(0);
   expect(view.onRecreate).not.toHaveBeenCalled();
   expect(view.onDelete).not.toHaveBeenCalled();
+});
+
+it("explains how to reschedule a one-time task after moving it", async () => {
+  await page.viewport(390, 360);
+  const view = await mount({
+    name: "Check the draft",
+    schedule: "Once, 8 May at 09:00",
+    runAt: "2020-05-08T09:00:00.000Z",
+  });
+  await using screen = view.screen;
+  await expect.element(screen.getByText(/scheduled time has passed/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Copy to Laptop" }));
+  expect(view.onRecreate).toHaveBeenCalledExactlyOnceWith("daily");
+  expect(view.onDelete).not.toHaveBeenCalled();
+});
+
+it("keeps future one-time tasks runnable and expired gated copies paused", async () => {
+  const future = await mount({ runAt: "2099-05-08T09:00:00.000Z" });
+  await using screen = future.screen;
+  await expect.element(screen.getByRole("button", { name: "Recreate on Laptop" })).toBeVisible();
+  const gated = await mount({ gate: "review", runAt: "2020-05-08T09:00:00.000Z" });
+  await using expired = gated.screen;
+  await expect
+    .element(expired.getByText(/Review the gate script and pick a new time/))
+    .toBeVisible();
+  await expect.element(expired.getByRole("button", { name: "Copy to Laptop" })).toBeVisible();
 });

@@ -8,6 +8,7 @@ import type { EnvironmentId, ScheduledTask } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { scheduleLabel } from "../components/settings/scheduledTasksSettings.logic";
@@ -114,6 +115,7 @@ function ThreadTasks({
   readonly tasks: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
 }) {
+  const navigate = useNavigate();
   const destination = useEnvironment(thread.to.environmentId);
   const supportsGateScripts =
     destination?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
@@ -161,18 +163,29 @@ function ThreadTasks({
     const created = input ? await create({ environmentId: thread.to.environmentId, input }) : null;
     if (
       created?._tag !== "Success" ||
-      (task.gateScript &&
-        (created.value.task.gateScript !== task.gateScript || created.value.task.enabled))
+      (input?.enabled === false && created.value.task.enabled) ||
+      (task.gateScript && created.value.task.gateScript !== task.gateScript)
     ) {
       mark(setFailed, task.id, true);
       return;
     }
     // Made there: the one here goes, so it is not made twice.
-    if (task.gateScript) {
+    if (input?.enabled === false) {
+      const saved = created.value.task;
       toastManager.add({
         type: "success",
         title: `“${task.title}” is paused on ${thread.to.label}`,
-        description: "Review the gate script in Settings → Scheduled tasks before enabling it.",
+        description: task.gateScript
+          ? "Review the gate script and schedule before enabling it."
+          : "Pick a future time before enabling it.",
+        actionProps: {
+          children: "Edit schedule",
+          onClick: () =>
+            void navigate({
+              to: "/settings/scheduled-tasks",
+              search: { environmentId: thread.to.environmentId, taskId: saved.id },
+            }),
+        },
       });
     }
     mark(setCreatedThere, task.id, true);
@@ -196,6 +209,7 @@ function ThreadTasks({
         id: task.id,
         name: task.title,
         schedule: scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt),
+        runAt: task.schedule.type === "once" ? task.schedule.runAt : undefined,
         failed: failed.has(task.id),
         gate: task.gateScript ? (supportsGateScripts ? "review" : "unavailable") : undefined,
         createdThere: createdThere.has(task.id),

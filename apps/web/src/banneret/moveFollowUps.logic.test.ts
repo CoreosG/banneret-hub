@@ -101,6 +101,27 @@ describe("tasks left behind", () => {
     });
   });
 
+  it("copies a one-time task paused once its time has passed, keeping its prompt and retry identity", () => {
+    const destination = {
+      handoffId: "transfer",
+      projectId: ProjectId.make("there"),
+      threadId: moved,
+    };
+    const runAt = "2026-10-01T09:00:00.000Z";
+    const source: ScheduledTask = { ...task("once", old), schedule: { type: "once", runAt } };
+    const before = recreatedTask(source, destination, Date.parse(runAt) - 1);
+    expect(before?.enabled).toBe(true);
+    for (const now of [Date.parse(runAt), Date.parse(runAt) + 1000]) {
+      expect(recreatedTask(source, destination, now)).toMatchObject({
+        enabled: false,
+        schedule: source.schedule,
+        prompt: source.prompt,
+        threadId: moved,
+        commandId: before?.commandId,
+      });
+    }
+  });
+
   it("are made again switched on, sending to the thread where it continues", () => {
     const destination = {
       handoffId: "transfer",
