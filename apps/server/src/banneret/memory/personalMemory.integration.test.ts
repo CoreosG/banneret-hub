@@ -117,8 +117,11 @@ const message: OrchestrationV2ConversationMessage = {
   createdAt: shell.createdAt,
   updatedAt: shell.updatedAt,
 };
+/** A second chat a test can make the orchestrator in place of the first. */
+const replacementId = ThreadId.make("personal-next");
 const reads = {
-  getThreadShell: (id: ThreadId) => Effect.succeed(id === threadId ? shell : null),
+  getThreadShell: (id: ThreadId) =>
+    Effect.succeed(id === threadId || id === replacementId ? shell : null),
   getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
 };
 
@@ -1424,24 +1427,33 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       } as const;
       const imported = rpcHandlers["memory.importProvider"];
       const list = rpcHandlers["memory.list"]({ threadId, pendingOnly: true });
-      expect(yield* imported({ ...incoming, batch: null })).toEqual({
+      const preview = yield* imported({ ...incoming, batch: "provider-import", review: null });
+      expect(preview).toMatchObject({
         proposals: [
-          { provider: "Claude", file: "testing.md", key: "testing", text: "Use npm test." },
+          {
+            provider: "Claude",
+            file: "testing.md",
+            key: "testing",
+            text: "Use npm test.",
+            scope: "project",
+          },
         ],
         staged: 0,
-        skipped: 1,
+        rejected: 1,
       });
       expect(yield* list).toEqual([]);
-      expect(yield* imported({ ...incoming, batch: "provider-import" })).toEqual({
+      const submit = { ...incoming, batch: "provider-import", review: preview.review };
+      expect(yield* imported(submit)).toMatchObject({
         proposals: [],
         staged: 1,
-        skipped: 1,
+        rejected: 1,
+        changed: false,
       });
       expect(yield* list).toMatchObject([
         { text: "Use npm test.", source: "Claude · testing.md", trust: "proposed" },
       ]);
       yield* rpcHandlers["memory.setSetting"]({ enabled: false });
-      expect(yield* Effect.flip(imported({ ...incoming, batch: null }))).toMatchObject({
+      expect(yield* Effect.flip(imported(submit))).toMatchObject({
         detail: expect.stringContaining("Built-in memory is unavailable"),
       });
       expect(yield* get(personal)).toMatchObject({
@@ -1458,6 +1470,119 @@ it.effect("persists modes by workspace and falls back when automatic built-in me
       expect(yield* set({ ...personal, mode: "layered" })).toMatchObject({ mode: "layered" });
       expect(yield* get(solo)).toMatchObject({ mode: "layered", updatedAt: null });
     }).pipe(Effect.provide(profile));
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
+
+it.effect("stages only the provider notes a person reviewed, for the destination they saw", () =>
+  Effect.gen(function* () {
+    const { profile, root } = yield* memoryModeProfile;
+    const imported = rpcHandlers["memory.importProvider"];
+    const list = rpcHandlers["memory.list"]({ threadId, pendingOnly: true }).pipe(
+      Effect.map((notes) =>
+        notes
+          .map(({ key, text }) => [key, text] as const)
+          .toSorted(([a], [b]) => a.localeCompare(b)),
+      ),
+    );
+    const request = (batch: string, ...files: ReadonlyArray<readonly [string, string]>) => ({
+      workspaceId: null,
+      provider: "Claude" as const,
+      files: files.map(([name, content]) => ({ name, content })),
+      batch,
+      review: null,
+    });
+    /** Previews, then returns the submission of exactly what that preview showed. */
+    const reviewed = Effect.fnUntraced(function* (input: ReturnType<typeof request>) {
+      const preview = yield* imported(input);
+      return { preview, submit: { ...input, review: preview.review } };
+    });
+    yield* Effect.gen(function* () {
+      yield* enableMemory;
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+
+      const first = yield* reviewed(request("first", ["qa.md", "Use npm test."]));
+      expect(first.preview.destination).toEqual({
+        orchestrator: shell.title,
+        main: true,
+        project: "Release app",
+      });
+      expect(yield* imported(first.submit)).toMatchObject({ staged: 1, changed: false });
+      // A repeat of a submission whose answer was lost writes nothing and is recognised.
+      expect(yield* imported(first.submit)).toMatchObject({ staged: 0, changed: true });
+      expect(yield* imported({ ...first.submit, review: null })).toMatchObject({
+        proposals: [],
+        saved: 1,
+        duplicates: 0,
+      });
+
+      // The same key with new text, on its own, offers nothing and overwrites nothing.
+      const conflict = yield* reviewed(request("again", ["qa.md", "Use pnpm test."]));
+      expect(conflict.preview).toMatchObject({ proposals: [], conflicts: 1, duplicates: 0 });
+      expect(yield* imported(conflict.submit)).toMatchObject({ staged: 0, changed: false });
+      expect(yield* list).toEqual([["qa", "Use npm test."]]);
+
+      const tag = "---\nname: tag\nscope: workspace\n---\nTag releases.";
+      const mixed = yield* reviewed(
+        request(
+          "mixed",
+          ["qa.md", "Use pnpm test."],
+          ["same.md", "---\nname: qa\n---\nUse npm test."],
+          ["tag.md", tag],
+          ["tag-copy.md", tag],
+          ["tag-project.md", "---\nname: tag\n---\nTag releases."],
+          ["mine.md", "---\nscope: personal\n---\nA personal habit."],
+          ["private.md", "-----BEGIN PRIVATE KEY-----"],
+          ["outside.md", "---\nfile: ../outside\n---\nA path outside the project."],
+          ["broken.md", "---\nkind: skill\n---\nNot a skill document."],
+        ),
+      );
+      expect(mixed.preview).toMatchObject({
+        proposals: [{ file: "tag.md", key: "tag", scope: "workspace" }],
+        duplicates: 2,
+        conflicts: 2,
+        personal: 1,
+        rejected: 3,
+        saved: 0,
+        staged: 0,
+      });
+      expect(JSON.stringify(mixed.preview)).not.toMatch(/npm test|private\.md|outside|broken/);
+      expect(yield* list).toEqual([["qa", "Use npm test."]]);
+
+      // Another import takes the key first: the reviewed submission is now stale.
+      const other = yield* reviewed(request("other", ["tag.md", "Tag every build."]));
+      yield* imported(other.submit);
+      expect(yield* imported(mixed.submit)).toMatchObject({ staged: 0, changed: true });
+      const kept = [
+        ["qa", "Use npm test."],
+        ["tag", "Tag every build."],
+      ];
+      expect(yield* list).toEqual(kept);
+
+      // The same files for another orchestrator need a new review.
+      const moved = yield* reviewed(request("moved", ["ship.md", "Ship on Friday."]));
+      yield* saveDesignations(PERSONAL_KEY, { main: replacementId, projects: {} });
+      expect(yield* imported(moved.submit)).toMatchObject({ staged: 0, changed: true });
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      expect(yield* list).toEqual(kept);
+      expect(yield* imported(moved.submit)).toMatchObject({ staged: 1, changed: false });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          profile,
+          Layer.mock(ProjectService)({
+            getShell: () =>
+              Effect.succeedSome({
+                id: shell.projectId,
+                title: "Release app",
+                workspaceRoot: root,
+                repositoryIdentity: null,
+              } as OrchestrationProjectShell),
+            listShells: () => Effect.succeed([]),
+          }),
+        ),
+      ),
+    );
   }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 

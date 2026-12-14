@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- hashes a reviewed import.
+import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   PROVIDER_DISPLAY_NAMES,
@@ -15,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
@@ -22,7 +25,7 @@ import { threadWorkspace } from "../plugins/workspace.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { memoryAccess, workspaceServesMemory } from "./access.ts";
 import { readCaptureSettings } from "./captureSettings.ts";
-import { safeMemoryPayload, parseImport, isMemoryFileError } from "./files.ts";
+import { safeMemoryPayload } from "./files.ts";
 import { hasMemoryModelFor } from "./memoryModels.ts";
 import { installMemoryMode, memoryLaunchSwitch, observedMemoryMode } from "./modeLaunch.ts";
 import { readMemoryMode, writeMemoryMode } from "./modeStore.ts";
@@ -130,7 +133,7 @@ const importTarget = Effect.fn("MemoryMode.importTarget")(function* (workspaceId
     const scope = yield* threadScope(threadId);
     if (!scope || (scope.owner?.id ?? null) !== workspaceId) continue;
     const access = yield* memoryAccess(threadId, scope.environment);
-    if (access.orchestrator) return access;
+    if (access.orchestrator) return { access, threadId, projectId: scope.thread.projectId };
   }
   return yield* error("Designate an orchestrator in this workspace to import provider notes.");
 });
@@ -141,39 +144,57 @@ export const memoryModeHandlers = {
     provider,
     files,
     batch,
+    review,
   }: MemoryProviderImport) {
-    const access = yield* importTarget(workspaceId);
-    const scan = yield* access.secretScan;
+    const { access, threadId, projectId } = yield* importTarget(workspaceId);
+    // A scanner that refuses nothing-at-all is down: say so, not that every file holds private text.
+    if (!safeMemoryPayload("", yield* access.secretScan))
+      return yield* error("Could not check the files for secrets. Try again.");
+    const project = Option.getOrUndefined(yield* (yield* ProjectService).getShell(projectId));
+    const destination = {
+      orchestrator: access.title,
+      main: access.main,
+      project: project?.title ?? null,
+    };
+    // One transaction: the plan that is compared is the plan that is written, all of it or none.
     return yield* access.open(
       (store) => {
-        const proposals = [];
-        let staged = 0;
-        let skipped = 0;
-        for (const { name, content } of files) {
-          try {
-            scan(name);
-            const notes = parseImport(name, content, scan);
-            if (!safeMemoryPayload(notes, scan)) {
-              skipped++;
-              continue;
-            }
-            if (batch !== null) {
-              const result = store.importFile(name, content, batch, provider);
-              staged += result.proposed;
-              skipped += result.skipped + Number(!!result.reason);
-            } else {
-              proposals.push(
-                ...notes.map(({ key, text }) => ({ provider, file: name, key, text })),
-              );
-            }
-          } catch (cause) {
-            if (!isMemoryFileError(cause)) throw cause;
-            skipped++;
-          }
-        }
-        return { proposals, staged, skipped };
+        const { notes, ...counts } = store.planImport(files, provider, batch);
+        const current = NodeCrypto.createHash("sha256")
+          .update(
+            JSON.stringify([
+              access.storeId,
+              threadId,
+              projectId,
+              destination,
+              provider,
+              notes,
+              counts,
+            ]),
+          )
+          .digest("hex");
+        const changed = review !== null && review !== current;
+        const stage = review !== null && !changed;
+        if (stage) store.stageImport(notes, batch);
+        return {
+          review: current,
+          destination,
+          proposals:
+            review === null
+              ? notes.map(({ file, note }) => ({
+                  provider,
+                  file,
+                  key: note.key,
+                  text: note.text,
+                  scope: note.scope === "workspace" ? ("workspace" as const) : ("project" as const),
+                }))
+              : [],
+          ...counts,
+          staged: stage ? notes.length : 0,
+          changed,
+        };
       },
-      batch === null ? "watcher" : undefined,
+      review === null ? "watcher" : undefined,
     );
   }, asRpcError),
   "memory.getMode": Effect.fn("MemoryMode.getWorkspace")(function* ({
