@@ -2,7 +2,7 @@
 // drifted or off, and which version it has. It reads what machines report and changes nothing.
 // TeamSetupPanel.tsx reads that from the company's relay.
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
-import { CheckIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
@@ -19,7 +19,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { QuietLine } from "./ui/QuietLine";
 
-/** "updating" still counts as in sync; "behind" and "changed" are the two ways to drift. */
+/** "updating" is pending; "behind" and "changed" are the two ways to drift. */
 export type SkillsStatus = "inSync" | "updating" | "behind" | "changed" | "off";
 
 export interface SetupMachine {
@@ -46,7 +46,7 @@ export type TeamSetup =
 
 const SECOND_LINE: Record<SkillsStatus, string | null> = {
   inSync: null,
-  updating: "Updating after the current turn",
+  updating: null,
   behind: "Behind the latest version",
   changed: "Changed on this machine",
   off: "Not turned on",
@@ -64,6 +64,7 @@ function Version({ value }: { readonly value: string }) {
 }
 
 function StatusBadge({ status }: { readonly status: SkillsStatus }) {
+  if (status === "updating") return <Badge variant="outline">Updating</Badge>;
   if (status === "off") return <Badge variant="outline">Off</Badge>;
   const drift = status === "behind" || status === "changed";
   return (
@@ -88,7 +89,7 @@ export function TeamSetupView({
   if (setup.state === "off")
     return (
       <QuietLine
-        fact="No machine installs company skills yet."
+        fact="No visible machine reports company skills."
         action={
           <Button size="sm" onClick={onTurnOn}>
             Turn on for this machine
@@ -112,7 +113,9 @@ export function TeamSetupView({
       <Alert variant="error">
         <TriangleAlertIcon />
         <AlertTitle>Couldn't load machine setup</AlertTitle>
-        <AlertDescription>Your company's server didn't answer.</AlertDescription>
+        <AlertDescription>
+          Couldn't read the full list of machines and company skills.
+        </AlertDescription>
         <AlertAction>
           <Button size="xs" variant="outline" onClick={onRetry}>
             Try again
@@ -125,9 +128,15 @@ export function TeamSetupView({
   ).length;
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-muted-foreground text-sm">
-        Latest company skills: <Version value={setup.latest} />
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-muted-foreground text-sm">
+          Latest company skills: <Version value={setup.latest} />
+        </p>
+        <Button size="xs" variant="outline" onClick={onRetry}>
+          <RefreshCwIcon />
+          Refresh
+        </Button>
+      </div>
       {drifted > 0 ? (
         <Alert variant="warning">
           <TriangleAlertIcon />
@@ -136,8 +145,8 @@ export function TeamSetupView({
             skills
           </AlertTitle>
           <AlertDescription>
-            The owner of each machine decides whether to take the latest. Nothing is overwritten for
-            them.
+            Check company skills on the affected machine for skipped files or local edits. Updates
+            wait for running turns to finish.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -146,15 +155,15 @@ export function TeamSetupView({
           <TableHeader>
             <TableRow>
               <TableHead>Machine</TableHead>
-              <TableHead>Company skills</TableHead>
+              <TableHead className="whitespace-normal">Company skills</TableHead>
               <TableHead>Version</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {setup.machines.map((machine) => (
               <TableRow key={machine.id ?? machine.name}>
-                <TableCell>
-                  <span className="flex items-center gap-2">
+                <TableCell className="whitespace-normal">
+                  <span className="flex items-center gap-2 [overflow-wrap:anywhere]">
                     <EnvironmentMachineIcon
                       kind={machine.kind}
                       className="size-4 shrink-0 text-muted-foreground"
@@ -162,7 +171,7 @@ export function TeamSetupView({
                     {machine.name}
                   </span>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-normal">
                   <span className="flex flex-col items-start gap-0.5">
                     <StatusBadge status={machine.status} />
                     {SECOND_LINE[machine.status] ? (

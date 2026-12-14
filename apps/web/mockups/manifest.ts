@@ -93,7 +93,7 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
     title: "Team: machine setup",
     what: "A third view on Team shows, for each company machine, whether its company skills are in sync, drifted or off, and which version it has. It reads what machines already report. It changes nothing.",
     recommendation:
-      "Three states only (In sync, Drift, Off), with “updating” and “behind” as a second line. Show a short 7-character version so two machines can be compared; the full value stays in the tooltip.",
+      "Distinguish Updating from In sync. Explain Drift on a second line. Show a short 7-character version so two machines can be compared; the full value stays in the tooltip.",
     states: [
       ["normal", "All good"],
       ["drift", "Drift"],
@@ -101,7 +101,6 @@ export const MOCKUP_SCREENS: ReadonlyArray<MockupScreen> = [
       ["unavailable", "Not offered yet"],
       ["error", "Couldn't load"],
     ],
-    gaps: "The relay doesn't send the skills version yet.",
   },
   {
     id: "06-company-skills",
