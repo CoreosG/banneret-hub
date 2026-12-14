@@ -8,7 +8,11 @@ Approved PRD · 2026-12-01. Partly built.
 
 - R1 to R5 are in the code ([map/machines-and-environments.md](../map/machines-and-environments.md),
   "Worktrees").
-- Not shown yet: criterion 7 and R4 on Windows. No test reads worktree disk use there.
+- On Windows, Janitor.test.ts reads free space and totals the default, current and previous folders.
+  disk.test.ts checks hard links and junctions without Developer Mode. WorktreeNeeds.browser.test.tsx
+  checks the Machines line with simulated readings. A Windows Chromium run with a local Hub, release
+  version metadata and a test relay showed 0 B on an empty machine and 16.0 MiB with a 16 MiB file.
+  That run covered one local machine. It did not exercise a packaged desktop or remote peers.
 - On macOS the cleanup, janitor and disk tests run on a real Mac in the **Banneret macOS tests** workflow, which
   runs on demand only [.github/workflows/banneret-macos-tests.yml].
 - macOS deletes a file that is open, so the running-process check (`lsof`, with no off switch) is what keeps a

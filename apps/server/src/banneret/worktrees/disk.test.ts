@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createDiskReader, folderBytes } from "./disk.ts";
 
 const temporary = async () => {
@@ -15,24 +15,25 @@ const temporary = async () => {
   };
 };
 
-// Needs permission to create symlinks (Windows: Developer Mode).
-it.skipIf(!symlinksSupported)(
-  "counts a hard-linked file once, skips links and counts nested folders once",
-  async () => {
-    await using area = await temporary();
-    await using outside = await temporary();
-    const inner = NodePath.join(area.root, "inner");
-    await NodeFSP.mkdir(inner);
-    await NodeFSP.writeFile(NodePath.join(inner, "a"), Buffer.alloc(1 << 20, 1));
-    const one = await folderBytes([area.root]);
-    expect(one).toBeGreaterThanOrEqual(1 << 20);
-    await NodeFSP.link(NodePath.join(inner, "a"), NodePath.join(area.root, "b"));
-    await NodeFSP.writeFile(NodePath.join(outside.root, "big"), Buffer.alloc(4 << 20, 1));
-    await NodeFSP.symlink(outside.root, NodePath.join(area.root, "link"));
-    expect(await folderBytes([area.root, inner])).toBe(one);
-    expect(await folderBytes([`${area.root}/missing`])).toBe(0);
-  },
-);
+it("counts a hard-linked file once, skips links and counts nested folders once", async () => {
+  await using area = await temporary();
+  await using outside = await temporary();
+  const inner = NodePath.join(area.root, "inner");
+  await NodeFSP.mkdir(inner);
+  await NodeFSP.writeFile(NodePath.join(inner, "a"), Buffer.alloc(1 << 20, 1));
+  const one = await folderBytes([area.root]);
+  expect(one).toBeGreaterThanOrEqual(1 << 20);
+  await NodeFSP.link(NodePath.join(inner, "a"), NodePath.join(area.root, "b"));
+  await NodeFSP.writeFile(NodePath.join(outside.root, "big"), Buffer.alloc(4 << 20, 1));
+  // Windows directory junctions work without Developer Mode.
+  await NodeFSP.symlink(
+    outside.root,
+    NodePath.join(area.root, "link"),
+    HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir",
+  );
+  expect(await folderBytes([area.root, inner])).toBe(one);
+  expect(await folderBytes([`${area.root}/missing`])).toBe(0);
+});
 
 it("answers at once while one walk runs, reuses its total, then measures again", async () => {
   await using area = await temporary();

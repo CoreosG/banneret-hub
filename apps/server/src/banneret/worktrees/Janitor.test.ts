@@ -7,6 +7,7 @@ import type { PlatformError } from "effect/PlatformError";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 import type * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 
 import { logRemovals } from "./Janitor.ts";
@@ -86,6 +87,37 @@ const cloneAtBase = Effect.fnUntraced(function* (world: World, patch: string) {
   yield* world.command(clone, ["checkout", "--detach", base]);
   return clone;
 });
+
+it.live("reports free space and counts default, current and previous worktree folders", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* janitorWorld();
+      const current = yield* world.temporary("current-");
+      const previous = yield* world.temporary("previous-");
+      const payload = new Uint8Array(1 << 20).fill(1);
+      for (const folder of [world.worktree, current, previous]) {
+        yield* world.fs.writeFile(NodePath.join(folder, "data"), payload);
+      }
+      world.setSettings({
+        ...world.settings(),
+        worktreesDirectory: current,
+        previousWorktreesDirectories: [previous, world.worktree],
+      });
+
+      const usage = yield* world.janitor.disk.pipe(
+        Effect.repeat({
+          until: (reading) => !reading.measuring,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the real filesystem walk exposes only a measuring flag, just as in Machines.
+          schedule: Schedule.spaced("50 millis"),
+        }),
+      );
+      expect(usage.freeBytes).toBeGreaterThan(0);
+      // Include Git metadata, but never count the nested worktree twice.
+      expect(usage.worktreesBytes).toBeGreaterThanOrEqual(3 << 20);
+      expect(usage.worktreesBytes).toBeLessThan(4 << 20);
+    }),
+  ),
+);
 
 describe("automatic cleanup never removes unsaved work", () => {
   it.live("removes a clean, pushed worktree idle for 8 days", () =>
