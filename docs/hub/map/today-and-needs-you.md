@@ -312,7 +312,7 @@ its http(s) link, else says "on <machine>" [apps/web/src/banneret/relayFeed.logi
 
 **Needs page.** Header summary "N items listed, most urgent first". Local exact-call approvals and workflow review
 items come first, under All and Reviews, then, under All, the kept worktrees of connected machines (see
-[machines-and-environments.md](machines-and-environments.md), Kept worktrees; they are not in the sidebar count).
+[machines-and-environments.md](machines-and-environments.md), Kept worktrees, included in the sidebar count).
 The filters are All, Questions, Mentions and Reviews. Relays and workspaces that enable
 [approval requests](safety.md#approval-requests) also show Approvals. "Load more" reads the next page
 [apps/web/src/banneret/NeedsPage.tsx]. Asks, hand-offs and join requests render as their own cards when the

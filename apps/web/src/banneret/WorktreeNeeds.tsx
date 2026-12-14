@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -183,11 +184,21 @@ export function WorktreeNeedCard(props: {
 
 // Inspecting kept worktrees can run Git. Share one inspection per machine and
 // workspace without polling each checkout for the lifetime of the sidebar.
+const STALE_MS = 30_000;
 const inspection = Atom.family((key: string) => {
   const [workspaceId, environmentId] = JSON.parse(key) as [string, EnvironmentId];
-  return Atom.make(
-    Effect.promise(() => worktreeRpc.needs(environmentId, workspaceId).catch(() => null)),
-  ).pipe(Atom.setIdleTTL(0));
+  return Atom.make((get) => {
+    // The sidebar may be the only reader, especially when the previous count was zero.
+    const check = () => {
+      const last = Option.getOrNull(get.self<AsyncResult.AsyncResult<unknown>>());
+      if (last?._tag === "Success" && !last.waiting && Date.now() - last.timestamp > STALE_MS) {
+        get.refreshSelf();
+      }
+    };
+    window.addEventListener("focus", check);
+    get.addFinalizer(() => window.removeEventListener("focus", check));
+    return Effect.promise(() => worktreeRpc.needs(environmentId, workspaceId).catch(() => null));
+  }).pipe(Atom.setIdleTTL(0));
 });
 
 const inspections = Atom.family((key: string) => {
@@ -232,14 +243,9 @@ function MachineWorktreeNeeds(props: {
     isPending,
   } = useEnvironmentQuery(inspection(JSON.stringify([workspaceId, environmentId])));
   const [receipts, setReceipts] = useState<readonly KeptWorktree[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh stale inspections when the open inbox regains window focus
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recheck an old sidebar reading when opening the inbox
   useEffect(() => {
-    const check = () => {
-      if (!isPending && dataUpdatedAt && Date.now() - dataUpdatedAt > 30000) refresh();
-    };
-    check();
-    window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
+    if (!isPending && dataUpdatedAt && Date.now() - dataUpdatedAt > STALE_MS) refresh();
   }, [dataUpdatedAt, isPending, refresh]);
   const machine = props.machine ?? "a connected machine";
 
