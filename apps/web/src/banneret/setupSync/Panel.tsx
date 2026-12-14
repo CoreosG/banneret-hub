@@ -184,7 +184,7 @@ const dialogTitle = {
   confirm: "Review agent setup changes",
   resolution: "Preview the chosen version",
   undo: "Undo last sync?",
-  proposal: "Review agent proposal",
+  proposal: "Review setup proposal",
 };
 const primaryText = {
   first: "Enable and apply",
@@ -243,7 +243,7 @@ export function SetupSyncPanel({
               ? "Compare project instructions"
               : "Review personal instructions proposal"
             : mode?.kind === "proposal"
-              ? "Paste agent proposal"
+              ? "Use a local adapter or paste a proposal"
               : "Sync details";
 
   async function act(action: Action, next?: DialogMode | null) {
@@ -252,6 +252,16 @@ export function SetupSyncPanel({
     const updated = await send(action).catch(() => null);
     setBusy(false);
     setFailed(updated === null);
+    if (updated && (action.kind === "localAdapter" || action.kind === "proposal")) {
+      // A refusal can leave a previous preview in place. Only open this reply's changes.
+      const batch = updated.preview;
+      setMode(
+        batch?.kind === "proposal" && batch.token !== preview?.token && batch.changes.length > 0
+          ? { kind: "preview" }
+          : { kind: "details" },
+      );
+      return;
+    }
     if (updated && next !== undefined) {
       setMode(
         updated.hooks.length > 0 &&
@@ -499,7 +509,7 @@ export function SetupSyncPanel({
                       disabled={busy || disabled}
                       onClick={() => {
                         const { id, provider } = mode.skip;
-                        void act({ kind: "localAdapter", id, provider }, { kind: "details" });
+                        void act({ kind: "localAdapter", id, provider });
                       }}
                     >
                       Try local adapter
@@ -508,10 +518,7 @@ export function SetupSyncPanel({
                       disabled={busy || disabled || !proposal.trim()}
                       onClick={() => {
                         const { id, provider } = mode.skip;
-                        void act(
-                          { kind: "proposal", id, provider, proposal },
-                          { kind: id.startsWith("hook:") ? "details" : "preview" },
-                        );
+                        void act({ kind: "proposal", id, provider, proposal });
                       }}
                     >
                       Review proposal
@@ -576,12 +583,21 @@ export function SetupSyncPanel({
                         version.
                       </p>
                     ))}
-                    {view.skips.map((skip) => (
-                      <p key={skip.id + skip.provider} className="text-sm">
-                        {providerName(skip.provider)} · {skip.id.replace(":", " ")} ·{" "}
-                        {skip.detail ?? reasons[skip.reason]}
-                      </p>
-                    ))}
+                    {view.skips
+                      .filter(
+                        (skip) =>
+                          preview.kind !== "proposal" ||
+                          skip.reason !== "unsupported" ||
+                          !preview.changes.some(
+                            (change) => change.provider === skip.provider && change.id === skip.id,
+                          ),
+                      )
+                      .map((skip) => (
+                        <p key={skip.id + skip.provider} className="text-sm">
+                          {providerName(skip.provider)} · {skip.id.replace(":", " ")} ·{" "}
+                          {skip.detail ?? reasons[skip.reason]}
+                        </p>
+                      ))}
                     <p className="text-sm text-muted-foreground">
                       Backups stay on this machine for 30 days.
                     </p>
@@ -717,7 +733,7 @@ export function SetupSyncPanel({
                                     setMode({ kind: "proposal", skip });
                                   }}
                                 >
-                                  Paste proposal
+                                  Adapter or paste
                                 </Button>
                               )}
                             </div>
