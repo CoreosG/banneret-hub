@@ -161,6 +161,7 @@ function useWorkspaceSwitchConfirmation() {
           previous.current = { href: current, activeId };
         }
         admitted.current = null;
+        declined.current = null;
       }
       return;
     }

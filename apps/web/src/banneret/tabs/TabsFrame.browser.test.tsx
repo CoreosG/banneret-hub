@@ -345,6 +345,49 @@ describe("open tabs", () => {
     expect(tabs().includes(target)).toBe(false);
   });
 
+  it("re-asks after a kept or pinned tab returns home from Cancel or Escape", async () => {
+    await go(threadPath(THREAD.id));
+    const answer = page.getByText(`Answer 29 for ${THREAD.id}.`);
+    await expect.element(answer).toBeInTheDocument();
+    const tab = () => tabs().find((item) => item.textContent === THREAD.title)!;
+    await userEvent.dblClick(tab());
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await page.getByRole("menuitemradio", { name: /^Alpha/ }).click();
+    const prompt = page.getByRole("alertdialog", { name: /Default/ });
+    const expectHome = async () => {
+      await vi.waitFor(() => {
+        expect(router.state.location.pathname).toBe("/");
+        expect(useWorkspacesStore.getState().activeId).toBe(ALPHA.id);
+        expect(tab()).toBeDefined();
+      });
+      await expect.element(prompt).not.toBeInTheDocument();
+      await expect.element(answer).not.toBeInTheDocument();
+    };
+    await expectHome();
+    await userEvent.click(tab());
+    await expect.element(prompt).toBeVisible();
+    await expect.element(answer).not.toBeInTheDocument();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await expectHome();
+    await userEvent.click(tab());
+    await expect.element(prompt).toBeVisible();
+    await expect.element(answer).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expectHome();
+    await userEvent.click(tab(), { button: "right" });
+    await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+    await userEvent.click(tab());
+    await expect.element(prompt).toBeVisible();
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await expectHome();
+    await userEvent.click(tab());
+    await expect.element(prompt).toBeVisible();
+    await expect.element(answer).not.toBeInTheDocument();
+    await prompt.getByRole("button", { name: "Confirm" }).click();
+    await expect.element(answer).toBeInTheDocument();
+    expect(useWorkspacesStore.getState().activeId).toBeNull();
+  });
+
   it("switches the workspace when a page tab of another workspace is clicked", async () => {
     await vi.waitFor(() =>
       expect(useWorkspacesStore.getState().byEnvironment[ENVIRONMENT_ID]).toBeDefined(),
