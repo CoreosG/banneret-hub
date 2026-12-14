@@ -61,7 +61,7 @@ it("leaves the take rules to a workspace's own take-a-task", () => {
   };
   const rules = ["Tell member-a first.", "pick another task", "Release before your usage runs out"];
   const shipped = joinText(input);
-  const own = joinText({ ...input, ownTakeRules: true });
+  const own = joinText({ ...input, takeRules: "replacement" });
   for (const rule of rules) {
     expect(shipped).toContain(rule);
     expect(own).not.toContain(rule);

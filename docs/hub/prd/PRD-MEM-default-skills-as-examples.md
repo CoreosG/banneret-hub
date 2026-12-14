@@ -5,7 +5,8 @@
 Approved PRD · 2026-12-01. Partially built.
 
 - Built: R1–R5, R8 (when `take-a-task` is replaced), R9, R10. Replacing a default by name works.
-- Not built: R6's removal setting and R7's serving and switching over the relay. Both need the relay.
+- R6 works with a registry that serves `disabledDefaults`. The setting affects the Hub catalog on its next read.
+- R7 still needs relay support for managing the rest of the shipped texts.
 
 ## Current behaviour
 

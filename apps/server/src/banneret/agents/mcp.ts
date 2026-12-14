@@ -508,18 +508,26 @@ const joinResource = Layer.effectDiscard(
             Effect.provideContext(memoryContext),
           ));
         // Unreadable skills keep the page's own rules.
-        const ownTakeRules =
-          relay !== null &&
-          skillsOffered &&
-          (yield* skillCatalog(id, scope.environmentId).pipe(
-            Effect.map(({ skills }) => {
-              const take = skills.get("take-a-task");
-              return take !== undefined && take.layer !== "default";
-            }),
-            Effect.timeout(CHAT_READ_TIMEOUT),
-            Effect.catchCause(() => Effect.succeed(false)),
-            Effect.provideContext(memoryContext),
-          ));
+        const procedures =
+          relay && skillsOffered
+            ? yield* skillCatalog(id, scope.environmentId).pipe(
+                Effect.map(({ skills, disabledDefaults }) => {
+                  const take = skills.get("take-a-task");
+                  return {
+                    takeRules:
+                      take && take.layer !== "default"
+                        ? "replacement"
+                        : disabledDefaults.has("take-a-task")
+                          ? "withdrawn"
+                          : "shipped",
+                    authorGuide: skills.has("how-to-write-a-skill"),
+                  } as const;
+                }),
+                Effect.timeout(CHAT_READ_TIMEOUT),
+                Effect.catchCause(() => Effect.succeed(null)),
+                Effect.provideContext(memoryContext),
+              )
+            : null;
         const level = yield* levelFor(id, toolkitSource).pipe(
           Effect.provideContext(levelContext),
           Effect.orElseSucceed(() => "none" as const),
@@ -576,7 +584,8 @@ const joinResource = Layer.effectDiscard(
               elsewhere,
               offered: callable,
               skillProposals,
-              ownTakeRules,
+              takeRules: procedures?.takeRules ?? "shipped",
+              authorGuide: procedures?.authorGuide ?? false,
               renamed: renamedServersOf(id),
             }),
           !relay && skillsOffered && skillRules(skillProposals),

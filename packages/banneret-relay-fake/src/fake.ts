@@ -300,6 +300,7 @@ const DEFAULT_WORKFLOW: RelayWorkflow = {
 export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" | "pool"> {
   /** A source's `check` may be left out: the fake reports it as `unchecked`. */
   readonly sources?: ReadonlyArray<Omit<RelaySource, "check"> & { check?: RelaySource["check"] }>;
+  readonly disabledDefaults?: readonly string[];
   readonly skills?: ReadonlyArray<{
     name: string;
     description: string;
@@ -1126,7 +1127,10 @@ export interface FakeRelay {
   ) => string;
   readonly publishBundle: (bundleSha: string) => void;
   /** An admin's edit of the company's skills: serves the new set and emits `bundle.changed`. */
-  readonly setSkills: (skills: NonNullable<FakeRelayOptions["skills"]>) => string;
+  readonly setSkills: (
+    skills: NonNullable<FakeRelayOptions["skills"]>,
+    disabledDefaults?: readonly string[],
+  ) => string;
   /** Removes a person: their machines are revoked and `staff.removed` goes to everyone. */
   readonly removeStaff: (login: string) => void;
   /** What a source's server would learn about a token. The fake has no introspection route. */
@@ -3527,12 +3531,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const publishBundle = (bundleSha: string) =>
     emit("bundle.changed", "BundleChangedEvent", { at: iso(Date.now()), bundleSha }, null);
   let skills = options.skills;
+  let disabledDefaults = options.disabledDefaults ?? [];
   const bundleShaOf = (set: NonNullable<FakeRelayOptions["skills"]>) =>
     NodeCrypto.createHash("sha256")
       .update(servedSkillsCanonical(set), "utf8")
       .digest("hex")
       .slice(0, 40);
-  const setSkills = (next: NonNullable<FakeRelayOptions["skills"]>) => {
+  const setSkills = (
+    next: NonNullable<FakeRelayOptions["skills"]>,
+    disabled = disabledDefaults,
+  ) => {
+    disabledDefaults = disabled;
     skills = next;
     const bundleSha = bundleShaOf(next);
     publishBundle(bundleSha);
@@ -5274,7 +5283,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (method === "GET" && route === "/skills" && skills) {
       authenticate(request, body);
       requireFeatures("skills");
-      sendJson(response, 200, "SkillsCatalog", { bundleSha: bundleShaOf(skills), skills });
+      sendJson(response, 200, "SkillsCatalog", {
+        bundleSha: bundleShaOf(skills),
+        skills,
+        ...(disabledDefaults.length && { disabledDefaults }),
+      });
       return;
     }
     const isPool = route === "/pool" || route.startsWith("/pool/");

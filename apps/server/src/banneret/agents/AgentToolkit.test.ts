@@ -771,6 +771,7 @@ describe("agent toolkit listing", () => {
   let sandboxPolicyKnown = true;
   let poolRequired = false;
   const promptRelay = {
+    secretScanner: Effect.succeed(builtInSecrets),
     capabilitiesVersion: Effect.undefined,
     signedGet: () =>
       Effect.succeed({
@@ -1269,6 +1270,7 @@ describe("agent toolkit listing", () => {
   /** Serves a thread what a fake relay with these options publishes, with the memory switch on. */
   const picture = Effect.fn("Test.picture")(function* (options: FakeRelayOptions) {
     const capabilities = yield* published(options);
+    relayDevice = promptRelay;
     relayTools = capabilities.mcpTools;
     relayElsewhere = elsewhereOwners(capabilities);
     relayPermissions = capabilities.me.permissions;
@@ -4862,6 +4864,57 @@ describe("agent toolkit listing", () => {
     return { fake, call, capabilities, sent };
   });
 
+  it.live("withdraws and restores a shipped skill on the next company catalog read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* resetRelay;
+        const { fake, call } = yield* joinedFake({ skills: [] });
+        let unavailable = false;
+        relayDevice = {
+          ...relayDevice!,
+          secretScanner: Effect.succeed(builtInSecrets),
+          signedGet: (route) =>
+            Effect.promise(async () => {
+              const reply =
+                unavailable && route === "/relay/v1/skills"
+                  ? { status: 503, body: null }
+                  : await call("GET", route.slice("/relay/v1/".length));
+              return { ...reply, bytes: new Uint8Array(), etag: undefined };
+            }),
+        };
+        const hub = yield* serveAgents({});
+        yield* hub.setMemory(true);
+        const session = yield* mcpSessions;
+        const company = yield* session("company");
+        const solo = yield* session("solo");
+        const name = "how-to-write-a-skill";
+        const uri = `skill://${name}/`;
+        expect(yield* company.resources).toContain(uri);
+        yield* hub.companyLevel("read_write");
+        const before = JSON.stringify((yield* company.read).result);
+        expect(before).toContain(name);
+        expect(before).toContain("pick another task");
+        fake.setSkills([], [name, "write-a-hand-off", "take-a-task"]);
+        const withdrawn = JSON.stringify((yield* company.read).result);
+        expect(withdrawn).not.toContain(name);
+        expect(withdrawn).not.toContain("pick another task");
+        expect(withdrawn).not.toContain("Read take-a-task");
+        expect(withdrawn).toContain("Call banneret_lease_take and change nothing");
+        expect(yield* company.resources).not.toContain("skill://write-a-hand-off/");
+        expect(yield* company.resources).not.toContain(uri);
+        expect((yield* company.readSkill(name)).error).toBeDefined();
+        expect(yield* solo.resources).toContain(uri);
+        unavailable = true;
+        expect(yield* company.resources).toEqual([JOIN_URI]);
+        unavailable = false;
+        fake.setSkills([], []);
+        expect(JSON.stringify((yield* company.read).result)).toContain("pick another task");
+        expect(yield* company.resources).toContain(uri);
+        expect((yield* company.readSkill(name)).result?.contents).toBeDefined();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.live("the join resource gives a registered agent its handle and channels", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -5098,6 +5151,7 @@ describe("agent toolkit listing", () => {
       Effect.scoped(
         Effect.gen(function* () {
           yield* resetRelay;
+          relayDevice = promptRelay;
           // The relay names every tool, so only the Hub's own filter can hide one.
           relayTools = ALL_TOOLS;
           relayElsewhere =
@@ -5321,7 +5375,6 @@ describe("agent toolkit listing", () => {
             const body = JSON.stringify((yield* company.prompt(name)).result);
             for (const word of words) expect(body).toContain(word);
           }
-          mockPromptPolicy = false;
           expect(yield* company.resources).toEqual(
             expect.arrayContaining([JOIN_URI, ...defaults.map((s) => `skill://${s.name}/`)]),
           );
@@ -5333,6 +5386,7 @@ describe("agent toolkit listing", () => {
               offered: new Set(yield* company.tools),
             }),
           );
+          mockPromptPolicy = false;
           const board = (yield* company.call("banneret_board", { column: "free" })).result!
             .structuredContent as { company: string; me: string; cards: Array<{ id: string }> };
           expect(board).toMatchObject({ company: "Example Company", me: ME, leases: true });
@@ -6399,7 +6453,7 @@ describe("agent lease tools against the fake relay", () => {
             });
           }),
         ),
-      { skills: [company] },
+      { skills: [company], disabledDefaults: [company.name] },
     );
   });
 

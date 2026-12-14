@@ -30,9 +30,11 @@ function projectResources(adapter: Adapter): Adapter {
           .call({ name: "banneret_skills_list", arguments: {} }, caller)
           .pipe(Effect.orElseSucceed(() => null));
         const content = result?.value?.structuredContent;
-        if (!Schema.is(catalog)(content)) return registered;
+        // The shared registry includes every shipped example, even those withdrawn by this company.
+        const other = registered.filter((r) => !r.uri.startsWith("skill://"));
+        if (!Schema.is(catalog)(content)) return other;
         return [
-          ...registered.filter((r) => !r.uri.startsWith("skill://")),
+          ...other,
           ...content.skills.map(
             (skill) =>
               new McpSchema.Resource({
