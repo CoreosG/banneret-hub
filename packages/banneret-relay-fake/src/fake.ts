@@ -3533,6 +3533,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     emit("bundle.changed", "BundleChangedEvent", { at: iso(Date.now()), bundleSha }, null);
   let skills = options.skills;
   let disabledDefaults = options.disabledDefaults ?? [];
+  const responseGuides = () => {
+    const selected = { ...options.answerGuidance };
+    for (const [kind, name] of [
+      ["question", "answer-a-question"],
+      ["review", "review-a-change"],
+    ] as const) {
+      if (selected[kind] !== undefined) continue;
+      if (skills?.some((entry) => entry.locked && entry.name === name)) selected[kind] = name;
+      else if (disabledDefaults.includes(name)) selected[kind] = null;
+    }
+    return Object.keys(selected).length ? selected : undefined;
+  };
   const bundleShaOf = (set: NonNullable<FakeRelayOptions["skills"]>) =>
     NodeCrypto.createHash("sha256")
       .update(servedSkillsCanonical(set), "utf8")
@@ -5093,7 +5105,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           ...(personas && { personas: personas.capability }),
           ...(skills && {
-            skills: { registry: true, ...(options.answerGuidance && { answerGuidance: true }) },
+            skills: { registry: true, ...(responseGuides() && { answerGuidance: true }) },
           }),
           ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
@@ -5290,7 +5302,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         bundleSha: bundleShaOf(skills),
         skills,
         ...(disabledDefaults.length && { disabledDefaults }),
-        ...(options.answerGuidance && { answerGuidance: options.answerGuidance }),
+        answerGuidance: responseGuides(),
       });
       return;
     }

@@ -700,7 +700,7 @@ const hiddenSections = (elsewhere: ElsewhereOwners | null): ReadonlySet<string> 
   ]);
 
 /** The flags of the first section of `kind`, or null when the relay does not advertise one. */
-const sectionFlags = (body: unknown, kind: string): ReadonlyArray<string> | null => {
+export const sectionFlags = (body: unknown, kind: string): ReadonlyArray<string> | null => {
   const section = list(fields(body)?.sections, 64)
     .map(fields)
     .find((candidate) => candidate?.kind === kind && (kind !== "team" || candidate.version === 2));

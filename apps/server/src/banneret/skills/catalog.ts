@@ -9,7 +9,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
-import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
+import { BanneretRelayFeed, sectionFlags } from "../relay/RelayFeed.ts";
 import { memoryAccess, offeredToSkills, unavailable, type SkillNeed } from "../memory/access.ts";
 import { agentMemoryBoxes, notesFor } from "../memory/agentAccess.ts";
 import type { NoteScope } from "../memory/store.ts";
@@ -23,6 +23,8 @@ export const defaults = defaultText.map((text) => ({
 }));
 /** What a default's procedure cannot work without. A default not named here needs nothing. */
 const defaultNeeds: Readonly<Record<string, SkillNeed>> = {
+  "answer-a-question": "asks",
+  "review-a-change": "reviews",
   "move-a-task": "tasks",
   "release-a-task": "tasks",
   "save-memory": "memory",
@@ -72,7 +74,9 @@ export async function projectSkills(root: string) {
   return skills;
 }
 
+const guideChoice = Schema.optional(Schema.NullOr(Schema.String));
 const companyCatalog = Schema.Struct({
+  answerGuidance: Schema.optional(Schema.Struct({ question: guideChoice, review: guideChoice })),
   disabledDefaults: Schema.optional(Schema.Array(Schema.String.check(Schema.isPattern(skillName)))),
   skills: Schema.Array(
     Schema.Struct({
@@ -116,6 +120,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
     const registry = !(
       access.origin && (yield* (yield* BanneretRelayFeed).elsewhere(access.origin))?.skills
     );
+    let chatFlags: readonly string[] = [];
     let company: Skill[] = [];
     const disabledDefaults = new Set<string>();
     if (access.origin && registry) {
@@ -123,11 +128,14 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       if (!relay) return yield* unavailable();
       const caps = yield* relay.signedGet("/relay/v1/capabilities");
       if (caps.status !== 200) return yield* unavailable();
+      chatFlags = sectionFlags(caps.body, "chat") ?? [];
       if (advertised(caps.body)) {
         const reply = yield* relay.signedGet("/relay/v1/skills");
         if (reply.status !== 200) return yield* unavailable();
         const data = yield* Schema.decodeUnknownEffect(companyCatalog)(reply.body);
         for (const name of data.disabledDefaults ?? []) disabledDefaults.add(name);
+        if (data.answerGuidance?.question !== undefined) disabledDefaults.add("answer-a-question");
+        if (data.answerGuidance?.review !== undefined) disabledDefaults.add("review-a-change");
         company = yield* Effect.try({
           try: () =>
             data.skills.map((entry) => {
@@ -164,7 +172,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
     // Later layers win: personal, workspace, the checkout's skills, then the project's notes.
     const skills = mergeSkills(
       registry
-        ? defaultsFor(yield* offeredToSkills(thread, environment)).filter(
+        ? defaultsFor(yield* offeredToSkills(thread, environment, chatFlags)).filter(
             (skill) => !disabledDefaults.has(skill.name),
           )
         : [],

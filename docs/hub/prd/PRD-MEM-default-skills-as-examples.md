@@ -7,7 +7,7 @@ Approved PRD · 2026-12-01. Partially built.
 - Built: R1–R5, R8 (with a readable catalog), R9, R10. Replacing a default by name works.
 - R6 works with a registry that serves `disabledDefaults`. The setting affects the Hub catalog on its next read.
 - R7 uses catalog guides for the join page and optional locked skills for questions and reviews.
-  Remaining work includes serving the built-in response advice as skills.
+  The Hub serves the built-in answer guides as shipped skills. The relay supplies company replacements and withdrawals.
 
 ## Current behaviour
 

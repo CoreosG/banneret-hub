@@ -4873,7 +4873,10 @@ describe("agent toolkit listing", () => {
     Effect.scoped(
       Effect.gen(function* () {
         yield* resetRelay;
-        const { fake, call } = yield* joinedFake({ skills: [] });
+        const { fake, call } = yield* joinedFake({
+          skills: [],
+          chat: { agentAsks: { enabled: true }, reviews: { enabled: true } },
+        });
         let unavailable = false;
         relayDevice = {
           ...relayDevice!,
@@ -4894,6 +4897,13 @@ describe("agent toolkit listing", () => {
         const solo = yield* session("solo");
         const name = "how-to-write-a-skill";
         const uri = `skill://${name}/`;
+        for (const guide of ["answer-a-question", "review-a-change"]) {
+          expect(yield* company.resources).toContain(`skill://${guide}/`);
+          expect(yield* solo.resources).not.toContain(`skill://${guide}/`);
+          expect(
+            (yield* company.call("banneret_skills_get", { name: guide })).result?.structuredContent,
+          ).toMatchObject({ layer: "default", trust: "shipped" });
+        }
         expect(yield* company.resources).toContain(uri);
         yield* hub.companyLevel("read_write");
         const before = JSON.stringify((yield* company.read).result);
@@ -4906,11 +4916,17 @@ describe("agent toolkit listing", () => {
         const hidden = [
           name,
           "write-a-hand-off",
+          "answer-a-question",
+          "review-a-change",
           "take-a-task",
           "save-memory",
           "using-banneret-hub",
         ];
         fake.setSkills([], hidden);
+        expect(yield* company.resources).not.toContain("skill://answer-a-question/");
+        expect((yield* Effect.promise(() => call("GET", "skills"))).body).toMatchObject({
+          answerGuidance: { question: null, review: null },
+        });
         const withdrawn = JSON.stringify((yield* company.read).result);
         expect(withdrawn).not.toContain(name);
         expect(withdrawn).not.toContain("save-memory");
@@ -5413,7 +5429,10 @@ describe("agent toolkit listing", () => {
             for (const word of words) expect(body).toContain(word);
           }
           expect(yield* company.resources).toEqual(
-            expect.arrayContaining([JOIN_URI, ...defaults.map((s) => `skill://${s.name}/`)]),
+            expect.arrayContaining([
+              JOIN_URI,
+              ...defaultsFor(new Set(["tasks", "memory"])).map((s) => `skill://${s.name}/`),
+            ]),
           );
           const join = (yield* company.read).result!.contents as ReadonlyArray<{ text: string }>;
           expect(join[0]!.text).toBe(

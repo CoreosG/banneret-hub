@@ -121,7 +121,7 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   return capability !== "skills" || (yield* soloSkillsEnabled);
 });
 
-export type SkillNeed = "tasks" | "memory";
+export type SkillNeed = "tasks" | "memory" | "asks" | "reviews";
 
 /**
  * What a thread's workspace offers that a default skill may need, whether Banneret or another owner
@@ -130,10 +130,27 @@ export type SkillNeed = "tasks" | "memory";
 export const offeredToSkills = Effect.fn("Banneret.offeredToSkills")(function* (
   threadId: ThreadId,
   environment: EnvironmentId,
+  chatFlags: readonly string[] = [],
 ) {
   const owner = yield* ownerOfThread(threadId, environment);
   const elsewhere = yield* relayElsewhere(owner);
   const offered = new Set<SkillNeed>();
+  const origin = owner?.relay?.origin;
+  if (
+    origin &&
+    !elsewhere?.chat &&
+    chatFlags.includes("agent_asks") &&
+    (yield* featureEnabled("teamChat", origin)) &&
+    (yield* featureEnabled("asks", origin))
+  ) {
+    offered.add("asks");
+    if (
+      chatFlags.includes("reviews") &&
+      (yield* featureEnabled("reviewRequests", origin)) &&
+      (yield* featureEnabled("providerIntegrations", origin))
+    )
+      offered.add("reviews");
+  }
   if (
     (yield* toolsFeatureEnabled("banneret_lease_take", owner?.relay?.origin, owner?.id)) &&
     (owner?.kind === "enterprise"

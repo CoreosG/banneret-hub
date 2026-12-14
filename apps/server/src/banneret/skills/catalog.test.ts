@@ -26,10 +26,12 @@ it("resolves layers by scope and keeps the company's locked procedure", () => {
 it("presents every default as a replaceable example", () => {
   expect(defaults.map((s) => [s.name, s.trust, s.text.split(/\n+/)[4]])).toEqual(
     [
+      "answer-a-question",
       "ask-a-human",
       "how-to-write-a-skill",
       "move-a-task",
       "release-a-task",
+      "review-a-change",
       "save-memory",
       "start-a-task",
       "take-a-task",
@@ -44,13 +46,14 @@ it("presents every default as a replaceable example", () => {
 });
 
 it("lists a default only where what it needs is offered", () => {
-  const names = (...offered: Array<"tasks" | "memory">) =>
+  const names = (...offered: Array<"tasks" | "memory" | "asks" | "reviews">) =>
     defaultsFor(new Set(offered)).map((s) => s.name);
   const always = ["ask-a-human", "how-to-write-a-skill", "using-banneret-hub"];
   expect(names()).toEqual(always);
   expect(names("memory")).toEqual([...always.slice(0, 2), "save-memory", always[2]]);
   expect(names("tasks")).toHaveLength(8);
-  expect(names("tasks", "memory")).toHaveLength(defaults.length);
+  expect(names("asks")).toEqual(["answer-a-question", ...always]);
+  expect(names("tasks", "memory", "asks", "reviews")).toHaveLength(defaults.length);
 });
 
 it("leaves the take rules to a workspace's own take-a-task", () => {
