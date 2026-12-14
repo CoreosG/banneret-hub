@@ -2,6 +2,7 @@
 // (docs/hub/map/orchestrators.md, "Moving a thread").
 import {
   BanneretThreadMoveError,
+  GitCommandError,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   T3_PROJECT_FILE_NAME,
@@ -13,6 +14,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -40,6 +43,20 @@ const hostService = <I, S>(key: Context.Key<I, S>) =>
 const threadPrefix = (threadId: string) => `banneret/move-${threadFolderMark(threadId)}-`;
 const branchPrefix = (threadId: string, projectId: string) =>
   `${threadPrefix(threadId)}${threadFolderMark(projectId)}-`;
+
+/**
+ * True when a spawn failure means git is not on the Hub's PATH. The spawner checks cwd before the
+ * executable, so ChildProcess NotFound with a descriptor that is not the cwd identifies the binary.
+ */
+function isMissingGitBinary(error: GitCommandError): boolean {
+  if (!(error.cause instanceof PlatformError.PlatformError)) return false;
+  const { reason } = error.cause;
+  return (
+    reason._tag === "NotFound" &&
+    reason.module === "ChildProcess" &&
+    reason.pathOrDescriptor !== error.cwd
+  );
+}
 
 /** Whether the thread works in a worktree that a move of it into this project made. */
 export const isMoveWorktreeFor = (thread: OrchestrationV2ThreadShell, projectId: ProjectId) =>
@@ -71,9 +88,73 @@ export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")
   if (settings.defaultThreadEnvMode !== "worktree") return null;
   if ((yield* (yield* hostService(TaskFolders)).plan({ projectId })) !== null) return null;
   const git = yield* hostService(GitWorkflowService);
-  // Null outside a repository and on a detached HEAD.
+  const path = yield* Path.Path;
   const base = yield* git.currentBranch(cwd);
-  if (base === null || !(yield* git.hasCommit({ cwd, refName: "HEAD" }))) return null;
+  if (base === null || !(yield* git.hasCommit({ cwd, refName: "HEAD" }))) {
+    // A missing Git executable also yields a null branch. Confirm the fallback before using a shared checkout.
+    const findGitAncestor = (dir: string): Effect.Effect<boolean, BanneretThreadMoveError> =>
+      fs.exists(path.join(dir, ".git")).pipe(
+        Effect.tapError((cause) => Effect.logWarning("Could not check the project folder", cause)),
+        Effect.mapError(
+          () =>
+            new BanneretThreadMoveError({
+              message: "Could not check for a Git repository. Retry the move.",
+            }),
+        ),
+        Effect.flatMap((found) => {
+          if (found) return Effect.succeed(true);
+          const parent = path.dirname(dir);
+          if (parent === dir) return Effect.succeed(false);
+          return findGitAncestor(parent);
+        }),
+      );
+    const physical = yield* fs.realPath(cwd).pipe(
+      Effect.tapError((cause) => Effect.logWarning("Could not resolve the project folder", cause)),
+      Effect.mapError(
+        () =>
+          new BanneretThreadMoveError({
+            message: "Could not open the project folder. Check its location and retry the move.",
+          }),
+      ),
+    );
+    if (yield* findGitAncestor(physical)) {
+      const driver = yield* hostService(GitVcsDriver);
+      const result = yield* driver
+        .execute({
+          operation: "BanneretThreadMove.probeWorkTree",
+          cwd,
+          args: [
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=no",
+          ],
+          timeoutMs: 5_000,
+        })
+        .pipe(
+          Effect.tapError((cause) => Effect.logWarning("Could not check the Git branch", cause)),
+          Effect.mapError(
+            (error) =>
+              new BanneretThreadMoveError({
+                message: isMissingGitBinary(error)
+                  ? "Git is not available in this Hub's PATH. Add git to PATH and restart the Hub, then retry the move."
+                  : "The Hub could not confirm the worktree's branch state. Retry the move.",
+              }),
+          ),
+        );
+      const lines = result.stdout.split(/\r?\n/);
+      if (
+        !lines.includes("# branch.oid (initial)") &&
+        !lines.includes("# branch.head (detached)")
+      ) {
+        return yield* new BanneretThreadMoveError({
+          message: "The Hub could not confirm the worktree's branch state. Retry the move.",
+        });
+      }
+    }
+    return null;
+  }
   const remote = settings.newWorktreesStartFromOrigin
     ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: base })
     : null;

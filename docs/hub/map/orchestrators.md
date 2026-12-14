@@ -485,7 +485,8 @@ every thread of that project, so a move leaves them where they are, and a copy w
 branch `banneret/move-<thread>-<project>-<random>`, from the branch the project's checkout is on (from the remote's
 copy when new worktrees start from origin). The thread works there. The project's checkout is used instead when its
 folder is not a Git repository on a branch with a commit, or the project tracks repositories of its own. If the
-worktree cannot be created, the move is refused and nothing changes. A later move of that thread is still a move
+Hub cannot check the repository because Git is unavailable, or cannot create the worktree, it refuses the move
+and nothing changes. A later move of that thread is still a move
 while the worktree is untouched (on its branch, no changed or new file, every commit also on another branch), so
 **Undo** works; the worktree stays on disk
 [apps/server/src/banneret/moveWorktree.ts] [apps/server/src/banneret/moveWorktree.test.ts].
