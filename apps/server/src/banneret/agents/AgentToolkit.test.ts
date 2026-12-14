@@ -4890,9 +4890,16 @@ describe("agent toolkit listing", () => {
         const name = "how-to-write-a-skill";
         const uri = `skill://${name}/`;
         expect(yield* company.resources).toContain(uri);
-        expect(JSON.stringify((yield* company.read).result)).toContain(name);
-        fake.setSkills([], [name, "write-a-hand-off"]);
-        expect(JSON.stringify((yield* company.read).result)).not.toContain(name);
+        yield* hub.companyLevel("read_write");
+        const before = JSON.stringify((yield* company.read).result);
+        expect(before).toContain(name);
+        expect(before).toContain("pick another task");
+        fake.setSkills([], [name, "write-a-hand-off", "take-a-task"]);
+        const withdrawn = JSON.stringify((yield* company.read).result);
+        expect(withdrawn).not.toContain(name);
+        expect(withdrawn).not.toContain("pick another task");
+        expect(withdrawn).not.toContain("Read take-a-task");
+        expect(withdrawn).toContain("Call banneret_lease_take and change nothing");
         expect(yield* company.resources).not.toContain("skill://write-a-hand-off/");
         expect(yield* company.resources).not.toContain(uri);
         expect((yield* company.readSkill(name)).error).toBeDefined();
@@ -4901,6 +4908,7 @@ describe("agent toolkit listing", () => {
         expect(yield* company.resources).toEqual([JOIN_URI]);
         unavailable = false;
         fake.setSkills([], []);
+        expect(JSON.stringify((yield* company.read).result)).toContain("pick another task");
         expect(yield* company.resources).toContain(uri);
         expect((yield* company.readSkill(name)).result?.contents).toBeDefined();
       }),

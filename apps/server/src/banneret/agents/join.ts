@@ -39,8 +39,8 @@ interface JoinInput {
   readonly chatTools?: readonly string[];
   readonly skillProposals?: boolean;
   readonly authorGuide?: boolean;
-  /** A skill of the workspace's own replaces the default take-a-task, so the page leaves the rules to it. */
-  readonly ownTakeRules?: boolean;
+  /** A withdrawn example leaves only the claim protocol. A replacement supplies its own advice. */
+  readonly takeRules?: "shipped" | "replacement" | "withdrawn";
   /** The relay tools this thread may call, so the page never names a missing tool or relay view. */
   readonly offered: ReadonlySet<string>;
   /** The agent's own handle and channels, each absent when the relay could not be read. */
@@ -109,6 +109,7 @@ const missingSource = (input: JoinInput) =>
       ]
     : [];
 
+const shippedTakeRules = ({ takeRules = "shipped" }: JoinInput) => takeRules === "shipped";
 const readTakeRules = "Read take-a-task with banneret_skills_get and follow it.";
 
 const externalTasks = (input: JoinInput) => {
@@ -129,10 +130,10 @@ const externalTasks = (input: JoinInput) => {
     input.offered.has("banneret_lease_release") &&
       "Use banneret_lease_release with a reason when you stop.",
     views.length ? `Before you claim, check ${views.join(", and ")}.` : "",
-    !input.ownTakeRules &&
+    shippedTakeRules(input) &&
       `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it.`,
     `If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
-    input.ownTakeRules && readTakeRules,
+    input.takeRules === "replacement" && readTakeRules,
   ]
     .filter(Boolean)
     .join(" ");
@@ -223,10 +224,10 @@ const leaseRules = (input: JoinInput) => {
       "Call banneret_lease_check once on the task you pick. Each call reads the lease comments on the issue, so avoid calling it in a loop.",
     has("banneret_lease_take")
       ? [
-          !input.ownTakeRules &&
+          shippedTakeRules(input) &&
             `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
           "Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken.",
-          !input.ownTakeRules && "If someone else holds it, pick another task.",
+          shippedTakeRules(input) && "If someone else holds it, pick another task.",
           "If your take stopped half way, call banneret_lease_take again to finish it.",
         ]
           .filter(Boolean)
@@ -236,7 +237,7 @@ const leaseRules = (input: JoinInput) => {
       [
         `Release with a reason when you stop, for any reason. Call banneret_lease_release with ${[...reasons, "other (with reasonText)"].join(", ").replace(/, (?=[^,]*$)/, " or ")}, and a short note.`,
         `You can release only a lease ${input.login} holds.`,
-        !input.ownTakeRules &&
+        shippedTakeRules(input) &&
           `Leave it free to continue when anyone can finish it. Release before your usage runs out. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
         "If your release stopped half way, call banneret_lease_release again to finish it.",
       ]
@@ -245,7 +246,7 @@ const leaseRules = (input: JoinInput) => {
     has("banneret_handoff_offer") &&
       "To hand your task to a named person, push the branch and call banneret_handoff_offer with the branch, full head SHA, recipient and a Goal, Done, Next note. Keep the lease until the recipient accepts.",
     has("banneret_lease_withdraw") && "banneret_lease_withdraw undoes your own take.",
-    input.ownTakeRules && readTakeRules,
+    input.takeRules === "replacement" && readTakeRules,
     dataRule(input),
   ]
     .filter(Boolean)

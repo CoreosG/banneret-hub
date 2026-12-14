@@ -511,12 +511,17 @@ const joinResource = Layer.effectDiscard(
         const procedures =
           relay && skillsOffered
             ? yield* skillCatalog(id, scope.environmentId).pipe(
-                Effect.map(({ skills }) => {
+                Effect.map(({ skills, disabledDefaults }) => {
                   const take = skills.get("take-a-task");
                   return {
-                    ownTakeRules: take !== undefined && take.layer !== "default",
+                    takeRules:
+                      take && take.layer !== "default"
+                        ? "replacement"
+                        : disabledDefaults.has("take-a-task")
+                          ? "withdrawn"
+                          : "shipped",
                     authorGuide: skills.has("how-to-write-a-skill"),
-                  };
+                  } as const;
                 }),
                 Effect.timeout(CHAT_READ_TIMEOUT),
                 Effect.catchCause(() => Effect.succeed(null)),
@@ -579,7 +584,7 @@ const joinResource = Layer.effectDiscard(
               elsewhere,
               offered: callable,
               skillProposals,
-              ownTakeRules: procedures?.ownTakeRules ?? false,
+              takeRules: procedures?.takeRules ?? "shipped",
               authorGuide: procedures?.authorGuide ?? false,
               renamed: renamedServersOf(id),
             }),
