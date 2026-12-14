@@ -374,6 +374,7 @@ export function projectOrchestratorRow(
   projectId: string,
   all: ReadonlyArray<Shell>,
   lastReportAt: string | null,
+  place: (environmentId: string, threadId: string) => ThreadPlace,
 ): ProjectOrchestratorRow {
   const under = all.filter(
     (other) =>
@@ -381,7 +382,8 @@ export function projectOrchestratorRow(
       other.lineage.parentThreadId === shell.id &&
       !other.archivedAt &&
       !other.deletedAt &&
-      workStatus(other) !== "finished",
+      workStatus(other) !== "finished" &&
+      place(other.environmentId, other.id) !== "other",
   );
   const own = workStatus(shell);
   return {

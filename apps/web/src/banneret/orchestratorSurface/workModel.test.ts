@@ -319,6 +319,7 @@ describe("projectOrchestratorRow", () => {
       "p1",
       [project, under("x", "running"), under("y", "waiting"), under("z", "completed")],
       "2026-12-06T11:54:00.000Z",
+      () => "here",
     );
     expect([row.status, row.agents, row.lastReportAt]).toEqual([
       "working",
@@ -326,8 +327,18 @@ describe("projectOrchestratorRow", () => {
       "2026-12-06T11:54:00.000Z",
     ]);
   });
+  it("keeps an offline child but ignores work running in another workspace", () => {
+    const row = projectOrchestratorRow(
+      project,
+      "p1",
+      [under("offline", "waiting"), under("moved", "running")],
+      null,
+      (_environment, id) => (id === "moved" ? "other" : "absent"),
+    );
+    expect([row.status, row.agents]).toEqual(["quiet", 1]);
+  });
   it("is quiet with nothing running and no report yet", () => {
-    const row = projectOrchestratorRow(project, "p1", [project], null);
+    const row = projectOrchestratorRow(project, "p1", [project], null, () => "here");
     expect([row.status, row.agents, row.lastReportAt]).toEqual(["quiet", 0, null]);
   });
 });

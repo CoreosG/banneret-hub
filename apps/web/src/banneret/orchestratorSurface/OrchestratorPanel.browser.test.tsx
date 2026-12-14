@@ -12,6 +12,9 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { ThreadId } from "@t3tools/contracts";
+import { relayKey } from "../enrolmentStore";
+import { useOrchestrators } from "../orchestratorStore";
 import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { NeedsYouStrip } from "./NeedsYouStrip";
@@ -242,6 +245,46 @@ it("keeps the stopped audit from Default out of company work and its stuck count
   await expect.element(screen.getByText("Thread here")).toBeVisible();
   await expect.element(screen.getByText("Thread audit")).not.toBeInTheDocument();
   await expect.element(screen.getByText(/1 stuck/)).not.toBeInTheDocument();
+});
+
+it("excludes a moved project lead and children working in another workspace", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const previous = useOrchestrators.getState();
+  using _restore = { [Symbol.dispose]: () => useOrchestrators.setState(previous) };
+  useOrchestrators.setState({
+    byRelay: {
+      [relayKey({ environmentId: thread.environmentId, relayOrigin: "https://relay.test" })]: {
+        main: thread.threadId,
+        projects: { local: ThreadId.make("local"), former: ThreadId.make("former") },
+      },
+    },
+  });
+  places.set("former", "other");
+  places.set("moved", "other");
+  setUp({
+    shells: [
+      shell("local", { title: "Release lead" }),
+      shell("former", { title: "Old project lead" }),
+      shell("moved", {
+        runtime: { status: "running" },
+        lineage: { parentThreadId: "local", relationshipToParent: "subagent" },
+      }),
+    ],
+  });
+  const r = router();
+  await using screen = await mount(r);
+  await expect.element(screen.getByText("Release lead")).toBeVisible();
+
+  expect(screen.getByTestId("project-orchestrator-row").elements()).toHaveLength(1);
+  await expect.element(screen.getByText("0 working · 1 quiet")).toBeVisible();
+  await expect.element(screen.getByText(/0 agents · no report yet/)).toBeVisible();
+  places.set("local", "other");
+  await screen.getByText("Release lead").click();
+  expect(r.state.location.pathname).toBe("/");
+  places.set("local", "here");
+  await screen.getByText("Release lead").click();
+  await expect.poll(() => r.state.location.pathname).toBe("/desk/local");
 });
 
 it("lists agents and chats with status words, stuck first, and project orchestrators with their own icon", async () => {

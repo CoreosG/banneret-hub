@@ -155,6 +155,8 @@ export function useWork(
             if (
               !shell ||
               shell.archivedAt ||
+              shell.deletedAt ||
+              knows.thread(shell.environmentId, shell.id) === "other" ||
               shell.settledAt ||
               shell.settledOverride === "settled"
             )
@@ -164,7 +166,7 @@ export function useWork(
               .map((item) => item.updatedAt)
               .sort()
               .at(-1);
-            return [projectOrchestratorRow(shell, projectId, shells, last ?? null)];
+            return [projectOrchestratorRow(shell, projectId, shells, last ?? null, knows.thread)];
           });
   return {
     needs,
