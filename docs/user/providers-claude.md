@@ -39,6 +39,10 @@ login or Claude home. A conflicting model choice, an unverified login or an exha
 holds the work. Refresh the provider in **Settings → Providers**, check the workspace selection and
 retry once the cause is resolved. If a submission may already have reached Claude, check its result first.
 
+When the composer holds a message, your draft stays. If no account is chosen, open the workspace's
+Claude settings from the notice, choose one, then press **Send**. If you picked an instance other than
+the workspace's, select the one the notice names and send in the same thread.
+
 The workspace selector needs a verifiable subscription identity. An API key or custom endpoint
 alone cannot establish one. Agent setup sync still uses its configured setup location. Choosing an
 account does not copy setup files or install company content in another Claude home.

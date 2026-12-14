@@ -21,7 +21,10 @@ export interface Request {
   readonly previousId?: string | undefined;
   readonly remember?: boolean;
 }
-export type Result = { readonly id: string; readonly workspace?: string } | { readonly hold: Hold };
+export type Result =
+  | { readonly id: string; readonly workspace?: string }
+  /** `workspace` is where this machine placed the held work, when it could tell. */
+  | { readonly hold: Hold; readonly workspace?: string };
 export type StopCheck = (
   project: string,
   instance: string,

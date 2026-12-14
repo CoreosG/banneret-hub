@@ -1,4 +1,4 @@
-import { useWorkspaceClaude } from "../../banneret/useWorkspaceClaude";
+import { claudeHoldText, useWorkspaceClaude } from "../../banneret/useWorkspaceClaude";
 import {
   type DraftId,
   deriveEffectiveComposerModelState,
@@ -92,6 +92,7 @@ export function useComposerProviderModel(
         ? threadModelSelection?.model
         : undefined,
     checkedAt: candidate?.checkedAt,
+    previousId: typeof threadRef === "string" ? undefined : threadModelSelection?.instanceId,
   });
   const selection =
     implicit && claude?.instanceId && claude.instanceId !== requested
@@ -127,7 +128,8 @@ export function useComposerProviderModel(
   });
   return {
     providerInstanceEntries,
-    claudeHold: claude?.hold,
+    claudeHold: claudeHoldText(claude, providerInstanceEntries),
+    claudePreview: claude,
     ...selection,
     selectedInstanceId,
     selectedProvider,

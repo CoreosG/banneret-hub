@@ -91,7 +91,12 @@ function readActive(): ActiveWorkspaceId {
 
 export type WorkspaceDialogState =
   | { readonly kind: "create" }
-  | { readonly kind: "manage"; readonly workspaceId: string | null }
+  | {
+      readonly kind: "manage";
+      readonly workspaceId: string | null;
+      /** Opens the Claude section for a send held on this machine. */
+      readonly claudeOn?: EnvironmentId;
+    }
   /** The Enterprise setup wizard, optionally for a relay already known (Join again). */
   | {
       readonly kind: "enterprise";

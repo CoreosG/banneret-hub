@@ -162,7 +162,10 @@ function WorkspaceEditor(props: {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const managing = props.dialog.kind === "manage";
-  const [section, setSection] = useState<"General" | "Plugins" | "Claude">("General");
+  const heldOn = props.dialog.kind === "manage" ? props.dialog.claudeOn : undefined;
+  const [section, setSection] = useState<"General" | "Plugins" | "Claude">(
+    heldOn ? "Claude" : "General",
+  );
   const missing = managing && selectedId !== null && !editing;
   const dirty =
     editing !== null &&
@@ -303,7 +306,7 @@ function WorkspaceEditor(props: {
               This workspace is unavailable. Choose another workspace or check your connection.
             </p>
           ) : section === "Claude" ? (
-            <WorkspaceAccount workspaceId={editing?.id ?? defaultTarget} />
+            <WorkspaceAccount workspaceId={editing?.id ?? defaultTarget} heldOn={heldOn} />
           ) : section === "Plugins" ? (
             editing?.relay ? (
               primary ? (
@@ -406,7 +409,11 @@ function dialogBody(dialog: Exclude<WorkspaceDialogState, null>, close: () => vo
     case "manage":
       return (
         <WorkspaceEditor
-          key={dialog.kind === "manage" ? `manage:${dialog.workspaceId}` : "create"}
+          key={
+            dialog.kind === "manage"
+              ? `manage:${dialog.workspaceId}:${dialog.claudeOn ?? ""}`
+              : "create"
+          }
           dialog={dialog}
           onClose={close}
         />

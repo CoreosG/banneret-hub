@@ -256,6 +256,8 @@ export const make = Effect.fn("WorkspaceAccounts.make")(function* ({
         (request.transferred && request.requiredWorkspace !== (scope.workspace ?? "personal"))
       )
         return hold("workspace_unknown");
+      const workspace = scope.workspace ?? "personal";
+      const held = (reason: Hold): Result => ({ hold: reason, workspace });
       const now = yield* Clock.currentTimeMillis;
       const providers = all.filter(isClaude);
       const catalog = providers.map((p) => verifiedProfile(p, now));
@@ -266,7 +268,7 @@ export const make = Effect.fn("WorkspaceAccounts.make")(function* ({
         : undefined;
       const previous = (historyKey ? state.history[historyKey] : undefined) ?? source;
       if (previous && (!previous.profile || !sameScope(scope, previous.scope)))
-        return hold("selection_conflict");
+        return held("selection_conflict");
       const decision = resolveWorkspaceProvider(
         { scope, catalog, bindings: state.bindings },
         {
@@ -276,7 +278,7 @@ export const make = Effect.fn("WorkspaceAccounts.make")(function* ({
           ...(previous?.profile && { history: previous.profile }),
         },
       );
-      if ("hold" in decision) return decision;
+      if ("hold" in decision) return held(decision.hold);
       const index = providers.findIndex((p) => p.instanceId === decision.id);
       const provider = providers[index],
         profile = catalog[index];
@@ -289,21 +291,20 @@ export const make = Effect.fn("WorkspaceAccounts.make")(function* ({
           provider.instanceId,
         )
       )
-        return hold("account_unavailable");
+        return held("account_unavailable");
       if (
         request.previousId &&
         request.previousId !== decision.id &&
         providers.some((p) => p.instanceId === request.previousId)
       )
-        return hold("selection_conflict");
-      const workspace = scope.workspace ?? "personal";
+        return held("selection_conflict");
       if (request.model) {
         if (
           !provider.models.some(
             (m) => m.slug === request.model || m.aliases?.includes(request.model!),
           )
         )
-          return hold("account_unavailable");
+          return held("account_unavailable");
         if (
           providers.some((other, index) => {
             const alias = catalog[index];
@@ -315,7 +316,7 @@ export const make = Effect.fn("WorkspaceAccounts.make")(function* ({
           }) ||
           (stops && (yield* stops(request.projectId!, decision.id, request.model, workspace)))
         )
-          return hold("usage_held");
+          return held("usage_held");
       }
       if (request.remember && historyKey && !state.history[historyKey])
         yield* save({ ...state, history: { ...state.history, [historyKey]: { scope, profile } } });

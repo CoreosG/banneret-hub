@@ -5,6 +5,7 @@ import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferenc
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import * as loadingSend from "../../banneret/useHeldProviderSend";
+import { ClaudeHoldNotice } from "../../banneret/ClaudeHoldNotice";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
@@ -1158,6 +1159,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     composerProviderState,
     claudeHold,
+    claudePreview,
   } = useComposerProviderModel({
     environmentId,
     providerStatuses,
@@ -3165,9 +3167,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       {claudeHold && (
-        <p role="status" className="px-2 text-xs text-muted-foreground">
-          {claudeHold}
-        </p>
+        <ClaudeHoldNotice
+          environmentId={environmentId}
+          text={claudeHold}
+          code={claudePreview?.code}
+          workspace={claudePreview?.workspace}
+        />
       )}
       <ComposerControlsBar
         environmentId={environmentId}
