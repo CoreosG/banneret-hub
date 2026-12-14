@@ -254,7 +254,9 @@ function wrapCommandForCompletion(
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
     case "powershell":
-      return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__t3c = $LASTEXITCODE } elseif ($?) { $__t3c = 0 } else { $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
+      // A script block can succeed even when its last cmdlet failed. Read $? inside it,
+      // before another statement resets it. A missing command can skip that check entirely.
+      return `$global:LASTEXITCODE = $null; try { & {\r${body}\rif (-not $? -and -not $LASTEXITCODE) { $global:LASTEXITCODE = 1 }\r} } catch { $global:LASTEXITCODE = 1; Write-Error -ErrorRecord $_ -ErrorAction Continue }; Write-Host "${sentinel}$([int]$LASTEXITCODE)"`;
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
