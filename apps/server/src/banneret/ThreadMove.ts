@@ -31,7 +31,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  threadHasUnfinishedWork,
+} from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -48,6 +51,7 @@ import { SensitiveCallApproval, sensitiveApprovalRequired } from "./sensitiveAct
 import { loadScopes } from "./OrchestratorScope.ts";
 import { linkedMoveRolesChanged } from "./linkedRoleApproval.ts";
 
+const isDispatchError = Schema.is(OrchestratorDispatchError);
 const refuse = (message: string) => new BanneretThreadMoveError({ message });
 
 /** The text a person should read for a failed command. */
@@ -802,7 +806,15 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
     })
     .pipe(
       withScratchWorkspace(target.scratch ? (owner ?? "personal") : null),
-      Effect.mapError(failed("Could not copy the thread.")),
+      Effect.mapError((error) =>
+        isDispatchError(error) &&
+        error.commandType === "thread.fork" &&
+        error.cause === "No stable source run was found for fork source latest_stable."
+          ? refuse(
+              "This thread has no completed turn saved for copying. Send a message here, wait for the reply to finish, then try Copy here again.",
+            )
+          : failed("Could not copy the thread.")(error),
+      ),
     );
   const created = yield* readThread(copyId);
   yield* relocate(created, target, "start").pipe(
