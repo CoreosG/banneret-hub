@@ -183,34 +183,26 @@ export const searchLayers = Effect.fn("BanneretMemory.searchLayers")(function* (
   query: string,
   scope: ModelNoteScope,
 ) {
-  const found = yield* acrossNoteLayers(access, (store) => store.search(query, scope));
-  const [shared, own] = [
-    found.find((f) => f.layer === "workspace"),
-    found.find((f) => f.layer === "personal"),
-  ];
-  const chosen = new Map<string, string | undefined>();
-  if (shared && own)
-    for (const note of shared.value)
-      chosen.set(String(note.key), yield* access.open((s) => s.layerWinner(String(note.key))));
-  const personalWins = (key: string) =>
-    chosen.has(key) &&
-    resolveClash(["workspace", "personal"], chosen.get(key) as MemoryBox | undefined) ===
-      "personal";
-  const kept = new Set<string>();
-  return [
-    ...(shared?.value ?? []).map((n) => ({ n, layer: "workspace" })),
-    ...(own?.value ?? []).map((n) => ({ n, layer: "personal" })),
-  ]
-    .filter(({ n, layer }) => {
-      const key = String(n.key);
-      const twice = chosen.has(key);
-      if (twice && (layer === "personal") !== personalWins(key)) return false;
-      if (kept.has(key)) return false;
-      kept.add(key);
-      return true;
-    })
-    .map(({ n }) => n)
-    .slice(0, 20);
+  // A phrase may occur only in the losing copy. Resolve keys before matching or limiting hits.
+  const skip = { workspace: new Set<string>(), personal: new Set<string>() };
+  if (access.notes && access.personal) {
+    const own = new Set(yield* access.openPersonal((store) => store.searchableKeys()));
+    if (own.size)
+      yield* access.open((store) => {
+        for (const key of store.searchableKeys()) {
+          if (!own.has(key)) continue;
+          const winner = resolveClash(
+            ["workspace", "personal"],
+            store.layerWinner(key) as MemoryBox | undefined,
+          );
+          skip[winner === "personal" ? "workspace" : "personal"].add(key);
+        }
+      });
+  }
+  const found = yield* acrossNoteLayers(access, (store, layer) =>
+    store.search(query, scope, skip[layer]),
+  );
+  return found.flatMap(({ value }) => value).slice(0, 20);
 });
 
 const boxName: Record<MemoryBox, string> = {
