@@ -9,6 +9,7 @@ export function memoryLaunchSwitch(driver: string) {
 }
 
 export type LaunchMode = "layered" | "unconfirmed" | "unavailable";
+export type CodexInstructions = { sources?: readonly string[]; bytes?: number };
 type Choice = "layered" | "banneret_only" | { unavailable: string };
 type Target = {
   threadId: ThreadId;
@@ -24,6 +25,7 @@ const launches = new Map<
   string,
   {
     sessionId: ProviderSessionId;
+    instructions?: CodexInstructions;
     mode: LaunchMode;
     reason: string | null;
     learnedDisabled?: boolean;
@@ -48,6 +50,15 @@ export const installMemoryMode = (choose: Resolve) =>
 export const observedMemoryMode = (thread: ThreadId, instance: ProviderInstanceId) =>
   launches.get(key(thread, instance));
 
+export function sessionInstructions(
+  thread: ThreadId,
+  instance: ProviderInstanceId,
+  session: ProviderSessionId | null,
+) {
+  const receipt = observedMemoryMode(thread, instance);
+  return receipt?.sessionId === session ? receipt?.instructions : undefined;
+}
+
 export function allowsLearnedRules(
   thread: ThreadId,
   instance: ProviderInstanceId,
@@ -66,24 +77,26 @@ export const plan = Effect.fn("MemoryMode.launch")(function* (
   target: Target,
   checkDisabled?: Effect.Effect<boolean>,
 ) {
-  if (!resolve) return { switches: undefined, record: Effect.void };
+  if (!resolve) return { switches: undefined, record: () => Effect.void };
   const choice = yield* resolve(target);
   const switches = choice === "banneret_only" ? memoryLaunchSwitch(target.driver) : undefined;
   const mode = switches ? "unconfirmed" : choice === "layered" ? "layered" : "unavailable";
   const learnedDisabled =
     mode === "layered" && (checkDisabled ? yield* checkDisabled : target.learnedDisabled);
   // A launch receipt records the override, not the provider's effective settings.
-  const record = Effect.sync(() => {
-    const id = key(target.threadId, target.instanceId);
-    launches.delete(id);
-    launches.set(id, {
-      sessionId: target.sessionId,
-      ...(learnedDisabled ? { learnedDisabled: true } : {}),
-      mode,
-      reason: typeof choice === "object" ? choice.unavailable : null,
+  const record = (instructions?: CodexInstructions) =>
+    Effect.sync(() => {
+      const id = key(target.threadId, target.instanceId);
+      launches.delete(id);
+      launches.set(id, {
+        sessionId: target.sessionId,
+        ...(instructions ? { instructions } : {}),
+        ...(learnedDisabled ? { learnedDisabled: true } : {}),
+        mode,
+        reason: typeof choice === "object" ? choice.unavailable : null,
+      });
+      if (launches.size > 4096) launches.delete(launches.keys().next().value!);
     });
-    if (launches.size > 4096) launches.delete(launches.keys().next().value!);
-  });
   return { switches, record };
 });
 
@@ -103,7 +116,7 @@ export const claudeMemoryLaunch = Effect.fn("MemoryMode.claude")(function* (
     checkDisabled,
   );
   return {
-    record,
+    record: record(),
     options: <T extends { env?: NodeJS.ProcessEnv; settings?: unknown }>(options: T): T => {
       if (!switches) return options;
       const settings = options.settings;

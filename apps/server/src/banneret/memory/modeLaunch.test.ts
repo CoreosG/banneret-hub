@@ -9,6 +9,7 @@ import {
   allowsLearnedRules,
   memoryLaunchSwitch,
   observedMemoryMode,
+  sessionInstructions,
 } from "./modeLaunch.ts";
 
 const thread = ThreadId.make("builder");
@@ -194,5 +195,29 @@ it.effect("keeps notes when a layered Claude launch has learned memory off", () 
       expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
       expect(allowsLearnedRules(thread, instance, session)).toBe(!disabled);
     }
+  }),
+);
+
+it.effect("records only the active Codex session's sources and byte limit after launch", () =>
+  Effect.gen(function* () {
+    yield* installMemoryMode(() => Effect.succeed("layered"));
+    const read = () =>
+      Effect.succeed({ thread: { id: "n" }, instructionSources: ["/project/AGENTS.md"] });
+    const memory = codexMemoryRequests(
+      { request: read, raw: { request: read } } as unknown as CodexAppServerClient["Service"],
+      { providerSessionId: session },
+      instance,
+    );
+    const settings = codexMemorySettings({ project_doc_max_bytes: 60 });
+    yield* memory.start(thread, {}, settings);
+    expect(sessionInstructions(thread, instance, session)).toEqual({
+      bytes: 60,
+      sources: ["/project/AGENTS.md"],
+    });
+    expect(sessionInstructions(thread, instance, ProviderSessionId.make("old"))).toBeUndefined();
+    yield* memory.fork(thread, { threadId: "old", config: { project_doc_max_bytes: 0 } }, settings);
+    expect(sessionInstructions(thread, instance, session)?.bytes).toBe(0);
+    yield* memory.resume("another", { memoryThread: thread }, undefined, settings);
+    expect(sessionInstructions(thread, instance, session)?.bytes).toBe(60);
   }),
 );

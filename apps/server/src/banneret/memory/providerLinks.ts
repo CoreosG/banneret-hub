@@ -23,7 +23,7 @@ import { memoryAccess } from "./access.ts";
 import { safeMemoryPayload, type MemoryScan } from "./files.ts";
 import type { NoteLink } from "./fileLinkState.ts";
 import { nearTexts } from "./memoryModels.ts";
-import { allowsLearnedRules } from "./modeLaunch.ts";
+import { allowsLearnedRules, sessionInstructions } from "./modeLaunch.ts";
 import { readMemoryMode } from "./modeStore.ts";
 import {
   digestOf,
@@ -293,12 +293,11 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
       ),
     { concurrency: 8 },
   );
-  // A Codex summary on disk can still be imported even when the session does not use it.
+  // A learned file on disk can still be imported even when this session does not use it.
   const mine = providerThreads.filter((provider) => provider.providerInstanceId === own);
   const session = mine.find(({ id }) => id === thread.activeProviderThreadId) ?? mine.at(-1);
-  const codexLearned = !!(
+  const usesLearned = !!(
     own &&
-    ownDriver === "codex" &&
     session &&
     allowsLearnedRules(input.threadId, own, session.providerSessionId)
   );
@@ -309,7 +308,10 @@ const run = Effect.fn("BanneretMemory.providerFiles")(function* (
         driver,
         await loadedFiles(
           files.filter((file) => file.driver === driver),
-          mode === "layered" && (driver !== "codex" || codexLearned),
+          !other && mode === "layered" && driver === ownDriver && usesLearned,
+          !other && driver === ownDriver && own && session
+            ? sessionInstructions(input.threadId, own, session.providerSessionId)
+            : undefined,
         ),
       );
     return byDriver;
