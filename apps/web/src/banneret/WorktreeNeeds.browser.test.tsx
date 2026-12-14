@@ -16,6 +16,7 @@ import { MachinesPanel } from "./MachinesDialog";
 import { NeedsPage } from "./NeedsPage";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
+  type AtViewport,
   expectClickable,
   expectNoOverlap,
   expectReadableLines,
@@ -44,9 +45,11 @@ const ITEM: KeptWorktree = {
   idleDays: 12,
   fingerprint: "f1",
 };
-const PATCH = "/home/ada/.banneret/archive/worktrees/t3-fix-the-upload-20261201T120000000Z.patch";
+const PATCH =
+  "/home/ada example/.banneret/archive/worktrees/t3-fix-the-upload-20261201T120000000Z.patch";
 
 it("keeps, archives, and deletes only after a confirmation", async () => {
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   const resolve = vi.fn().mockResolvedValue({ archivePath: PATCH, deletedBranch: "t3/fix" });
   await using screen = await render(
     <WorktreeNeedCard item={ITEM} machine="Ada laptop" resolve={resolve} />,
@@ -59,19 +62,17 @@ it("keeps, archives, and deletes only after a confirmation", async () => {
   expect(resolve).toHaveBeenCalledExactlyOnceWith("delete");
   await expect
     .element(screen.getByRole("status"))
-    .toHaveTextContent(
-      `Removed the worktree. Deleted the local branch t3/fix. The unsaved work is saved at ${PATCH}. Restore it with git am --keep-cr.`,
-    );
-  expect(screen.getByRole("button").elements()).toHaveLength(0);
+    .toHaveTextContent("Removed the worktree. Deleted the local branch t3/fix.");
+  await expect.element(screen.getByText(/new empty Git repository/)).toBeVisible();
+  await screen.getByRole("button", { name: "Copy patch path" }).click();
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(PATCH);
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(screen.getByRole("button").elements()).toHaveLength(1);
 });
 
 it.each([
   ["Keep", "keep", "Kept. You will be asked again if it changes."],
-  [
-    "Archive patch",
-    "archive",
-    `Removed the worktree. The unsaved work is saved at ${PATCH}. Restore it with git am --keep-cr.`,
-  ],
+  ["Archive patch", "archive", "Removed the worktree."],
 ] as const)("sends %s and says what happened", async (button, action, said) => {
   const resolve = vi.fn().mockResolvedValue({ archivePath: PATCH, deletedBranch: null });
   await using screen = await render(
@@ -80,6 +81,19 @@ it.each([
   await screen.getByRole("button", { name: button }).click();
   expect(resolve).toHaveBeenCalledExactlyOnceWith(action);
   await expect.element(screen.getByRole("status")).toHaveTextContent(said);
+});
+
+it("does not assume an unfamiliar patch starts from an empty repository", async () => {
+  await using screen = await render(
+    <WorktreeNeedCard
+      item={ITEM}
+      machine="Office"
+      resolve={async () => ({ archivePath: "/work/old.patch", deletedBranch: null })}
+    />,
+  );
+  await screen.getByRole("button", { name: "Archive patch" }).click();
+  await expect.element(screen.getByText(/Check which commit/)).toBeVisible();
+  await expect.element(screen.getByText(/new empty Git repository/)).not.toBeInTheDocument();
 });
 
 it("says before Archive patch that ignored files are not saved", async () => {
@@ -297,3 +311,36 @@ forEachViewport("the Machines dialog shows each machine's worktree disk", async 
   expectUnclipped(line.element(), "the disk line");
   await at.screenshot();
 });
+
+const receiptLayout = async (at: AtViewport) => {
+  using stack = new DisposableStack();
+  prepare(stack);
+  const archivePath =
+    "/home/ada/.banneret/archive/worktrees/fix-upload-retry-handling-for-large-files-20261201T120000000Z-on-abc123def456.patch";
+  stack.use(vi.spyOn(worktreeRpc, "needs")).mockResolvedValueOnce([ITEM]).mockResolvedValue([]);
+  stack
+    .use(vi.spyOn(worktreeRpc, "resolve"))
+    .mockResolvedValue({ archivePath, deletedBranch: null });
+  await using screen = await render(
+    <SidebarProvider>
+      <NeedsPage />
+    </SidebarProvider>,
+  );
+  const card = screen.getByRole("region", { name: `Worktree of ${ITEM.threadTitle}` });
+  await card.getByRole("button", { name: "Archive patch" }).click();
+  await expect.element(card.getByText("Saved patch on Ada laptop")).toBeVisible();
+  await expect.element(card.getByText("abc123def456")).toBeVisible();
+  await expect.element(card.getByText("git am --keep-cr")).toBeVisible();
+  await expect.element(card.getByText(ITEM.path)).not.toBeInTheDocument();
+  expectClickable(
+    card.getByRole("button", { name: "Copy patch path" }).element(),
+    "Copy patch path",
+  );
+  expectUnclipped(card.getByText(archivePath).element(), "patch path", "x");
+  expectUnclipped(card.element(), "receipt", "x");
+  await at.screenshot();
+};
+forEachViewport("Archived worktree receipt", receiptLayout);
+forEachViewport("Archived worktree receipt phone", receiptLayout, [
+  { width: 390, height: 844, id: "390x844", deviceScaleFactor: 1 },
+]);
