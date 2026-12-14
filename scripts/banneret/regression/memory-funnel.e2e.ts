@@ -28,7 +28,7 @@ const MEMORY_ON = NodePath.join(HUB_HOME, "userdata/banneret/use-banneret-memory
 test(
   "A chat proposes, the orchestrator forwards, the person confirms; a dropped proposal is restored",
   WEB,
-  async ({ app, t3 }) => {
+  async ({ app, t3, screen }) => {
     const origin = app.baseUrl ?? "";
     const folder = await t3.project("memory-funnel");
     await NodeFSP.writeFile(MEMORY_ON, "");
@@ -103,6 +103,11 @@ test(
                 }
                 return text;
               });
+            // Retries share a server. A failed attempt can leave a pending proposal in this workspace.
+            // Both the key and the rule must differ because equivalent rules are combined.
+            const suffix = `-${main.slice(-12)}`;
+            const lintKey = `run-lint${suffix}`;
+            const tabsKey = `tabs-only${suffix}`;
             const propose = (key: string, text: string) =>
               call(chat.threadId, "banneret_memory_propose", {
                 key,
@@ -112,42 +117,63 @@ test(
                 kind: "feedback",
                 box: "workspace",
               });
-            expect(yield* propose("run-lint", "Always run the linter before pushing.")).toContain(
-              "run-lint",
-            );
+            expect(yield* propose(lintKey, `Run lint in repo${suffix}.`)).toContain(lintKey);
             // Held by the orchestrator: the person's queue is still empty.
-            const queue = () => person["memory.list"]({ threadId: main, pendingOnly: true });
+            const queue = () =>
+              person["memory.list"]({ threadId: main, pendingOnly: true }).pipe(
+                Effect.map((notes) => notes.filter((note) => note.key.endsWith(suffix))),
+              );
             expect((yield* queue()).map((note) => note.key)).toEqual([]);
             const listed = yield* call(main, "banneret_memory_triage", { action: "list" });
-            expect(listed).toContain("run-lint");
+            expect(listed).toContain(lintKey);
             yield* call(main, "banneret_memory_triage", {
               action: "forward",
-              key: "run-lint",
+              key: lintKey,
               reason: "Seen in two chats.",
             });
             const waiting = yield* queue();
-            expect(waiting.map((note) => note.key)).toEqual(["run-lint"]);
+            expect(waiting.map((note) => note.key)).toEqual([lintKey]);
             // Only the person confirms it.
-            yield* person["memory.confirmProposals"]({
-              threadId: main,
-              notes: [{ key: "run-lint", version: waiting[0]!.version }],
+            yield* Effect.promise(async () => {
+              await t3.open({ threadId: main });
+              await screen.getByRole("button", "Open Orchestrator surface").tap();
+              const memory = screen.getByRole("tab", "Memory");
+              await expect(memory).toBeVisible({ timeout: 15000 });
+              await memory.tap();
+              const confirm = screen.getByRole("button", `Confirm ${lintKey}`);
+              await expect(confirm).toBeVisible();
+              await app.screenshot("proposal");
+              await confirm.tap();
+              await expect(confirm).toBeHidden();
             });
             expect((yield* queue()).map((note) => note.key)).toEqual([]);
 
+            const notes = yield* person["memory.list"]({ threadId: main, pendingOnly: false });
+            expect(notes.find((note) => note.key === lintKey)?.trust).toBe("confirmed");
+
             // A proposal the orchestrator drops waits in Dropped, and the person puts it back.
-            yield* propose("tabs-only", "Use tabs in every Makefile.");
+            yield* propose(tabsKey, `Indent rules${suffix}.mk with tabs.`);
             yield* call(main, "banneret_memory_triage", {
               action: "drop",
-              key: "tabs-only",
+              key: tabsKey,
               reason: "Only true for one repo.",
             });
             expect((yield* queue()).map((note) => note.key)).toEqual([]);
             const dropped = yield* person["memory.dropped"]({ threadId: main });
-            expect(dropped.map((entry) => [entry.key, entry.reason])).toEqual([
-              ["tabs-only", "Only true for one repo."],
-            ]);
-            yield* person["memory.restoreDropped"]({ threadId: main, key: "tabs-only" });
-            expect((yield* queue()).map((note) => note.key)).toEqual(["tabs-only"]);
+            expect(
+              dropped
+                .filter((entry) => entry.key.endsWith(suffix))
+                .map((entry) => [entry.key, entry.reason]),
+            ).toEqual([[tabsKey, "Only true for one repo."]]);
+            yield* Effect.promise(async () => {
+              const droppedList = screen.getByText(/Dropped by orchestrator/);
+              await expect(droppedList).toBeVisible({ timeout: 40000 });
+              await droppedList.tap();
+              await screen.getByRole("button", `Restore ${tabsKey}`).tap();
+              await expect(screen.getByRole("button", `Confirm ${tabsKey}`)).toBeVisible();
+              await app.screenshot("restored");
+            });
+            expect((yield* queue()).map((note) => note.key)).toEqual([tabsKey]);
           }),
         ),
       );
