@@ -736,6 +736,8 @@ describe("agent toolkit listing", () => {
   let relayTools: ReadonlyArray<RelayFeed.RelayMcpTool> | null = ALL_TOOLS;
   /** What the relay says Banneret does not own; null is a relay without `owners`. */
   let relayElsewhere: ElsewhereOwners | null = null;
+  /** Cards a test publishes in place of the default two, on the board and as tasks. */
+  let relayCards: ReadonlyArray<BanneretBoardCard> | null = null;
   let relayPermissions: ReadonlyArray<string> = [];
   /** The enrolled device chat calls go through; unset, the machine has none. */
   let relayDevice: Enrolment.RelayEnrolment | undefined;
@@ -809,7 +811,13 @@ describe("agent toolkit listing", () => {
     elsewhere: () => Effect.sync(() => relayElsewhere),
     events: (relayOrigin: string) => {
       asked.push(relayOrigin);
-      return Stream.make(boardState([card("t_free", "1"), card("t_mine", "2")]));
+      return Stream.make(boardState(relayCards ?? [card("t_free", "1"), card("t_mine", "2")]));
+    },
+    task: (relayOrigin: string, taskId: string) => {
+      const value = relayCards?.find((entry) => entry.task.id === taskId);
+      return value === undefined
+        ? RelayFeed.BanneretRelayFeed.defaultValue().task(relayOrigin, taskId)
+        : Effect.succeed({ joined: true, value, fetchedAt: "2026-11-26T10:00:00.000Z" });
     },
   });
 
@@ -1290,6 +1298,7 @@ describe("agent toolkit listing", () => {
       relayElsewhere = null;
       relayPermissions = [];
       relayDevice = undefined;
+      relayCards = null;
     }),
   );
 
@@ -5385,6 +5394,66 @@ describe("agent toolkit listing", () => {
         }).pipe(Effect.provide(local));
       }),
     ),
+  );
+
+  it.effect("names same-numbered pull requests for review by their own repository and head", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* resetRelay;
+        const head = "a".repeat(40);
+        const pr = (url: string, checks: string, headSha?: string) => ({
+          number: 7,
+          url,
+          state: "open",
+          checks: { state: checks },
+          ...(headSha === undefined ? {} : { headSha }),
+        });
+        const app = "https://github.com/example-org/example-app/pull/7";
+        const api = "https://github.com/example-org/example-api/pull/7";
+        const custom = "https://git.example.org:8443/example-org/example-api/pull/7";
+        const prs = [
+          pr(app, "passing", head),
+          pr(api, "failing", "B".repeat(40)),
+          pr(custom, "pending", head),
+          // No full head, a URL no code host reads, one naming another number, and a tracker a
+          // review ask cannot name.
+          pr(app, "pending"),
+          pr(app, "pending", "abc1234"),
+          pr(app, "pending", "c".repeat(64)),
+          pr("https://example.test/example-org/example-app/changes/7", "pending", head),
+          pr("https://github.com/example-org/example-app/pull/8", "pending", head),
+          pr("https://dev.azure.com/example-org/app/_git/app/pullrequest/7", "pending", head),
+        ];
+        relayCards = [card("t_free", "1", { prs })];
+        yield* serveAgents({});
+        const company = yield* (yield* mcpSessions)("company");
+        const listed = (url: string, checks: string) => ({ number: 7, url, state: "open", checks });
+        const named = (repo: string, headSha: string) => ({
+          tracker: "github",
+          host: "github.com",
+          repo,
+          number: 7,
+          headSha,
+        });
+        const expected = [
+          { ...listed(app, "passing"), review: named("example-org/example-app", head) },
+          { ...listed(api, "failing"), review: named("example-org/example-api", "b".repeat(40)) },
+          {
+            ...listed(custom, "pending"),
+            review: { ...named("example-org/example-api", head), host: "git.example.org:8443" },
+          },
+          ...prs.slice(3).map(({ url }) => listed(url, "pending")),
+        ];
+        const board = (yield* company.call("banneret_board", {})).result!.structuredContent as {
+          cards: Array<{ prs: unknown }>;
+        };
+        expect(board.cards[0]!.prs).toStrictEqual(expected);
+        const read = (yield* company.call("banneret_task", { taskId: "t_free" })).result!
+          .structuredContent as { task: { id: string; repo: string; prs: unknown } };
+        expect(read.task).toMatchObject({ id: "t_free", repo: "example-org/example-app" });
+        expect(read.task.prs).toStrictEqual(expected);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect(

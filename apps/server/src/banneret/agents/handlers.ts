@@ -100,7 +100,8 @@ import { ProjectService } from "../../project/ProjectService.ts";
 import { handoffNote } from "../chat/handoffNote.ts";
 import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
-import { AgentToolkit } from "./tools.ts";
+import { AgentToolkit, NamedAskPr } from "./tools.ts";
+import { sourceControlDefinitions } from "../../sourceControl/sourceControlDefinitions.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { moveHandler, orchestratorHandler, reason, usageSwitchHandler } from "./threadHandlers.ts";
 import { openItemHandler } from "./openItemHandler.ts";
@@ -167,6 +168,25 @@ const agentLabel = (provider: string, threadId: string): string => {
   return label.slice(0, 64);
 };
 
+// Review checkout takes only a full 40-character head, in the lower case the relay keeps.
+const REVIEW_HEAD = /^[0-9a-f]{40}$/i;
+const isNamedAskPr = Schema.is(NamedAskPr);
+
+/** The pull request as `banneret_agent_ask` names it, only when its own URL and head say so. */
+const reviewOf = ({ url, number, headSha }: BanneretBoardCard["prs"][number]) => {
+  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
+  if (parsed?.link.number !== number || headSha === undefined || !REVIEW_HEAD.test(headSha))
+    return undefined;
+  const review = {
+    tracker: String(parsed.definition.kind),
+    host: new URL(url).host.toLowerCase(),
+    repo: parsed.link.repository,
+    number,
+    headSha: headSha.toLowerCase(),
+  };
+  return isNamedAskPr(review) ? review : undefined;
+};
+
 const cardView = (card: BanneretBoardCard) => ({
   id: card.task.id,
   title: card.task.title,
@@ -193,12 +213,16 @@ const cardView = (card: BanneretBoardCard) => ({
           ...(card.lastRelease.note === undefined ? {} : { note: card.lastRelease.note }),
         },
       }),
-  prs: card.prs.map((pr) => ({
-    number: pr.number,
-    url: pr.url,
-    state: pr.state,
-    ...(pr.checks === undefined ? {} : { checks: pr.checks.state }),
-  })),
+  prs: card.prs.map((pr) => {
+    const review = reviewOf(pr);
+    return {
+      number: pr.number,
+      url: pr.url,
+      state: pr.state,
+      ...(pr.checks === undefined ? {} : { checks: pr.checks.state }),
+      ...(review === undefined ? {} : { review }),
+    };
+  }),
   restsOn: card.restsOn,
 });
 
