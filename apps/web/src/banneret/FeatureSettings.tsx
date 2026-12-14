@@ -255,7 +255,8 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         <div className="rounded-lg border px-3 py-3 text-sm">
           <p>{safeguardsLine}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Set by a workspace admin for your role. Your Personal workspace is not affected.
+            Your workspace admin sets these for your role. They don’t apply to{" "}
+            {DEFAULT_WORKSPACE_LABEL}.
           </p>
         </div>
       )}

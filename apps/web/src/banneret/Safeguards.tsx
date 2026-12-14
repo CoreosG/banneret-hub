@@ -2,6 +2,7 @@
 // role (docs/hub/map/roles-and-permissions.md#safeguards). Every change saves at once, and the screen
 // shows only what the relay holds.
 import {
+  DEFAULT_WORKSPACE_LABEL,
   AuthEnvironmentMaintainScope,
   RolesResponse,
   maxSafeguardTools,
@@ -142,8 +143,8 @@ function Safeguards({ enterprise }: { enterprise: EnterpriseFeed }) {
         <span className="text-xs text-muted-foreground">Only workspace admins see this.</span>
       </header>
       <p className="max-w-prose text-muted-foreground">
-        Extra checks for this company workspace, set per role. Everything runs as usual until you
-        change it. Personal and Solo workspaces are never affected.
+        Choose extra checks for each role in this company workspace. Changes save automatically.
+        They don’t apply to {DEFAULT_WORKSPACE_LABEL} or Solo workspaces.
       </p>
       {!roles ? (
         !list.error && <p className="text-muted-foreground">Loading roles…</p>
@@ -237,7 +238,7 @@ function RolePane({
           <Approvals safeguards={safeguards} servers={servers} busy={busy} save={save} />
           <Toggle
             title="Device confirmation"
-            description="A new phone, browser or linked machine is confirmed once, with a six-digit code, before it can approve cards or change sensitive settings for this workspace. It can still read threads. Personal and Solo use never asks."
+            description="Members confirm each new phone, browser or linked machine before opening company threads, approving cards or changing sensitive settings."
             checked={safeguards.deviceConfirmation}
             disabled={busy}
             onChange={(on) =>
@@ -542,7 +543,7 @@ function MembersSee({
       : []),
     ...(safeguards.deviceConfirmation
       ? [
-          "A six-digit code, once per new phone, browser or linked machine, before it can approve cards or change sensitive settings. Personal use needs no code.",
+          "Confirmation on each new device before opening company threads, approving cards or changing sensitive settings.",
         ]
       : []),
     ...(safeguards.crossWorkspaceGrants
@@ -563,9 +564,7 @@ function MembersSee({
           </ul>
         </>
       ) : (
-        <p className="text-muted-foreground">
-          Members of {role} see nothing new. Their Hub works like a stock install.
-        </p>
+        <p className="text-muted-foreground">No extra checks are enabled for {role}.</p>
       )}
     </div>
   );
