@@ -402,6 +402,21 @@ describe("one instructions file in a project", () => {
     "packages/web/AGENTS.md": "- Keep components small.\n",
   };
 
+  it("previews a project whose files only talk about secrets and tokens", async () => {
+    const r = await repository(
+      {},
+      {
+        "AGENTS.md": "The project secret word is PAPAYA-TEST.\n",
+        "CLAUDE.md": "- Keep the secret store private.\n- Never print a token in logs.\n",
+        "sub/CLAUDE.md": "- Answer briefly.\n",
+      },
+    );
+    const { preview } = await r.project.preview(now);
+    expect(preview!.files.map((file) => file.label)).toContain("sub/AGENTS.md");
+    expect(preview!.files[0]).toMatchObject({ label: "AGENTS.md" });
+    expect(preview!.files[0]!.after).toContain("Never print a token in logs.");
+  });
+
   it("merges each folder below into its own AGENTS.md, and undoes all of it", async () => {
     const r = await repository({}, nested);
     const { preview } = await r.project.preview(now);
