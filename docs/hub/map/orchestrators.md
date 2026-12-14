@@ -543,6 +543,9 @@ shows a "Conversation fork" divider that opens the copy), then moves the fork wi
 cannot be placed is deleted. The copy starts a turn from the portable hand-off of the original's context
 [docs/user/portable-handoffs.md]. The original stays where it is.
 
+Copy needs a completed turn with a saved checkpoint. Without one, **Copy here** asks the person to send a
+message and let the reply finish before trying again. The original thread and its files stay where they are.
+
 When a designation needs a thread from outside its workspace, `set` with `moveIn` runs the same move into No
 project, under the lock it already holds, and refuses when `plan` says copy or refused
 [Orchestrator.ts:200].

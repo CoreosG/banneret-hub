@@ -49,7 +49,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { cleanUpThreadScratchFolder } from "./scratchFolderCleanup.ts";
-import { move } from "./ThreadMove.ts";
+import { copy, move } from "./ThreadMove.ts";
 
 const layerPlatform = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
@@ -394,5 +394,58 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
       // Installed packages let the thread move, but they are the person's, so the folder stays.
       assert.isTrue(yield* leave("packages", "node_modules"));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("copy refuses with the right message when the thread has no completed turn", () =>
+    Effect.gen(function* () {
+      yield* makeRoots;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectStore.ProjectStoreV2;
+      for (const project of projects)
+        yield* store.apply({
+          sequence: 0,
+          eventId: EventId.make(`seed:copy-no-run:${project.id}`),
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: "2026-01-01T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        });
+      const threadId = ThreadId.make("copy-runtime-no-run");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("copy-runtime-no-run-create"),
+        threadId,
+        projectId: APP,
+        title: "No run thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      // The thread was just created with no turns. Copy must fail with the user-readable message.
+      const error = yield* Effect.flip(
+        copy({ threadId, projectId: OTHER }).pipe(Effect.provide(layerAround)),
+      );
+      assert.include(error.message, "no completed turn");
+      // The original must be untouched.
+      const original = yield* orchestrator.getThreadShell(threadId);
+      assert.equal(original?.projectId, APP);
+    }),
   );
 });

@@ -30,7 +30,7 @@ import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
@@ -179,6 +179,8 @@ function world(options: Options = {}) {
     endedTurn: null as RunId | null,
     /** Runs right after a thread's project changes to the one it joins. */
     afterAdopt: Effect.void,
+    /** When set, the thread.fork dispatch fails with this as the cause. */
+    failForkCause: null as unknown | null,
   };
   const projects = [
     shellOf(company, "/company/app"),
@@ -385,6 +387,12 @@ function world(options: Options = {}) {
             });
             yield* control.afterAdopt;
           } else if (command.type === "thread.fork") {
+            if (control.failForkCause !== null)
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId as never,
+                commandType: command.type,
+                cause: control.failForkCause,
+              });
             const source = threads.get(command["sourceThreadId"] as string);
             const target = {
               ...source!,
@@ -1085,6 +1093,59 @@ it.effect("a copy that cannot be placed is removed, not left as a stray", () => 
       yield* Effect.flip(copy({ threadId: id("in-worktree"), projectId: personal }));
       const removed = w.commands.find((command) => command.type === "thread.delete");
       expect(removed).toBeDefined();
+    }),
+  );
+});
+
+it.effect("copy gives a readable message when there is no stable source run", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      w.control.failForkCause = "No stable source run was found for fork source latest_stable.";
+      const error = yield* Effect.flip(copy({ threadId: id("in-worktree"), projectId: personal }));
+      expect(error.message).toContain("no completed turn");
+    }),
+  );
+});
+
+it.effect("copy that finds no stable source run leaves the original unchanged", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      w.control.failForkCause = "No stable source run was found for fork source latest_stable.";
+      const threadCount = w.threads.size;
+      yield* Effect.flip(copy({ threadId: id("in-worktree"), projectId: personal }));
+      expect(w.threads.size).toBe(threadCount);
+      expect(w.commands.find((c) => c.type === "thread.delete")).toBeUndefined();
+      expect(w.threads.get("in-worktree")).toMatchObject({
+        projectId: company,
+        worktreePath: "/wt/feature",
+      });
+    }),
+  );
+});
+
+it.effect("copy succeeds after clearing the no-stable-run failure", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      w.control.failForkCause = "No stable source run was found for fork source latest_stable.";
+      yield* Effect.flip(copy({ threadId: id("in-worktree"), projectId: personal }));
+      w.control.failForkCause = null;
+      const result = yield* copy({ threadId: id("in-worktree"), projectId: personal });
+      expect(result.threadId).not.toBe(id("in-worktree"));
+    }),
+  );
+});
+
+it.effect("a fork failure with an object cause keeps the Could not copy prefix", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      w.control.failForkCause = { message: "Database unavailable.", code: 503 };
+      const error = yield* Effect.flip(copy({ threadId: id("in-worktree"), projectId: personal }));
+      expect(error.message).toContain("Could not copy the thread.");
+      expect(error.message).not.toContain("no completed turn");
     }),
   );
 });
