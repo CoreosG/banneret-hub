@@ -753,7 +753,7 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
   );
 }
 
-function useThreadSettings(thread: ScopedThreadRef) {
+export function useThreadSettings(thread: ScopedThreadRef) {
   const projectId = useComposerDraftStore((store) => store.getDraftSessionByRef(thread)?.projectId);
   const target = { threadId: thread.threadId, ...(projectId ? { projectId } : {}) };
   const result = useAtomValue(

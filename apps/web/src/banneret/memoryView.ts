@@ -113,7 +113,8 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
       document.removeEventListener("visibilitychange", tick);
     };
   }, []);
-  const key = [environmentId, threadId, revision].join(":");
+  const scope = JSON.stringify([environmentId, threadId]);
+  const key = JSON.stringify([environmentId, threadId, revision]);
   const counts = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, summary, {
       environmentId,
@@ -121,7 +122,7 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     });
     if (result._tag !== "Success")
       throw new Error((result.cause && memoryOffReason(result.cause)) ?? loadFailed);
-    return result.value;
+    return { scope, data: result.value };
   }, key);
   const rows = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, list, {
@@ -129,7 +130,7 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
       input: { threadId, pendingOnly: false },
     });
     if (result._tag !== "Success") throw new Error("Could not load notes.");
-    return result.value;
+    return { scope, data: result.value };
   }, key);
   const chat = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, chatSummary, {
@@ -137,20 +138,24 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
       input: { threadId },
     });
     if (result._tag !== "Success") throw new Error("Could not load the chat summary.");
-    return result.value;
+    return { scope, data: result.value };
   }, key);
-  const place = counts.error ? undefined : counts.value?.place;
+  // useChatRead keeps the previous value during refresh. Never reuse it for another thread.
+  const summaryHere = counts.error || counts.value?.scope !== scope ? undefined : counts.value.data;
+  const rowsHere = rows.value?.scope === scope ? rows.value.data : undefined;
+  const chatHere = chat.value?.scope === scope ? chat.value.data : undefined;
+  const place = summaryHere?.place;
   // Only what was read for this workspace and project, and nothing after a failed read.
   const notes: readonly MemoryReviewNote[] =
-    rows.error || place === undefined || !Array.isArray(rows.value)
+    rows.error || place === undefined || !Array.isArray(rowsHere)
       ? []
-      : rows.value.filter((note) => note.place === place);
+      : rowsHere.filter((note) => note.place === place);
   // This chat's own summary, read-only; shown only when it was read for this place.
   const chatText =
-    chat.error || place === undefined || !chat.value || chat.value.place !== place
+    chat.error || place === undefined || !chatHere || chatHere.place !== place
       ? undefined
-      : chat.value.text;
-  const person = !counts.error && counts.value?.person === true;
+      : chatHere.text;
+  const person = summaryHere?.person === true;
   const writable = granted && person;
   const apply = async (
     note: Pick<MemoryReviewNote, "key" | "version">,
@@ -163,27 +168,24 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     refresh();
     if (result._tag !== "Success") throw new Error("Could not save note.");
   };
-  const proposals = useMemoryProposalReview(
-    JSON.stringify([environmentId, threadId]),
-    async (request) => {
-      const result = await runAtomCommand(appAtomRegistry, confirm, {
-        environmentId,
-        input:
-          "confirmationId" in request
-            ? { threadId, confirmationId: request.confirmationId }
-            : {
-                threadId,
-                notes: request.notes.map(({ key: k, version }) => ({ key: k, version })),
-              },
-      });
-      refresh();
-      if (result._tag !== "Success") throw new Error("Proposals changed.");
-      return result.value;
-    },
-  );
+  const proposals = useMemoryProposalReview(scope, async (request) => {
+    const result = await runAtomCommand(appAtomRegistry, confirm, {
+      environmentId,
+      input:
+        "confirmationId" in request
+          ? { threadId, confirmationId: request.confirmationId }
+          : {
+              threadId,
+              notes: request.notes.map(({ key: k, version }) => ({ key: k, version })),
+            },
+    });
+    refresh();
+    if (result._tag !== "Success") throw new Error("Proposals changed.");
+    return result.value;
+  });
   return {
     ref: { environmentId, threadId },
-    counts: counts.error ? undefined : counts.value,
+    counts: summaryHere,
     place,
     notes,
     /** This chat's running summary, written by memory; the page shows it and never edits it. */
