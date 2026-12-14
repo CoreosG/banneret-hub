@@ -443,8 +443,8 @@ Remove flow:
 
 - A wake command is offered only in **Continue on another machine**: not on the offline orchestrator line or the
   agent's move request card, and an agent's delegation never wakes a machine.
-- No test reads worktree disk use on macOS or Windows, and no automatic CI job runs the worktree tests there:
-  there are only the manual **Banneret macOS tests** and **Windows Tests** workflows. The macOS process check runs
+- Janitor.test.ts reads disk usage from real worktree folders. On macOS and Windows, the
+  **Banneret macOS tests** and **Windows Tests** workflows run on demand. The macOS process check runs
   against real processes only where the tests run on a Mac.
   → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
 - The Windows running-process check is off by default and never sees open files, so automatic cleanup there can

@@ -59,8 +59,8 @@ export function SidebarProjectFolderHeader(props: ReactComponentProps<typeof Bas
 function SyncedFolderHeader(props: ReactComponentProps<typeof BaseFolderHeader>) {
   const { group } = props;
   const navigate = useNavigate();
-  const { view } = useSetupSync(group.environmentId, group.id);
-  if (!view?.enabled) return <BaseFolderHeader {...props} />;
+  const { view, readState } = useSetupSync(group.environmentId, group.id);
+  if (readState || !view?.enabled) return <BaseFolderHeader {...props} />;
   return (
     <li className="relative mt-2 list-none first:mt-0">
       <ul className="m-0 list-none p-0 [&_button[data-sidebar-row]]:pr-24">
