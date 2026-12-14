@@ -12,11 +12,12 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useQuietThreadShell } from "../state/entities";
 import { useChatRead } from "./chat/client";
 import { useMemoryProposalReview } from "./MemoryReview";
 
@@ -85,6 +86,18 @@ export type NewNote = {
 export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
   const granted = useAtomValue(review.permissionAtom(environmentId));
   const [reads, setReads] = useState(0);
+  // The orchestrator may have forwarded or dropped a proposal. Read once when its turn ends,
+  // without refreshing at turn start, on streaming updates or for activity in another thread.
+  const run = useQuietThreadShell({ environmentId, threadId })?.latestRun;
+  const completed = run?.completedAt ? run.runId : null;
+  const lastRead = useRef(completed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triage writes are visible after the orchestrator turn
+  useEffect(() => {
+    if (completed && completed !== lastRead.current) {
+      lastRead.current = completed;
+      setReads((n) => n + 1);
+    }
+  }, [completed]);
   const changes = useMemoryChanges((state) => state.count);
   const revision = reads + changes;
   const refresh = memoryChanged;
