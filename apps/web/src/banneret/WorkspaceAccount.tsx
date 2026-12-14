@@ -260,7 +260,8 @@ export function WorkspaceAccount({
       <p className="text-muted-foreground">
         <T>
           Choose which Claude login this workspace uses on each machine. Changes apply immediately.
-          Start a new thread after changing accounts or profiles.
+          You can continue in the same thread after your first choice. Start a new thread if this
+          one already used a different Claude login or profile.
         </T>
       </p>
       {connected.map((environmentId) => (

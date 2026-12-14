@@ -285,6 +285,21 @@ const switchDraft = Schema.Struct({
   revision: Schema.String,
   /** For `ready` and `generated`, what is read and left out; otherwise why there is no draft. */
   scope: Schema.String,
+  /** Only a known remedy may be displayed for a refusal. */
+  remedy: Schema.optional(
+    Schema.Literals([
+      "account_required",
+      "account_changed",
+      "account_unavailable",
+      "selection_conflict",
+      "usage_held",
+      "workspace_unknown",
+      "quota",
+      "model_unavailable",
+      "scanner_unavailable",
+      "policy",
+    ]),
+  ),
   /** Incomplete history needs a visible warning even while the details are collapsed. */
   warning: Schema.optional(Schema.String),
   /** Messages the draft reads. */

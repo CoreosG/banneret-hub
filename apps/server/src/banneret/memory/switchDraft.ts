@@ -51,7 +51,12 @@ const encodeData = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** Chats with a draft being written. Held for one call only, so a restart holds none. */
 const writing = new Set<ThreadId>();
 
-const no = (reason: string, status: "blocked" | "stale" = "blocked") => ({
+const no = (
+  reason: string,
+  status: "blocked" | "stale" = "blocked",
+  remedy?: SwitchDraft["remedy"],
+) => ({
+  remedy,
   ok: false as const,
   status,
   reason,
@@ -106,11 +111,16 @@ const offered = Effect.fn("BanneretSwitchDraft.offered")(function* (
     !isProviderAvailable(provider) ||
     !resolveProjectProviderInstanceEnabled(settings, thread.projectId, instanceId)
   )
-    return no("That account is not available. Pick another.");
+    return no("That account is not available. Pick another.", "blocked", "model_unavailable");
   const listed = provider.models.find(
     (candidate) => candidate.slug === model || candidate.aliases?.includes(model),
   );
-  if (!listed) return no("That account no longer offers this model. Pick another.");
+  if (!listed)
+    return no(
+      "That account no longer offers this model. Pick another.",
+      "blocked",
+      "model_unavailable",
+    );
   return { ok: true as const, instance, provider, listed };
 });
 
@@ -131,7 +141,9 @@ const accountFor = Effect.fn("BanneretSwitchDraft.account")(function* (
         previousId,
       })
     : { id: instanceId };
-  return "hold" in decision ? no(remedies[decision.hold]) : { ok: true as const, id: decision.id };
+  return "hold" in decision
+    ? no(remedies[decision.hold], "blocked", decision.hold)
+    : { ok: true as const, id: decision.id };
 });
 
 const messageCount = (count: number) => `${count} ${count === 1 ? "message" : "messages"}`;
@@ -225,7 +237,11 @@ const draftSource = Effect.fn("BanneretSwitchDraft.source")(function* (
   if (!account.ok) return account;
   const scan = yield* secretScanOf(yield* BanneretEnrolment, chat.owner?.relay?.origin);
   if (scan === memoryScanUnavailable)
-    return no("The chat cannot be checked for secrets now. Try again when the relay is available.");
+    return no(
+      "The chat cannot be checked for secrets now. Try again when the relay is available.",
+      "blocked",
+      "scanner_unavailable",
+    );
 
   const asked = input.includeEarlier === true;
   // The record does not say why a turn has none, so an unticked This chat keeps all of them out.
@@ -347,15 +363,19 @@ const draftWriter = Effect.fn("BanneretSwitchDraft.writer")(function* (
     !isProviderTextGenerationCapable(found.provider) ||
     found.listed.supportsTextGeneration === false
   )
-    return no("That model cannot write a draft. Pick another.");
+    return no("That model cannot write a draft. Pick another.", "blocked", "model_unavailable");
   if (exhaustedUsageWindow(found.provider, yield* Clock.currentTimeMillis, model))
-    return no("That account has reached a usage limit. Pick another.");
+    return no("That account has reached a usage limit. Pick another.", "blocked", "quota");
   const account = yield* accountFor(thread, instanceId, model);
   if (!account.ok) return account;
   if (account.id !== instanceId)
-    return no("This workspace would use another account for that model. Pick that one.");
+    return no(
+      "This workspace would use another account for that model. Pick that one.",
+      "blocked",
+      "selection_conflict",
+    );
   const refused = (yield* machinePolicyTextRefusal(thread.projectId))(instanceId);
-  if (refused) return no(refused);
+  if (refused) return no("This model is blocked by machine policy.", "blocked", "policy");
   return { ok: true as const, run };
 });
 
@@ -364,7 +384,13 @@ export const switchDraft = Effect.fn("BanneretMemory.switchDraft")(
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
     const found = yield* draftSource(input, environment);
     if (!found.ok)
-      return { status: found.status, revision: "", scope: found.reason, count: 0 } as SwitchDraft;
+      return {
+        status: found.status,
+        revision: "",
+        scope: found.reason,
+        remedy: found.remedy,
+        count: 0,
+      } as SwitchDraft;
     const reply = (status: "ready" | "generated" | "blocked" | "failed", scope = found.scope) =>
       ({
         status,
@@ -391,7 +417,7 @@ export const switchDraft = Effect.fn("BanneretMemory.switchDraft")(
 
     const write = Effect.gen(function* () {
       const writer = yield* draftWriter(found.thread, instanceId, model);
-      if (!writer.ok) return reply("blocked", writer.reason);
+      if (!writer.ok) return { ...reply("blocked", writer.reason), remedy: writer.remedy };
       // An empty folder of its own: a provider that can read its folder finds nothing there.
       const cwd = (yield* Path.Path).join(
         (yield* ServerConfig).providerStatusCacheDir,

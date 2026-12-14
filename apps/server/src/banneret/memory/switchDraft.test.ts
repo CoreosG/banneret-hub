@@ -454,6 +454,7 @@ it.effect("says when earlier history is incomplete, so a later change of mind ge
 
 it.effect("asks the account policy about the move as the real switch does", () => {
   const requests: Array<{ instanceId: string; previousId?: string | undefined }> = [];
+  let hold: "selection_conflict" | "account_required" | undefined = "selection_conflict";
   return Effect.gen(function* () {
     const threadId = ThreadId.make("account");
     yield* chat(threadId, 1);
@@ -461,6 +462,7 @@ it.effect("asks the account policy about the move as the real switch does", () =
       status: "blocked",
       revision: "",
       scope: remedies.selection_conflict,
+      remedy: "selection_conflict",
     });
     expect(requests).toMatchObject([
       {
@@ -468,14 +470,17 @@ it.effect("asks the account policy about the move as the real switch does", () =
         previousId: (world.thread.modelSelection as { instanceId: string }).instanceId,
       },
     ]);
+    hold = "account_required";
+    expect(yield* ask(threadId)).toMatchObject({ status: "blocked", remedy: "account_required" });
+    hold = undefined;
+    expect(yield* ask(threadId)).toMatchObject({ status: "ready" });
+    expect(calls).toEqual([]);
   }).pipe(
     Effect.provideService(WorkspaceAccounts, {
       resolve: (input: (typeof requests)[number]) =>
         Effect.sync(() => {
           requests.push(input);
-          return input.previousId
-            ? { hold: "selection_conflict" as const }
-            : { id: input.instanceId };
+          return input.previousId && hold ? { hold } : { id: input.instanceId };
         }),
     } as unknown as NonNullable<typeof WorkspaceAccounts.Service>),
     Effect.provide(layers),
@@ -642,6 +647,7 @@ it.effect("calls no model without consent or an available model", () =>
     expect(yield* generate(threadId, revision)).toMatchObject({
       status: "blocked",
       scope: "That account has reached a usage limit. Pick another.",
+      remedy: "quota",
     });
     usedUp = [];
     models = { ...models, claudeAgent: ["haiku"] };

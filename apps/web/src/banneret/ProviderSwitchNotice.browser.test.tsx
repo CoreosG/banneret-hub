@@ -655,12 +655,15 @@ describe("choosing the model", () => {
   });
 
   it("waits for a click after a failed generation, and tries nothing else", async () => {
-    using api = server({ on: { generate: () => ({ ...source, status: "failed" }) } });
+    using api = server({
+      on: { generate: () => ({ ...source, status: "failed", scope: "private provider failure" }) },
+    });
     const thread = orchestratorChat();
     await using _screen = await render(thread.element());
     await open(thread);
     await button("Generate summary").click();
     await expectText("Opus on Claude did not write a summary. Nothing else was tried.");
+    expect(dialog().element().textContent).not.toContain("private provider failure");
     expect(api.actions()).toEqual(["preview", "generate"]);
     await button("Try again").click();
     await expect.poll(api.actions).toEqual(["preview", "generate", "generate"]);
@@ -786,6 +789,72 @@ describe("leaving", () => {
     await expect.element(button("Generate summary")).toBeVisible();
     expect(page.getByRole("textbox", { name: "Summary" }).query()).toBeNull();
     expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("explains an unbound destination and checks again without generating", async () => {
+    let bound = false;
+    using api = server({
+      on: {
+        preview: () =>
+          bound
+            ? { ...source, status: "ready" }
+            : {
+                status: "blocked",
+                remedy: "account_required",
+                scope: "private failure detail",
+                count: 0,
+                revision: "",
+              },
+      },
+    });
+    const thread = orchestratorChat([codex, claude(), claudeWork], "codex");
+    await using _screen = await render(thread.element());
+    thread.pick("claude-opus", "claudeAgent");
+    await prepare().click();
+    await expectText("Manage workspaces → Claude");
+    expect(dialog().element().textContent).not.toContain("private failure detail");
+    expect(button("Generate summary").query()).toBeNull();
+    bound = true;
+    await button("Check again").click();
+    await expect.element(button("Generate summary")).toBeEnabled();
+    expect(api.actions()).toEqual(["preview", "preview"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("offers a manual target retry when the writer reaches its limit, then checks the account before insertion", async () => {
+    let exhausted = true;
+    using api = server({
+      on: {
+        generate: () =>
+          exhausted
+            ? { ...source, status: "blocked", remedy: "quota", scope: "private failure detail" }
+            : summary,
+        validate: () => ({
+          status: "blocked",
+          remedy: "account_changed",
+          scope: "private failure detail",
+          count: 0,
+          revision: "",
+        }),
+      },
+    });
+    const thread = orchestratorChat();
+    await using _screen = await render(thread.element());
+    await open(thread);
+    await button("Generate summary").click();
+    await expectText("This account has reached its usage limit.");
+    expect(dialog().element().textContent).not.toContain("private failure detail");
+    exhausted = false;
+    await radio(/^Target model/).click();
+    expect(api.actions()).toEqual(["preview", "generate"]);
+    await button("Generate summary").click();
+    await button("Add to message").click();
+    await expectText("Confirm the changed login");
+    expect(dialog().element().textContent).not.toContain("private failure detail");
+    expect(api.actions()).toEqual(["preview", "generate", "generate", "validate"]);
+    expect(api.drafts[2]?.input.instanceId).toBe("codex");
+    expect(insert).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("stops at a blocked preview and at a stale one checks again only on request", async () => {
