@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  GitCommandError,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ServerSettings,
@@ -13,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -147,5 +149,82 @@ it.live("stays in the checkout when there is nothing to branch from", () =>
     yield* init;
     yield* run(target.workspaceRoot, "checkout", "--detach");
     assert.isNull(yield* createMoveWorktree(threadId, target));
+  }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
+);
+
+/**
+ * Wraps the real GitVcsDriver so that `git status` fails with a spawn error that isMissingGitBinary
+ * recognises, while every other git command passes through unchanged. Used to test that
+ * createMoveWorktree refuses the move with an actionable message when git is not in PATH.
+ */
+const layerNoGitBinary = Layer.effect(
+  GitVcsDriver.GitVcsDriver,
+  Effect.gen(function* () {
+    const real = yield* GitVcsDriver.GitVcsDriver;
+    return {
+      ...real,
+      execute: (input: Parameters<typeof real.execute>[0]) =>
+        input.args[1] === "status"
+          ? Effect.fail(
+              new GitCommandError({
+                operation: input.operation,
+                command: "git",
+                cwd: input.cwd,
+                argumentCount: input.args.length,
+                detail: "Failed to spawn Git process.",
+                cause: PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                  pathOrDescriptor: "git",
+                }),
+              }),
+            )
+          : real.execute(input),
+    };
+  }),
+);
+
+it.live(
+  "refuses the move with an actionable error when the project is on a git branch but git is not in PATH",
+  () =>
+    Effect.gen(function* () {
+      const { run, init, target } = yield* fixture;
+      yield* init;
+      // Detach so the workflow mock's currentBranch returns null, which mirrors production:
+      // probeWorkTree swallows the git spawn error and detectGitRepositoryForStatus returns false.
+      yield* run(target.workspaceRoot, "checkout", "--detach");
+      const error = yield* Effect.flip(createMoveWorktree(threadId, target));
+      assert.include(error.message, "PATH");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerNoGitBinary.pipe(Layer.provideMerge(layerFor({ defaultThreadEnvMode: "worktree" }))),
+      ),
+    ),
+);
+it.live("asks for a commit before moving to an untracked or staged project folder", () =>
+  Effect.gen(function* () {
+    const { fs, root, run, write, init } = yield* fixture;
+    yield* init;
+
+    const pkg = `${root}/pkg`;
+    yield* fs.makeDirectory(pkg);
+    yield* write(pkg, "index.ts", "export {}\n");
+    const nested = { projectId, workspaceRoot: pkg };
+
+    const expected =
+      "This folder isn’t in the current commit. If it belongs in this repository, commit its files and retry Move to…";
+    const untrackedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
+    assert.equal(untrackedErr.message, expected);
+
+    yield* run(root, "add", "pkg");
+    const stagedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
+    assert.equal(stagedErr.message, expected);
+
+    yield* run(root, "commit", "-m", "add pkg");
+    const worktree = yield* createMoveWorktree(threadId, nested);
+    assert.isNotNull(worktree);
+    yield* worktree!.remove;
   }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
 );
