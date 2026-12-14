@@ -179,3 +179,20 @@ it.effect("requires a matching Layered launch to read learned rules after receip
     expect(allowsLearnedRules(thread, instance, session)).toBe(false);
   }),
 );
+
+it.effect("keeps notes when a layered Claude launch has learned memory off", () =>
+  Effect.gen(function* () {
+    yield* installMemoryMode(() => Effect.succeed("layered"));
+    for (const disabled of [true, false]) {
+      const launch = yield* claudeMemoryLaunch(
+        thread,
+        { instanceId: instance },
+        { providerSessionId: session },
+        Effect.succeed(disabled),
+      );
+      yield* launch.record;
+      expect(observedMemoryMode(thread, instance)?.mode).toBe("layered");
+      expect(allowsLearnedRules(thread, instance, session)).toBe(!disabled);
+    }
+  }),
+);

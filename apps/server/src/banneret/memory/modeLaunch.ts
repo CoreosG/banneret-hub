@@ -62,18 +62,23 @@ export function allowsLearnedRules(
   );
 }
 
-export const plan = Effect.fn("MemoryMode.launch")(function* (target: Target) {
+export const plan = Effect.fn("MemoryMode.launch")(function* (
+  target: Target,
+  checkDisabled?: Effect.Effect<boolean>,
+) {
   if (!resolve) return { switches: undefined, record: Effect.void };
   const choice = yield* resolve(target);
   const switches = choice === "banneret_only" ? memoryLaunchSwitch(target.driver) : undefined;
   const mode = switches ? "unconfirmed" : choice === "layered" ? "layered" : "unavailable";
+  const learnedDisabled =
+    mode === "layered" && (checkDisabled ? yield* checkDisabled : target.learnedDisabled);
   // A launch receipt records the override, not the provider's effective settings.
   const record = Effect.sync(() => {
     const id = key(target.threadId, target.instanceId);
     launches.delete(id);
     launches.set(id, {
       sessionId: target.sessionId,
-      ...(mode === "layered" && target.learnedDisabled ? { learnedDisabled: true } : {}),
+      ...(learnedDisabled ? { learnedDisabled: true } : {}),
       mode,
       reason: typeof choice === "object" ? choice.unavailable : null,
     });
@@ -86,13 +91,17 @@ export const claudeMemoryLaunch = Effect.fn("MemoryMode.claude")(function* (
   threadId: ThreadId,
   adapter: { instanceId: ProviderInstanceId },
   input: { providerSessionId: ProviderSessionId },
+  checkDisabled?: Effect.Effect<boolean>,
 ) {
-  const { switches, record } = yield* plan({
-    threadId,
-    instanceId: adapter.instanceId,
-    sessionId: input.providerSessionId,
-    driver: "claudeAgent",
-  });
+  const { switches, record } = yield* plan(
+    {
+      threadId,
+      instanceId: adapter.instanceId,
+      sessionId: input.providerSessionId,
+      driver: "claudeAgent",
+    },
+    checkDisabled,
+  );
   return {
     record,
     options: <T extends { env?: NodeJS.ProcessEnv; settings?: unknown }>(options: T): T => {

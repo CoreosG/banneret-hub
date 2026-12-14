@@ -11,8 +11,18 @@ type MemoryLaunch = Parameters<typeof claudeMemoryLaunch>;
 
 const isOutside = (turn: ClaudeTurn) => turn.runtimePolicy.sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
 
-export const claudeLaunch = (turn: ClaudeTurn, adapter: MemoryLaunch[1], input: MemoryLaunch[2]) =>
-  claudeMemoryLaunch(turn.threadId, adapter, input).pipe(
+export const claudeLaunch = (
+  turn: ClaudeTurn,
+  adapter: MemoryLaunch[1],
+  input: MemoryLaunch[2],
+  checkDisabled: Effect.Effect<boolean>,
+) =>
+  claudeMemoryLaunch(
+    turn.threadId,
+    adapter,
+    input,
+    isOutside(turn) ? Effect.succeed(true) : checkDisabled,
+  ).pipe(
     Effect.map((memory) => ({
       record: memory.record,
       options: (options: ClaudeAgentSdkQueryOptions) =>
