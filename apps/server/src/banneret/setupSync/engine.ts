@@ -49,6 +49,8 @@ type SecretPolicy = Pick<SecretScanner, "has">;
 type Action = SetupSyncInput["action"];
 type Change = SetupSyncView["outcomes"][number];
 type Preview = NonNullable<SetupSyncView["preview"]>;
+const partialReview = (kind: Preview["kind"]) =>
+  kind === "undo" || kind === "resolution" || kind === "proposal";
 type Batch = {
   revision: string;
   versions: Versions;
@@ -532,17 +534,16 @@ export function makeSetupSync(
     files: SetupFiles,
     writes: readonly Write[],
     {
-      suppress = false,
       undoOf,
       reviewedSource,
-      adaptation = false,
+      kind = "automatic",
     }: {
-      suppress?: boolean;
       undoOf?: string;
       reviewedSource?: Versions;
-      adaptation?: boolean;
+      kind?: Preview["kind"];
     } = {},
   ) {
+    const adaptation = kind === "proposal";
     const grouped = new Map<string, Write[]>();
     for (const write of writes) {
       const group = grouped.get(write.file.path);
@@ -669,9 +670,19 @@ export function makeSetupSync(
     agreeEquivalent(scope, result);
     for (const { id, provider } of successful) {
       // A translation for an added provider says nothing about whether the synced ones agree.
-      if (adaptation && isSynced(provider)) scope.saved.agreed[id] = result.versions[id] ?? absent;
+      // Only a restored item should stay different after Undo. Other changes still need review.
+      if ((undoOf || adaptation) && isSynced(provider))
+        scope.saved.agreed[id] = result.versions[id] ?? absent;
     }
-    if (suppress) scope.saved.agreed = result.versions;
+    if (partialReview(kind)) {
+      // A single decision can consume the file change notification for an unrelated edit.
+      const remaining = planSetup(result, scope.saved.agreed, scope.saved.separate);
+      const reviewedIds = new Set(writes.map(({ change }) => change.id));
+      if (
+        [...remaining.writes, ...remaining.hooks].some(({ change }) => !reviewedIds.has(change.id))
+      )
+        scope.saved.observed = null;
+    }
     const appliedIds = new Set(successful.map(({ id }) => id));
     if (
       Object.keys(result.versions).some(
@@ -833,10 +844,10 @@ export function makeSetupSync(
           case "cancel": {
             const batch = expected(scope, action.token);
             scope.phase = { kind: "watching" };
-            if (batch.preview.kind !== "undo" && batch.preview.kind !== "resolution") {
-              scope.saved.observed = batch.revision;
-              await persist(key, scope);
-            }
+            if (partialReview(batch.preview.kind)) {
+              if (scope.saved.observed !== batch.revision) scope.saved.observed = null;
+            } else scope.saved.observed = batch.revision;
+            await persist(key, scope);
             break;
           }
           case "resolve": {
@@ -846,7 +857,7 @@ export function makeSetupSync(
             if (action.choice === "separate") {
               scope.saved.separate = [...scope.saved.separate, action.id];
               scope.conflicts = scope.conflicts.filter(({ id }) => id !== action.id);
-              scope.saved.observed = result.revision;
+              if (scope.saved.observed !== result.revision) scope.saved.observed = null;
               await persist(key, scope);
             } else {
               const plan = planSetup(result, scope.saved.agreed, scope.saved.separate, {
@@ -994,8 +1005,7 @@ export function makeSetupSync(
             )
               throw new Error("stale");
             await apply(key, scope, files, writes, {
-              suppress: !!candidate,
-              adaptation: batch.preview.kind === "proposal",
+              kind: batch.preview.kind,
               ...(candidate ? { undoOf: candidate.path } : {}),
               ...(batch.preview.kind === "proposal" || batch.preview.kind === "undo"
                 ? {}

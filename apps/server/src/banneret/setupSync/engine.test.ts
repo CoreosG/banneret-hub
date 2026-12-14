@@ -1448,6 +1448,58 @@ describe("setup sync write safety", () => {
     expect(next.preview?.changes).toMatchObject([{ provider: "codex", after: { text: null } }]);
   });
 
+  it.each(["separate", "apply", "cancel"] as const)(
+    "keeps a parallel edit after a conflict decision (%s)",
+    async (choice) => {
+      const f = await fixture();
+      const engine = f.make();
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+      await f.write(f.skill(".claude"), "One.");
+      await f.write(f.skill(".agents"), "Two.");
+      const first = await run({ kind: "preview" });
+      await run({ kind: "apply", token: first.preview!.token });
+      await f.write(f.skill(".agents", "extra"), "Other work.");
+      const decision = await run({
+        kind: "resolve",
+        id: "skill:review",
+        choice: choice === "separate" ? "separate" : "codex",
+      });
+      if (choice !== "separate") await run({ kind: choice, token: decision.preview!.token });
+      await engine.tick("p", f.project);
+      f.advance(DEFAULT_BATCH_MS);
+      await engine.tick("p", f.project);
+      const next = await run({ kind: "status" });
+      expect(next.preview?.changes.map((change) => change.id)).toEqual(["skill:extra"]);
+    },
+  );
+
+  it("keeps unrelated edits and conflicts pending when undoing another skill", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(f.skill(".claude", "first"), "First.");
+    for (const provider of [".claude", ".agents"] as const) {
+      await f.write(f.skill(provider, "shared"), "Original.");
+    }
+    const first = await run({ kind: "preview" });
+    await run({ kind: "apply", token: first.preview!.token });
+    await f.write(f.skill(".claude", "shared"), "Edited.");
+    await NodeFSP.unlink(f.skill(".agents", "shared"));
+    await f.write(f.skill(".agents", "another"), "New.");
+    const undo = await run({ kind: "undo" });
+    await run({ kind: "approveHook", token: undo.preview!.token, id: "skill:first" });
+    expect(await f.read(f.skill(".agents", "first"))).toBeNull();
+    const restarted = f.make();
+    await restarted.tick("p", f.project);
+    f.advance(DEFAULT_BATCH_MS);
+    await restarted.tick("p", f.project);
+    const next = await restarted.run("p", f.project, { kind: "status" });
+    expect(next.conflicts.map((item) => item.id)).toEqual(["skill:shared"]);
+    expect(next.preview?.changes.map((item) => item.id)).toEqual(["skill:another"]);
+    expect(await f.read(f.skill(".claude", "shared"))).toBe("Edited.");
+    expect(await f.read(f.skill(".agents", "shared"))).toBeNull();
+  });
+
   it("keeps a skipped file undoable after restoring another file in the same batch", async () => {
     const f = await fixture();
     const engine = f.make();
