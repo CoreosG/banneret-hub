@@ -687,8 +687,17 @@ Banneret Hub ships these as examples. Each is listed only where what it needs is
 | `write-a-hand-off`     | Leave enough context for the next worker         | tasks   | replace by name |
 
 To replace one, add a skill of the same name in the company registry, the checkout's `skills/` folder, or your
-own skills. Replacing `take-a-task` also removes its rules from the join page, which then tells agents to read
-your skill.
+own skills. The company join page keeps the claim requirements and points to the current guides for taking
+and releasing tasks, using the workspace, writing skills and proposing memory where available. A withdrawn
+guide disappears from the page unless another layer supplies it. If the catalog cannot be read, the page
+uses the built-in task advice.
+
+A company can also choose a locked skill for answers to questions or review requests. For example,
+`"answerGuidance": {"review": "review-style", "question": null}` uses the instructions from `review-style`
+for reviews and omits optional advice for questions. Publish this setting in the
+[skill catalog](relay-v1/README.md#served-skills) and advertise `skills.answerGuidance` in capabilities.
+Keep the full skill document within 8,192 UTF-8 bytes. If the selected guide is missing, invalid or
+unavailable, the Hub uses its built-in advice. Reviews stay read-only and only a person posts them.
 
 A company registry can also withdraw a shipped example. For example, returning
 `"disabledDefaults": ["write-a-hand-off"]` from [the skill catalog](relay-v1/README.md#served-skills)

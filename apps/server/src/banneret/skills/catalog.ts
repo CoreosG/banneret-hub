@@ -185,7 +185,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       readsPersonal
         ? access.openPersonal(run, undefined, !options?.person)
         : Effect.fail(unavailable());
-    return { access, skills, disabledDefaults, open, openPersonal };
+    return { access, skills, open, openPersonal };
   },
   Effect.mapError(() => unavailable()),
 );
