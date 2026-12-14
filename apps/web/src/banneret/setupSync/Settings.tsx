@@ -68,7 +68,8 @@ export function useSetupSync(
   const permitted = useAtomValue(command.permissionAtom(environmentId));
   const [view, setView] = useState<SetupSyncView | null>(null);
   const [instructionSkips, setInstructionSkips] = useState<SetupSyncView["skips"]>([]);
-  const [failure, setFailure] = useState(false);
+  const [readState, setReadState] = useState<"loading" | "failed" | undefined>("loading");
+  const [attempt, setAttempt] = useState(0);
   async function send(action: SetupSyncInput["action"]) {
     if (!permitted) return null;
     const result = await runAtomCommand(
@@ -125,7 +126,7 @@ export function useSetupSync(
         }));
         if (result.value.enabled) timeout = setTimeout(() => void refresh(), 2500);
       }
-      setFailure(result?._tag !== "Success");
+      setReadState(result?._tag === "Success" ? undefined : "failed");
     }
     const changed = () => void refresh();
     setupChanged.addEventListener("change", changed);
@@ -135,14 +136,17 @@ export function useSetupSync(
       clearTimeout(timeout);
       setupChanged.removeEventListener("change", changed);
     };
-  }, [environmentId, includeInstructions, projectId, permitted]);
+  }, [environmentId, includeInstructions, projectId, permitted, attempt]);
   return {
     view: view && {
       ...view,
       skips: [...view.skips.filter(({ id }) => id !== "instructions"), ...instructionSkips],
     },
-    permitted,
-    failure,
+    readState: permitted ? readState : ("denied" as const),
+    retry: () => {
+      setReadState("loading");
+      setAttempt((value) => value + 1);
+    },
     send,
   };
 }
@@ -158,7 +162,7 @@ function ScopePanel({
   details: boolean;
   showProjectPicker: boolean;
 }) {
-  const { view, permitted, failure, send } = useSetupSync(environmentId, projectId, true);
+  const { view, readState, retry, send } = useSetupSync(environmentId, projectId, true);
   const env = useEnvironment(environmentId);
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const navigate = useNavigate();
@@ -215,7 +219,9 @@ function ScopePanel({
       view={view ?? initial}
       machine={env?.label ?? "This machine"}
       project={project?.title ?? null}
-      disabled={!permitted || failure || view === null}
+      disabled={readState !== undefined || view === null}
+      readState={readState}
+      onRetry={retry}
       initialDetails={details}
       showProjectPicker={showProjectPicker}
       send={send}
