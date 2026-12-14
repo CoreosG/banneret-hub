@@ -72,6 +72,7 @@ interface Source {
   readonly includeEarlier: boolean;
   readonly revision: string;
   readonly scope: string;
+  readonly warning?: string | undefined;
   readonly count: number;
 }
 
@@ -374,12 +375,44 @@ export function SwitchPreparation({
               There is nothing to summarise with this choice. {phase.source.scope}
             </p>
           )}
+          {"source" in phase && phase.source.count > 0 && (
+            <div className="space-y-1 text-sm wrap-anywhere">
+              {phase.source.warning && (
+                <p role="status" className="font-medium">
+                  {phase.source.warning}
+                </p>
+              )}
+              <details key={phase.source.revision}>
+                <summary className="cursor-pointer">
+                  {countLabel(phase.source.count, "message")} · What’s included
+                </summary>
+                <p className="text-muted-foreground">{phase.source.scope}</p>
+              </details>
+            </div>
+          )}
+          {phase.name === "ready" && (
+            <details aria-label="Memory after the switch" className="space-y-1 text-sm">
+              <summary className="cursor-pointer font-medium">Memory after the switch</summary>
+              <p className="text-muted-foreground">
+                Layered, the default, keeps provider memory and adds Banneret notes. Banneret-only
+                is set per workspace on this machine, from the next provider session, and can turn
+                learned memory off only for Claude and Codex. Instruction files still load. Nothing
+                changes here.
+              </p>
+              <Button
+                variant="link"
+                size="xs"
+                onClick={() => {
+                  onClose();
+                  void navigate({ to: "/settings/memory", search: { machine: environmentId } });
+                }}
+              >
+                Memory settings
+              </Button>
+            </details>
+          )}
           {(phase.name === "ready" || phase.name === "generating") && !empty && (
             <>
-              <p className="text-sm wrap-anywhere">
-                The summary reads {countLabel(phase.source.count, "history item")}.{" "}
-                {phase.source.scope}
-              </p>
               <fieldset className="space-y-2" disabled={phase.name === "generating"}>
                 <legend className="mb-2 font-medium text-sm">Write it with</legend>
                 <RadioGroup
@@ -464,7 +497,6 @@ export function SwitchPreparation({
           )}
           {reviewing && (
             <>
-              <p className="text-sm wrap-anywhere">{phase.source.scope}</p>
               <label className="block space-y-2 text-sm">
                 <span className="font-medium">Summary</span>
                 <Textarea
@@ -489,30 +521,6 @@ export function SwitchPreparation({
                 </p>
               )}
             </>
-          )}
-          {phase.name === "ready" && (
-            <section
-              aria-label="Memory after the switch"
-              className="space-y-1 border-t pt-3 text-xs"
-            >
-              <p className="font-medium">Memory after the switch</p>
-              <p className="text-muted-foreground">
-                Layered, the default, keeps provider memory and adds Banneret notes. Banneret-only
-                is set per workspace on this machine, from the next provider session, and can turn
-                learned memory off only for Claude and Codex. Instruction files still load. Nothing
-                changes here.
-              </p>
-              <Button
-                variant="link"
-                size="xs"
-                onClick={() => {
-                  onClose();
-                  void navigate({ to: "/settings/memory", search: { machine: environmentId } });
-                }}
-              >
-                Memory settings
-              </Button>
-            </section>
           )}
         </DialogPanel>
         <DialogFooter>

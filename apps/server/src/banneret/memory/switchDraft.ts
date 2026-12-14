@@ -161,21 +161,18 @@ function scopeOf({
   const picked = early
     ? `: the first ${early === 1 ? "one" : early} you typed and the newest ${count - early} others`
     : "";
-  // With earlier history asked for, say what did happen: a later change of mind may be missing.
-  const incomplete = [
-    excluded.length > 0 && "some history is left out",
-    shortened && "some messages are shortened",
-  ]
-    .filter(Boolean)
-    .join(" and ");
-  return [
-    count
-      ? `Reads ${messageCount(count)} from this chat's ${turns}${picked}.${asked ? "" : " Long messages are cut short."}`
-      : "No message of this chat is selected to read.",
+  const missing = excluded.length > 0;
+  const warning =
+    missing && shortened
+      ? "Some messages were omitted or shortened."
+      : missing
+        ? "Some messages were omitted."
+        : shortened
+          ? "Some messages were shortened."
+          : undefined;
+  const scope = [
+    count ? `From this chat's ${turns}${picked}.` : "",
     excluded.length ? `Left out: ${excluded.join("; ")}.` : "",
-    asked && count && incomplete
-      ? `Check the draft for decisions that changed later: ${incomplete}.`
-      : "",
     asked && !includeEarlier
       ? "Earlier history stays out: This chat memory is off for this chat, or its settings cannot be read."
       : "",
@@ -183,6 +180,10 @@ function scopeOf({
   ]
     .filter(Boolean)
     .join(" ");
+  return {
+    scope,
+    ...(count && warning ? { warning: warning + " Check for decisions that changed later." } : {}),
+  };
 }
 
 /**
@@ -318,7 +319,7 @@ const draftSource = Effect.fn("BanneretSwitchDraft.source")(function* (
       ]),
     )
     .digest("hex");
-  const scope = scopeOf({
+  const coverage = scopeOf({
     count: transcript.length,
     asked,
     includeEarlier,
@@ -329,7 +330,7 @@ const draftSource = Effect.fn("BanneretSwitchDraft.source")(function* (
     }),
     left,
   });
-  return { ok: true as const, thread: chat.thread, scan, transcript, early, scope, revision };
+  return { ok: true as const, thread: chat.thread, scan, transcript, early, ...coverage, revision };
 });
 
 /** The one call that writes with exactly the model picked, or why it cannot. It never falls back. */
@@ -370,6 +371,7 @@ export const switchDraft = Effect.fn("BanneretMemory.switchDraft")(
         revision: found.revision,
         scope,
         count: found.transcript.length,
+        ...(found.warning && { warning: found.warning }),
       }) as SwitchDraft;
     const stale: SwitchDraft = {
       status: "stale",

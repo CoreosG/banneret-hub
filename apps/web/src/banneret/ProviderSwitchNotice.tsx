@@ -304,12 +304,22 @@ export function useSwitchBanner(props: ChatComposerProps): {
     (run) =>
       run.status !== "rolled_back" && run.startedAt !== null && run.providerInstanceId === to,
   );
+  const line = switchComposerLine(notice, resumed);
   return {
     banner: {
       id: "banneret-provider-switch",
       variant: "info",
       icon: <ArrowRightLeftIcon />,
-      ...switchComposerLine(notice, resumed),
+      ...(key
+        ? {
+            title: (
+              <span className="block whitespace-normal wrap-anywhere leading-5">
+                <span>{line.title}</span>{" "}
+                <span className="font-normal text-muted-foreground">{line.description}</span>
+              </span>
+            ),
+          }
+        : line),
       ...(key
         ? {
             actions: (

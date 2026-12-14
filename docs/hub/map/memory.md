@@ -845,9 +845,10 @@ With earlier history included and more than 24 messages that qualify, it reads t
 person typed since the context was last cleared and fills the rest with the newest ones, in order, so the
 goal and first decisions are not lost. The writing model is told that messages in between are missing.
 
-The answer names how many messages are read, how many of them are those first ones, and how many are left
-out and why. With earlier history asked for, it also says when history is left out or a message is shortened,
-and asks the person to check the draft for decisions that changed later.
+Preview and review show the message count. **What’s included** explains which messages were selected
+and the counts and reasons for exclusions. When messages are omitted or shortened, a visible warning
+asks the person to check for decisions that changed later. **Memory after the switch** explains the
+workspace modes and links to settings without changing them.
 
 | Action     | Result                                                                                                                                                     |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

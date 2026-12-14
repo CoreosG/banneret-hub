@@ -392,7 +392,7 @@ it.effect("keeps the first requests and the newest work of a long chat memory ne
     const preview = yield* ask(threadId, { includeEarlier: true });
     expect(preview).toMatchObject({ status: "ready", count: 24 });
     expect(preview.scope).toBe(
-      "Reads 24 messages from this chat's saved turns, including turns with no memory record: the first 4 you typed and the newest 20 others. Left out: 53 messages over the limit of 24; 1 message that may hold a secret; 2 messages from before the context was cleared. Check the draft for decisions that changed later: some history is left out. Attachments, tool output, files and notes are never read.",
+      "From this chat's saved turns, including turns with no memory record: the first 4 you typed and the newest 20 others. Left out: 53 messages over the limit of 24; 1 message that may hold a secret; 2 messages from before the context was cleared. Attachments, tool output, files and notes are never read.",
     );
     expect(
       yield* generate(threadId, preview.revision, { includeEarlier: true, consent: false }),
@@ -423,13 +423,13 @@ it.effect("keeps the first requests and the newest work of a long chat memory ne
 it.effect("says when earlier history is incomplete, so a later change of mind gets checked", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("reversal");
-    const check = "Check the draft for decisions that changed later: ";
+    const check = "Check for decisions that changed later.";
     yield* chat(threadId, 30, []);
     say(1, "GOAL: keep the data in SQLite.");
     say(12, "REVERSED: we moved to PostgreSQL.");
     say(30, "DEADLINE: Friday.");
     const omitted = yield* ask(threadId, { includeEarlier: true });
-    expect(omitted.scope).toContain(`${check}some history is left out.`);
+    expect(omitted.warning).toBe(`Some messages were omitted. ${check}`);
     yield* generate(threadId, omitted.revision, { includeEarlier: true });
     expect(calls[0]!.prompt).toContain("SQLite");
     expect(calls[0]!.prompt).toContain("DEADLINE");
@@ -438,18 +438,16 @@ it.effect("says when earlier history is incomplete, so a later change of mind ge
 
     say(30, `DEADLINE: Friday. ${"x".repeat(1500)}`);
     const both = yield* ask(threadId, { includeEarlier: true });
-    expect(both.scope).toContain(
-      `${check}some history is left out and some messages are shortened.`,
-    );
+    expect(both.warning).toBe(`Some messages were omitted or shortened. ${check}`);
     expect(calls).toHaveLength(1);
 
     yield* chat(threadId, 1, []);
     say(1, "x".repeat(1501));
-    expect((yield* ask(threadId, { includeEarlier: true })).scope).toContain(
-      `${check}some messages are shortened.`,
+    expect((yield* ask(threadId, { includeEarlier: true })).warning).toBe(
+      `Some messages were shortened. ${check}`,
     );
     say(1, "x".repeat(1500));
-    expect((yield* ask(threadId, { includeEarlier: true })).scope).not.toContain(check);
+    expect((yield* ask(threadId, { includeEarlier: true })).warning).toBeUndefined();
     expect(calls).toEqual([]);
   }).pipe(Effect.provide(layers)),
 );
@@ -547,7 +545,7 @@ it.effect("reads the latest recorded messages and names what it left out", () =>
     const preview = yield* ask(threadId);
     expect(preview).toMatchObject({ status: "ready", count: 23 });
     expect(preview.scope).toBe(
-      "Reads 23 messages from this chat's recorded turns. Long messages are cut short. Left out: 10 messages from turns when memory was off or not recording for this chat; 44 messages older than the latest 24; 1 message that may hold a secret; 2 messages from company chat turns. Attachments, tool output, files and notes are never read.",
+      "From this chat's recorded turns. Left out: 10 messages from turns when memory was off or not recording for this chat; 44 messages older than the latest 24; 1 message that may hold a secret; 2 messages from company chat turns. Attachments, tool output, files and notes are never read.",
     );
     yield* generate(threadId, preview.revision);
     expect(calls[0]!.prompt).not.toContain(token);

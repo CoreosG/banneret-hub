@@ -282,6 +282,8 @@ const switchDraft = Schema.Struct({
   revision: Schema.String,
   /** For `ready` and `generated`, what is read and left out; otherwise why there is no draft. */
   scope: Schema.String,
+  /** Incomplete history needs a visible warning even while the details are collapsed. */
+  warning: Schema.optional(Schema.String),
   /** Messages the draft reads. */
   count: NonNegativeInt,
   text: Schema.optional(Schema.String),

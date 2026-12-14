@@ -479,15 +479,16 @@ function server(
 }
 
 let chats = 0;
-/** A chat whose last run was on Claude, with Codex picked for the next message. */
+/** A chat with a previous run and a model picker for the next message. */
 function orchestratorChat(
   providers: ReadonlyArray<ServerProvider> = [claude(), claudeWork, codex],
+  previous: "claudeAgent" | "codex" = "claudeAgent",
 ) {
   const threadId = ThreadId.make(`chat-${(chats += 1)}`);
   const ref = { environmentId, threadId };
   const selection = (instanceId: string, model: string) =>
     ({ instanceId, model }) as ModelSelection;
-  const last = selection("claudeAgent", "claude-opus");
+  const last = selection(previous, previous === "codex" ? "gpt-main" : "claude-opus");
   const pick = (model: string, instanceId = "codex") =>
     useComposerDraftStore
       .getState()
@@ -555,7 +556,7 @@ describe("choosing the model", () => {
     expect(api.drafts).toEqual([]);
     await open(thread);
     await expectText("Switching to GPT on Codex.");
-    await expectText("The summary reads 12 history items. The whole of this chat.");
+    await expectText("12 messages · What’s included");
     await expect.element(earlier()).not.toBeChecked();
     await expectText("Generate sends that history to Opus on Claude");
     await expectText("Max plan · 5-hour 40% used");
@@ -675,7 +676,7 @@ describe("review and add", () => {
     await open(thread);
     await button("Generate summary").click();
     await button("Start over").click();
-    await expectText("The summary reads 12 history items.");
+    await expectText("12 messages · What’s included");
     await button("Generate summary").click();
     await expect.element(button("Add to message")).toBeVisible();
     expect(api.actions()).toEqual(["preview", "generate", "preview", "generate"]);
@@ -834,7 +835,7 @@ describe("earlier history", () => {
     expect(button("Generate summary").query()).toBeNull();
 
     await earlier().click();
-    await expectText("The summary reads 2 history items. 2 earlier messages.");
+    await expectText("2 messages · What’s included");
     await expectText("Opus on Claude has no usage left.");
     await radio(/^Target model/).click();
     await expectText("Generate sends that history to GPT on Codex");
@@ -868,9 +869,15 @@ describe("earlier history", () => {
   });
 
   it("keeps an incomplete history warning visible while an outdated decision is edited", async () => {
-    const scope =
-      "Some messages were left out and others shortened. Check for decisions that changed later.";
-    const partial = { status: "ready", revision: "bounded", count: 24, scope };
+    const warning =
+      "Some messages were omitted or shortened. Check for decisions that changed later.";
+    const partial = {
+      status: "ready",
+      revision: "bounded",
+      count: 24,
+      warning,
+      scope: "18 messages over the limit of 24.",
+    };
     using api = server({
       on: {
         preview: (input) => (input.includeEarlier ? partial : neverRecorded(input)),
@@ -881,14 +888,14 @@ describe("earlier history", () => {
     await using _screen = await render(thread.element());
     await open(thread);
     await earlier().click();
-    await expectText(scope);
+    await expect.element(page.getByText(warning)).toBeVisible();
     await radio(/^Target model/).click();
     await button("Generate summary").click();
     const summary = page.getByRole("textbox", { name: "Summary" });
     await expect.element(summary).toHaveValue("Use SQLite.");
-    await expectText(scope);
+    await expect.element(page.getByText(warning)).toBeVisible();
     await summary.fill("Use PostgreSQL.");
-    await expectText(scope);
+    await expect.element(page.getByText(warning)).toBeVisible();
     expect(api.actions()).toEqual(["preview", "preview", "generate"]);
     expect(insert).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
@@ -985,6 +992,7 @@ it("opens this machine's memory settings and changes nothing on the way", async 
   const thread = orchestratorChat();
   await using screen = await render(thread.element());
   await open(thread);
+  await page.getByText("Memory after the switch").click();
   await expectText("Layered, the default, keeps provider memory and adds Banneret notes.");
   await expectText("set per workspace on this machine");
   await button("Memory settings").click();
@@ -1012,6 +1020,53 @@ it("stays usable at a phone's width", async () => {
   expectInside(button("Cancel").element(), windowRect(), "Cancel");
   expectNoPageScroll();
 });
+
+forEachViewport(
+  "switch warning at small sizes",
+  async (at) => {
+    const warning =
+      "Some messages were omitted or shortened. Check for decisions that changed later.";
+    const scope =
+      "From this chat’s saved turns. The first 4 you typed and the newest 20 others. Left out: 18 messages over the limit of 24. Attachments, tool output, files and notes are never read.";
+    const partial = { revision: "bounded", count: 24, scope, warning };
+    using _api = server({
+      on: {
+        preview: () => ({ ...partial, status: "ready" }),
+        generate: () => ({ ...partial, status: "generated", text: "Use SQLite." }),
+      },
+    });
+    const thread = orchestratorChat([codex, claude()], "codex");
+    await using _screen = await render(<div className="px-4">{thread.element()}</div>);
+    thread.pick("claude-opus", "claudeAgent");
+    await expect.element(prepare()).toBeVisible();
+    const notice = page.getByText("Switching to Claude Code starts a new session.").element();
+    expectInside(notice, windowRect(), "switch title");
+    expect(
+      page
+        .getByRole("button", { name: /^Show (full title|details|title details|notice details)/ })
+        .elements(),
+    ).toHaveLength(0);
+    await at.screenshot("notice");
+    await prepare().click();
+    await earlier().click();
+    const alert = page.getByText(warning);
+    await expect.element(alert).toBeVisible();
+    expectInside(alert.element(), windowRect(), "preview warning");
+    expectInside(page.getByText("Memory after the switch").element(), windowRect(), "memory");
+    await at.screenshot("preview");
+    await page.getByText("24 messages · What’s included").click();
+    await expect.element(page.getByText(scope)).toBeVisible();
+    await page.getByText("24 messages · What’s included").click();
+    await button("Generate summary").click();
+    await expect.element(button("Add to message")).toBeVisible();
+    expectInside(alert.element(), windowRect(), "review warning");
+    await at.screenshot("review");
+  },
+  [
+    { id: "390x760", width: 390, height: 760, deviceScaleFactor: 1 },
+    { id: "1280x720", width: 1280, height: 720, deviceScaleFactor: 1 },
+  ],
+);
 
 forEachViewport("the switch preparation stays inside the window", async (at) => {
   using _api = server({
