@@ -30,6 +30,7 @@ type List = typeof StoredList.Type;
 const StoredStatus = Schema.fromJsonString(
   Schema.Struct({
     active: Schema.NullOr(Schema.String),
+    failedIds: Schema.optional(Schema.Array(Schema.String)),
     lastFallback: Schema.NullOr(
       Schema.Struct({
         at: Schema.String,
@@ -123,6 +124,8 @@ export function placeEntries(input: {
   readonly ownDriver: string | undefined;
   readonly mode: "work" | "view";
   readonly infoOf: ReadonlyArray<EntryInfo>;
+  /** Only for display. Work retries from the top even after a failed request. */
+  readonly failedIds?: ReadonlyArray<string> | undefined;
   /** Why a company's signed policy keeps each entry from this chat; null when it may. */
   readonly refused?: ReadonlyArray<string | null> | undefined;
 }): ReadonlyArray<Placement> {
@@ -148,6 +151,8 @@ export function placeEntries(input: {
             ? "This chat's provider is not known, and Same provider only is on."
             : "Another provider than this chat's, and Same provider only is on.",
       };
+    if (input.failedIds?.includes(id))
+      return { id, local, status: "unavailable" as const, reason: "It did not answer." };
     if (active) return { id, local, status: "standby" as const, reason: null };
     active = true;
     return { id, local, status: "active" as const, reason: null };
@@ -212,6 +217,7 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
   ownDriver: string | undefined,
   mode: "work" | "view",
   refused?: ReadonlyArray<string | null>,
+  failedIds?: ReadonlyArray<string>,
 ) {
   const infoOf = yield* Effect.forEach(entries, (entry) =>
     access ? access.info(entry) : Effect.succeed(notRunning),
@@ -224,6 +230,7 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
       ownDriver,
       mode,
       infoOf,
+      failedIds,
       refused,
     }),
   };
@@ -252,11 +259,28 @@ export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function
     own?.driver,
     thread ? "work" : "view",
     thread ? yield* policyRefusals(thread, entries) : undefined,
+    status.failedIds,
   );
+  // Machine Settings has no chat to apply provider restrictions to. Show the last answer
+  // while it is still available, and don't label an untried standby as answering after a warning.
+  const last = placed.find((p) => p.id === status.active && p.status === "standby");
+  const active =
+    !thread && status.warning
+      ? null
+      : ((!thread ? last?.id : undefined) ?? placed.find((p) => p.status === "active")?.id ?? null);
   return {
-    entries: entries.map((entry, i) => ({ ...entry, ...placed[i]! })),
+    entries: entries.map((entry, i) => {
+      const placement = placed[i]!;
+      const display: Placement["status"] =
+        placement.id === active
+          ? "active"
+          : placement.status === "active"
+            ? "standby"
+            : placement.status;
+      return { ...entry, ...placement, status: display };
+    }),
     sameProviderOnly: list.sameProviderOnly,
-    active: placed.find((p) => p.status === "active")?.id ?? null,
+    active,
     lastFallback: status.lastFallback,
     warning: status.warning,
   } satisfies Omit<MemoryModelsView, "person">;
@@ -369,8 +393,8 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
       result = { value: attempt.success, entry };
       break;
     }
-    if (info.driver === "claudeAgent") break;
     failures.set(placement.id, "It did not answer.");
+    if (info.driver === "claudeAgent") break;
   }
   const kept = yield* record(list, shipped, entries, placed, failures, result?.entry).pipe(
     Effect.orElseSucceed(() => false),
@@ -395,7 +419,11 @@ const record = Effect.fn("BanneretMemory.models.record")(function* (
       const status = yield* readStatus;
       const now = yield* nowIso;
       const activeId = used ? entryId(used) : null;
-      const previous = status.active;
+      // The first successful request can already have fallen back. A policy skip alone isn't a failure.
+      const previous =
+        status.active ??
+        (activeId ? (placed.find((p) => p.status !== "skipped")?.id ?? null) : null);
+      const failedIds = [...failures.keys()];
       let lastFallback = status.lastFallback;
       // The shipped entry differs from one chat's provider to another's, which is not a fallback.
       if (!shipped && previous !== null && previous !== activeId) {
@@ -422,12 +450,14 @@ const record = Effect.fn("BanneretMemory.models.record")(function* (
           : null;
       if (
         activeId !== status.active ||
+        failedIds.length !== (status.failedIds?.length ?? 0) ||
+        failedIds.some((id, i) => id !== status.failedIds?.[i]) ||
         lastFallback !== status.lastFallback ||
         warning?.text !== status.warning?.text
       )
         yield* writeFile(
           (yield* files).status,
-          yield* encodeStatus({ active: activeId, lastFallback, warning }),
+          yield* encodeStatus({ active: activeId, failedIds, lastFallback, warning }),
         );
       return true;
     }),

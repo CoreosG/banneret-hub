@@ -13,7 +13,7 @@ import {
   type MemoryRoundupRequest,
   type MemoryRoundupView,
   type MemoryModelInput,
-  type TaskLeaseError,
+  TaskLeaseError,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -258,6 +258,93 @@ it.effect("the person's list is kept, de-duplicated, and read back with its stat
     expect(view.entries.map((e) => e.status)).toEqual(["active", "standby"]);
     expect(view.active).toBe("a:small");
     expect(view.warning).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("Settings records a first-run fallback even before any model has succeeded", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(["a"]), own: "codex", calls: [], answer: [0] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "codex", b: "codex", c: "codex" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "mini"), entry("c", "tiny")],
+      sameProviderOnly: true,
+    });
+    yield* withMemoryModel(thread, (ask, e) =>
+      ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+    );
+    expect(state.calls).toEqual(["b"]);
+    const view = yield* memoryModelsView(undefined);
+    expect(view.active).toBe("b:mini");
+    expect(view.lastFallback).toMatchObject({
+      at: expect.any(String),
+      from: "a:small",
+      to: "b:mini",
+      reason: "Signed out.",
+    });
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("Settings reflects failed requests without preventing retries or recovery", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: "codex", calls: [], answer: [0] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "codex", b: "codex", c: "codex" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "mini"), entry("c", "tiny")],
+      sameProviderOnly: true,
+    });
+    const failing = new Set(["a"]);
+    const run = withMemoryModel(thread, (_, e) =>
+      failing.has(e.instanceId)
+        ? Effect.fail(new TaskLeaseError({ reason: "failed", detail: "no response" }))
+        : Effect.succeed(e.model),
+    );
+    expect(yield* run).toBe("mini");
+    const view = yield* memoryModelsView(undefined);
+    expect(view.active).toBe("b:mini");
+    expect(view.entries.map((e) => e.status)).toEqual(["unavailable", "active", "standby"]);
+    expect(view.lastFallback).toMatchObject({
+      from: "a:small",
+      to: "b:mini",
+      reason: "It did not answer.",
+    });
+    failing.add("b");
+    failing.add("c");
+    expect(yield* run).toBeUndefined();
+    const none = yield* memoryModelsView(thread);
+    expect(none.active).toBeNull();
+    expect(none.warning).not.toBeNull();
+    failing.clear();
+    expect(yield* run).toBe("small");
+    const recovered = yield* memoryModelsView(undefined);
+    expect(recovered.active).toBe("a:small");
+    expect(recovered.warning).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("machine Settings reports the model that answered across provider restrictions", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: "claudeAgent", calls: [], answer: [0] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "codex", b: "claudeAgent" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "mini")],
+      sameProviderOnly: true,
+    });
+    yield* withMemoryModel(thread, (ask, e) =>
+      ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+    );
+    const view = yield* memoryModelsView(undefined);
+    expect(view.active).toBe("b:mini");
+    expect(view.lastFallback).toBeNull();
+    expect(view.entries.map((e) => e.status)).toEqual(["standby", "active"]);
+    yield* withMemoryModel(thread, () =>
+      Effect.fail(new TaskLeaseError({ reason: "failed", detail: "no response" })),
+    );
+    const none = yield* memoryModelsView(undefined);
+    expect(none.active).toBeNull();
+    expect(none.entries.map((e) => e.status)).toEqual(["standby", "unavailable"]);
+    expect(none.warning).not.toBeNull();
+    state.own = "codex";
+    expect((yield* memoryModelsView(thread)).active).toBe("a:small");
   }).pipe(Effect.scoped, Effect.provide(layers)),
 );
 
