@@ -7,8 +7,9 @@ import * as Effect from "effect/Effect";
 
 // By path, and only the data: the server executable cannot load zod.
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
+import { prepareTurn } from "../chat/turnPolicy.ts";
 import { instructionChain } from "../memory/instructionChain.ts";
-import { needsPointer, withPointerNote } from "./pointerNote.ts";
+import { needsPointer } from "./pointerNote.ts";
 
 const project = Effect.acquireRelease(
   Effect.promise(async () => {
@@ -29,14 +30,20 @@ const send = (
   cwd: string,
   { thread = "thread-1", providerThread = driver, messageId = "m1", text = "Fix it." } = {},
 ) =>
-  withPointerNote(
-    {
-      providerThread: { id: providerThread, driver } as never,
-      runtimePolicy: { cwd } as never,
-      run: { threadId: thread },
-    },
-    { messageId, text } as never,
-  ).pipe(Effect.map((message) => message.text));
+  Effect.gen(function* () {
+    const turn = yield* prepareTurn(
+      {
+        providerThread: { id: providerThread, driver },
+        providerSessionId: providerThread,
+        runtimePolicy: { cwd },
+        run: { threadId: thread, id: messageId },
+        message: { messageId, text, createdBy: "user", creationSource: "web" },
+      } as unknown as Parameters<typeof prepareTurn>[0],
+      [],
+    );
+    yield* turn.acceptContext;
+    return turn.overrides.message?.text ?? text;
+  });
 
 it("every provider with a profile reads AGENTS.md itself, or is given a setting that makes it", () => {
   for (const { id, instructions } of builtInProfileData) {
@@ -90,4 +97,55 @@ it.effect("lists the files the note names as what such a chat follows", () =>
       { path: NodePath.join(root, "AGENTS.md"), state: "onDemand", level: "project" },
     ]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a rejected start leaves the inline index and instruction paths for the next message",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* project;
+      const prepare = (
+        messageId: string,
+        providerSessionId = "first",
+        text = "Fix it.",
+        resume = false,
+        epoch = 0,
+      ) =>
+        prepareTurn(
+          {
+            providerThread: { id: "retry-thread", driver: "pi", providerSessionId },
+            resume,
+            providerSessionId,
+            run: { threadId: "chat", id: messageId },
+            runtimePolicy: { cwd },
+            message: { messageId, text, createdBy: "user", creationSource: "web" },
+          } as unknown as Parameters<typeof prepareTurn>[0],
+          [{ key: `banneret_memory_index_${epoch}_0`, text: "Prefer small patches." }],
+        );
+      const first = yield* prepare("rejected");
+      expect(first.overrides.message?.text).toContain("Prefer small patches.");
+      expect(first.overrides.message?.text).toContain("AGENTS.md");
+      const next = yield* prepare("accepted");
+      expect(next.overrides.message?.text).toBe(first.overrides.message?.text);
+      yield* next.acceptContext;
+      expect((yield* prepare("accepted")).overrides.message?.text).toBe(
+        first.overrides.message?.text,
+      );
+      expect((yield* prepare("later")).overrides.message).toBeUndefined();
+      const resumed = yield* prepare("resume", "first", "Continue", true);
+      expect(resumed.overrides.message).toBeUndefined();
+      yield* resumed.acceptContext;
+      expect((yield* prepare("after-resume")).overrides.message).toBeUndefined();
+      const compacted = yield* prepare("compacted", "first", "Continue", false, 2);
+      expect(compacted.overrides.message?.text).toContain("Prefer small patches.");
+      expect(compacted.overrides.message?.text).not.toContain("AGENTS.md");
+      // The new prompt never started. Its epoch must not displace the last accepted one.
+      expect((yield* prepare("still-first")).overrides.message).toBeUndefined();
+      const slash = yield* prepare("command", "second", "/compact");
+      expect(slash.overrides.message).toBeUndefined();
+      yield* slash.acceptContext;
+      expect((yield* prepare("fresh", "second")).overrides.message?.text).toBe(
+        first.overrides.message?.text,
+      );
+    }).pipe(Effect.scoped),
 );

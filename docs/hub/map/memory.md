@@ -557,7 +557,8 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
   instruction from this index. The Memory panel reports the number of eligible notes omitted.
 - Codex and Claude use their native app context delivery. Antigravity, Grok, Kiro, fx and ACP Registry agents
   use the shared ACP adapter. Cursor, OpenCode, Pi and Muse Code receive an attached index in the prompt when
-  the session or index changes. A provider switch changes the delivery key. Codex restores the index after
+  the session or index changes. Only an accepted start counts as delivery, so a held or failed start leaves
+  the index and any instruction file reminder for the next ordinary message. A provider switch changes the delivery key. Codex restores the index after
   native compaction. Claude and ACP restore it on the next prompt. The other adapters reattach it on the next
   prompt after a compaction event they report. Replay is a development fixture and has no memory integration.
 - A note the chat's provider already has in its own files is left out when

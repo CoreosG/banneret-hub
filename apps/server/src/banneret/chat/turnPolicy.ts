@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import { withPointerNote } from "../instructions/pointerNote.ts";
 import { inlineIndexDrivers, promptReminders } from "../memory/promptHook.ts";
 import { personaReminder } from "../personas/turnGate.ts";
+import { makePromptDelivery, type PromptDelivery } from "./promptDelivery.ts";
 import { answeringAsk } from "./AnswerTurn.ts";
 
 /** A resumed turn already carries its reminders. */
@@ -28,9 +29,10 @@ const turnReminders = (turn: {
         (reminders, persona) => [...persona, ...reminders],
       );
 
-const deliveredInline = new Map<string, { signature: string; message: MessageId }>();
+const needsInlineIndex = makePromptDelivery();
 
 function withInlineMemoryIndex(
+  delivery: PromptDelivery,
   turn: Pick<ProviderAdapterV2TurnInput, "providerThread" | "message">,
   context: NonNullable<ProviderAdapterV2TurnInput["appContext"]>,
 ) {
@@ -41,16 +43,8 @@ function withInlineMemoryIndex(
     ({ key }) =>
       key.startsWith("banneret_memory_index_") || key.startsWith("banneret_memory_chat_"),
   );
-  if (!index.length) {
-    deliveredInline.delete(providerThread.id);
-    return message;
-  }
-  const signature = JSON.stringify(index.map(({ key, text }) => [key, text]));
-  const previous = deliveredInline.get(providerThread.id);
-  if (previous?.signature === signature && previous.message !== message.messageId) return message;
-  deliveredInline.delete(providerThread.id);
-  deliveredInline.set(providerThread.id, { signature, message: message.messageId });
-  if (deliveredInline.size > 512) deliveredInline.delete(deliveredInline.keys().next().value!);
+  const signature = index.length ? JSON.stringify(index.map(({ key, text }) => [key, text])) : null;
+  if (!needsInlineIndex(delivery, providerThread, message, signature)) return message;
   return {
     ...message,
     text: `${message.text}\n\n<external_banneret_memory>\n${index.map(({ text }) => text).join("\n")}\n</external_banneret_memory>`,
@@ -132,12 +126,22 @@ export const usesOwnerAnswerPolicy = Effect.fn("Chat.usesOwnerAnswerPolicy")(fun
 });
 
 export const prepareTurn = Effect.fnUntraced(function* (
-  input: Parameters<typeof turnReminders>[0] &
-    Pick<ProviderAdapterV2TurnInput, "providerThread" | "message" | "runtimePolicy">,
+  input: Parameters<typeof turnReminders>[0] & { readonly providerSessionId: string } & Pick<
+      ProviderAdapterV2TurnInput,
+      "providerThread" | "message" | "runtimePolicy"
+    >,
   appContext: NonNullable<ProviderAdapterV2TurnInput["appContext"]>[number][],
 ) {
   appContext.push(...(yield* turnReminders(input)));
-  const message = yield* withPointerNote(input, withInlineMemoryIndex(input, appContext));
+  const delivery: PromptDelivery = { session: input.providerSessionId, onAccept: [] };
+  const message = input.resume
+    ? input.message
+    : yield* withPointerNote(input, withInlineMemoryIndex(delivery, input, appContext), delivery);
   const policy = yield* answerPolicyForTurn(input.run.threadId, input.message, input.runtimePolicy);
-  return { ...policy, ...(message === input.message ? {} : { message }) };
+  return {
+    overrides: { ...policy, ...(message === input.message ? {} : { message }) },
+    acceptContext: Effect.sync(() => {
+      for (const accept of delivery.onAccept) accept();
+    }),
+  };
 });
