@@ -824,6 +824,47 @@ describe("agent setup sync", () => {
     }
   });
 
+  it.each(["before translation", "after preview"] as const)(
+    "invalidates a setup proposal when the source changes %s",
+    async (when) => {
+      const f = await fixture();
+      const text = (body: string) =>
+        `---\nname: review\ndescription: Review a change.\n---\n${body}\n`;
+      const adapter = await exampleAdapter(f, text("Check it."));
+      try {
+        await adapter.register(1, "skill", { project: { skills: ".example/skills" } });
+        const run = (action: Parameters<typeof adapter.engine.run>[2]) =>
+          adapter.engine.run("p", f.project, action);
+        const added = async () =>
+          (await run({ kind: "preview" })).skips.filter(({ provider }) => provider === "example");
+        await f.write(f.skill(".claude"), text("Check the diff."));
+        const first = await run({ kind: "preview" });
+        await run({ kind: "apply", token: first.preview!.token });
+        expect(await added()).toMatchObject([{ id: "skill:review" }]);
+
+        const target = NodePath.join(f.project, ".example/skills/review/SKILL.md");
+        const edit = () => f.write(f.skill(".claude"), text("New instructions."));
+        const translate = () =>
+          run({ kind: "localAdapter", id: "skill:review", provider: "example" });
+        if (when === "before translation") {
+          await edit();
+          await expect(translate()).rejects.toThrow("stale");
+          expect(adapter.seen).toEqual([]);
+        } else {
+          const preview = await translate();
+          await edit();
+          await expect(run({ kind: "apply", token: preview.preview!.token })).rejects.toThrow(
+            "stale",
+          );
+        }
+        expect(await f.read(target)).toBeNull();
+        expect(await f.read(f.skill(".claude"))).toBe(text("New instructions."));
+      } finally {
+        await adapter.close();
+      }
+    },
+  );
+
   it("translates a project skill into the folder an added provider declares, and undoes it", async () => {
     const f = await fixture();
     const text = (body: string) =>
