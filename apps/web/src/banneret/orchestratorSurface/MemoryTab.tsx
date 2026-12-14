@@ -8,10 +8,19 @@ import { Button } from "../../components/ui/button";
 import { DroppedByOrchestrator, HeldByOrchestrator, layerCounts } from "../MemoryFunnel";
 import { MemoryPageWithFiles } from "../MemoryFiles";
 import { MemoryNotes } from "../MemoryReview";
+import { useThreadSettings } from "../BanneretSettings";
 import { useMemoryView } from "../memoryView";
 import { SurfaceSection } from "./SurfaceSection";
 
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { MemoryBox, ScopedThreadRef } from "@t3tools/contracts";
+
+// The three note-carrying boxes, in map order.
+const NOTE_BOXES: ReadonlyArray<MemoryBox> = ["project", "workspace", "personal"];
+const BOX_LABEL: Record<string, string> = {
+  project: "Project",
+  workspace: "Workspace",
+  personal: "Personal",
+};
 
 export function MemoryTab(props: {
   readonly threadRef: ScopedThreadRef;
@@ -20,6 +29,8 @@ export function MemoryTab(props: {
   readonly toggle: (section: string) => void;
 }) {
   const view = useMemoryView(props.threadRef);
+  // Read the thread's memory boxes so we can hint when confirmed notes from an off box are visible.
+  const { state: settingsState, writable: settingsWritable } = useThreadSettings(props.threadRef);
   const [page, setPage] = useState(false);
   const { threadId } = props.threadRef;
   if (page)
@@ -32,6 +43,33 @@ export function MemoryTab(props: {
       (note.trust === "proposed" && !view.proposals.resolved(note)) || note.trust === "disputed",
   );
   const settled = view.notes.filter((note) => note.trust !== "proposed");
+
+  // Notes from an off box are still visible here because the person always sees their notes, but
+  // agents in this chat don't receive them. When the settings loaded cleanly, name any such boxes.
+  const memRow = settingsState?.memory?.[0];
+  const disabledBoxes: MemoryBox[] =
+    memRow && !settingsState?.warning && memRow.source !== "unavailable"
+      ? NOTE_BOXES.filter(
+          (box) =>
+            !memRow.boxes.includes(box) &&
+            settled.some((n) => n.scope === box && n.trust === "confirmed"),
+        )
+      : [];
+  const editable = settingsWritable
+    ? disabledBoxes.filter((box) => memRow?.choices.includes(box))
+    : [];
+  const disabledHint =
+    disabledBoxes.length > 0
+      ? disabledBoxes.map((b) => BOX_LABEL[b] ?? b).join(" and ") +
+        (disabledBoxes.length === 1 ? " is" : " are") +
+        " off for this chat. The agent won’t receive those notes." +
+        (editable.length
+          ? " Enable " +
+            editable.map((b) => BOX_LABEL[b]).join(" and ") +
+            " in Banneret settings → Memory."
+          : "")
+      : null;
+
   return (
     <div data-testid="memory-tab" className="text-sm">
       {view.error && (
@@ -104,6 +142,11 @@ export function MemoryTab(props: {
             apply={view.apply}
             proposals={view.proposals}
           />
+        )}
+        {disabledHint !== null && (
+          <p className="px-2 pb-1 text-muted-foreground text-xs" data-disabled-box-hint>
+            {disabledHint}
+          </p>
         )}
         {props.main && (
           <div className="px-2 pt-1">

@@ -1,4 +1,4 @@
-import { TaskLeaseError } from "@t3tools/contracts";
+import { TaskLeaseError, type MemoryBox, type MemorySource } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -34,6 +34,45 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     runAtomCommand: respond,
   };
 });
+
+// Mock useThreadSettings so tests can control the memory boxes for a given thread.
+const mockThreadSettings = vi.hoisted(() => vi.fn());
+vi.mock("../BanneretSettings", () => ({
+  useThreadSettings: mockThreadSettings,
+}));
+
+const ALL_BOXES: ReadonlyArray<MemoryBox> = ["chat", "project", "workspace", "personal"];
+
+function makeSettings(
+  boxes: ReadonlyArray<MemoryBox> = ALL_BOXES,
+  opts: {
+    source?: MemorySource;
+    choices?: ReadonlyArray<MemoryBox>;
+    writable?: boolean;
+    warning?: string;
+    stateUndefined?: boolean;
+  } = {},
+) {
+  const {
+    source = "builtin",
+    choices = ALL_BOXES,
+    writable = true,
+    warning,
+    stateUndefined = false,
+  } = opts;
+  return {
+    target: { threadId: "main" },
+    writable,
+    state: stateUndefined
+      ? undefined
+      : {
+          rows: [],
+          groups: [],
+          ...(warning !== undefined ? { warning } : {}),
+          memory: [{ role: "projectOrchestrator" as const, boxes, source, choices }],
+        },
+  };
+}
 
 const base = {
   source: "chat",
@@ -77,6 +116,7 @@ const droppedItem = {
 };
 
 function serve(person: boolean, dropped: object[] = [], held: object[] = []) {
+  mockThreadSettings.mockReturnValue(makeSettings());
   respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
     _tag: "Success",
     value:
@@ -179,6 +219,7 @@ it("lists what a project orchestrator still holds, read-only, for its own projec
 });
 
 it("shows nothing from another place or after a failed read", async () => {
+  mockThreadSettings.mockReturnValue(makeSettings());
   respond.mockReset().mockImplementation(async (_registry, { tag }) => {
     if (tag === "memory.list") return { _tag: "Failure" };
     return {
@@ -197,6 +238,7 @@ it("shows nothing from another place or after a failed read", async () => {
 it("says which switch is off when memory is off", async () => {
   const reason =
     'Memory is off on this computer. Turn on "Use Banneret memory" in Settings → Memory.';
+  mockThreadSettings.mockReturnValue(makeSettings());
   respond.mockReset().mockImplementation(async (_registry, { tag }) =>
     tag === "memory.summary"
       ? {
@@ -209,6 +251,173 @@ it("says which switch is off when memory is off", async () => {
     <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />,
   );
   await expect.element(screen.getByRole("alert")).toHaveTextContent(reason);
+});
+
+it("adds a one-line hint with an enable instruction when Project is off and can be ticked", async () => {
+  serve(true);
+  // Project note in settled but project box is off; person can enable it.
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "workspace", "personal"], { choices: ALL_BOXES, writable: true }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  const hint = screen.getByTestId("memory-tab").getByText(/Project is off/);
+  await expect.element(hint).toBeVisible();
+  await expect
+    .element(hint)
+    .toHaveTextContent(
+      "Project is off for this chat. The agent won’t receive those notes. Enable Project in Banneret settings → Memory.",
+    );
+});
+
+it("adds the hint without an enable instruction when the person cannot change settings", async () => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "workspace", "personal"], { choices: ALL_BOXES, writable: false }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  const hint = screen.getByTestId("memory-tab").getByText(/Project is off/);
+  await expect.element(hint).toBeVisible();
+  expect(hint.element().textContent).not.toContain("Enable");
+});
+
+it("adds the hint without an enable instruction when the box is not in choices (locked)", async () => {
+  serve(true);
+  // Company locked project out: project is not in choices.
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "workspace", "personal"], {
+      source: "lock",
+      choices: ["chat", "workspace", "personal"],
+      writable: true,
+    }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  const hint = screen.getByTestId("memory-tab").getByText(/Project is off/);
+  await expect.element(hint).toBeVisible();
+  expect(hint.element().textContent).not.toContain("Enable");
+});
+
+it("names multiple off layers in one line", async () => {
+  const workspaceNote = {
+    ...base,
+    key: "c",
+    text: "Note C.",
+    scope: "workspace",
+    trust: "confirmed",
+    place: "p",
+  };
+  mockThreadSettings.mockReturnValue(makeSettings());
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary"
+        ? { main: true, total: 3, proposed: 0, disputed: 0, place: "p", person: true }
+        : tag === "memory.list"
+          ? [settled[0], settled[1], workspaceNote]
+          : tag === "memory.dropped" || tag === "memory.held"
+            ? []
+            : null,
+  }));
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "personal"], { choices: ALL_BOXES, writable: true }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  const hint = screen.getByTestId("memory-tab").getByText(/are off for this chat/);
+  await expect.element(hint).toBeVisible();
+  expect(hint.element().textContent).toContain("Project and Workspace are off for this chat");
+});
+
+it("shows no hint when settings are not loaded", async () => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(makeSettings(undefined, { stateUndefined: true }));
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Note A.")).toBeVisible();
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
+});
+
+it("shows no hint when settings carry a warning", async () => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "workspace", "personal"], { warning: "Could not read settings." }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Note A.")).toBeVisible();
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
+});
+
+it("shows no hint when source is unavailable", async () => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat"], { source: "unavailable", choices: ["chat"], writable: false }),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Note A.")).toBeVisible();
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
+});
+
+it("keeps a pending-only workspace box quiet", async () => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(makeSettings(["chat", "project", "personal"]));
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Note A.")).toBeVisible();
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
+});
+
+it("removes the hint when Project is turned back on", async () => {
+  serve(true);
+  const withProjectOff = makeSettings(["chat", "workspace", "personal"], { choices: ALL_BOXES });
+  const withProjectOn = makeSettings(ALL_BOXES);
+  mockThreadSettings.mockReturnValue(withProjectOff);
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByTestId("memory-tab").getByText(/Project is off/)).toBeVisible();
+  mockThreadSettings.mockReturnValue(withProjectOn);
+  await screen.rerender(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
+});
+
+it("does not carry the hint across threads with different box settings", async () => {
+  serve(true);
+  const otherRef = { environmentId: "machine" as never, threadId: "other" as never };
+  // First thread: project off.
+  mockThreadSettings.mockImplementation(({ threadId }: { threadId: string }) =>
+    threadId === "main"
+      ? makeSettings(["chat", "workspace", "personal"], { choices: ALL_BOXES })
+      : makeSettings(ALL_BOXES),
+  );
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByTestId("memory-tab").getByText(/Project is off/)).toBeVisible();
+  // Same thread id on another machine must not reuse notes while its list is loading.
+  const next = Promise.withResolvers<unknown>();
+  const original = respond.getMockImplementation()!;
+  respond.mockImplementation((registry, command, input) =>
+    command.tag === "memory.list" ? next.promise : original(registry, command, input),
+  );
+  await screen.rerender(
+    <MemoryTab
+      threadRef={{ ...ref, environmentId: "second" as never }}
+      main
+      folded={[]}
+      toggle={noop}
+    />,
+  );
+  expect(screen.getByText("Note A.").query()).toBeNull();
+  expect(screen.getByText(/Project is off/).query()).toBeNull();
+  next.resolve({ _tag: "Success", value: [] });
+  respond.mockImplementation(original);
+  // Switch to a thread where project is on.
+  await screen.rerender(<MemoryTab threadRef={otherRef} main folded={[]} toggle={noop} />);
+  expect(
+    screen.getByTestId("memory-tab").element().querySelector("[data-disabled-box-hint]"),
+  ).toBeNull();
 });
 
 forEachViewport("Orchestrator surface Memory tab", async ({ screenshot }) => {
@@ -266,8 +475,30 @@ forEachViewport("Memory tab at a project orchestrator", async ({ screenshot }) =
   expectUnclipped(screen.getByText(long).element(), "the held note", "x");
 });
 
+forEachViewport("Memory tab with a disabled Project box", async ({ screenshot }) => {
+  serve(true);
+  mockThreadSettings.mockReturnValue(
+    makeSettings(["chat", "workspace", "personal"], { choices: ALL_BOXES, writable: true }),
+  );
+  await using screen = await render(
+    <div className="h-screen w-full overflow-hidden" data-testid="surface">
+      <MemoryTab threadRef={ref} main folded={[]} toggle={noop} />
+    </div>,
+  );
+  const frame = screen.getByTestId("surface").element();
+  const hint = screen.getByTestId("memory-tab").getByText(/Project is off/);
+  await expect.element(hint).toBeVisible();
+  await screenshot();
+  expectInside(frame, windowRect(), "the Memory tab with hint");
+  expect(frame.scrollWidth, "the Memory tab does not scroll sideways").toBeLessThanOrEqual(
+    frame.clientWidth + 1,
+  );
+  expectUnclipped(hint.element(), "disabled-box hint");
+});
+
 it("reads To review again when memory changes elsewhere or the window comes back", async () => {
   let proposals: object[] = [];
+  mockThreadSettings.mockReturnValue(makeSettings());
   respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
     _tag: "Success",
     value:

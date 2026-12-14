@@ -325,7 +325,9 @@ note stays and its file is no longer read, so the page offers only **Unlink**
 Each thread has four boxes, ticked in any combination in [Banneret settings](safety.md#banneret-settings); none
 ticked is Off. The boxes decide what the turn hook delivers, which memory tools the agent gets, and where a
 proposal may go. Every model-facing read goes through them; the person's own screens (Memory panel, review,
-import, export) still see everything.
+import, export) still see everything. The orchestrator’s Memory tab explains when a confirmed note’s box
+is off for this chat. It lists only boxes the person can turn on in **Banneret settings → Memory** in the
+instructions. Enabled or unknown settings and proposals alone add no hint.
 
 | Box       | The agent reads                                                   | Stored in                                   |
 | --------- | ----------------------------------------------------------------- | ------------------------------------------- |
