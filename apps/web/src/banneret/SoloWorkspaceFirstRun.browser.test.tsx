@@ -233,7 +233,7 @@ it("a new workspace keeps the chat it takes; an empty one keeps New thread and A
   expect(useWorkspacesStore.getState().activeId).toBe(solo);
 });
 
-it("a plugin install or removal that ends after its list was reopened still shows there", async () => {
+it("plugin results outlive a reopened list, and claims read as the provider declared them", async () => {
   await using stack = new AsyncDisposableStack();
   stack.use(keepBrowserStorage());
   const before = useWorkspacesStore.getState();
@@ -259,13 +259,16 @@ it("a plugin install or removal that ends after its list was reopened still show
   };
   // One machine's plugins. Each write and each held read is answered only when the test says so.
   const installed = new Set<unknown>();
-  const listOf = (workspaceId: unknown) => (installed.has(workspaceId) ? [plugin] : []);
+  // What the provider's manifest says beyond the above; an older machine passes nothing on.
+  let declared: { atomicClaim?: boolean; capabilities?: Array<"tasks" | "health"> } = {};
+  const listOf = (workspaceId: unknown) =>
+    installed.has(workspaceId) ? [{ ...plugin, ...declared }] : [];
   /** `asked` settles when the request arrives; `answer` takes why it failed, if it did. */
   const held = () => ({
     asked: Promise.withResolvers<void>(),
     answer: Promise.withResolvers<string | undefined>(),
   });
-  const writes = [held(), held(), held(), held()] as const;
+  const writes = [held(), held(), held(), held(), held()] as const;
   const heldReads: Array<ReturnType<typeof held>> = [];
   const sent: string[] = [];
   const write = (tag: string, workspaceId: unknown) =>
@@ -298,6 +301,7 @@ it("a plugin install or removal that ends after its list was reopened still show
     answerRpc("plugins.preview", () =>
       Effect.succeed({
         ...plugin,
+        ...declared,
         manifestUrl: "https://plugins.example.test/plugin.json",
         reviewId: "review",
       }),
@@ -396,4 +400,45 @@ it("a plugin install or removal that ends after its list was reopened still show
   await expect.element(added).toBeVisible();
   await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
   expect(sent).toEqual(["plugins.add", "plugins.remove", "plugins.add", "plugins.add"]);
+
+  // Claims on the installed plugin: nothing undeclared, each declaration, nothing without tasks.
+  const exclusive = dialog.getByText(/only one gets it/);
+  const shared = dialog.getByText(/both think they claimed/);
+  const reopen = async () => {
+    await inDialog("General").click();
+    await inDialog("Plugins").click();
+    await expect.element(listed).toBeVisible();
+  };
+  await expect.element(exclusive).not.toBeInTheDocument();
+  await expect.element(shared).not.toBeInTheDocument();
+  declared = { atomicClaim: true };
+  await reopen();
+  await expect.element(exclusive).toBeVisible();
+  declared = { atomicClaim: false };
+  await reopen();
+  await expect.element(shared).toBeVisible();
+  await expect.element(exclusive).not.toBeInTheDocument();
+  declared = { atomicClaim: false, capabilities: ["health"] };
+  await reopen();
+  await expect.element(shared).not.toBeInTheDocument();
+
+  // Review in a workspace without the plugin: cancel sends nothing, and a changed claim shows anew.
+  declared = { atomicClaim: true };
+  await workspaceChoice.selectOptions("Default");
+  await dialog.getByRole("textbox", { name: "Plugin link" }).fill(plugin.endpoint);
+  await inDialog("Review plugin").click();
+  await expect.element(exclusive).toBeVisible();
+  await inDialog("Back to link").click();
+  await expect.element(exclusive).not.toBeInTheDocument();
+  await inDialog("Review plugin").click();
+  await inDialog("Install plugin").click();
+  declared = { atomicClaim: false };
+  await answer(writes[4], "Plugin details changed. Review the plugin again before installing.");
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Plugin details changed. Review the plugin again before installing.");
+  await inDialog("Review plugin").click();
+  await expect.element(shared).toBeVisible();
+  await expect.element(exclusive).not.toBeInTheDocument();
+  expect(sent).toHaveLength(5);
 });
