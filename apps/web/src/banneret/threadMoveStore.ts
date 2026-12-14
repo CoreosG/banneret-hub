@@ -238,7 +238,6 @@ export async function moveThread(
     return;
   }
   if (plan.mode === "copy" && options.neverCopy) {
-    toastManager.close(undoActionId(ref));
     toastManager.add({
       type: "error",
       id: undoWarningId(ref),
@@ -266,6 +265,7 @@ export async function moveThread(
   const copy: ThreadMoveResult = result.value;
   const opened = { environmentId: ref.environmentId, threadId: copy.threadId };
   const undo = options.undo;
+  let undoRequested = false;
   toastManager.add({
     type: "success",
     title: copying ? `Copied into ${target.label}` : `Moved to ${target.label}`,
@@ -276,7 +276,12 @@ export async function moveThread(
             id: undoActionId(ref),
             actionProps: {
               children: "Undo",
-              onClick: () => void moveThread(ref, undo, { neverCopy: true }),
+              onClick: () => {
+                if (undoRequested) return;
+                undoRequested = true;
+                toastManager.close(undoActionId(ref));
+                void moveThread(ref, undo, { neverCopy: true });
+              },
             },
           }
         : {}),

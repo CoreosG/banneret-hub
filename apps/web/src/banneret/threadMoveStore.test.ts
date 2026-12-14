@@ -19,6 +19,7 @@ const toast = (index = 0) => vi.mocked(toastManager.add).mock.calls[index]?.[0];
 beforeEach(() => {
   vi.mocked(runAtomCommand).mockReset();
   vi.mocked(toastManager.add).mockReset();
+  vi.mocked(toastManager.close).mockReset();
 });
 
 it("moves at once and offers Undo, which moves the thread back the same way", async () => {
@@ -35,12 +36,20 @@ it("moves at once and offers Undo, which moves the thread back the same way", as
 
   answer({ mode: "move", endedRoles: [] });
   answer({ threadId: "t1" });
-  (toast()!.actionProps as { onClick: () => void }).onClick();
+  const undo = (toast()!.actionProps as { onClick: () => void }).onClick;
+  // Repeat clicks during the exit animation must not start another request.
+  answer({ mode: "refused", reason: "Repeated", endedRoles: [] });
+  undo();
+  undo();
+  expect(toastManager.close).toHaveBeenCalledWith(toast()?.id);
+  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(3);
   await vi.waitFor(() => expect(toast(1)).toMatchObject({ title: "Moved to Personal · Old" }));
   expect(vi.mocked(runAtomCommand).mock.calls[3]?.[2]).toMatchObject({
     input: { threadId: "t1", projectId: "p0" },
   });
   expect(toast(1)?.actionProps).toBeUndefined();
+  undo();
+  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(4);
 });
 
 it("Undo never copies: a thread with its own folder is told to move it by hand", async () => {
