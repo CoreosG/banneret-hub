@@ -1,12 +1,18 @@
-import { ClaudeChoices } from "./WorkspaceAccount";
-import { EnvironmentId, type SignInAction, type SourceSignIn } from "@t3tools/contracts";
+import { ClaudeChoices, ManageClaudeProviders } from "./WorkspaceAccount";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type SignInAction,
+  type SourceSignIn,
+} from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { fakeTimers, render } from "../../test/render";
 import { PluginCards, SignInPrompts, SignInSettingsList, WorkspacePlugins } from "./SourceSignIns";
 import { keepBrowserStorage } from "./test/browserStorage";
-import { expectClickable, forEachViewport, windowRect } from "./test/viewports";
+import { expectClickable, forEachViewport, NARROW_VIEWPORT, windowRect } from "./test/viewports";
 import "~/index.css";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -82,6 +88,43 @@ it("follows an inactive company's integrations while Manage workspaces is open",
 });
 
 describe("company sign-ins", () => {
+  it.each([
+    [["work"], null, "work"],
+    [["work", "home"], "home", "home"],
+    [["work"], "removed", "work"],
+    [["work", "home"], "removed", null],
+    [["work", "home"], null, null],
+    [[], "codex", null],
+  ] as const)(
+    "routes Manage providers for %j with selection %s",
+    async (ids, selected, expected) => {
+      await using screen = await render(
+        <ManageClaudeProviders
+          environmentId={EnvironmentId.make("laptop")}
+          selected={selected}
+          providers={[
+            {
+              driver: ProviderDriverKind.make("codex"),
+              instanceId: ProviderInstanceId.make("codex"),
+            },
+            ...ids.map((id) => ({
+              driver: ProviderDriverKind.make("claudeAgent"),
+              instanceId: ProviderInstanceId.make(id),
+            })),
+          ]}
+        />,
+      );
+      const links = screen.getByRole("link", { name: /^Manage providers/ }).elements();
+      const targets = links.map((link) => {
+        const url = new URL((link as HTMLAnchorElement).href);
+        expect(url.pathname).toBe("/settings/providers");
+        expect(url.searchParams.get("environmentId")).toBe("laptop");
+        return url.searchParams.get("instanceId");
+      });
+      expect(targets).toEqual(expected === null && ids.length > 1 ? ids : [expected]);
+    },
+  );
+
   it("requires an explicit share and passes only the verified selection to the machine", async () => {
     const change = vi.fn();
     await using _view = await render(
@@ -593,3 +636,29 @@ it("stops showing a retiring plugin as ready after its last UTC day without reop
   expect(screen.getByText("Ready").query()).toBeNull();
   await expect.element(screen.getByText("Unavailable")).toBeVisible();
 });
+
+forEachViewport(
+  "unbound Claude profiles each open their own settings",
+  async (at) => {
+    await using screen = await render(
+      <div className="flex w-72 flex-col gap-2 bg-background p-3">
+        <ManageClaudeProviders
+          environmentId={EnvironmentId.make("server")}
+          selected={null}
+          providers={["work", "home"].map((id) => ({
+            driver: ProviderDriverKind.make("claudeAgent"),
+            instanceId: ProviderInstanceId.make(id),
+            displayName: "Engineering-on-a-machine-with-a-very-long-name.example.test",
+          }))}
+        />
+      </div>,
+    );
+    for (const id of ["work", "home"]) {
+      const link = screen.getByRole("link", { name: new RegExp(id + "$") }).element();
+      expectClickable(link, id);
+      expect(link.scrollWidth).toBeLessThanOrEqual(link.clientWidth);
+    }
+    await at.screenshot();
+  },
+  [NARROW_VIEWPORT],
+);
