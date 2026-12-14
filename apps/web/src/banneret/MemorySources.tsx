@@ -355,11 +355,17 @@ export function ImportMemoryPreviewDialog({
   );
 }
 
-export function importedNotesToast(count: number, onReview: () => void) {
+export function importedNotesToast(count: number, onReview: () => void, skipped = 0) {
   return {
     type: "success" as const,
     title: `${count} ${count === 1 ? "note" : "notes"} sent to review`,
-    description: "They are used once you confirm them.",
+    description: skipped
+      ? skipped === 1
+        ? "Skipped one duplicate line."
+        : `Skipped ${skipped} duplicate lines.`
+      : count === 1
+        ? "Confirm the note before agents use it."
+        : "Confirm the notes before agents use them.",
     timeout: 0,
     actionProps: { children: "Review", onClick: onReview },
   };

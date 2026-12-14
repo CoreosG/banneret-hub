@@ -298,7 +298,7 @@ function ProposalCard({
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{countLabel(notes.length, "proposed note")}</h2>
         {/* A Personal or Workspace note reaches further than one project, so each needs its own look. */}
-        {writable && notes.every((note) => note.scope === "project") && (
+        {writable && notes.length > 1 && notes.every((note) => note.scope === "project") && (
           <Button size="sm" disabled={busy} onClick={() => void save(() => onConfirm(notes))}>
             Confirm all {notes.length}
           </Button>
