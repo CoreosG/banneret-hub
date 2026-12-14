@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -176,7 +177,8 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
     const gateExit = yield* Ref.make(1);
-    const gateCwds = yield* Queue.unbounded<string | undefined>();
+    const calls = yield* Queue.unbounded<ProcessRunner.ProcessRunInput>();
+    const script = 'if exist "ready file" exit /b 0';
     const launched = yield* Deferred.make<void>();
     const gatedLayer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -187,8 +189,8 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
               Deferred.succeed(launched, undefined).pipe(Effect.andThen(Effect.die("synthetic"))),
           }),
           Layer.mock(ProcessRunner.ProcessRunner)({
-            run: ({ cwd }) =>
-              Queue.offer(gateCwds, cwd).pipe(
+            run: (request) =>
+              Queue.offer(calls, request).pipe(
                 Effect.andThen(Ref.get(gateExit)),
                 Effect.map((code) => ({ code, timedOut: false }) as never),
               ),
@@ -201,7 +203,7 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
       const { task } = yield* service.upsert(
         yield* decodeInput({
           ...input,
-          gateScript: "test -f ready",
+          gateScript: script,
           workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
           schedule: { type: "interval", everyMs: 60_000 },
         }),
@@ -214,7 +216,12 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
       );
       yield* Effect.yieldNow;
       yield* TestClock.adjust("66 seconds");
-      expect(yield* Queue.take(gateCwds)).toBe("/repo");
+      expect(yield* Queue.take(calls)).toMatchObject({
+        cwd: "/repo",
+        command: "cmd.exe",
+        args: [],
+        windowsScript: script,
+      });
       yield* Fiber.join(skipped);
       expect(yield* Deferred.isDone(launched)).toBe(false);
       expect((yield* service.list()).tasks[0]?.lastRunStatus).toBe("never");
@@ -223,7 +230,10 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
       yield* TestClock.adjust("60 seconds");
       yield* Deferred.await(launched);
     }).pipe(Effect.provide(gatedLayer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  }).pipe(
+    Effect.provide(SqlitePersistence.layerMemory),
+    Effect.provideService(HostProcess.Platform, "win32"),
+  ),
 );
 
 it.effect.each([
