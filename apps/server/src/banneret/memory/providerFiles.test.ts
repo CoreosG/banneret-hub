@@ -228,3 +228,34 @@ it("keeps a note's link and Send anyway through delete and undo", () => {
     expect(() => store.relink(note.key, "stale", link, "Other words.")).toThrow(/changed/);
   });
 });
+
+it("matches only Codex instructions reported at launch and within the shared byte limit", async () => {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "codex-caps-"));
+  try {
+    const root = NodePath.join(dir, "nested");
+    const home = NodePath.join(dir, "home");
+    for (const folder of [root, home]) {
+      await NodeFSP.mkdir(folder);
+      await NodeFSP.writeFile(NodePath.join(folder, "AGENTS.md"), "- First.\n- Second.\n");
+    }
+    const files = await providerFiles({ root, codexHome: home, claudeHome: undefined });
+    const homeFile = files.find((file) => file.where === "home")!.path;
+    const project = files.find((file) => file.where === "project")!.path;
+    const read = (sources: string[], bytes: number) =>
+      loadedFiles(files, false, { sources, bytes });
+    expect((await read([homeFile], 0)).map((x) => x.file.where)).toEqual(["home"]);
+    const partial = await read([homeFile, project], 10);
+    expect(partial.map((x) => x.entries.length)).toEqual([1, 2]);
+    const full = await read([homeFile, project], 100);
+    expect(full.map((x) => x.entries.length)).toEqual([2, 2]);
+    expect(partial[0]!.digest).not.toEqual(full[0]!.digest);
+    expect(await read([], 100)).toEqual([]);
+    expect(
+      (await read([homeFile, NodePath.join(dir, "AGENTS.md"), project], 10)).map(
+        (x) => x.file.where,
+      ),
+    ).toEqual(["home"]);
+  } finally {
+    await NodeFSP.rm(dir, { recursive: true, force: true });
+  }
+});

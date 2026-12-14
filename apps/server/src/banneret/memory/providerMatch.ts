@@ -17,12 +17,13 @@ import { isOutsideThread } from "../sandbox/OutsideThread.ts";
 import type { agentAccess } from "./agentAccess.ts";
 import { safeMemoryPayload } from "./files.ts";
 import { judgeSameRules } from "./memoryModels.ts";
-import { allowsLearnedRules } from "./modeLaunch.ts";
+import { allowsLearnedRules, sessionInstructions, type CodexInstructions } from "./modeLaunch.ts";
 import {
   digestOf,
   exactLine,
   isFileDriver,
   loadedPart,
+  launchLimit,
   providerFiles,
   readProviderFile,
   ruleEntries,
@@ -143,14 +144,18 @@ export interface LoadedFile {
 export async function loadedFiles(
   files: ReadonlyArray<ProviderFile>,
   learned: boolean,
+  instructions?: CodexInstructions,
 ): Promise<LoadedFile[]> {
   const loaded = await Promise.all(
     files.map(async (file) => {
-      if (!file.atStart || (file.learned && !learned)) return [];
+      const limit = launchLimit(file, files, instructions);
+      if (!limit || (file.learned && !learned)) return [];
       const read = await readProviderFile(file.path);
       if (!read) return [];
-      const entries = ruleEntries(loadedPart(read.content, file.atStart), file.topic);
-      return [{ file, digest: read.digest, entries }];
+      const part = loadedPart(read.content, limit);
+      const entries = ruleEntries(part, file.topic);
+      // A cached semantic match for a longer version must not suppress a clipped rule.
+      return [{ file, digest: digestOf(part), entries }];
     }),
   );
   return loaded.flat();
@@ -270,7 +275,13 @@ export const setupProviderMatching = Effect.gen(function* () {
     const session = mine.find(({ id }) => id === row.activeProviderThreadId) ?? mine.at(-1);
     const learned = !!session && allowsLearnedRules(thread, instance, session.providerSessionId);
     const files = yield* filesFor(driver, instance, access.root ?? undefined);
-    const loaded = yield* Effect.promise(() => loadedFiles(files, learned));
+    const loaded = yield* Effect.promise(() =>
+      loadedFiles(
+        files,
+        learned,
+        session && sessionInstructions(thread, instance, session.providerSessionId),
+      ),
+    );
     if (!loaded.length) return noneHeld;
     const review = (store: NoteStore) => reviewHeld(store, driver, loaded);
     const shared = access.notes ? yield* access.open(review, "watcher") : undefined;

@@ -30,9 +30,10 @@ function setting(config: unknown, section: string, name: string) {
   return config[section + "." + name] ?? (isRecord(group) ? group[name] : undefined);
 }
 
-// Keep only the two switches from the project config already read by the adapter.
+// Keep only memory switches and the project instruction limit from the project config already read by the adapter.
 export function codexMemorySettings(config: unknown) {
   return {
+    bytes: isRecord(config) ? config.project_doc_max_bytes : undefined,
     enabled: setting(config, "features", "memories"),
     use: setting(config, "memories", "use_memories"),
   };
@@ -66,7 +67,21 @@ export function codexMemoryRequests(
         entry.kind === "setting" ? [[entry.key, entry.value] as const] : [],
       ),
     );
-    return yield* request(config).pipe(Effect.tap(() => record));
+    const limit = override.bytes ?? settings?.bytes;
+    return yield* request(config).pipe(
+      Effect.tap((response) => {
+        const sources = isRecord(response) ? response.instructionSources : undefined;
+        const instructions = {
+          ...(Array.isArray(sources) && sources.every((path) => typeof path === "string")
+            ? { sources }
+            : {}),
+          ...(typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0
+            ? { bytes: limit }
+            : {}),
+        };
+        return record(Object.keys(instructions).length ? instructions : undefined);
+      }),
+    );
   });
 
   // thread/resume can reattach to a live native thread in the shared app-server.

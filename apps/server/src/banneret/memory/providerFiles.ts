@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- bounded, read-only access to provider memory files.
 // Banneret Hub: the instruction and memory files Claude and Codex keep, split into rules with line
 // numbers (docs/hub/map/memory.md#provider-files). Memory only reads them and never writes them.
+import type { CodexInstructions } from "./modeLaunch.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -98,6 +99,30 @@ export async function readProviderFile(path: string) {
   } finally {
     await file.close();
   }
+}
+
+// A source list is evidence of loading, never permission to read another path.
+// An earlier project file outside this scope consumed an unknown share of the cap.
+export function launchLimit(
+  file: ProviderFile,
+  files: readonly ProviderFile[],
+  instructions?: CodexInstructions,
+) {
+  if (!instructions || file.driver !== "codex" || file.learned || !file.atStart)
+    return file.atStart;
+  const { sources, bytes } = instructions;
+  if (sources) {
+    const at = sources.findIndex((path) => samePath(path, file.path));
+    if (at < 0) return undefined;
+    if (file.where === "project" && at > 0) {
+      const home = files.find(
+        (other) => other.driver === "codex" && !other.learned && other.where === "home",
+      );
+      if (at !== 1 || !home || !samePath(sources[0]!, home.path)) return undefined;
+    }
+  }
+  if (file.where !== "project" || bytes === undefined) return file.atStart;
+  return bytes === 0 ? undefined : { bytes: Math.min(bytes, readLimit) };
 }
 
 /** Only the part of the file the provider loads at start, cut at a whole line. */
