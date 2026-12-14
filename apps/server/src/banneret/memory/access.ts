@@ -66,6 +66,25 @@ const hasPluginCapability = (
       )
     : Effect.succeed(false);
 
+/**
+ * The secret check for text from a workspace: its relay's scanner, or the built-in one without a
+ * relay. A relay that cannot give its scanner refuses every value.
+ */
+export const secretScanOf = (
+  enrolment: typeof BanneretEnrolment.Service,
+  origin: string | undefined,
+) =>
+  origin
+    ? Effect.flatMap(
+        enrolment.relay(origin),
+        (relay) =>
+          relay?.secretScanner.pipe(
+            Effect.map(makeMemoryScan),
+            Effect.orElseSucceed(() => memoryScanUnavailable),
+          ) ?? Effect.succeed(memoryScanUnavailable),
+      )
+    : Effect.succeed(scanMemory);
+
 /** What a thread's relay says Banneret does not own; null for a Solo thread or a relay without owners. */
 const relayElsewhere = Effect.fn("Banneret.relayElsewhere")(function* (
   owner: { relay?: { origin: string } | undefined } | undefined,
@@ -234,16 +253,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const file = path.join(dir, hash + ".sqlite");
     const enrolment = yield* BanneretEnrolment;
     const clock = yield* Clock.Clock;
-    const secretScan = origin
-      ? Effect.flatMap(
-          enrolment.relay(origin),
-          (relay) =>
-            relay?.secretScanner.pipe(
-              Effect.map(makeMemoryScan),
-              Effect.orElseSucceed(() => memoryScanUnavailable),
-            ) ?? Effect.succeed(memoryScanUnavailable),
-        )
-      : Effect.succeed(scanMemory);
+    const secretScan = secretScanOf(enrolment, origin);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const secrets = yield* Effect.serviceOption(ServerSecretStore);
     const askSources = Effect.runPromiseWith(

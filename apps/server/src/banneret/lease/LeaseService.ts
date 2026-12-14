@@ -34,6 +34,7 @@ import { chatFollowsHandlers } from "../memory/chatFollows.ts";
 import { storedNoteKind } from "../memory/personalNotes.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
+import { switchDraft } from "../memory/switchDraft.ts";
 import type {
   MemoryConfirmProposalsInput,
   MemoryRetargetInput,
@@ -2222,6 +2223,7 @@ export const rpcHandlers = {
     return url;
   }),
   "memory.switchNotice": switchNotice,
+  "memory.switchDraft": switchDraft,
   ...signInHandlers,
   "memory.summary": Effect.fn("BanneretMemory.summary")(function* ({
     threadId,
@@ -2367,6 +2369,11 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     // Held candidates and the chat summary carry other chats' wording, so only a person sees them.
     "memory.held": guard(rpcHandlers["memory.held"]),
     "memory.chatSummary": guard(rpcHandlers["memory.chatSummary"]),
+    // Reads this chat and spends the account the person picks on it.
+    "memory.switchDraft": guard(
+      rpcHandlers["memory.switchDraft"],
+      "Only a person can ask for a switch draft, from their own device.",
+    ),
     "memory.retarget": guard(rpcHandlers["memory.retarget"]),
     "memory.addNote": guard(rpcHandlers["memory.addNote"]),
     "memory.deleteNote": guard(rpcHandlers["memory.deleteNote"]),

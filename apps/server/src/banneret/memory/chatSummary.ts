@@ -44,6 +44,8 @@ const summarySchema = Schema.Struct({
   openItems: Schema.Array(line(200)).check(Schema.isMaxLength(8)),
   files: Schema.Array(line(200)).check(Schema.isMaxLength(12)),
 });
+/** The latest messages a summary reads. */
+export const summaryMessageLimit = 24;
 const encodeTranscript = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** A summary at a switch must not hold the new provider's first turn for long. */
 const SWITCH_REFRESH_TIMEOUT = "45 seconds";
@@ -80,7 +82,7 @@ export const summaryTranscript = <
     .filter((message) => !message.streaming && !message.notification)
     .filter((message) => message.role === "user" || message.role === "assistant")
     .filter((message) => !!message.runId && seen.has(message.runId))
-    .slice(-24)
+    .slice(-summaryMessageLimit)
     .map((message) => ({ role: message.role, text: withoutLaneBrief(message.text) }))
     .filter((message) => safeMemoryPayload(message.text, scan))
     .map((message) => ({ role: message.role, text: message.text.slice(0, 1500) }));

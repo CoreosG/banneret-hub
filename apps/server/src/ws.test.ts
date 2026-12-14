@@ -1,4 +1,7 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect cannot create a Windows junction.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -99,8 +102,12 @@ import * as Context from "effect/Context";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import { saveDesignations } from "./banneret/OrchestratorState.ts";
+import * as BanneretWorkspaces from "./banneret/Workspaces.ts";
+import { idleThreadProjection, liveThreadShell } from "./mcp/McpToolAccess.testkit.ts";
 import * as Ws from "./ws.ts";
-import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { type Rpc, RpcClient, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { Socket } from "effect/socket";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -1663,6 +1670,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ProjectStore.ProjectStoreV2)({}),
   Layer.mock(ProviderAuthService.ProviderAuthService)({}),
   Layer.mock(ProviderInstallation.ProviderInstallation)({}),
+  Layer.mock(ProviderInstallationGate.ProviderInstallationGate)({}),
   Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
   Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
   Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
@@ -1819,6 +1827,204 @@ it.live.each([
       assert.equal(socket.extensions, extensions);
     }).pipe(Effect.scoped),
 );
+
+it.effect("writes a switch draft over the websocket, for a person's session only", () => {
+  const environmentId = EnvironmentId.make("switch-draft-wire");
+  const threadId = ThreadId.make("switch-draft-wire");
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const prompts: Array<string> = [];
+  let person = true;
+  const records = {
+    ...idleThreadProjection(liveThreadShell(threadId)),
+    runs: [
+      {
+        id: "run-1",
+        ordinal: 1,
+        providerInstanceId: codex,
+        status: "completed",
+        startedAt: "2026-01-01T00:00:00Z",
+        userMessageId: "message-1",
+        contextHandoffId: null,
+      },
+    ],
+    messages: [
+      {
+        id: "message-1",
+        runId: "run-1",
+        role: "user",
+        text: "We decided to keep SQLite.",
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        personVerified: true,
+      },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ServerBrowser.ServerBrowser)({
+      profileReporter: Effect.succeed(() => Effect.void),
+    }),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+      authenticateWebSocketUpgrade: () =>
+        Effect.succeed({
+          sessionId: AuthSessionId.make("switch-draft-wire"),
+          subject: "switch-draft-wire",
+          method: "bearer-access-token",
+          scopes: [AuthSettingsWriteScope],
+        }),
+      listClientSessions: () =>
+        Effect.sync(
+          () =>
+            [
+              {
+                current: true,
+                sessionId: AuthSessionId.make("switch-draft-wire"),
+                // The rule reads what the server set: the desktop app's own session, or a paired tool.
+                subject: person ? "desktop-bootstrap" : "one-time-token",
+                client: { label: "Client", deviceType: person ? "desktop" : "bot" },
+              },
+            ] as never,
+        ),
+    }),
+    Layer.mock(SessionStore.SessionStore)({
+      cookieName: "switch-draft-wire",
+      legacyCookieName: undefined,
+      markConnected: () => Effect.void,
+      markDisconnected: () => Effect.void,
+      awaitInvalidation: () => Effect.never,
+    }),
+    Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: process.cwd(),
+      isScratchProject: () => Effect.succeed(false),
+    }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      getThreadRecords: () => Effect.succeed(records),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getShell: () =>
+        Effect.succeedSome({
+          workspaceRoot: "/project",
+          repositoryIdentity: null,
+        } as OrchestrationProjectShell),
+    }),
+    Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({
+      readRepositoryIdentity: () => Effect.succeed(null),
+    }),
+    Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      getInstance: (instanceId) =>
+        Effect.succeed({
+          instanceId,
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              instanceId,
+              driver: instanceId,
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              models: [{ slug: "sonnet" }],
+            }),
+          },
+          textGeneration: {
+            runStructured: (request: { prompt: string }) =>
+              Effect.sync(() => {
+                prompts.push(request.prompt);
+                return { draft: "Keep SQLite." };
+              }),
+          },
+        } as never),
+    }),
+    Layer.mock(VcsProcess.VcsProcess)({}),
+    ProviderInstallationGate.layer,
+    FetchHttpClient.layer,
+  );
+  return Effect.gen(function* () {
+    yield* BanneretWorkspaces.put({
+      workspaces: [
+        {
+          id: "solo",
+          name: "Solo",
+          kind: "solo",
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: ["path:switch-draft-wire:/project"],
+        },
+      ],
+    });
+    yield* saveDesignations("solo", { main: threadId, projects: {} });
+    const context = yield* Layer.build(
+      HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+        ),
+        Layer.provide(services),
+      ),
+    );
+    const server = Context.get(context, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const protocol = RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(
+        Socket.layerWebSocket(
+          `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+        ).pipe(
+          // The server only upgrades a request from an origin it knows.
+          Layer.provide(
+            Layer.succeed(
+              Socket.WebSocketConstructor,
+              (url) =>
+                new WebSocket(url, { origin: "t3code://app" }) as unknown as globalThis.WebSocket,
+            ),
+          ),
+        ),
+      ),
+      Layer.provide(RpcSerialization.layerJson),
+    );
+    yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const input = {
+        threadId,
+        fromInstanceId: codex,
+        toInstanceId: claude,
+        toModel: "sonnet",
+        includeEarlier: true,
+      };
+      const preview = yield* client["memory.switchDraft"]({ ...input, action: "preview" });
+      assert.deepInclude(preview, { status: "ready", count: 1 });
+      assert.lengthOf(prompts, 0);
+      const generated = yield* client["memory.switchDraft"]({
+        ...input,
+        action: "generate",
+        revision: preview.revision,
+        consent: true,
+        instanceId: claude,
+        model: "sonnet",
+      });
+      assert.deepInclude(generated, { status: "generated", text: "Keep SQLite." });
+      assert.lengthOf(prompts, 1);
+      assert.include(prompts[0], "We decided to keep SQLite.");
+      person = false;
+      const refused = yield* client["memory.switchDraft"]({ ...input, action: "preview" }).pipe(
+        Effect.flip,
+      );
+      assert.include(refused, {
+        detail: "Only a person can ask for a switch draft, from their own device.",
+      });
+      assert.lengthOf(prompts, 1);
+    }).pipe(Effect.provide(protocol));
+  }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerConfigSources)));
+});
 
 it.effect.each([
   "pending",
@@ -5386,7 +5592,11 @@ it.effect("getWorktreeThreadIds finds a thread that stores a symlink alias of th
     const worktree = `${tmp}/feature`;
     const alias = `${tmp}/feature-alias`;
     yield* fileSystem.makeDirectory(worktree);
-    yield* fileSystem.symlink(worktree, alias);
+    if (yield* HostProcess.isWindows) {
+      yield* Effect.promise(() => NodeFSP.symlink(worktree, alias, "junction"));
+    } else {
+      yield* fileSystem.symlink(worktree, alias);
+    }
     const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
     yield* seedOmittableShellThread({
       id: aliasOwnerId,

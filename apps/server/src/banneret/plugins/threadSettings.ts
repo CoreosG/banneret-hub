@@ -433,6 +433,19 @@ export const threadMemoryBoxes = Effect.fn("ThreadSettings.memoryBoxes")(
   })),
 );
 
+/**
+ * Whether This chat is known to be ticked for a thread. Settings or a company rule that cannot be
+ * read count as not ticked, where `threadMemoryBoxes` falls back to This chat.
+ */
+export const chatBoxKnownTicked = Effect.fn("ThreadSettings.chatBoxKnownTicked")(
+  function* (threadId: ThreadId, environment: EnvironmentId) {
+    const context = yield* contextFor(yield* ThreadManagementService, { threadId }, environment);
+    if (context.unreadable || !context.memory || context.memory.policy === null) return false;
+    return memoryFor(context)[0]!.boxes.includes("chat");
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 /** The boxes a thread's own setting holds, or undefined when it has none. */
 export const storedThreadMemory = (threadId: ThreadId) =>
   Effect.map(read, (stored) => stored.memoryThreads?.[threadId]);

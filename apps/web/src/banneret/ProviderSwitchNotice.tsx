@@ -14,10 +14,11 @@ import {
   type SwitchNotice,
 } from "@t3tools/contracts";
 import { ArrowRightLeftIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 
 import type { ChatComposerProps } from "../components/chat/ChatComposer";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
+import { Button } from "../components/ui/button";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
@@ -26,6 +27,9 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../state/server";
 import { CurrentChatFollows } from "./ChatFollows";
 import { useChatRead } from "./chat/client";
 import { countLabel } from "./countLabel";
+import { relayKey } from "./enrolmentStore";
+import { useOrchestrators } from "./orchestratorStore";
+import { SwitchPreparation, useCanPrepareSwitch, type SwitchTarget } from "./SwitchPreparation";
 
 export { isProviderHandoff };
 
@@ -54,9 +58,14 @@ function changedDrivers(
     : { from: source, to: target };
 }
 
-function useSwitchNotice(environmentId: EnvironmentId, input: NoticeInput | null) {
+function useSwitchNotice(
+  environmentId: EnvironmentId,
+  input: NoticeInput | null,
+  /** Asks again when it changes. */
+  roles = "",
+) {
   const allowed = useAtomValue(command.permissionAtom(environmentId));
-  const key = allowed && input ? JSON.stringify([environmentId, input]) : "";
+  const key = allowed && input ? JSON.stringify([environmentId, input, roles]) : "";
   const read = useChatRead(async () => {
     // With nothing to ask, never settle: settling would render every composer once more.
     if (!key || !input) return new Promise<null>(() => {});
@@ -218,8 +227,34 @@ function switchComposerLine(notice: SwitchNotice, resumed: boolean) {
   };
 }
 
-/** The composer line for a picked provider that the next message will switch to. */
-export function useSwitchBanner(props: ChatComposerProps): ComposerBannerStackItem | null {
+/** The orchestrator roles the thread holds on this machine, as one comparable string. */
+function useThreadRoles(environmentId: EnvironmentId, threadId: string | null) {
+  return useOrchestrators((store) => {
+    const prefix = relayKey({ environmentId, relayOrigin: "" });
+    return Object.entries(store.byRelay)
+      .flatMap(([key, roles]) =>
+        key.startsWith(prefix)
+          ? [
+              ...(roles.main === threadId ? [`${key} main`] : []),
+              ...Object.entries(roles.projects)
+                .filter(([, thread]) => thread === threadId)
+                .map(([project]) => `${key} ${project}`),
+            ]
+          : [],
+      )
+      .join();
+  });
+}
+
+/**
+ * The composer line for a picked provider that the next message will switch to. `preparation` is
+ * the dialog its action opens. It is drawn beside the composer, not inside it, so the composer's
+ * key, focus and drop handlers never see it and a hidden notice does not close it.
+ */
+export function useSwitchBanner(props: ChatComposerProps): {
+  readonly banner: ComposerBannerStackItem | null;
+  readonly preparation: ReactNode;
+} {
   const picked = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(props.composerDraftTarget);
     return draft?.activeProvider &&
@@ -227,32 +262,84 @@ export function useSwitchBanner(props: ChatComposerProps): ComposerBannerStackIt
       ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
       : null;
   });
-  const to = (picked ?? props.activeThread?.modelSelection)?.instanceId;
+  const selection = picked ?? props.activeThread?.modelSelection;
+  const to = selection?.instanceId;
   // The run the next one follows, by the same test as the pending handoff divider.
-  const from = props.activeThreadRuns.findLast(
+  const last = props.activeThreadRuns.findLast(
     (run) =>
       run.status !== "rolled_back" &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection.instanceId;
+  )?.modelSelection;
+  const from = last?.instanceId;
   const drivers =
     from && to && !props.multipleModelSelections
       ? changedDrivers(props.providerStatuses, from, to)
       : null;
   const threadId = props.activeThreadId;
+  const roles = useThreadRoles(props.environmentId, threadId);
   const notice = useSwitchNotice(
     props.environmentId,
     drivers && threadId ? { threadId, ...drivers } : null,
+    roles,
   );
-  if (!notice) return null;
+  const canPrepare = useCanPrepareSwitch(props.environmentId);
+  const target: SwitchTarget | null =
+    canPrepare && notice?.continuity && threadId && last && selection
+      ? {
+          environmentId: props.environmentId,
+          threadId,
+          fromInstanceId: last.instanceId,
+          currentModel: last.model,
+          toInstanceId: selection.instanceId,
+          toModel: selection.model,
+        }
+      : null;
+  const key = target && JSON.stringify([target, roles]);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  // A dialog opened for another chat, destination or role does not come back.
+  if (openKey !== null && openKey !== key) setOpenKey(null);
+  if (!notice) return { banner: null, preparation: null };
   // A provider that already ran this thread keeps its conversation.
   const resumed = props.activeThreadRuns.some(
     (run) =>
       run.status !== "rolled_back" && run.startedAt !== null && run.providerInstanceId === to,
   );
+  const line = switchComposerLine(notice, resumed);
   return {
-    id: "banneret-provider-switch",
-    variant: "info",
-    icon: <ArrowRightLeftIcon />,
-    ...switchComposerLine(notice, resumed),
+    banner: {
+      id: "banneret-provider-switch",
+      variant: "info",
+      icon: <ArrowRightLeftIcon />,
+      ...(key
+        ? {
+            title: (
+              <span className="block whitespace-normal wrap-anywhere leading-5">
+                <span>{line.title}</span>{" "}
+                <span className="font-normal text-muted-foreground">{line.description}</span>
+              </span>
+            ),
+          }
+        : line),
+      ...(key
+        ? {
+            actions: (
+              <Button size="xs" variant="ghost" onClick={() => setOpenKey(key)}>
+                Prepare summary…
+              </Button>
+            ),
+          }
+        : {}),
+    },
+    preparation:
+      target && key && openKey === key ? (
+        <SwitchPreparation
+          key={key}
+          target={target}
+          providers={props.providerStatuses}
+          projectId={props.activeThread?.projectId ?? null}
+          composerRef={props.composerRef}
+          onClose={() => setOpenKey(null)}
+        />
+      ) : null,
   };
 }
