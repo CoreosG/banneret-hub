@@ -3312,7 +3312,7 @@ it("keeps the working header in place across worktree setup handoff", () => {
     });
     expect(rows.map((row) => row.kind)).toEqual(["message", "message", "worktree-setup"]);
     expect(rows.at(-1)).toMatchObject({
-      embedded: false,
+      embedded: status !== "running",
       snapshot: { stages: [{ status }, { id: "agent" }] },
     });
   }

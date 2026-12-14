@@ -17,6 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -2442,3 +2443,98 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row?.textContent).toContain("git status");
   });
 });
+
+it.each([
+  { exit: 0, scriptStatus: "done" as const, expectedLabel: "Worktree ready" },
+  {
+    exit: 7,
+    scriptStatus: "failed" as const,
+    expectedLabel: "Worktree ready, setup script failed",
+  },
+])(
+  "shows $expectedLabel after historical move setup exits with $exit",
+  async ({ exit, scriptStatus, expectedLabel }) => {
+    setup();
+    const terminalId = "terminal-setup-1";
+    const onOpenTerminal = vi.fn();
+    const snapshot: WorktreeSetupSnapshot = {
+      threadId: ThreadId.make("thread-setup-hist"),
+      phase: "done",
+      startedAt: "2026-03-17T19:13:00.000Z",
+      endedAt: "2026-03-17T19:13:20.000Z",
+      branch: "feature",
+      baseRef: "main",
+      worktreePath: "/worktrees/feature",
+      setupScript: { name: "QA Setup", command: "node verify.cjs", terminalId },
+      stages: [
+        {
+          id: "setup-script",
+          status: scriptStatus,
+          startedAt: "2026-03-17T19:13:01.000Z",
+          endedAt: "2026-03-17T19:13:10.000Z",
+          percent: null,
+          detail: `exited with ${exit}`,
+          tail: ["QA RUN"],
+        },
+        {
+          id: "agent",
+          status: "done",
+          startedAt: "2026-03-17T19:13:10.000Z",
+          endedAt: "2026-03-17T19:13:11.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+      error: null,
+      sequence: 5,
+    };
+
+    // User message and completed assistant reply, both before setup started.
+    const entries: Entry[] = [
+      message("Build it", {}, "setup-hist-user"),
+      message("On it", { role: "assistant", runId: null }, "setup-hist-assistant"),
+    ];
+
+    await using screen = await renderTimeline(entries, {
+      latestRun: null,
+      isWorking: false,
+      worktreeSetup: snapshot,
+      onOpenWorktreeSetupTerminal: onOpenTerminal,
+    });
+
+    const card = screen.getByRole("region", { name: "Worktree setup" });
+    await expect.element(card).toBeVisible();
+    const setupSection = card.element();
+    const reply = screen.getByText("On it", { exact: true });
+    await expect.element(reply).toBeVisible();
+    expect(setupSection.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      reply.element().getBoundingClientRect().bottom,
+    );
+    if (import.meta.env.VITE_LAYOUT_SHOTS)
+      await page.screenshot({
+        path: `../../../../../.vitest-viewports/worktree-setup-historical/${scriptStatus}.png`,
+      });
+
+    // Shows the collapsed summary row (embedded: true), not individual stage rows
+    const summaryRow = setupSection?.querySelector('[data-worktree-setup-stage="summary"]');
+    expect(summaryRow).not.toBeNull();
+    expect(summaryRow?.getAttribute("data-worktree-setup-status")).toBe(scriptStatus);
+
+    // No "Start agent" stage row: individual stages are hidden in collapsed mode
+    expect(setupSection?.querySelector('[data-worktree-setup-stage="agent"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("Start agent");
+
+    // Correct summary label visible
+    await expect.element(screen.getByText(expectedLabel, { exact: true })).toBeVisible();
+
+    // No working row
+    expect(screen.container.textContent).not.toMatch(/Working\.\.\.|Working for/);
+
+    // Action buttons retained on the collapsed card
+    await expect.element(screen.getByRole("button", { name: "Details" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Open terminal" })).toBeVisible();
+    await click(screen.button("Open terminal"));
+    expect(onOpenTerminal).toHaveBeenCalledWith(terminalId);
+  },
+);

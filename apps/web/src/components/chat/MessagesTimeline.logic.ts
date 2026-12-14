@@ -2708,7 +2708,10 @@ export function deriveMessagesTimelineRows(
         ? lastMessage.createdAt
         : null);
     if (historyEnd && Date.parse(input.worktreeSetup.startedAt) > Date.parse(historyEnd)) {
-      nextRows.push(setupRow);
+      // A done setup placed after history is handed off: show only the collapsed summary.
+      nextRows.push(
+        input.worktreeSetup.phase === "done" ? { ...setupRow, embedded: true } : setupRow,
+      );
     } else if (lateTurn > 0) {
       nextRows.splice(userRows[lateTurn + 1]?.index ?? nextRows.length, 0, setupRow);
     } else if (workingRowIndex >= 0) {
