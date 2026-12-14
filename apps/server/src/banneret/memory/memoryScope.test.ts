@@ -787,6 +787,68 @@ it.effect.each([
   }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
+it.effect.each(["edit Personal", "confirm Workspace"])(
+  "uses the selected version to %s when both stores have the same key",
+  (operation) =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      const access = yield* memoryAccess(threadId, environmentId);
+      const key = "same-name";
+      const add = (scope: "workspace" | "personal") => (store: NoteStore) =>
+        store.propose({ key, text: "Original " + scope, kind: "feedback", scope, source: "chat" });
+      yield* access.open(add("workspace"));
+      yield* access.openPersonal(add("personal"), undefined, false);
+      const list = () =>
+        rpcHandlers["memory.list"]({ threadId, pendingOnly: false }).pipe(
+          Effect.map((notes) => notes.filter((note) => note.key === key)),
+        );
+      const before = yield* list();
+      expect(before).toHaveLength(2);
+      const personal = before.find((note) => note.scope === "personal")!;
+      const workspace = before.find((note) => note.scope === "workspace")!;
+      if (operation === "edit Personal") {
+        const edit = () =>
+          rpcHandlers["memory.review"]({
+            threadId,
+            key,
+            version: personal.version,
+            action: { kind: "editConfirm", text: "Edited personal" },
+          });
+        yield* edit();
+        yield* Effect.flip(edit());
+        const edited = yield* list();
+        expect(edited).toEqual(
+          expect.arrayContaining([
+            workspace,
+            expect.objectContaining({
+              scope: "personal",
+              text: "Edited personal",
+              trust: "confirmed",
+            }),
+          ]),
+        );
+        const version = edited.find((note) => note.scope === "personal")!.version;
+        const gone = yield* rpcHandlers["memory.deleteNote"]({ threadId, key, version });
+        expect(yield* list()).toEqual([workspace]);
+        yield* rpcHandlers["memory.undoDelete"]({ threadId, undoId: gone.undoId });
+        expect(yield* list()).toHaveLength(2);
+      } else {
+        const receipt = yield* rpcHandlers["memory.confirmProposals"]({
+          threadId,
+          notes: [{ key, version: workspace.version }],
+        });
+        expect(yield* list()).toEqual(
+          expect.arrayContaining([
+            personal,
+            expect.objectContaining({ scope: "workspace", trust: "confirmed" }),
+          ]),
+        );
+        yield* rpcHandlers["memory.confirmProposals"]({ threadId, confirmationId: receipt!.id });
+        expect((yield* list()).every((note) => note.trust === "proposed")).toBe(true);
+      }
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
+);
+
 it.effect("reads and searches honour the person's choice on a key held in two boxes", () =>
   Effect.gen(function* () {
     yield* world("globalOrchestrator");

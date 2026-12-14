@@ -369,6 +369,14 @@ function notes(
         db.prepare("insert or ignore into main_imports values(?)").run(note.key);
       return true;
     },
+    /** Match the version shown in the review panel. Imported notes may have no review row yet. */
+    hasReviewVersion(key: string, version: string) {
+      return !!db
+        .prepare(
+          "select 1 from notes left join review using(key) where notes.key=? and coalesce(review.version,'')=?",
+        )
+        .get(key, version);
+    },
     /** A note this view sees, or for the main orchestrator one it manages for another project. */
     reviewable(key: string, main: boolean) {
       const row = db

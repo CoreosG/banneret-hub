@@ -88,6 +88,29 @@ it("reviews restrictions, expands in place and offers a quick dismissal", async 
   await expect.element(card.getByText("Proposal 8")).not.toBeInTheDocument();
 });
 
+it("opens only the selected proposal when two boxes share a key", async () => {
+  const notes = [note, { ...note, scope: "personal", version: "2", text: "Four spaces" }];
+  const confirm = vi.fn().mockResolvedValue({ id: "chosen", expiresAt: Date.now() + 5000 });
+  await using screen = await render(
+    <ReviewNotes
+      expanded={false}
+      notes={notes}
+      apply={vi.fn()}
+      writable
+      confirmProposals={confirm}
+    />,
+  );
+  await screen.getByRole("button", { name: "Review Format in personal" }).click();
+  expect(screen.getByRole("button", { name: /Close review/ }).elements()).toHaveLength(1);
+  await expect.element(screen.getByText("Two spaces")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Confirm Format in personal" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss Format in personal" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Confirm", exact: true }).click();
+  expect(confirm).toHaveBeenCalledWith({ notes: [notes[1]] });
+  await expect.element(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect.element(screen.getByText("Two spaces")).toBeVisible();
+});
+
 it("confirms hidden proposals too and undoes the entire batch", async () => {
   const confirm = vi
     .fn()

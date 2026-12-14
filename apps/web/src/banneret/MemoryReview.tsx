@@ -291,6 +291,13 @@ function ProposalCard({
 }) {
   const rowsId = useId();
   const [expanded, setExpanded] = useState(false);
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { key } of notes) {
+    if (names.has(key)) repeated.add(key);
+    names.add(key);
+  }
+  const rowId = (note: MemoryReviewNote) => JSON.stringify([note.scope, note.key, note.version]);
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -320,70 +327,81 @@ function ProposalCard({
         )}
       </header>
       <ul id={rowsId} className="mt-3 divide-y border-y">
-        {notes.slice(0, expanded ? notes.length : 5).map((note) => (
-          <li key={note.key + ":" + note.version} className="min-w-0 py-2">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1 basis-44 break-words text-sm">
-                {selected !== note.key && (
-                  <>
-                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {note.kind} · {note.source}
-                    </p>
-                    {from(note) && !note.funnel && (
-                      <p className="text-xs text-muted-foreground">From {from(note)}</p>
-                    )}
-                    <FunnelLine
-                      note={note}
-                      change={writable && retarget ? (scope) => retarget(note, scope) : undefined}
-                    />
-                    <NoteRestrictions note={note} />
-                  </>
-                )}
-              </div>
-              <div className="flex max-w-full shrink-0 items-center gap-1">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  aria-expanded={selected === note.key}
-                  onClick={() => setSelected(selected === note.key ? undefined : note.key)}
-                >
-                  {selected === note.key ? "Close review" : "Review"}
-                </Button>
-                {writable && (
+        {notes.slice(0, expanded ? notes.length : 5).map((note) => {
+          const open = selected === rowId(note);
+          const sharedName = repeated.has(note.key);
+          const label = sharedName ? note.key + " in " + note.scope : note.key;
+          return (
+            <li key={rowId(note)} className="min-w-0 py-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 basis-44 break-words text-sm">
+                  {!open && (
+                    <>
+                      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {sharedName && <LayerBadge scope={note.scope} />} {note.kind} ·{" "}
+                        {note.source}
+                      </p>
+                      {from(note) && !note.funnel && (
+                        <p className="text-xs text-muted-foreground">From {from(note)}</p>
+                      )}
+                      <FunnelLine
+                        note={note}
+                        change={writable && retarget ? (scope) => retarget(note, scope) : undefined}
+                      />
+                      <NoteRestrictions note={note} />
+                    </>
+                  )}
+                </div>
+                <div className="flex max-w-full shrink-0 items-center gap-1">
                   <Button
                     size="xs"
-                    disabled={busy}
-                    aria-label={`Confirm ${note.key}`}
-                    onClick={() => void save(() => onConfirm([note]))}
+                    variant="outline"
+                    aria-expanded={open}
+                    aria-label={
+                      sharedName ? (open ? "Close review of " : "Review ") + label : undefined
+                    }
+                    onClick={() => setSelected(open ? undefined : rowId(note))}
                   >
-                    Confirm
+                    {open ? "Close review" : "Review"}
                   </Button>
-                )}
-                {writable && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy}
-                    aria-label={`Dismiss ${note.key}`}
-                    onClick={() => void save(() => apply(note, { kind: "dismiss" }))}
-                  >
-                    ×
-                  </Button>
-                )}
+                  {writable && !open && (
+                    <Button
+                      size="xs"
+                      disabled={busy}
+                      aria-label={`Confirm ${label}`}
+                      onClick={() => void save(() => onConfirm([note]))}
+                    >
+                      Confirm
+                    </Button>
+                  )}
+                  {writable && !open && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-label={`Dismiss ${label}`}
+                      onClick={() => void save(() => apply(note, { kind: "dismiss" }))}
+                    >
+                      ×
+                    </Button>
+                  )}
+                </div>
               </div>
-            </div>
-            {selected === note.key && (
-              <MemoryReview
-                note={note}
-                from={from(note)}
-                locked={note.kind === "skill" && Boolean(lockedSkills?.includes(note.source))}
-                writable={writable && !busy}
-                apply={(action) => apply(note, action)}
-              />
-            )}
-          </li>
-        ))}
+              {open && (
+                <MemoryReview
+                  note={note}
+                  from={from(note)}
+                  locked={note.kind === "skill" && Boolean(lockedSkills?.includes(note.source))}
+                  writable={writable && !busy}
+                  apply={(action) =>
+                    action.kind === "confirm" ? onConfirm([note]) : apply(note, action)
+                  }
+                />
+              )}
+            </li>
+          );
+        })}
       </ul>
       {notes.length > 5 && (
         <Button
