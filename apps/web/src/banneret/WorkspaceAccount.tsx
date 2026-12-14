@@ -5,6 +5,7 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import type {
   EnvironmentId,
   PluginTarget,
+  ServerProvider,
   WorkspaceAccountInput,
   WorkspaceAccountView,
 } from "@t3tools/contracts";
@@ -13,7 +14,11 @@ import { useState } from "react";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  useEnvironmentProviders,
+} from "../state/environments";
 
 const account = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Manage workspace Claude account",
@@ -127,6 +132,48 @@ export function ClaudeChoices({
   );
 }
 
+export function ManageClaudeProviders({
+  environmentId,
+  providers,
+  selected,
+}: {
+  environmentId: EnvironmentId;
+  providers: readonly Pick<ServerProvider, "driver" | "instanceId" | "displayName">[];
+  selected: string | null | undefined;
+}) {
+  const claude = providers.filter((provider) => provider.driver === "claudeAgent");
+  // Without an instance Providers opens its first row, which is not a Claude one. Never guess
+  // between several logins.
+  const manage =
+    claude.find((provider) => provider.instanceId === selected) ??
+    (claude.length === 1 ? claude[0] : undefined);
+  const choices = !manage && claude.length > 1;
+  return (
+    <>
+      {(choices ? claude : [manage]).map((profile) => (
+        <Link
+          key={profile?.instanceId ?? "providers"}
+          className="self-start max-w-full wrap-anywhere text-sm underline underline-offset-2"
+          to="/settings/providers"
+          search={{ environmentId, instanceId: profile?.instanceId }}
+        >
+          <T>Manage providers</T>
+          {choices && profile && (
+            <>
+              {" "}
+              ·{" "}
+              {profile.displayName && profile.displayName !== profile.instanceId
+                ? profile.displayName + " · "
+                : ""}
+              {profile.instanceId}
+            </>
+          )}
+        </Link>
+      ))}
+    </>
+  );
+}
+
 function MachineAccount({
   workspaceId,
   environmentId,
@@ -140,6 +187,7 @@ function MachineAccount({
   const [view, setView] = useState<WorkspaceAccountView | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const providers = useEnvironmentProviders().get(environmentId);
   if (!allowed) return null;
   async function update(change?: WorkspaceAccountInput["change"]) {
     setBusy(true);
@@ -181,13 +229,11 @@ function MachineAccount({
           <T>Check the workspace and sign-in on this machine, then try again.</T>
         </p>
       )}
-      <Link
-        className="self-start text-sm underline underline-offset-2"
-        to="/settings/providers"
-        search={{ environmentId }}
-      >
-        <T>Manage providers</T>
-      </Link>
+      <ManageClaudeProviders
+        environmentId={environmentId}
+        providers={providers ?? []}
+        selected={view?.selected}
+      />
       {view && <ClaudeChoices view={view} busy={busy} change={(change) => void update(change)} />}
     </div>
   );
