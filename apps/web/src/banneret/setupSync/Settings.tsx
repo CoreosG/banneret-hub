@@ -11,7 +11,7 @@ import {
   type SetupSyncView,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   SettingsPageContainer,
@@ -69,7 +69,7 @@ export function useSetupSync(
   const [view, setView] = useState<SetupSyncView | null>(null);
   const [instructionSkips, setInstructionSkips] = useState<SetupSyncView["skips"]>([]);
   const [readState, setReadState] = useState<"loading" | "failed" | undefined>("loading");
-  const [attempt, setAttempt] = useState(0);
+  const retryRead = useRef<(() => void) | null>(null);
   async function send(action: SetupSyncInput["action"]) {
     if (!permitted) return null;
     const result = await runAtomCommand(
@@ -130,13 +130,15 @@ export function useSetupSync(
     }
     const changed = () => void refresh();
     setupChanged.addEventListener("change", changed);
+    retryRead.current = () => void refresh(includeInstructions);
     void refresh(includeInstructions);
     return () => {
       active = false;
+      retryRead.current = null;
       clearTimeout(timeout);
       setupChanged.removeEventListener("change", changed);
     };
-  }, [environmentId, includeInstructions, projectId, permitted, attempt]);
+  }, [environmentId, includeInstructions, projectId, permitted]);
   return {
     view: view && {
       ...view,
@@ -145,7 +147,7 @@ export function useSetupSync(
     readState: permitted ? readState : ("denied" as const),
     retry: () => {
       setReadState("loading");
-      setAttempt((value) => value + 1);
+      retryRead.current?.();
     },
     send,
   };
