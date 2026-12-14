@@ -22,7 +22,10 @@ export const replayContextEntries = Effect.fn("BanneretMemory.replayContextEntri
   const fresh =
     turn && indexHook ? yield* indexHook(turn.threadId, turn.runId, turn.message.messageId) : [];
   return [
-    ...Object.entries(context ?? {}).filter(([key]) => !key.startsWith("banneret_memory_")),
+    // A provider handoff is a one-time notice. It can point to notes or a summary no longer supplied.
+    ...Object.entries(context ?? {}).filter(
+      ([key]) => !key.startsWith("banneret_memory_") && !/^banneret_switch_\d+$/.test(key),
+    ),
     ...fresh.map(({ key, text }) => [key, { kind: "untrusted" as const, value: text }] as const),
   ];
 });

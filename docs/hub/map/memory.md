@@ -520,7 +520,8 @@ about 2 KB.
   replay keeps it. If turns since the last summary changed something, the summary is refreshed first from the
   turns of the provider before the switch, which is also the provider Same provider only is judged against (at
   most 45 seconds). The switch note then says that a summary of
-  the chat's working state follows. Nothing is delivered before the first switch or compaction.
+  the chat's working state follows. Codex restore skips the one-time switch note so it cannot point to
+  memory that has since been turned off. Nothing is delivered before the first switch or compaction.
 - **Who gets it.** Every value but Off. Guest-shared, linked, archived and deleted threads get none. There is
   no agent tool for it.
 - **Deleted with the thread**, kept while it is archived. Deleting a thread also removes its Memory value and
