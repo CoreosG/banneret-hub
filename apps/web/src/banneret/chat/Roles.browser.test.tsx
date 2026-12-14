@@ -607,3 +607,29 @@ forEachViewport("roles says in one line who manages them", async (at) => {
   expectNoPageScroll();
   await at.screenshot();
 });
+
+it.each([false, true])("gates template deletion on chat policy support (%s)", async (supported) => {
+  using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "roles" && action.action.op === "list")
+      return { items: [{ ...role(), template: "helper" }], catalog: exampleCatalog };
+    return {};
+  });
+  const enterprise = enterpriseFor("w");
+  vi.mocked(useEnterpriseFeed).mockReturnValue({
+    ...enterprise,
+    feed: { ...enterprise.feed, chatFlags: supported ? ["chat_policy"] : [] },
+  });
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  await expect.element(screen.getByRole("button", { name: "Reset to template" })).toBeVisible();
+  const remove = screen.getByRole("button", { name: "Delete role" });
+  if (!supported) {
+    await expect.element(remove).not.toBeInTheDocument();
+    return;
+  }
+  await remove.click();
+  expect(rpc).toHaveBeenCalledWith(enterprise.target, {
+    kind: "roles",
+    action: { op: "delete", id: "helper" },
+  });
+});

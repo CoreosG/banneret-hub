@@ -1048,7 +1048,7 @@ describe("EnterpriseWizard", () => {
       displayName: "OSS Project",
       label: "Ada laptop",
     });
-    await expect.element(page.getByText(/Waiting for an approver/)).toBeVisible();
+    await expect.element(page.getByText("Waiting for an approver.", { exact: true })).toBeVisible();
     await act(async () => {
       useWorkspacesStore.setState({ dialog: null });
       await loadEnvironmentWorkspaces(LOCAL);
