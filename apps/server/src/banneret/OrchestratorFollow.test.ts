@@ -993,6 +993,43 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
   ),
 );
 
+it.effect("a missing workspace cannot silently drop a role during handoff", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const source = yield* hub(origin, home);
+      yield* source.run(saveDesignations("missing", { main: old, projects: {} }));
+      expect((yield* source.run(Effect.flip(guardRoles(old, true)))).message).toContain(
+        "Could not find this orchestrator's company workspace",
+      );
+      expect(yield* relayHeld(home)).toEqual([]);
+      expect(source.cards).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("a handoff waits for every held role on the same thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const source = yield* hub(origin, home);
+      yield* source.run(saveDesignations(COMPANY, { main: old, projects: {} }));
+      yield* source.run(Effect.flip(guardRoles(old, true)));
+      expect(yield* source.cards.at(-1)!.approve).toBe(true);
+      yield* source.run(guardRoles(old, true));
+
+      yield* source.run(saveDesignations(COMPANY, { main: old, projects: { [repo]: old } }));
+      expect((yield* source.run(Effect.flip(guardRoles(old, true)))).message).toContain(
+        "Could not confirm this orchestrator",
+      );
+      expect(yield* relayHeld(home)).toMatchObject([{ slot: "main", threadId: old }]);
+      expect(yield* source.cards.at(-1)!.approve).toBe(true);
+      yield* source.run(guardRoles(old, true));
+      expect(yield* relayHeld(home)).toHaveLength(2);
+    }),
+  ),
+);
+
 it.effect("a handoff cannot pick up MAIN between authorization and recording the move", () =>
   Effect.scoped(
     Effect.gen(function* () {

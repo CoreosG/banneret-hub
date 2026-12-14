@@ -377,8 +377,8 @@ my main orchestrator** on the destination.
   [apps/server/src/banneret/handoffGuard.ts].
 - **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
   with a handoff in progress cannot be designated main. A thread holding a company role moves only
-  when the relay's record names it. The Hub
-  publishes it first. Otherwise the move is refused before anything is packed: "`<company>`'s relay can't keep an
+  when the Hub can find its workspace and the relay confirms each role on this machine for that thread.
+  A main role cannot stand in for a pending project role. The Hub tries to publish missing roles first. Otherwise the move is refused before anything is packed: "`<company>`'s relay can't keep an
   orchestrator across machines yet…" or "Could not confirm this orchestrator with `<company>`…". A Default role
   is refused ("An orchestrator in the Default workspace can't move to another machine yet…"). A company thread keeps to its
   workspace (the existing rule). A No project thread offers the other machine's No project as its one

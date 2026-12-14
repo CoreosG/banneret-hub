@@ -60,6 +60,7 @@ import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
 import {
   followRoles,
   joinedRelay,
+  projectSlots,
   rolesToFollow,
   syncCompanyQuietly,
 } from "./OrchestratorRelay.ts";
@@ -177,10 +178,13 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
     );
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const scopes = yield* loadScopes();
-  for (const [key] of held) {
+  for (const [key, state] of held) {
     const scope = scopes.find((candidate) => candidate.key === key);
     const origin = scope?.relayOrigin;
-    if (scope === undefined || origin === undefined) continue;
+    if (scope === undefined || origin === undefined)
+      return yield* refused(
+        "Could not find this orchestrator's company workspace. Check the workspace before moving the thread.",
+      );
     yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
     const relay = yield* joinedRelay(origin);
     const records = relay === undefined ? null : yield* readRelayDesignations(relay);
@@ -188,10 +192,20 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
       return yield* refused(
         `${scope.name}'s relay can't keep an orchestrator across machines yet. Retire the role first, or keep the thread here.`,
       );
+    // The same thread can be both main and a project orchestrator. Each role needs its own record.
+    const confirmed = new Set(
+      records
+        .filter((record) => record.environmentId === environment && record.threadId === threadId)
+        .map((record) => record.slot),
+    );
+    const projects = Object.entries(state.projects).filter(([, holder]) => holder === threadId);
+    const slots = projects.length > 0 ? yield* projectSlots() : undefined;
     if (
-      !records.some(
-        (record) => record.environmentId === environment && record.threadId === threadId,
-      )
+      (state.main === threadId && !confirmed.has("main")) ||
+      projects.some(([id]) => {
+        const slot = slots?.get(id as ProjectId);
+        return slot === undefined || !confirmed.has(slot);
+      })
     )
       return yield* refused(
         `Could not confirm this orchestrator with ${scope.name}. Try again when it can be reached.`,
