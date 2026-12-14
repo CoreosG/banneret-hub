@@ -306,14 +306,33 @@ function notes(
     )
       throw new Error("Standing rules are read-only in this chat.");
   };
-  const scopeFor = (key: string) => {
-    const { globs, providers, file } =
-      db.prepare("select globs,providers,file from note_scope where key=?").get(key) ?? {};
+  const decodeScope = ({ globs, providers, file }: Record<string, NodeSqlite.SQLOutputValue>) => {
     return {
       ...(typeof globs === "string" ? { pathGlobs: JSON.parse(globs) as string[] } : {}),
       ...(typeof providers === "string" ? { providers: JSON.parse(providers) as string[] } : {}),
       ...(typeof file === "string" ? { file } : {}),
     };
+  };
+  const scopeFor = (key: string) =>
+    decodeScope(
+      db.prepare("select globs,providers,file from note_scope where key=?").get(key) ?? {},
+    );
+  const checkedScope = (input: Pick<Proposal, "pathGlobs" | "providers" | "file">) => {
+    const globs = input.pathGlobs?.map((glob) => relativeNotePath(glob));
+    const file = input.file === undefined ? undefined : relativeNotePath(input.file);
+    for (const value of [...(globs ?? []), ...(input.providers ?? []), ...(file ? [file] : [])])
+      scan(value);
+    return { globs, providers: input.providers, file };
+  };
+  const writeScope = (key: string, { globs, providers, file }: ReturnType<typeof checkedScope>) => {
+    if (globs?.length || providers?.length || file) {
+      db.prepare("insert into note_scope values(?,?,?,?)").run(
+        key,
+        globs?.length ? JSON.stringify(globs) : null,
+        providers?.length ? JSON.stringify(providers) : null,
+        file ?? null,
+      );
+    }
   };
   const masked = (value: string) => (safeMemoryPayload(value, scan) ? value : "[redacted]");
   const modelNote = (key: string, context: ModelNoteScope) => {
@@ -586,10 +605,7 @@ function notes(
     },
     propose(input: Proposal) {
       for (const value of [input.key, input.text, input.source, input.why ?? ""]) scan(value);
-      const globs = input.pathGlobs?.map((glob) => relativeNotePath(glob));
-      const file = input.file === undefined ? undefined : relativeNotePath(input.file);
-      for (const value of [...(globs ?? []), ...(input.providers ?? []), ...(file ? [file] : [])])
-        scan(value);
+      const limits = checkedScope(input);
       const source = input.kind === "skill" ? parseSkill(input.text).name : input.source;
       db.prepare(
         "insert into notes(key,text,kind,projectId,source,createdAt) values(?,?,?,?,?,?)",
@@ -606,14 +622,7 @@ function notes(
         input.why ?? "",
         NodeCrypto.randomUUID(),
       );
-      if (globs?.length || input.providers?.length || file) {
-        db.prepare("insert into note_scope values(?,?,?,?)").run(
-          input.key,
-          globs?.length ? JSON.stringify(globs) : null,
-          input.providers?.length ? JSON.stringify(input.providers) : null,
-          file ?? null,
-        );
-      }
+      writeScope(input.key, limits);
       if (input.origin) {
         const { threadId, title, turn } = input.origin;
         db.prepare("insert into proposal_origins values(?,?,?,?)").run(
@@ -1529,6 +1538,19 @@ function notes(
         case "editKeep":
           if (action.kind === "confirm" || action.kind === "editConfirm" ? !proposed : !disputed)
             return invalid();
+          // Confirmation clears the conflict. Restore the selected copy's limits before that happens.
+          if (action.kind === "editConfirm") {
+            const other = db
+              .prepare(
+                "select globs,providers,file from repo_conflict_scope join repo_conflicts using(key) where key=? and alternative=?",
+              )
+              .get(key, action.text);
+            if (other) {
+              const limits = checkedScope(decodeScope(other));
+              db.prepare("delete from note_scope where key=?").run(key);
+              writeScope(key, limits);
+            }
+          }
           db.prepare(
             "update notes set confirmedAt=coalesce(confirmedAt,?),lastUsedAt=?,disputeReason=null where key=?",
           ).run(now, now, key);

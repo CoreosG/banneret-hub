@@ -227,7 +227,11 @@ it("issues a five-second undo receipt for each atomic confirmation", () => {
   withNotes(file, "app", 1, (store) => {
     store.capture("source", [{ ...proposal, text: "Prefer focused tests." }]);
     store.propose({ ...proposal, text: "Build before packaging." });
-    store.repo.conflict(proposal.key, "Test before packaging.");
+    store.repo.conflict(proposal.key, {
+      ...proposal,
+      text: "Test before packaging.",
+      providers: ["codex"],
+    });
   });
   const first = confirm(10);
   expect(first.expiresAt).toBe(5010);

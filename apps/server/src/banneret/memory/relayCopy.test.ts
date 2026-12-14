@@ -230,3 +230,28 @@ it("treats a different salt or destination as a fresh copy", async () => {
   expect(a.notes()).toEqual([{ key: "one", text: "One.", trust: "confirmed" }]);
   expect(relay.notes.size).toBe(1);
 });
+
+it("restores the relay note's provider and path limits after review", async () => {
+  const { a, b } = setup();
+  a.open((s) => {
+    s.propose({
+      scope: "workspace",
+      key: "build",
+      text: "Use the web build",
+      source: "person",
+      kind: "feedback",
+      providers: ["codex"],
+      pathGlobs: ["apps/web/**"],
+    });
+    s.review("build", s.list(true)[0]!.version, { kind: "confirm" });
+  });
+  b.add("build", "Use the local build");
+  await syncRelayCopy(a.ctx, copyKey);
+  await syncRelayCopy(b.ctx, copyKey);
+  expect(b.notes()[0]?.alternative).toBe("Use the web build");
+  b.edit("build", "Use the web build");
+  expect(b.open((s) => s.scopeFor("build"))).toEqual({
+    providers: ["codex"],
+    pathGlobs: ["apps/web/**"],
+  });
+});
