@@ -81,7 +81,7 @@ and "Personal persona sessions". The persona's own work loop ships off; Known ga
 | Refused roles                        | app server, `banneret/orchestrator-refusals.json`         | The roles a relay refused to take from a background publish: key `<relay origin> <slot>`, value `{ threadId, revision }`, where `revision` is the relay record's, or null when it had none [apps/server/src/banneret/OrchestratorState.ts]                                                                                |
 | Workspace scopes                     | app server, `OrchestratorScope.ts`                        | Default, and each company workspace with a relay; says whether a project belongs to each [apps/server/src/banneret/OrchestratorScope.ts:21-50]                                                                                                                                                                            |
 | Selection service                    | app server, `Orchestrator.ts`                             | `get`, `set`, `create`, `choose` and `configure` under one process-wide lock; `set` carries the answer to "replace?" and the move into No project [apps/server/src/banneret/Orchestrator.ts:113-245]                                                                                                                      |
-| Designation cleaner                  | app server, `OrchestratorState.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                                                                                                                    |
+| Designation view                     | app server, `Orchestrator.ts`                             | Unavailable project roles are omitted. An unavailable main stays designated and appears offline [apps/server/src/banneret/Orchestrator.ts:444-498].                                                                                                                                                                       |
 | Settlement skip                      | app server, `ThreadSettlementService.ts`                  | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                                                                                                                         |
 | Thread move service                  | app server, `ThreadMove.ts`                               | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                                                                                                                  |
 | Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts`  | `banneret_thread_move`, `banneret_orchestrator`, `banneret_open_item` and `banneret_project_orchestrator` (refused outside the main orchestrator), offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts] |
@@ -179,20 +179,23 @@ background hand-off check shows nothing: the hand-off waits and nothing is taken
 Each person has one answer per workspace and machine, kept in `orchestrators.json` under the workspace's key as
 `choice` beside `main` and `projects`. The answer is **Unasked** (no `main`, no `choice`), **Deferred**,
 **Declined**, or **SetUp** (a `main` is set; `choice` is cleared). `saveDesignations` decides it for every writer,
-so retiring the main or moving it out reaches Deferred. A settled, archived or deleted main is shown as Offline until the person changes the designation [apps/server/src/banneret/OrchestratorState.ts:30-60].
+so retiring the main or moving it out reaches Deferred. A settled, archived or deleted main appears Offline while unavailable and still designated [apps/server/src/banneret/OrchestratorState.ts:30-60].
 
-| State                | Event                                                 | Next state           | Notes                                                     |
-| -------------------- | ----------------------------------------------------- | -------------------- | --------------------------------------------------------- |
-| Unasked              | open the row, press Escape or the close button        | Unasked              | The card is a view: it records nothing                    |
-| Unasked              | Create my main orchestrator (`create`)                | SetUp                | One thread, designated and opened                         |
-| Unasked              | Use an existing thread (`set`)                        | SetUp                | The thread is designated; it keeps its model and settings |
-| Unasked              | Not now (`choose` deferred)                           | Deferred             |                                                           |
-| Unasked              | I don't want one (`choose` declined)                  | Declined             |                                                           |
-| Deferred or Declined | click the row (**Set up orchestrator**)               | same                 | The same card opens                                       |
-| Deferred or Declined | Create or Use an existing thread                      | SetUp                |                                                           |
-| Deferred or Declined | Not now or I don't want one                           | Deferred or Declined | The latest answer stands                                  |
-| SetUp                | main retired, archived, settled, deleted or moved out | Deferred             | The row reads **Set up orchestrator**                     |
-| any                  | restart                                               | same                 | Read from the file; nothing is held in memory             |
+| State                | Event                                          | Next state           | Notes                                                     |
+| -------------------- | ---------------------------------------------- | -------------------- | --------------------------------------------------------- |
+| Unasked              | open the row, press Escape or the close button | Unasked              | The card is a view: it records nothing                    |
+| Unasked              | Create my main orchestrator (`create`)         | SetUp                | One thread, designated and opened                         |
+| Unasked              | Use an existing thread (`set`)                 | SetUp                | The thread is designated; it keeps its model and settings |
+| Unasked              | Not now (`choose` deferred)                    | Deferred             |                                                           |
+| Unasked              | I don't want one (`choose` declined)           | Declined             |                                                           |
+| Deferred or Declined | click the row (**Set up orchestrator**)        | same                 | The same card opens                                       |
+| Deferred or Declined | Create or Use an existing thread               | SetUp                |                                                           |
+| Deferred or Declined | Not now or I don't want one                    | Deferred or Declined | The latest answer stands                                  |
+| SetUp                | main retired or moved out                      | Deferred             | The row reads **Set up orchestrator**                     |
+| SetUp                | main settled or deleted                        | Offline              | No archive guidance. The main designation stays on file.  |
+| SetUp                | main archived                                  | Offline              | Locally confirmed archive shows **Settings → Archived**.  |
+| Offline              | main unarchived                                | SetUp                | The same main is available again if still designated      |
+| any                  | restart                                        | same                 | Read from the file; nothing is held in memory             |
 
 A Declined answer differs from Deferred in what is said, not in what is shown: both reopen the same card on a click
 and nothing else ever prompts. The file shape is read by an earlier release, which ignores `choice`; a file without
@@ -255,7 +258,10 @@ to No project first and names each role the move ends. A thread that cannot move
 its folder) is refused with the reason, and the person is told to copy it into the workspace first. With the slot
 empty and the thread inside the workspace, nothing is asked.
 
-Settle and Delete are T3's own thread actions. Settle, Archive and Delete end the role through the cleaner above.
+Archiving, settling or deleting the main leaves its designation in place. If only the archive keeps it offline,
+open **Orchestrator → Go to Settings → Archived** and choose **Unarchive** on the original thread.
+The same thread resumes its role if it still holds the designation. A missing thread or an offline machine
+does not establish that the main was archived.
 
 ### Project orchestrator offers
 
@@ -590,7 +596,8 @@ thread on that machine only when this window is connected to it; nothing wakes o
 An empty slot shows **Orchestrator** before the first answer and **Set up orchestrator** after deferring,
 declining, or clearing a main. If the main thread is settled, archived or deleted, the row shows **Offline**
 and refreshes the designation without waiting for a click. Clicking the row reads the designation and opens the thread or
-the setup card. The row is hidden for people whose admission is `outside`.
+the setup card. A confirmed local archive adds a link to **Settings → Archived**. The row is hidden for people
+whose admission is `outside`.
 [apps/web/src/banneret/MainOrchestratorRow.tsx]
 
 ### What designation changes for the thread
@@ -1417,7 +1424,7 @@ Besides "Moving a thread", what ships:
 | Roles                                   | mechanism      | main (one per company workspace), project (one per project)                                                          | code                       | [OrchestratorState.ts:11]                                                                                          |
 | Scope of a designation                  | mechanism      | this machine only                                                                                                    | file on the machine        | [OrchestratorState.ts:12-16]                                                                                       |
 | Workspaces that can have orchestrators  | mechanism      | Default, and company (Enterprise) workspaces with a joined relay                                                     | code                       | [OrchestratorScope.ts:21-50]                                                                                       |
-| Clear role on settle, archive, delete   | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:67-83]                                                                                            |
+| Keep unavailable main offline           | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:444-498]                                                                                          |
 | Replacing a designated thread           | mechanism      | asks Settle, Keep both or Cancel; never settles without an answer                                                    | code                       | [Orchestrator.ts:186-200]                                                                                          |
 | A move lands in                         | mechanism      | the target project's root or a new worktree of it, or for No project the folder the thread already works in          | code                       | [ThreadMove.ts] [moveWorktree.ts]                                                                                  |
 | T3 automatic settlement of idle threads | default (T3)   | after 7 days, except designated orchestrators, which it never settles                                                | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] |
