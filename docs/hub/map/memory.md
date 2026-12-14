@@ -238,8 +238,9 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
   wording** or **Keep mine and unlink**; if the line is gone, **Unlink**.
 
 **No double loading.** Off by default, turned on per machine. With it on, a note the chat's provider already has
-is left out of that provider's index and path delivery, and still goes to every other provider. Search and read
-still find it [apps/server/src/banneret/memory/providerMatch.ts].
+is left out of that provider's index, path delivery and rule reminders. The watcher checks the chat provider's
+files before it asks the reminder model, even when the model uses a different provider. Other providers still
+receive the note unless their own files match. Search and read still find it [apps/server/src/banneret/memory/providerMatch.ts].
 
 | File                                                                                           | Claude | Codex | Holds a note back                  |
 | ---------------------------------------------------------------------------------------------- | ------ | ----- | ---------------------------------- |
@@ -952,8 +953,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
-- The reminder watcher does not use the provider-file matches. Instruction files in folders above or below the
-  project root are not matched, so those notes are sent. The Personal notes list in Settings shows no source
+- Instruction files in folders above or below the project root are not matched, so those notes are sent.
+  The Personal notes list in Settings shows no source
   links: the provider-file call needs an orchestrator chat.
 - A note the main orchestrator imported for another project shows no **Also in** or **Sent to** on its Memory
   page. Project orchestrators have no Memory page.
