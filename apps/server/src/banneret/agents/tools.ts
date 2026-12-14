@@ -50,29 +50,28 @@ const TaskId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)).an
 // The patterns of the relay contract's OpenToken, TrackerHost and RepoPath (docs/banneret/relay-v1/openapi.yaml).
 // They are on the tool's parameter only: a model that writes a URL or a bare repository name is told at once,
 // while an ask the relay already stores still decodes.
-const AskPrParameter = Schema.optionalKey(
-  Schema.Struct({
-    ...AskPr.fields,
-    tracker: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/)).annotate({
-      description:
-        "The code host's tracker kind, as its driver names it: for example github or gitlab.",
-    }),
-    host: Schema.String.check(
-      Schema.isMaxLength(255),
-      Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/),
-    ).annotate({
-      description:
-        "The host of the code host, for example github.com or gitlab.com. No scheme, path, user or space.",
-    }),
-    repo: Schema.String.check(
-      Schema.isMaxLength(200),
-      Schema.isPattern(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/),
-    ).annotate({
-      description:
-        "The repository path on the host, e.g. example-org/example-app. Two or more segments, so group/subgroup/project is valid.",
-    }),
+export const NamedAskPr = Schema.Struct({
+  ...AskPr.fields,
+  tracker: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,31}$/)).annotate({
+    description:
+      "The code host's tracker kind, as its driver names it: for example github or gitlab.",
   }),
-);
+  host: Schema.String.check(
+    Schema.isMaxLength(255),
+    Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/),
+  ).annotate({
+    description:
+      "The host of the code host, for example github.com or gitlab.com. No scheme, path, user or space.",
+  }),
+  repo: Schema.String.check(
+    Schema.isMaxLength(200),
+    Schema.isPattern(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/),
+  ).annotate({
+    description:
+      "The repository path on the host, e.g. example-org/example-app. Two or more segments, so group/subgroup/project is valid.",
+  }),
+});
+const AskPrParameter = Schema.optionalKey(NamedAskPr);
 
 const TaskInput = Schema.Struct({ taskId: TaskId });
 
@@ -110,6 +109,11 @@ const Card = Schema.Struct({
       url: Schema.String,
       state: Schema.String,
       checks: Schema.optional(Schema.String),
+      review: Schema.optional(
+        AskPr.annotate({
+          description: "Pass as banneret_agent_ask `pr` to ask for a review of this head.",
+        }),
+      ),
     }),
   ),
   restsOn: Schema.Array(Schema.String),

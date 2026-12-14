@@ -337,6 +337,10 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - Tools: `banneret_board`, `banneret_task`, `banneret_needs`, `banneret_team`, `banneret_lease_check`,
   `banneret_lease_take`, `banneret_lease_release`, `banneret_lease_withdraw`. They run the same `LeaseService` as
   the buttons [docs/banneret/agents.md:294-311].
+- _Agent decision:_ `banneret_board` and `banneret_task` give a linked pull request a `review` value to pass as
+  `banneret_agent_ask`'s `pr`: tracker, host, repository, number from its URL and the head from its board entry. It
+  has none when the URL cannot be read as that number, the head is not 40 hex characters, or a review ask cannot name
+  its code host [apps/server/src/banneret/agents/handlers.ts].
 - An agent's claim names the session: `claim: <login>/<provider>-<start of thread id>`
   [docs/banneret/agents.md:312-313]. A successful agent take links the thread to the task
   [apps/server/src/banneret/agents/handlers.ts:930-937].
