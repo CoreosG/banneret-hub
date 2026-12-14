@@ -1,4 +1,4 @@
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -46,7 +46,7 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
     };
   });
   const index = Effect.fn("BanneretMemory.turnIndex")(
-    function* (thread: ThreadId, run: RunId) {
+    function* (thread: ThreadId, run: RunId, message: MessageId) {
       const epoch = yield* epochs(thread, run);
       const result = yield* modelOutput(thread, environment, (access) =>
         Effect.gen(function* () {
@@ -60,7 +60,7 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
             { thread, driver: epoch.driver },
             "watcher",
             // A turn the company relay started never receives Personal notes.
-            { personal: !epoch.relay },
+            { personal: !epoch.relay && !relayMessageId(message) },
           );
           const updatedAt = DateTime.formatIso(yield* DateTime.now);
           return parts.map((text, i) => ({
@@ -80,6 +80,7 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
     Effect.catchCause(() => Effect.succeed([])),
   );
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof index>>>();
-  const hook: PromptHook = (thread, run) => index(thread, run).pipe(Effect.provideContext(context));
+  const hook: PromptHook = (thread, run, message) =>
+    index(thread, run, message).pipe(Effect.provideContext(context));
   return hook;
 });

@@ -725,6 +725,19 @@ it.effect(
     }).pipe(Effect.provide(layers), withCompanyPolicy),
 );
 
+it.effect.each(["chat-origin:handle:2", "agent-ask:ask1:delivery1"])(
+  "keeps Personal out of a replay for %s when the run record is unavailable",
+  (message) =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      const hook = yield* setupIndexHook(noChat);
+      const notes = yield* hook(threadId, RunId.make("missing"), MessageId.make(message));
+      const text = notes.map((note) => note.text).join("\n");
+      expect(text).toContain('"key":"dotfiles"');
+      expect(text).not.toContain('"key":"plain"');
+    }).pipe(Effect.provide(layers), withCompanyPolicy),
+);
+
 it.effect.each([
   { message: "agent-ask:ask1:delivery1", relay: true },
   { message: "chat-dm:origin:handle:1", relay: true },
