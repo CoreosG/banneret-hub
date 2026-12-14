@@ -272,7 +272,8 @@ call but `status` needs the person [apps/server/src/banneret/skills/ServedSkills
   stays closed until the company changes that skill again.
 - **Off.** Each file still as the Hub left it goes back to what was there before; edited files stay. Leaving
   the company stops further writes and keeps the files until the person turns it off.
-- **Setup sync** neither copies nor replaces a file installed this way.
+- **Setup sync** neither copies nor replaces a file installed this way. On opted-in providers it also
+  skips locked company destinations before installation and when the person keeps an existing file.
 - **Reference only.** On a machine marked reference only for setup sync, preview, enable and take latest are
   refused and no provider file is written. Turning it off there leaves the files as they are.
 - **Reported.** Activity facts carry the installed `bundleSha`; machine facts carry `setup {state, bundleSha}`,
