@@ -409,3 +409,56 @@ it("shows no 'not active yet' line once the relay lets this machine decide, nor 
   await expect.element(screen.getByText(/Today, counted on Desk: 2/)).toBeVisible();
   expect(screen.getByText(/Limits not active yet/).elements()).toHaveLength(0);
 });
+
+it.each([false, true])(
+  "preserves new chat edits during a slow wake default read (changed wake: %s)",
+  async (changed) => {
+    settingsFeed();
+    const gate = Promise.withResolvers<void>();
+    using rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+      if (action.kind === "dmSettings") {
+        await gate.promise;
+        return agentSettings();
+      }
+      return {};
+    });
+    await using screen = await render(
+      <ThreadWakeSettings enterprise={useEnterpriseFeed()} thread="new-agent" onClose={() => {}} />,
+    );
+    const wake = screen.getByRole("combobox", { name: "Who can wake this agent" });
+    const save = screen.getByRole("button", { name: "Save" });
+    await expect.element(wake).toHaveValue("owner");
+    await expect.element(save).toBeDisabled();
+    const name = screen.getByLabelText("Chat name");
+    await name.fill("release-helper");
+    if (changed) await wake.selectOptions("nobody");
+    const expected = changed ? "nobody" : "everyone";
+    gate.resolve();
+    await expect.element(save).toBeEnabled();
+    await expect.element(wake).toHaveValue(expected);
+    await expect.element(name).toHaveValue("release-helper");
+    await save.click();
+    expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+      kind: "threadChat",
+      thread: "new-agent",
+      settings: { name: "release-helper", wake: expected },
+    });
+  },
+);
+
+it("disables the Only me placeholder while a slow wake setting loads", async () => {
+  settingsFeed();
+  const gate = Promise.withResolvers<void>();
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    if (action.kind === "handles") return { items: [], nextCursor: null };
+    await gate.promise;
+    return agentSettings();
+  });
+  await using screen = await render(<AgentWakeSetting />);
+  const wake = screen.getByRole("combobox", { name: "Who can wake new agents" });
+  await expect.element(wake).toHaveValue("owner");
+  await expect.element(wake).toBeDisabled();
+  gate.resolve();
+  await expect.element(wake).toHaveValue("everyone");
+  await expect.element(wake).toBeEnabled();
+});

@@ -300,15 +300,23 @@ export function WakeOptions() {
   ));
 }
 
-export function ThreadWakeSettings({
-  enterprise,
-  thread,
-  onClose,
-}: {
+type ThreadWakeProps = {
   enterprise: EnterpriseFeed;
   thread: string;
   onClose: () => void;
-}) {
+};
+
+export function ThreadWakeSettings(props: ThreadWakeProps) {
+  const { environmentId, relayOrigin } = props.enterprise.target;
+  return (
+    <ThreadWakeForm key={JSON.stringify([environmentId, relayOrigin, props.thread])} {...props} />
+  );
+}
+
+function ThreadWakeForm({ enterprise, thread, onClose }: ThreadWakeProps) {
+  // A slow read or a feed refresh can update the defaults while someone is typing.
+  const [name, setName] = useState<string>();
+  const [wake, setWake] = useState<ReturnType<typeof wakeValue>>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const state = useChatRead(
@@ -345,7 +353,6 @@ export function ThreadWakeSettings({
   if (!state.value) return <p role="status">Loading wake settings…</p>;
   return (
     <form
-      key={[h?.shortName, h?.wake, defaults.value].join(":")}
       className="grid gap-3 text-sm"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -374,7 +381,8 @@ export function ThreadWakeSettings({
         <input
           name="name"
           pattern={"[a-z0-9][a-z0-9\\-]{0,31}"}
-          defaultValue={h?.shortName ?? ""}
+          value={name ?? h?.shortName ?? ""}
+          onChange={(event) => setName(event.target.value)}
           placeholder={h?.claimName ?? "builder"}
         />
       </label>
@@ -383,7 +391,8 @@ export function ThreadWakeSettings({
         <select
           aria-label="Who can wake this agent"
           name="wake"
-          defaultValue={h?.wake ?? defaults.value ?? "owner"}
+          value={wake ?? h?.wake ?? defaults.value ?? "owner"}
+          onChange={(event) => setWake(wakeValue(event.target.value))}
         >
           <WakeOptions />
         </select>

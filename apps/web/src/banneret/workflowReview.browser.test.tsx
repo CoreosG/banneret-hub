@@ -7,10 +7,10 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { ChatComposer } from "./MemoryComposer";
 import { useMemoryAvailability, memoryThreadKey } from "./memoryCommand";
 import { useBanneretPaletteItems } from "./workspacePaletteItems";
-import { useRelayFeedStore } from "./relayFeedStore";
+import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
 import { relayKey } from "./enrolmentStore";
 import { useWorkspacesStore } from "./workspacesStore";
-import { WorkflowNeeds, usePendingWorkflow, WORKFLOW_HINT } from "./WorkflowReview";
+import { WorkflowReview, WorkflowNeeds, usePendingWorkflow, WORKFLOW_HINT } from "./WorkflowReview";
 
 const respond = vi.hoisted(() => vi.fn());
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -353,4 +353,54 @@ it("keeps a known weekly review visible when its details fail and reloads it on 
   await expect.element(screen.getByRole("button", { name: "Mark reviewed" })).toBeVisible();
   expect(reads).toBe(2);
   expect(runs()).toHaveLength(0);
+});
+
+it("waits for company feedback settings and opens only the selected destination on click", async () => {
+  show(company.id);
+  const relayOrigin = "https://relay.test";
+  const key = relayKey({ environmentId, relayOrigin });
+  const feeds = useRelayFeedStore.getState().feeds;
+  using stack = new DisposableStack();
+  stack.defer(() => useRelayFeedStore.setState({ feeds }));
+  using _subscribe = vi.spyOn(feedRpc, "subscribe").mockReturnValue(() => {});
+  using _needs = vi.spyOn(feedRpc, "needs").mockResolvedValue(null);
+  using _today = vi.spyOn(feedRpc, "today").mockResolvedValue(null);
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  respond.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: {
+      relayOrigin,
+      weekly: false,
+      report: { created: 34, retries: 1, failures: 0, approvals: 0, corrections: 0 },
+    },
+  });
+  const update = (sectionsKnown: boolean, feedbackUrl?: string) =>
+    useRelayFeedStore.setState({
+      feeds: { [key]: { sectionsKnown, feedbackUrl } },
+    } as unknown as ReturnType<typeof useRelayFeedStore.getState>);
+  update(false);
+  await using screen = await render(
+    <WorkflowReview environmentId={environmentId} threadId={ThreadId.make("review-main")} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Copy draft" })).toBeVisible();
+  const issue = screen.getByRole("button", { name: /Open draft as/ });
+  await expect.element(issue).not.toBeInTheDocument();
+  update(true, "https://feedback.example.test/form?team=one");
+  await expect.element(issue).toHaveAccessibleName("Open draft as an issue");
+  expect(open).not.toHaveBeenCalled();
+  await issue.click();
+  expect(open).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledWith(expect.any(String), "_blank", "noopener,noreferrer");
+  const url = new URL(String(open.mock.calls[0]![0]));
+  expect(url.origin + url.pathname).toBe("https://feedback.example.test/form");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    team: "one",
+    title: "Explain agent retries",
+    body: expect.stringContaining("retry work"),
+  });
+  update(true, "");
+  await expect.element(issue).not.toBeInTheDocument();
+  update(true);
+  await expect.element(issue).toHaveAccessibleName("Open draft as a public issue");
+  expect(open).toHaveBeenCalledOnce();
 });
