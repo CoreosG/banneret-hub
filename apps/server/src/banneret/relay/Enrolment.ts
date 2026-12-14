@@ -63,6 +63,9 @@ import {
 // | approved                     | 401 `unauthenticated`, then poll `refused`/`expired`/404/other | none, as from requested |
 // | approved                     | 401 `unauthenticated`, then 429/503/network        | approved; back off               |
 // | approved                     | any other 401                                      | approved, health `refused`; back off |
+// | approved                     | a setup call gets an answer it cannot use          | approved, health `invalid_reply`; back off |
+// | approved, repairing          | verified answer offers no chat and no pause        | configured; there is no pause state to read |
+// | approved, repairing          | answer names another machine, or none with no pause | approved, `invalid_capabilities`; hold kept |
 // | configured                   | outside_check_pending (503)                        | keep state and data; retry, health in memory only |
 // | configured                   | successful signed call after pending                | healthy; clear pending |
 // | approved, unpinned configured | 401 `token_revoked`                                | revoked                          |
@@ -429,6 +432,20 @@ const EnrolledCapabilities = Schema.Struct({
   me: Schema.Struct({ ...RelayMe.fields, machineId: Schema.optional(Schema.String) }),
   team: Schema.optional(Schema.Struct({ preset: Schema.Literals(["company", "community"]) })),
 });
+const ChatAdvertisement = Schema.Struct({
+  sections: Schema.Array(
+    Schema.Struct({ id: Schema.optionalKey(Schema.String), kind: Schema.String }),
+  ),
+  chat: Schema.optionalKey(Schema.Unknown),
+});
+const decodeChatAdvertisement = Schema.decodeUnknownOption(ChatAdvertisement);
+/** True only for an answer that lists its sections and offers chat in none of the ways a relay can. */
+const offersNoChat = (capabilities: unknown) =>
+  Option.exists(
+    decodeChatAdvertisement(capabilities),
+    ({ sections, chat }) =>
+      chat === undefined && !sections.some(({ id, kind }) => id === "chat" || kind === "chat"),
+  );
 const SandboxControlCapability = Schema.Struct({
   sections: Schema.Array(
     Schema.Struct({
@@ -1366,11 +1383,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       if (proof.mode === "unpinned") {
         if (Option.isNone(decoded)) return undefined;
         const {
-          me: { machineId: _, ...me },
+          me: { machineId, ...me },
           expiresAt: _expiresAt,
           ...policy
         } = decoded.value;
-        return { me, ...policy, stamp: undefined };
+        return { me, machineId, ...policy, stamp: undefined };
       }
       if (
         !reply.capabilitiesStamp ||
@@ -1381,7 +1398,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         return yield* invalidCapabilities();
       }
       const {
-        me: { machineId: _, ...me },
+        me: { machineId, ...me },
         expiresAt,
         ...policy
       } = decoded.value;
@@ -1395,7 +1412,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         )
           return yield* invalidCapabilities();
       }
-      return { me, ...policy, stamp: reply.capabilitiesStamp };
+      return { me, machineId, ...policy, stamp: reply.capabilitiesStamp };
     },
   );
 
@@ -1434,6 +1451,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         refusals++;
       }
     } else if (error.status === 403) health = "forbidden";
+    // Setup cannot finish on such an answer. Saying so offers Forget; silence would look like progress.
+    else if (current.state === "approved") health = "invalid_reply";
   }, Effect.ensuring(notify));
 
   // Runs under the lock: updateHealth is called both with and without it.
@@ -1782,16 +1801,23 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       const capabilities = yield* signedCall(from, "GET", CAPABILITIES_PATH);
       const read = yield* readEnrolledCapabilities(from, capabilities);
       if (read === undefined) return yield* badReply(capabilities);
-      const { me, team, pauseResource, stamp } = read;
+      const { me, machineId, team, pauseResource, stamp } = read;
       const replacedLabel = yield* findReplaced(from, me.id);
       if (from.repairPending) {
-        yield* readRelayPause(
-          {
-            pauseSupport: Effect.succeed(pauseResource === true),
-            signedChat: (method, target) => signedCall(from, method, "/relay/v1/chat/" + target),
-          },
-          false,
-        );
+        // A repair lifts the held safeguards, so it first reads the pause state. A relay with neither
+        // chat nor pause keeps none; then the answer above, naming this machine, is the whole check.
+        const keepsPauseState = pauseResource === true || !offersNoChat(capabilities.body);
+        if (machineId !== from.machineId && (machineId !== undefined || !keepsPauseState))
+          return yield* invalidCapabilities();
+        if (keepsPauseState) {
+          yield* readRelayPause(
+            {
+              pauseSupport: Effect.succeed(pauseResource === true),
+              signedChat: (method, target) => signedCall(from, method, "/relay/v1/chat/" + target),
+            },
+            false,
+          );
+        }
       }
       return {
         me,

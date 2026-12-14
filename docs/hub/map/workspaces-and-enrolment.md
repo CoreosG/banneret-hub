@@ -353,6 +353,12 @@ A pairing is stored in the relay database (`relay_pairings`). Its state is persi
    Joining again replaces a join whose answers stopped verifying, keeping its locks and pool rule until
    the replacement is set up. A relay that [rotates its key](relay.md#capabilities) needs no new join.
    [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
+
+   **Agent decision, pending approval.** A join that holds safeguards also reads the relay's pause state
+   before it is set up, and the accepted answer must not name another machine. A relay that offers neither
+   chat nor `pauseResource` keeps no pause state: the accepted answer, naming this machine, then sets the
+   join up.
+
 9. While `configured`, the Hub sends `POST /facts` every 30 s and refetches capabilities when
    `capabilitiesVersion` changes [Enrolment.ts:1175-1210, 322-325].
 
@@ -385,6 +391,7 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 | `requested`, `awaiting_approval`                                          | person cancels                                    | `none`, `cancelled`                                    |
 | `approved`                                                                | capabilities call succeeds                        | `configured`                                           |
 | `approved`                                                                | 401 `unauthenticated`, then poll returns a token  | `approved`, new token                                  |
+| `approved`                                                                | a setup call gets an answer it cannot use         | `approved`, health `invalid_reply`; retried on backoff |
 | `approved`                                                                | person forgets the machine                        | `none`, `forgotten` (still listed on the relay)        |
 | `approved`, `configured` (unpinned)                                       | 401 `token_revoked`                               | `revoked`                                              |
 | `configured` pinned, or `approved` replacing a pinned join                | 401 `token_revoked` (unsigned)                    | unchanged, health `refused`; secrets and hold kept     |

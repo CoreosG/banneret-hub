@@ -47,6 +47,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Workspaces from "../Workspaces.ts";
+import * as Features from "../Features.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { addCommentAt, leases, ME, newTracker, OTHER, ref } from "../lease/leaseTracker.testkit.ts";
 import * as Enrolment from "./Enrolment.ts";
@@ -3865,6 +3866,297 @@ describe("signed capabilities rollout", () => {
           ).toBeGreaterThan(1);
         }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
       patternsFixture,
+    ),
+  );
+});
+
+describe("join again after the relay revoked this machine", () => {
+  const relayError = (status: number, code: string) => ({
+    status,
+    body: JSON.stringify({ error: { code, message: "No.", retryable: false } }),
+  });
+  /** How a relay answers a route it never registered, such as chat with chat and pause both off. */
+  const noSuchCall = relayError(404, "not_found");
+  const founder: PersonInput = MEMBER_A;
+  const staff: PersonInput = { login: "member-b", role: "staff" };
+  const bearer = (request: Recorded) => String(request.headers.authorization ?? "");
+  const hasNoPauseState = { chat: false, pauseResource: false } as const;
+
+  /** A pinned or unpinned join whose token the relay then refuses, up to Join again. */
+  const revokedThenJoinAgain = (
+    fake: FakeRelay,
+    relay: Forwarder,
+    person: PersonInput,
+    answer: (request: Recorded) => Interception | Promise<Interception> | undefined,
+    code = "token_revoked",
+  ) =>
+    Effect.gen(function* () {
+      yield* join(fake, relay, person);
+      const revoked = `Bearer ${(yield* secretsOnDisk).token}`;
+      // Only signed-in calls: Join again first reads the public document, which carries no token.
+      relay.intercept = (request) => {
+        if (bearer(request) === "") return undefined;
+        return bearer(request) === revoked ? relayError(401, code) : answer(request);
+      };
+      yield* waitFor(status, (view) => view.health === "refused");
+      return yield* start(relay.origin);
+    });
+
+  const companyTools = Effect.suspend(() =>
+    Effect.gen(function* () {
+      const enrolment = yield* Enrolment.BanneretEnrolment;
+      const pause = yield* makePauseStore;
+      return {
+        held: yield* enrolment.unreadableWorkspaces,
+        boardTool: yield* Features.toolsFeatureEnabled("banneret_board", focus.origin),
+        automaticWork: yield* pause.whenRunning(Effect.succeed(true), Effect.succeed(false)),
+      };
+    }).pipe(Effect.provide(Features.layer)),
+  );
+  const usable = { held: [], boardTool: true, automaticWork: true };
+  const heldBack = () => ({
+    held: [`ent-${Enrolment.relayHash(focus.origin)}`],
+    boardTool: false,
+    automaticWork: false,
+  });
+
+  it.live.each(
+    [
+      { relayOffers: "no chat and no pause", options: hasNoPauseState, reads: [] },
+      // The fake offers no chat unless asked.
+      { relayOffers: "pause only", options: {}, reads: ["/relay/v1/chat/pause"] },
+      {
+        relayOffers: "chat only",
+        options: { chat: true, pauseResource: false },
+        reads: ["/relay/v1/chat/me/settings"],
+      },
+      { relayOffers: "chat and pause", options: { chat: true }, reads: ["/relay/v1/chat/pause"] },
+    ].flatMap((offer) => [
+      { ...offer, person: founder },
+      { ...offer, person: staff },
+    ]),
+  )(
+    "sets up $person.role again on a relay with $relayOffers, across restarts",
+    ({ options, person, reads }) =>
+      withFake(
+        (fake, relay) =>
+          Effect.gen(function* () {
+            const base = yield* makeBaseDir;
+            const hub = () => hubLayer(base, { healthIntervalMs: 60_000 });
+            const probes: string[] = [];
+            let capabilitiesDown = true;
+            const noState = options === hasNoPauseState;
+            const answer = (request: Recorded) => {
+              if (request.url.startsWith("/relay/v1/chat/")) {
+                probes.push(request.url);
+                if (noState) return noSuchCall;
+              }
+              return capabilitiesDown && request.url === CAPABILITIES_PATH
+                ? relayError(503, "unavailable")
+                : undefined;
+            };
+            // Joined first, then revoked, then Join again, left waiting for approval.
+            const requested = yield* revokedThenJoinAgain(fake, relay, person, answer).pipe(
+              Effect.provide(hubLayer(base, { healthIntervalMs: 20 })),
+            );
+            yield* Effect.gen(function* () {
+              expect(yield* status).toMatchObject({ state: "requested" });
+              expect(yield* companyTools).toEqual(heldBack());
+              fake.approve(requested.confirmCode!, person);
+              yield* waitForState("approved");
+              expect(yield* companyTools).toEqual(heldBack());
+            }).pipe(Effect.provide(hub()));
+            // Restarted at `approved`.
+            yield* Effect.gen(function* () {
+              expect(yield* status).toMatchObject({ state: "approved" });
+              expect(yield* companyTools).toEqual(heldBack());
+              probes.length = 0;
+              capabilitiesDown = false;
+              const view = yield* waitFor(
+                status,
+                (next) => next.state === "configured" && next.health === "healthy",
+              );
+              expect(view).toMatchObject({ me: { role: { id: person.role } } });
+              expect(probes).toEqual(reads);
+              expect(yield* companyTools).toEqual(usable);
+            }).pipe(Effect.provide(hub()));
+            // Restarted after recovery.
+            yield* Effect.gen(function* () {
+              yield* waitFor(status, (view) => view.health === "healthy");
+              expect(yield* companyTools).toEqual(usable);
+            }).pipe(Effect.provide(hub()));
+          }),
+        options,
+      ),
+  );
+
+  it.live("never takes a 404, a public document, a denial or an outage as verification", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          let answered: Interception | undefined = noSuchCall;
+          const requested = yield* revokedThenJoinAgain(fake, relay, founder, (request) =>
+            request.url === CAPABILITIES_PATH ? answered : undefined,
+          );
+          fake.approve(requested.confirmCode!, founder);
+          for (const [interception, health] of [
+            [noSuchCall, "invalid_reply"],
+            [
+              { status: 200, body: JSON.stringify({ displayName: "Public" }) },
+              "invalid_capabilities",
+            ],
+            [relayError(403, "forbidden"), "forbidden"],
+            [relayError(401, "token_revoked"), "refused"],
+            [
+              {
+                status: 503,
+                body: '{"error":{"code":"unavailable","message":"No.","retryable":true}}',
+              },
+              "unreachable",
+            ],
+          ] as const) {
+            answered = interception;
+            yield* waitFor(status, (view) => view.health === health);
+            expect(yield* status).toMatchObject({ state: "approved" });
+            expect(yield* companyTools).toEqual(heldBack());
+          }
+          answered = undefined;
+          yield* waitForState("configured");
+          expect(yield* companyTools).toEqual(usable);
+        }).pipe(onFreshHub({ healthIntervalMs: 20 })),
+      hasNoPauseState,
+    ),
+  );
+
+  it.live("offers recovery when a relay with chat cannot report its pause state", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          const service = yield* Enrolment.BanneretEnrolment;
+          const requested = yield* revokedThenJoinAgain(fake, relay, founder, (request) =>
+            request.url === "/relay/v1/chat/me/settings" ? noSuchCall : undefined,
+          );
+          fake.approve(requested.confirmCode!, founder);
+          yield* waitFor(
+            status,
+            (view) => view.state === "approved" && view.health === "invalid_reply",
+          );
+          expect(yield* companyTools).toEqual(heldBack());
+          // Cancel keeps the safeguards; only removing the join drops them.
+          yield* service.cancel(relay.origin);
+          expect(yield* companyTools).toEqual(heldBack());
+          const again = yield* start(relay.origin);
+          fake.approve(again.confirmCode!, founder);
+          yield* waitFor(
+            status,
+            (view) => view.state === "approved" && view.health === "invalid_reply",
+          );
+          yield* service.leave(relay.origin, "forget");
+          expect(yield* service.unreadableWorkspaces).toEqual([]);
+          const fresh = yield* start(relay.origin);
+          fake.approve(fresh.confirmCode!, founder);
+          yield* waitForState("configured");
+        }).pipe(onFreshHub({ healthIntervalMs: 20 })),
+      { chat: true, pauseResource: false },
+    ),
+  );
+
+  it.live.each([
+    { join: "pinned", named: "another machine", machineId: "m_other" },
+    { join: "unpinned", named: "another machine", machineId: "m_other" },
+    { join: "unpinned", named: "no machine", machineId: undefined },
+  ])("keeps the hold when the $join answer names $named", ({ join: kind, machineId }) =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          const pinned = kind === "pinned";
+          relay.unsigned = !pinned;
+          let wrong = false;
+          const name = (body: string) => {
+            const parsed = JSON.parse(body);
+            if (wrong) parsed.me.machineId = machineId;
+            else if (!pinned) parsed.me.machineId = enrolled;
+            return JSON.stringify(parsed);
+          };
+          let enrolled: string | undefined;
+          if (pinned) relay.rewriteSignedCapabilities = name;
+          else
+            relay.rewrite = (request, body) => {
+              if (request.url === "/relay/v1/enroll/poll") {
+                enrolled = JSON.parse(body).machineId ?? enrolled;
+              }
+              return request.url === CAPABILITIES_PATH && request.headers.authorization
+                ? name(body)
+                : body;
+            };
+          const requested = yield* revokedThenJoinAgain(
+            fake,
+            relay,
+            founder,
+            () => undefined,
+            // An unpinned `token_revoked` ends the join instead, which holds nothing back.
+            pinned ? "token_revoked" : "bad_signature",
+          );
+          wrong = true;
+          fake.approve(requested.confirmCode!, founder);
+          yield* waitFor(
+            status,
+            (view) => view.state === "approved" && view.health === "invalid_capabilities",
+          );
+          expect(yield* companyTools).toEqual(heldBack());
+          wrong = false;
+          yield* waitForState("configured");
+          expect(yield* companyTools).toEqual(usable);
+        }).pipe(onFreshHub({ healthIntervalMs: 20 })),
+      hasNoPauseState,
+    ),
+  );
+
+  it.live("drops a setup answer that arrives after the person cancelled", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          const service = yield* Enrolment.BanneretEnrolment;
+          const reached = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          let gate = false;
+          const requested = yield* revokedThenJoinAgain(fake, relay, founder, (request) => {
+            if (!gate || !request.url.startsWith("/relay/v1/machines?")) return undefined;
+            gate = false;
+            reached.resolve();
+            return release.promise.then(() => undefined as never);
+          });
+          gate = true;
+          fake.approve(requested.confirmCode!, founder);
+          yield* Effect.promise(() => reached.promise);
+          yield* service.cancel(relay.origin);
+          release.resolve();
+          yield* requestsDuring(relay);
+          expect(yield* status).toMatchObject({ state: "none", reason: "forgotten" });
+          expect(yield* companyTools).toEqual(heldBack());
+          const again = yield* start(relay.origin);
+          fake.approve(again.confirmCode!, founder);
+          yield* waitForState("configured");
+          expect(yield* companyTools).toEqual(usable);
+        }).pipe(onFreshHub({ healthIntervalMs: 20 })),
+      hasNoPauseState,
+    ),
+  );
+
+  it.live("joins again after an unpinned revocation, which holds nothing back", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          relay.unsigned = true;
+          yield* join(fake, relay, staff);
+          const revoked = `Bearer ${(yield* secretsOnDisk).token}`;
+          relay.intercept = (request) =>
+            bearer(request) === revoked ? relayError(401, "token_revoked") : undefined;
+          yield* waitForState("revoked");
+          yield* join(fake, relay, staff);
+          expect(yield* companyTools).toEqual(usable);
+        }).pipe(onFreshHub({ healthIntervalMs: 20 })),
+      hasNoPauseState,
     ),
   );
 });
