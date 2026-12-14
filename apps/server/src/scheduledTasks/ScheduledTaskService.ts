@@ -3000,7 +3000,7 @@ export const layer = Layer.effect(
     });
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
-    return Hooks.provenanceScheduleService(sql, notifyChanged, {
+    return Hooks.provenanceScheduleService(sql, notifyChanged, scheduledTaskIdForCommand, {
       list,
       find: findTask,
       findSettled,
