@@ -1,6 +1,7 @@
 // Banneret Hub: moving a thread, and the question dialog the orchestrator changes use. A question is
 // closed, then open; its button makes it busy; it closes when the button's work ends. Nothing stays
 // open after a failure: the work reports its own toast.
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -165,6 +166,9 @@ export const closeMovePicker = () => {
   useMovePicker.setState({ ref: null, source: null, plans: {} });
 };
 
+const undoActionId = (ref: ScopedThreadRef) => `move-action:${scopedThreadKey(ref)}`;
+const undoWarningId = (ref: ScopedThreadRef) => `move-undo:${scopedThreadKey(ref)}`;
+
 /**
  * Opens the picker. It asks once per other workspace, about its No project and its first project,
  * whether the whole workspace refuses the thread.
@@ -174,6 +178,8 @@ export async function openMovePicker(ref: ScopedThreadRef) {
   if (!source) return;
   // Opened from the command palette, the picker waits until the palette's focus return is done.
   await paletteGone();
+  // The warning directs the user here and can cover the destinations on narrow screens.
+  toastManager.close(undoWarningId(ref));
   asked = new Map();
   useMovePicker.setState({ ref, source, plans: {} });
   for (const workspace of source.groups)
@@ -248,8 +254,10 @@ export async function moveThread(
   if (plan.mode === "copy" && options.neverCopy) {
     toastManager.add({
       type: "error",
+      id: undoWarningId(ref),
       title: "Could not undo the move",
-      description: "This thread has files in its own folder. Move it from Move to… instead.",
+      description:
+        "This thread has files in its own folder. Choose Move to… to copy the conversation.",
     });
     return;
   }
@@ -275,6 +283,7 @@ export async function moveThread(
   const copy: ThreadMoveResult = result.value;
   const opened = { environmentId: ref.environmentId, threadId: copy.threadId };
   const undo = options.undo;
+  let undoRequested = false;
   toastManager.add({
     type: "success",
     title: copying ? `Copied into ${target.label}` : `Moved to ${target.label}`,
@@ -282,9 +291,15 @@ export async function moveThread(
       ? { actionProps: { children: "Open the copy", onClick: () => navigateToThread(opened) } }
       : undo
         ? {
+            id: undoActionId(ref),
             actionProps: {
               children: "Undo",
-              onClick: () => void moveThread(ref, undo, { neverCopy: true }),
+              onClick: () => {
+                if (undoRequested) return;
+                undoRequested = true;
+                toastManager.close(undoActionId(ref));
+                void moveThread(ref, undo, { neverCopy: true });
+              },
             },
           }
         : {}),

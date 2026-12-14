@@ -21,7 +21,7 @@ import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./te
 import { banneretThreadMenu, withBanneretItems } from "./threadMenu";
 import { ThreadMoveHost } from "./ThreadMoveHost";
 import { ThreadMovePicker, useMovePaletteItems } from "./ThreadMovePicker";
-import { closeMovePicker, openMovePicker } from "./threadMoveStore";
+import { closeMovePicker, moveThread, openMovePicker } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
@@ -377,6 +377,27 @@ it("an IME candidate's Enter does not choose a row", async () => {
   expect(toast()).toBeUndefined();
 });
 
+it("clears the same thread's Undo warning when reopening the destination picker", async () => {
+  using _world = setup();
+  await using _screen = await render(<ThreadMovePicker />);
+  using close = vi.spyOn(toastManager, "close");
+  await moveThread(
+    ref,
+    { projectId: "notes" as ProjectId, label: "Notes" },
+    {
+      neverCopy: true,
+      plan: { mode: "copy", endedRoles: [] },
+    },
+  );
+  const warning = toast();
+  expect(warning?.title).toBe("Could not undo the move");
+  expect(warning?.id).toBeTruthy();
+  await openMovePicker(ref);
+  expect(close).toHaveBeenCalledWith(warning?.id);
+  expect(close).not.toHaveBeenCalledWith();
+  expect(copies).toEqual([]);
+});
+
 it("notes a copy or a lost role on the highlighted row, and the footer reads Copy here", async () => {
   using _world = setup();
   planFor = (input) =>
@@ -397,7 +418,11 @@ it("notes a copy or a lost role on the highlighted row, and the footer reads Cop
     .toBeVisible();
   await userEvent.keyboard("{ArrowDown}");
   await expect
-    .element(option("Notes", "Default").getByText("Makes a copy: this thread has its own folder"))
+    .element(
+      option("Notes", "Default").getByText(
+        "Copies the conversation. Files stay in the original folder.",
+      ),
+    )
     .toBeVisible();
   await expect.element(dialog().getByText("Copy here")).toBeVisible();
   await userEvent.keyboard("{Enter}");
