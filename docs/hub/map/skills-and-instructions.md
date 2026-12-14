@@ -178,7 +178,8 @@ and it reads them again when a turn ends. The current provider switch card offer
 Settings → Memory shows it for the visible chat when its machine is in scope. Opening Settings from
 elsewhere or from a draft does not select a chat. These checks describe current files, not a historical
 record of what a provider loaded. The group lists the files with their size and state, the checks under **Worth a
-look**, the memory rules, and in a company workspace the company's rules.
+look**, the memory rules, and in a company workspace the company's rules. **Show full rule** expands a long
+memory note in place. It shows the saved wording, including any text beyond the agent's index excerpt.
 
 1. **Instruction files** the chat's provider reads for the chat's folder, from its
    [profile](../../banneret/provider-profiles.md): the organization's file, the personal files, then project files
