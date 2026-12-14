@@ -241,16 +241,20 @@ orchestrator chat [packages/contracts/src/banneretMemoryFiles.ts], [apps/server/
 is left out of that provider's index and path delivery, and still goes to every other provider. Search and read
 still find it [apps/server/src/banneret/memory/providerMatch.ts].
 
-| File                                                                                           | Claude | Codex | Holds a note back                  |
-| ---------------------------------------------------------------------------------------------- | ------ | ----- | ---------------------------------- |
-| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` in the project; `~/.claude/CLAUDE.md`      | reads  |       | always                             |
-| `AGENTS.md` (or `AGENTS.override.md`) in the project and in `~/.codex`                         |        | reads | always                             |
-| Claude memory `MEMORY.md`, first 200 lines                                                     | reads  |       | only in a session launched Layered |
-| Codex `memories/memory_summary.md`                                                             |        | reads | only in a session launched Layered |
-| Claude memory topic files; Codex `MEMORY.md` in `memories/` or `memories_v2/` (read on demand) | reads  | reads | never; they can be imported        |
+| File                                                                                           | Claude | Codex | Holds a note back                       |
+| ---------------------------------------------------------------------------------------------- | ------ | ----- | --------------------------------------- |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` in the project; `~/.claude/CLAUDE.md`      | reads  |       | always                                  |
+| `AGENTS.md` (or `AGENTS.override.md`) in the project and in `~/.codex`                         |        | reads | always                                  |
+| Claude memory `MEMORY.md`, first 200 lines                                                     | reads  |       | only in a session launched Layered      |
+| Codex `memories/memory_summary.md`                                                             |        | reads | only if a Layered session uses memories |
+| Claude memory topic files; Codex `MEMORY.md` in `memories/` or `memories_v2/` (read on demand) | reads  | reads | never; they can be imported             |
 
 An instruction file holds a note back only with the part the provider loads: its profile's size limit for a project
 or personal file, and never more than the first 64 KiB.
+
+For a Layered Codex session, the Hub checks the project configuration on that account's app server at launch.
+The memories feature must be enabled and memory use must not be disabled. If the check fails or times out,
+the Hub keeps sending the note. The summary remains available to import.
 
 A provider account with its own home folder reads that folder. The project folder and the home may be reached
 through a symlink; a file or folder inside them that is one is not read. A home the Hub cannot resolve is not read,

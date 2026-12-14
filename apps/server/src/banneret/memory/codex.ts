@@ -21,6 +21,24 @@ const withConfig = <T extends Record<string, unknown>>(params: T, config: Config
       }
     : params;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function setting(config: unknown, section: string, name: string) {
+  if (!isRecord(config)) return undefined;
+  const group = config[section];
+  return config[section + "." + name] ?? (isRecord(group) ? group[name] : undefined);
+}
+
+// Keep only the two switches from the project config already read by the adapter.
+export function codexMemorySettings(config: unknown) {
+  return {
+    enabled: setting(config, "features", "memories"),
+    use: setting(config, "memories", "use_memories"),
+  };
+}
+type Settings = ReturnType<typeof codexMemorySettings>;
+
 export function codexMemoryRequests(
   client: CodexClient,
   input: { providerSessionId: ProviderSessionId },
@@ -28,14 +46,20 @@ export function codexMemoryRequests(
 ) {
   const withMode = Effect.fnUntraced(function* <A, E, R>(
     threadId: ThreadId | null | undefined,
+    settings: Settings | undefined,
+    overrides: unknown,
     request: (config: Config) => Effect.Effect<A, E, R>,
   ) {
     if (threadId == null) return yield* request({});
+    const override = codexMemorySettings(overrides);
+    const enabled = override.enabled ?? settings?.enabled;
+    const use = override.use ?? settings?.use;
     const { switches, record } = yield* plan({
       threadId,
       instanceId,
       sessionId: input.providerSessionId,
       driver: "codex",
+      learnedDisabled: enabled !== true || (use != null && use !== true),
     });
     const config = Object.fromEntries(
       (switches ?? []).flatMap((entry) =>
@@ -50,25 +74,37 @@ export function codexMemoryRequests(
   const remember = (nativeId: string) => Effect.sync(() => loaded.add(nativeId));
   return {
     close: (nativeId: string) => loaded.delete(nativeId),
-    start: (thread: ThreadId, params: Parameters<typeof client.request<"thread/start">>[1]) =>
-      withMode(thread, (config) => client.request("thread/start", withConfig(params, config))).pipe(
-        Effect.tap(({ thread }) => remember(thread.id)),
-      ),
-    fork: (thread: ThreadId, params: Parameters<typeof client.request<"thread/fork">>[1]) =>
-      withMode(thread, (config) => client.request("thread/fork", withConfig(params, config))).pipe(
-        Effect.tap(({ thread }) => remember(thread.id)),
-      ),
+    start: (
+      thread: ThreadId,
+      params: Parameters<typeof client.request<"thread/start">>[1],
+      settings?: Settings,
+    ) =>
+      withMode(thread, settings, params.config, (config) =>
+        client.request("thread/start", withConfig(params, config)),
+      ).pipe(Effect.tap(({ thread }) => remember(thread.id))),
+    fork: (
+      thread: ThreadId,
+      params: Parameters<typeof client.request<"thread/fork">>[1],
+      settings?: Settings,
+    ) =>
+      withMode(thread, settings, params.config, (config) =>
+        client.request("thread/fork", withConfig(params, config)),
+      ).pipe(Effect.tap(({ thread }) => remember(thread.id))),
     resume: (
       threadId: string,
       { memoryThread, ...params }: CodexResumeParams,
       appThreadByNativeThread?: ReadonlyMap<string, ThreadId>,
+      settings?: Settings,
     ) => {
       const fallback = appThreadByNativeThread?.get(threadId);
       return Effect.suspend(() => {
         const request = { threadId, ...params };
         if (loaded.has(request.threadId)) return client.raw.request("thread/resume", request);
-        return withMode(memoryThread === undefined ? fallback : memoryThread, (config) =>
-          client.raw.request("thread/resume", withConfig(request, config)),
+        return withMode(
+          memoryThread === undefined ? fallback : memoryThread,
+          settings,
+          params.config,
+          (config) => client.raw.request("thread/resume", withConfig(request, config)),
         ).pipe(Effect.tap(() => remember(request.threadId)));
       });
     },
