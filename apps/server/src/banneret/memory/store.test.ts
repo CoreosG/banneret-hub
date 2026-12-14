@@ -460,7 +460,7 @@ function scopedFixture() {
   return file;
 }
 /** The Personal store: the person's own standing rules, in a file of its own. */
-function personalFixture() {
+function personalFixture(text = "Answer in plain language.") {
   const file = fixture();
   withNotes(
     file,
@@ -469,7 +469,7 @@ function personalFixture() {
     (store) => {
       store.propose({
         key: "plain",
-        text: "Answer in plain language.",
+        text,
         kind: "feedback",
         scope: "personal",
         source: "chat",
@@ -531,6 +531,22 @@ it("lists the Personal store's standing rules in full and keeps them read-only f
   personal(file, false, (store) =>
     expect(store.flag("plain", "Outdated.", "person").trust).toBe("disputed"),
   );
+});
+
+it("keeps a standing rule's final exception across UTF-8 parts or leaves the whole rule out", () => {
+  const text = "Use the approved translation for " + "語".repeat(1450) + " except in quotations.";
+  personal(personalFixture(text), true, (store) => {
+    const index = store.index();
+    const lines = index.parts
+      .join("\n")
+      .split("\n")
+      .filter((line) => line.startsWith("{"));
+    expect(lines.map((line) => JSON.parse(line).text).join("")).toBe(text);
+    expect(index.keys).toEqual(["plain"]);
+    expect(index.parts.every((part) => Buffer.byteLength(part) <= 4000)).toBe(true);
+    expect(index.bytes).toBe(Buffer.byteLength(index.parts.join("\n")));
+    expect(store.index({}, index.bytes - 1)).toMatchObject({ keys: [], omitted: 1 });
+  });
 });
 
 it("delivers only confirmed, undisputed Personal rules as standing rules", () => {
