@@ -11,7 +11,7 @@ import {
   type SetupSyncView,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   SettingsPageContainer,
@@ -69,7 +69,7 @@ export function useSetupSync(
   const [view, setView] = useState<SetupSyncView | null>(null);
   const [instructionSkips, setInstructionSkips] = useState<SetupSyncView["skips"]>([]);
   const [readState, setReadState] = useState<"loading" | "failed" | undefined>("loading");
-  const retryRead = useRef<(() => void) | null>(null);
+  const retryKey = JSON.stringify(["retry", environmentId, projectId]);
   async function send(action: SetupSyncInput["action"]) {
     if (!permitted) return null;
     const result = await runAtomCommand(
@@ -130,25 +130,27 @@ export function useSetupSync(
     }
     const changed = () => void refresh();
     setupChanged.addEventListener("change", changed);
-    retryRead.current = () => void refresh(includeInstructions);
+    // Retry the matching sidebar and settings readers without refreshing unrelated checkouts.
+    const retry = () => {
+      setReadState("loading");
+      void refresh(includeInstructions);
+    };
+    setupChanged.addEventListener(retryKey, retry);
     void refresh(includeInstructions);
     return () => {
       active = false;
-      retryRead.current = null;
+      setupChanged.removeEventListener(retryKey, retry);
       clearTimeout(timeout);
       setupChanged.removeEventListener("change", changed);
     };
-  }, [environmentId, includeInstructions, projectId, permitted]);
+  }, [environmentId, includeInstructions, projectId, permitted, retryKey]);
   return {
     view: view && {
       ...view,
       skips: [...view.skips.filter(({ id }) => id !== "instructions"), ...instructionSkips],
     },
     readState: permitted ? readState : ("denied" as const),
-    retry: () => {
-      setReadState("loading");
-      retryRead.current?.();
-    },
+    retry: () => setupChanged.dispatchEvent(new Event(retryKey)),
     send,
   };
 }
