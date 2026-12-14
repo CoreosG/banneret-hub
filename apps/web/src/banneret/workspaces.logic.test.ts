@@ -24,7 +24,7 @@ import {
   filterThreadsForWorkspace,
   workspaceIdForThread,
   joinedWorkspaces,
-  machineAskingConfirmation,
+  machinesAskingConfirmation,
   notSignedInWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
@@ -1009,7 +1009,7 @@ describe("sidebar search over No project threads", () => {
   });
 });
 
-describe("machineAskingConfirmation", () => {
+describe("machinesAskingConfirmation", () => {
   const relay = "https://relay.example";
   const linked = EnvironmentId.make("linked");
   const primary = EnvironmentId.make("primary");
@@ -1019,19 +1019,19 @@ describe("machineAskingConfirmation", () => {
     safeguards: { deviceConfirmation } as NonNullable<BanneretEnrolmentView["safeguards"]>,
   });
 
-  it("takes the primary machine when it asks, else any that does", () => {
+  it("keeps all candidates with the primary first", () => {
     const both = { [linked]: [view(true)], [primary]: [view(true)] };
-    expect(machineAskingConfirmation(both, relay, primary)).toBe(primary);
-    expect(machineAskingConfirmation({ ...both, [primary]: [view(false)] }, relay, primary)).toBe(
-      linked,
-    );
-    expect(machineAskingConfirmation(both, relay, null)).toBe(linked);
+    expect(machinesAskingConfirmation(both, relay, primary)).toEqual([primary, linked]);
+    expect(
+      machinesAskingConfirmation({ ...both, [primary]: [view(false)] }, relay, primary),
+    ).toEqual([linked]);
+    expect(machinesAskingConfirmation(both, relay, null)).toEqual([linked, primary]);
   });
 
-  it("is null without a relay, for another relay and when no confirmation is asked", () => {
+  it("is empty without a relay, for another relay and when no confirmation is asked", () => {
     const machines = { [primary]: [view(true, "https://other.example"), view(false)] };
-    expect(machineAskingConfirmation(machines, relay, primary)).toBeNull();
-    expect(machineAskingConfirmation({ [primary]: [view(true)] }, undefined, primary)).toBeNull();
+    expect(machinesAskingConfirmation(machines, relay, primary)).toEqual([]);
+    expect(machinesAskingConfirmation({ [primary]: [view(true)] }, undefined, primary)).toEqual([]);
   });
 });
 

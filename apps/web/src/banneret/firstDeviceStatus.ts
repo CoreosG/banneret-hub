@@ -20,3 +20,26 @@ export function useFirstDeviceStatus(environmentId: EnvironmentId | null) {
   );
   return AsyncResult.isSuccess(snapshot) ? snapshot.value : null;
 }
+
+const unconfirmed = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const status = get(changes({ environmentId, input: {} }));
+    return AsyncResult.isSuccess(status) && status.value.unconfirmed === true;
+  }),
+);
+
+/** Keep listening to earlier candidates so a later change can take priority. */
+export function firstUnconfirmedMachine(
+  candidates: readonly EnvironmentId[],
+  pending: (id: EnvironmentId) => Atom.Atom<boolean>,
+) {
+  return Atom.make((get) => candidates.find((id) => get(pending(id))) ?? null);
+}
+
+const firstPending = Atom.family((key: string) =>
+  firstUnconfirmedMachine(JSON.parse(key) as EnvironmentId[], unconfirmed),
+);
+
+export function useUnconfirmedMachine(candidates: readonly EnvironmentId[]) {
+  return useAtomValue(firstPending(JSON.stringify(candidates)));
+}

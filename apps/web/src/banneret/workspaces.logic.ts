@@ -304,11 +304,8 @@ export function effectiveWorkspaceId(
   return workspaces.some((workspace) => workspace.id === activeId) ? activeId : null;
 }
 
-/**
- * The machine whose enrolment with this relay asks for device confirmation: the primary one when
- * it does, else the first. Null when none does.
- */
-export function machineAskingConfirmation(
+/** All machines asking for confirmation on this relay, primary first. */
+export function machinesAskingConfirmation(
   enrolments: Readonly<
     Record<
       string,
@@ -317,7 +314,7 @@ export function machineAskingConfirmation(
   >,
   relayOrigin: string | undefined,
   primary: EnvironmentId | null,
-): EnvironmentId | null {
+): EnvironmentId[] {
   const asks = (id: string) =>
     enrolments[id]?.some(
       (view) =>
@@ -325,8 +322,10 @@ export function machineAskingConfirmation(
         view.state === "configured" &&
         view.safeguards?.deviceConfirmation === true,
     ) === true;
-  if (primary !== null && asks(primary)) return primary;
-  return (Object.keys(enrolments).find(asks) as EnvironmentId | undefined) ?? null;
+  const candidates = (Object.keys(enrolments) as EnvironmentId[]).filter(asks);
+  return primary && candidates.includes(primary)
+    ? [primary, ...candidates.filter((id) => id !== primary)]
+    : candidates;
 }
 
 type ScratchThread = {

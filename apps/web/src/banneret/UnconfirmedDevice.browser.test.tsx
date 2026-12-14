@@ -139,6 +139,13 @@ it("asks an unconfirmed device to confirm, and opens a refused thread by itself 
   await expect.poll(() => prompts().elements().length).toBe(2);
   await expect.element(addProject).not.toBeInTheDocument();
 
+  await page.viewport(390, 700);
+  await expect.element(main.getByText(PROMPT, { exact: true })).toBeVisible();
+  await expect.element(main.getByText("Machine · Ada server", { exact: true })).toBeVisible();
+  await expect.element(main.getByText(/You can use Default without a code/)).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await page.viewport(1280, 800);
+
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${held.id}` });
   await expect.poll(() => refusals).toBeGreaterThan(0);
   await expect.element(page.getByText("held-thread: question 0")).not.toBeInTheDocument();

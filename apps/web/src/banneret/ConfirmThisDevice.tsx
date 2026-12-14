@@ -1,6 +1,6 @@
 // Banneret Hub: Settings → Banneret on a device nobody has confirmed, which gets nothing a company
 // workspace owns until it is (docs/hub/map/safety.md#safeguards).
-import type { EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_WORKSPACE_LABEL, type EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { Empty } from "../components/ui/empty";
@@ -27,7 +27,9 @@ export function ConfirmThisDeviceForThread({
 export function ConfirmThisDevice({
   environmentId,
   workspace,
+  machineLabel,
 }: {
+  readonly machineLabel?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly workspace: string;
 }) {
@@ -50,6 +52,7 @@ export function ConfirmThisDevice({
   return (
     <div role="status" className="rounded-lg border px-3 py-3 text-sm">
       <p>Confirm this device to open {workspace}</p>
+      {machineLabel ? <p className="wrap-anywhere text-xs">Machine · {machineLabel}</p> : null}
       <p className="mt-0.5 text-xs text-muted-foreground">
         {code ? (
           <>
@@ -59,7 +62,7 @@ export function ConfirmThisDevice({
         ) : (
           "On a device you already use, open Settings → Sharing & access and confirm this device."
         )}{" "}
-        Your Personal workspace works on this device without a code.
+        You can use {DEFAULT_WORKSPACE_LABEL} without a code.
       </p>
     </div>
   );
