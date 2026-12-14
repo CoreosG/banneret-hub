@@ -256,6 +256,60 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("reschedules an expired one-time task without toggling it off and on", async () => {
+    setupEffortTask();
+    state.tasks = [
+      {
+        ...state.tasks[0]!,
+        schedule: { type: "once", runAt: "2020-01-01T12:00:00.000Z" },
+        nextRunAt: null,
+        enabled: true,
+      },
+    ];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText(/Not scheduled/)).toBeVisible();
+
+    expect(screen.getByRole("switch", { name: "Enable Review issues" }).query()).toBeNull();
+    await screen.getByRole("button", { name: "Edit", exact: true }).click();
+    const save = page.getByRole("button", { name: "Save task" });
+    await expect.element(save).toBeDisabled();
+    await expect
+      .element(page.getByText("Choose a valid date and time in the future."))
+      .toBeVisible();
+    const date = page.getByLabelText("Run on");
+    await expect.element(date).toHaveFocus();
+
+    await date.fill("2099-02-10T13:00");
+    await expect.element(save).toBeEnabled();
+    await save.click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          id: task.id,
+          enabled: true,
+          schedule: { type: "once", runAt: new Date("2099-02-10T13:00").toISOString() },
+        }),
+      }),
+    );
+  });
+
+  it("keeps the enable switch for a paused one-time task with a future date", async () => {
+    setupEffortTask();
+    state.tasks = [
+      {
+        ...state.tasks[0]!,
+        schedule: { type: "once", runAt: "2099-01-01T12:00:00.000Z" },
+        enabled: false,
+        nextRunAt: null,
+      },
+    ];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect
+      .element(screen.getByRole("switch", { name: "Enable Review issues" }))
+      .toBeEnabled();
+  });
+
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(
