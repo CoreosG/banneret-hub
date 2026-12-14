@@ -8,7 +8,7 @@ import { toastManager } from "../components/ui/toast";
 import { moveThread, planThreadMove } from "./threadMoveStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn(), close: vi.fn() } }));
 
 const ref = { environmentId: "local" as EnvironmentId, threadId: "t1" as ThreadId };
 const target = { projectId: "p1" as ProjectId, label: "Personal · My app" };
@@ -53,6 +53,8 @@ it("Undo never copies: a thread with its own folder is told to move it by hand",
   (toast()!.actionProps as { onClick: () => void }).onClick();
   await vi.waitFor(() => expect(toast(1)).toMatchObject({ type: "error" }));
   expect(toast(1)).toMatchObject({ title: "Could not undo the move" });
+  expect(toast()?.id).toBeTruthy();
+  expect(toastManager.close).toHaveBeenCalledWith(toast()?.id);
   // The move and its plan, then the undo's plan: no copy command ran.
   expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(3);
 });

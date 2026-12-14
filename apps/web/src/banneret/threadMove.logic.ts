@@ -151,6 +151,6 @@ const endedRoleLines = (roles: ReadonlyArray<EndedOrchestratorRole>) => roles.ma
 /** The one muted line under a highlighted place: a copy, or a role the move ends. */
 export function planNote(plan: Pick<ThreadMovePlan, "mode" | "endedRoles"> | undefined) {
   if (!plan || plan.mode === "refused") return undefined;
-  if (plan.mode === "copy") return "Makes a copy: this thread has its own folder";
+  if (plan.mode === "copy") return "Copies the conversation. Files stay in the original folder.";
   return endedRoleLines(plan.endedRoles).join(" ") || undefined;
 }

@@ -142,7 +142,7 @@ describe("undoTarget", () => {
 describe("planNote", () => {
   it("says when a move makes a copy or ends a role, and nothing otherwise", () => {
     expect(planNote({ mode: "copy", endedRoles: [] })).toBe(
-      "Makes a copy: this thread has its own folder",
+      "Copies the conversation. Files stay in the original folder.",
     );
     expect(planNote({ mode: "move", endedRoles: [{ role: "main", workspace: "Default" }] })).toBe(
       "This thread stops being your main orchestrator for Default.",
