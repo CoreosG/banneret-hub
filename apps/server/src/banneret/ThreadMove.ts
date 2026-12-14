@@ -694,11 +694,27 @@ export const moveLocked = (...args: Parameters<typeof moveWithAccess>) => {
   );
 };
 
+// A second request waiting on the designation lock would otherwise re-plan from
+// the first move's destination and silently move the same thread a second time.
+const movingThreads = new Set<ThreadId>();
+
 export const move = (
   input: ThreadMoveInput,
   session?: MoveSession,
   onNewWorktree?: (made: MovedWorktree) => void,
-) => designationLock.withPermits(1)(moveLocked(input, undefined, session, onNewWorktree));
+) =>
+  Effect.acquireUseRelease(
+    Effect.suspend(() => {
+      if (movingThreads.has(input.threadId))
+        return Effect.fail(
+          refuse("This thread is already moving. Wait for it to finish, then try again."),
+        );
+      movingThreads.add(input.threadId);
+      return Effect.succeed(input.threadId);
+    }),
+    () => designationLock.withPermits(1)(moveLocked(input, undefined, session, onNewWorktree)),
+    (threadId) => Effect.sync(() => movingThreads.delete(threadId)),
+  );
 
 /**
  * The app's Move to…: the one move that runs a new worktree's setup script, and only when a person

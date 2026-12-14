@@ -899,6 +899,59 @@ describe("a move to a project's root, inside the thread's workspace, is upstream
     );
   });
 
+  it.effect("refuses an overlapping move of the same thread but allows a later retry", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const first = yield* Effect.forkChild(
+          moveThread(input, {
+            ...personMoveSession,
+            verifiedPerson: Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.as(true),
+            ),
+          }),
+        );
+        yield* Deferred.await(entered);
+        const back = { threadId: input.threadId, projectId: company };
+        const second = yield* Effect.forkChild(Effect.result(move(back)));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(first);
+        expect(yield* Fiber.join(second)).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            message: "This thread is already moving. Wait for it to finish, then try again.",
+          },
+        });
+        expect(w.threads.get("in-company")?.projectId).toBe(other);
+        yield* move(back);
+        expect(w.threads.get("in-company")?.projectId).toBe(company);
+      }),
+    );
+  });
+
+  it.effect("releases a thread for another move when the first is interrupted", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const first = yield* Effect.forkChild(
+          moveThread(input, {
+            ...personMoveSession,
+            verifiedPerson: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+        );
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(first);
+        yield* move(input);
+        expect(w.threads.get("in-company")?.projectId).toBe(other);
+      }),
+    );
+  });
+
   // The Hub's guard takes the thread lease lock, which this move already holds.
   it.effect("does not wait on itself when the app's move service is the guarded one", () => {
     const w = world();
