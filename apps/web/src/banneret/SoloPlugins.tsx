@@ -19,6 +19,14 @@ import {
   pluginDate,
   usePluginDay,
 } from "./PluginVersionNotice";
+import {
+  type PluginWriteOutcome,
+  pluginScope,
+  readPluginWrite,
+  takePluginOutcome,
+  usePluginWrite,
+  writePlugins,
+} from "./soloPluginWrites";
 
 const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "List Solo plugins",
@@ -50,6 +58,33 @@ function showNotice(node: HTMLParagraphElement | null) {
   node?.scrollIntoView({ block: "nearest" });
 }
 
+function problem(error: unknown): PluginWriteOutcome {
+  const detail =
+    typeof error === "object" &&
+    error !== null &&
+    "detail" in error &&
+    typeof error.detail === "string"
+      ? error.detail
+      : null;
+  return typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    error.reason === "plugin_version"
+    ? { versionRefused: detail ?? "Unsupported plugin version." }
+    : { error: detail ?? "Could not update plugins." };
+}
+
+interface ListedPlugin {
+  readonly source: string;
+  readonly endpoint: string;
+  readonly description: string;
+  readonly auth: string;
+  readonly capabilities: readonly string[];
+  readonly warning?: string;
+  readonly versionStatus?: "retiring" | "refused";
+  readonly worksUntil?: string;
+}
+
 function Plugins({
   reload,
   workspaceId,
@@ -60,18 +95,15 @@ function Plugins({
   environmentId: EnvironmentId;
 }) {
   const writable = useAtomValue(add.permissionAtom(environmentId));
-  const [plugins, setPlugins] = useState<
-    ReadonlyArray<{
-      source: string;
-      endpoint: string;
-      description: string;
-      auth: string;
-      capabilities: readonly string[];
-      warning?: string;
-      versionStatus?: "retiring" | "refused";
-      worksUntil?: string;
-    }>
-  >([]);
+  const scope = pluginScope(environmentId, workspaceId);
+  const { revision, writing } = usePluginWrite(scope);
+  // The list as last read. An older `revision` means a write has ended since.
+  const [listed, setListed] = useState<{
+    revision: number;
+    failed: boolean;
+    plugins: ReadonlyArray<ListedPlugin>;
+  } | null>(null);
+  const plugins = listed?.plugins ?? [];
   const today = usePluginDay(plugins.some((p) => !!p.worksUntil));
   const displayedPlugins = plugins.map((p) =>
     p.versionStatus === "retiring" && p.worksUntil && today > p.worksUntil
@@ -85,9 +117,12 @@ function Plugins({
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [review, setReview] = useState<SoloPluginPreview | null>(null);
-  const [pending, setPending] = useState<"load" | "preview" | "add" | "remove" | null>("load");
-  const busy = pending !== null;
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const loading = listed === null;
+  const rereading = listed !== null && listed.revision !== revision;
+  const busy = loading || rereading || previewing || writing !== null;
+  const removing = typeof writing === "object" ? writing?.remove : undefined;
+  const confirming = removing ?? confirmRemove;
   const id = useId();
   const advanced = useRef<HTMLDetailsElement>(null);
   const [invalid, setInvalid] = useState<"plugin" | "manifest" | null>(null);
@@ -105,24 +140,29 @@ function Plugins({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load this workspace's registrations from the selected environment
   useEffect(() => {
     let active = true;
+    function apply(next: ReadonlyArray<ListedPlugin> | null) {
+      // A write that ended while this read was out makes the reply stale.
+      if (!active || readPluginWrite(scope).revision !== revision) return;
+      setListed((last) => ({
+        revision,
+        failed: next === null,
+        plugins: next ?? last?.plugins ?? [],
+      }));
+      const outcome = next && takePluginOutcome(scope);
+      if (!outcome) return;
+      setNotice(outcome.notice ?? "");
+      setError(outcome.error ?? "");
+      setVersionRefused(outcome.versionRefused ?? "");
+      if (outcome.notice) setConfirmRemove(null);
+    }
     void runAtomCommand(appAtomRegistry, list, { environmentId, input: { workspaceId } }).then(
-      (result) => {
-        if (!active) return;
-        if (result._tag === "Success") setPlugins(result.value);
-        else setLoadFailed(true);
-        setPending(null);
-      },
-      () => {
-        if (active) {
-          setLoadFailed(true);
-          setPending(null);
-        }
-      },
+      (result) => apply(result._tag === "Success" ? result.value : null),
+      () => apply(null),
     );
     return () => {
       active = false;
     };
-  }, [environmentId, workspaceId]);
+  }, [environmentId, workspaceId, scope, revision]);
   async function save(source?: string) {
     if (busy || !writable) return;
     clearFeedback();
@@ -149,9 +189,9 @@ function Plugins({
       token.current?.focus();
       return;
     }
-    setPending(source ? "remove" : review ? "add" : "preview");
-    try {
-      if (!source && !review) {
+    if (!source && !review) {
+      setPreviewing(true);
+      try {
         const checked = await runAtomCommand(appAtomRegistry, preview, {
           environmentId,
           input: link,
@@ -159,69 +199,54 @@ function Plugins({
         if (checked._tag === "Success") {
           setReview(checked.value);
           setConfirmRemove(null);
-        } else showProblem(Cause.squash(checked.cause));
-      } else {
-        const result = source
-          ? await runAtomCommand(appAtomRegistry, remove, {
-              environmentId,
-              input: { workspaceId, source },
-            })
-          : await runAtomCommand(appAtomRegistry, add, {
-              environmentId,
-              input: {
-                ...link,
-                reviewId: review?.reviewId,
-                token: Redacted.make(token.current?.value ?? ""),
-              },
-            });
-        if (result._tag === "Success") {
-          setPlugins(result.value);
-          setNotice(
-            source
-              ? "Plugin removed."
-              : "Plugin added. If your agent can’t see it, start a new chat.",
-          );
-          setConfirmRemove(null);
-          if (!source) {
-            setReview(null);
-            if (advanced.current) advanced.current.open = false;
-            if (endpoint.current) endpoint.current.value = "";
-            if (manifest.current) manifest.current.value = "";
-          }
         } else {
-          if (!source) setReview(null);
-          showProblem(Cause.squash(result.cause));
+          const failed = problem(Cause.squash(checked.cause));
+          setError(failed.error ?? "");
+          setVersionRefused(failed.versionRefused ?? "");
         }
+      } catch {
+        setError("Could not reach this machine.");
       }
-    } catch {
-      setError("Could not reach this machine.");
+      setPreviewing(false);
+      return;
     }
-    if (!source && token.current) token.current.value = "";
-    setPending(null);
+    const outcome = await writePlugins(scope, source ? { remove: source } : "add", () =>
+      (source
+        ? runAtomCommand(appAtomRegistry, remove, {
+            environmentId,
+            input: { workspaceId, source },
+          })
+        : runAtomCommand(appAtomRegistry, add, {
+            environmentId,
+            input: {
+              ...link,
+              reviewId: review?.reviewId,
+              token: Redacted.make(token.current?.value ?? ""),
+            },
+          })
+      ).then(
+        (result): PluginWriteOutcome =>
+          result._tag === "Success"
+            ? {
+                notice: source
+                  ? "Plugin removed."
+                  : "Plugin added. If your agent can’t see it, start a new chat.",
+              }
+            : problem(Cause.squash(result.cause)),
+        (): PluginWriteOutcome => ({ error: "Could not reach this machine." }),
+      ),
+    );
+    // The list and the message come from the next read, in whichever view is open by then.
+    if (source || !outcome) return;
+    setReview(null);
+    if (token.current) token.current.value = "";
+    if (outcome.notice) {
+      if (advanced.current) advanced.current.open = false;
+      if (endpoint.current) endpoint.current.value = "";
+      if (manifest.current) manifest.current.value = "";
+    }
   }
-  function showProblem(error: unknown) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "reason" in error &&
-      error.reason === "plugin_version"
-    )
-      setVersionRefused(
-        "detail" in error && typeof error.detail === "string"
-          ? error.detail
-          : "Unsupported plugin version.",
-      );
-    else
-      setError(
-        typeof error === "object" &&
-          error !== null &&
-          "detail" in error &&
-          typeof error.detail === "string"
-          ? error.detail
-          : "Could not update plugins.",
-      );
-  }
-  if (loadFailed)
+  if (listed?.failed)
     return (
       <div className="grid gap-2 text-sm">
         <p role="alert">
@@ -250,7 +275,7 @@ function Plugins({
       <legend className="font-semibold">Workspace plugins</legend>
       <p className="text-muted-foreground">Changes affect only this workspace.</p>
       {!writable && <p role="status">You have read-only access on this machine.</p>}
-      {pending === "load" && <p role="status">Loading plugins…</p>}
+      {loading && <p role="status">Loading plugins…</p>}
 
       {notice && (
         <p role="status" className="rounded-md bg-success/10 p-2" ref={showNotice}>
@@ -268,7 +293,7 @@ function Plugins({
                 </span>
               )}
             </div>
-            {writable && !review && confirmRemove !== p.source && (
+            {writable && !review && confirming !== p.source && (
               <Button
                 type="button"
                 size="sm"
@@ -303,7 +328,7 @@ function Plugins({
               serverSentence={p.warning ?? ""}
             />
           ) : null}
-          {writable && !review && confirmRemove === p.source && (
+          {writable && !review && confirming === p.source && (
             <div className="grid gap-2 border-t pt-2">
               <p>
                 Remove <strong>{p.source}</strong> from this workspace? Other workspaces keep their
@@ -324,15 +349,15 @@ function Plugins({
                   variant="destructive"
                   onClick={() => void save(p.source)}
                 >
-                  {pending === "remove" ? "Removing…" : "Confirm removal"}
+                  {removing === p.source || rereading ? "Removing…" : "Confirm removal"}
                 </Button>
               </div>
             </div>
           )}
         </div>
       ))}
-      {writable && !review && pending !== "load" && <PluginDirectory />}
-      {writable && pending !== "load" && (
+      {writable && !review && !loading && <PluginDirectory />}
+      {writable && !loading && (
         <div className="grid min-w-0 gap-3 rounded-xl border p-3" onInput={clearFeedback}>
           <div className={review ? "hidden" : "grid min-w-0 gap-3"}>
             <label className="grid min-w-0 gap-1.5 font-medium">
@@ -438,9 +463,9 @@ function Plugins({
           )}
           {versionRefused ? <PluginVersionRefusedError detail={versionRefused} /> : null}
           <Button type="button" onClick={() => void save()}>
-            {pending === "preview"
+            {previewing
               ? "Checking…"
-              : pending === "add"
+              : writing === "add"
                 ? "Adding plugin…"
                 : review
                   ? "Install plugin"
