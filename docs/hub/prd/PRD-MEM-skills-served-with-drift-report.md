@@ -18,8 +18,8 @@ Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4, R5 and R6, wit
   `bundle.changed` on a real change, and `setup` on the facts and machine routes.
 - Built: the Team page's [Setup view](../map/team-and-office.md#setup-view) of each machine's state (R6).
 - Not built: instructions in the set (they wait for
-  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); stopping setup sync
-  from replacing a locked company skill the Hub did not install.
+  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)).
+- Built for opted-in providers: setup sync skips locked company skills even before the Hub installs them.
 
 ## Requirements
 

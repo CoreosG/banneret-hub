@@ -136,19 +136,44 @@ async function readSaved(stateDir: string): Promise<Saved | null> {
   }
 }
 
+const skillsDir = (home: string, provider: SetupSyncProvider) =>
+  adapters.find((adapter) => adapter.provider === provider)!.paths(home, null).skills;
+
 /**
- * Setup sync's file access without the files installed from a relay: they follow the company's set
+ * Setup sync's file access without installed files and locked company destinations: they follow the company's set
  * alone, so local sync neither copies nor replaces them.
  */
-export function outsideServedSkills(stateDir: string) {
+export function outsideServedSkills(stateDir: string, home: string, platform: NodeJS.Platform) {
+  const key = (path: string) =>
+    platform === "win32" ? NodePath.win32.normalize(path).toLowerCase() : NodePath.normalize(path);
   let cached: { readonly stamp: string; readonly paths: ReadonlySet<string> } | undefined;
   const refuseServed = async (path: string) => {
-    const info = await NodeFSP.stat(savedPath(stateDir), { bigint: true }).catch(() => null);
+    const info = await NodeFSP.stat(savedPath(stateDir), { bigint: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
     if (!info) return;
     const stamp = `${info.mtimeNs} ${info.size} ${info.ino}`;
-    if (cached?.stamp !== stamp)
-      cached = { stamp, paths: new Set(Object.keys((await readSaved(stateDir))?.files ?? {})) };
-    if (cached.paths.has(path)) throw new Error("protected");
+    if (cached?.stamp !== stamp) {
+      const saved = await readSaved(stateDir);
+      const paths = new Set(Object.keys(saved?.files ?? {}).map(key));
+      // A locked destination may still be pending or contain an edit the person kept.
+      // It belongs to the enrolled provider even when we have no write receipt.
+      if (saved) {
+        for (const provider of saved.providers) {
+          const folder = skillsDir(home, provider);
+          if (!folder) continue;
+          for (const skill of saved.bundle.skills) {
+            if (skill.locked && skillName.test(skill.name))
+              paths.add(key(NodePath.join(folder, skill.name, "SKILL.md")));
+          }
+        }
+      }
+      cached = { stamp, paths };
+    }
+    if (cached.paths.has(key(path))) throw new Error("protected");
   };
   return (files: SetupFiles): SetupFiles => ({
     ...files,
@@ -219,9 +244,6 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     );
   };
 
-  const skillsDir = (provider: SetupSyncProvider) =>
-    adapters.find((adapter) => adapter.provider === provider)!.paths(home, null).skills;
-
   /** What each provider file needs, comparing disk, the served set and what the Hub wrote. */
   async function planFor(
     saved: Pick<Saved, "providers" | "bundle" | "files" | "replace" | "kept">,
@@ -231,7 +253,7 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
       { skill: string; provider: SetupSyncProvider; served: string | null }
     >();
     for (const provider of saved.providers) {
-      const folder = skillsDir(provider);
+      const folder = skillsDir(home, provider);
       if (!folder) continue;
       for (const skill of saved.bundle.skills)
         wanted.set(NodePath.join(folder, skill.name, "SKILL.md"), {
@@ -243,7 +265,7 @@ export function makeServedSkills(stateDir: string, home: string, files: SetupFil
     // Files the Hub wrote whose skill has left the set. With no known folder for a provider there is
     // no telling what has left it, so its files stay.
     for (const [path, entry] of Object.entries(saved.files))
-      if (!wanted.has(path) && skillsDir(entry.provider))
+      if (!wanted.has(path) && skillsDir(home, entry.provider))
         wanted.set(path, { skill: entry.skill, provider: entry.provider, served: null });
     const plan: Planned[] = [];
     for (const [path, { skill, provider, served }] of wanted) {

@@ -40,6 +40,7 @@ async function machine() {
     NodePath.join(home, folder, "skills", name, "SKILL.md");
   return {
     path,
+    home,
     state: NodePath.join(root, "state"),
     engine: makeServedSkills(
       NodePath.join(root, "state"),
@@ -72,7 +73,11 @@ describe("served skills", () => {
       files: [],
     });
     expect(await m.read(m.path("alpha", ".agents"))).toBe(first.skills[0]!.text);
-    const localSync = outsideServedSkills(m.state)(nativeFiles(null, platform, worker));
+    const localSync = outsideServedSkills(
+      m.state,
+      m.home,
+      platform,
+    )(nativeFiles(null, platform, worker));
     await expect(localSync.read(m.path("alpha"))).rejects.toThrow("protected");
     expect(await localSync.read(m.path("mine"))).toBeNull();
 
@@ -121,6 +126,44 @@ describe("served skills", () => {
     const backups = NodePath.join(m.state, "banneret", "served-skills-backups");
     const [backup] = await NodeFSP.readdir(backups);
     expect(await m.read(NodePath.join(backups, backup!))).toBe("My own version.\n");
+  });
+
+  it("reserves locked company paths for opted-in providers before the Hub writes them", async () => {
+    const m = await machine();
+    const path = m.path("alpha");
+    const ownText = "Local copy.\n";
+    await m.write(path, ownText);
+    const local = outsideServedSkills(
+      m.state,
+      m.home,
+      platform,
+    )(nativeFiles(null, platform, worker));
+    const original = await local.read(path);
+    expect(original?.text).toBe(ownText);
+    const set = bundle(
+      { ...skill("alpha", "Company rules."), locked: true },
+      skill("beta", "Optional."),
+    );
+    await m.engine.offer(relay, set, ["claudeCode"]);
+    await expect(local.read(path)).rejects.toThrow("protected");
+    const windows = outsideServedSkills(
+      m.state,
+      m.home,
+      "win32",
+    )(nativeFiles(null, platform, worker));
+    await expect(windows.read(path.toUpperCase())).rejects.toThrow("protected");
+    expect(await local.read(m.path("alpha", ".agents"))).toBeNull();
+    expect(await local.read(m.path("beta"))).toBeNull();
+    expect(await m.engine.apply()).toMatchObject({ state: "changed" });
+    await expect(
+      local.replace(
+        { path, before: ownText, after: "From another provider.\n", expected: original!.stamp },
+        async () => {},
+      ),
+    ).rejects.toThrow("protected");
+    expect(await m.read(path)).toBe(ownText);
+    await m.engine.disable();
+    expect((await local.read(path))?.text).toBe(ownText);
   });
 
   it("never overwrites the person's own skill, and turning it off puts back only its own writes", async () => {

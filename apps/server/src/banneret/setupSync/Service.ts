@@ -55,7 +55,7 @@ const layer = Layer.effect(
         }),
       ),
     );
-    const localOnly = outsideServedSkills(stateDir);
+    const localOnly = outsideServedSkills(stateDir, home, platform);
     const engine = makeSetupSync(
       stateDir,
       home,
