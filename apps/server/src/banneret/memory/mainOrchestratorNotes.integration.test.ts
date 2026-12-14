@@ -244,15 +244,17 @@ const memoryTools = Effect.fnUntraced(function* (shell: OrchestrationV2ThreadShe
 const nextTurn = Effect.fnUntraced(function* (shell: OrchestrationV2ThreadShell) {
   const appContext: Array<{ key: string; text: string; updatedAt: string }> = [];
   const messageId = MessageId.make(`ask-${shell.id}`);
-  yield* prepareTurn(
+  const prepared = yield* prepareTurn(
     {
       run: { threadId: shell.id, id: runId },
       message: { messageId, text: "What's next?", createdBy: "user", creationSource: "web" },
+      providerSessionId: sessionId,
       providerThread: providerThread(shell),
       runtimePolicy: {},
     } as unknown as Parameters<typeof prepareTurn>[0],
     appContext,
   );
+  yield* prepared.acceptContext;
   const index = appContext.filter(({ key }) => key.startsWith("banneret_memory_index_"));
   // Codex reads the same index through its replayed context.
   const replayed = yield* replayContextEntries<never>(undefined, {

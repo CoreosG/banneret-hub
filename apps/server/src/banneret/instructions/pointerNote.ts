@@ -7,6 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import { makePromptDelivery, type PromptDelivery } from "../chat/promptDelivery.ts";
 // By path, and only the data: the server executable cannot load zod.
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { isOutsideThread } from "../sandbox/OutsideThread.ts";
@@ -46,7 +47,7 @@ const note = (paths: ReadonlyArray<string>) =>
   ].join("\n");
 
 /** What each provider thread was last told, and on which message, so a retry says it again. */
-const told = new Map<string, { signature: string; message: string }>();
+const needsPaths = makePromptDelivery();
 
 /**
  * The turn's message, with the note on it the first time a provider thread needs it and again when
@@ -57,6 +58,7 @@ export const withPointerNote = Effect.fnUntraced(function* (
     readonly run: { readonly threadId: string };
   },
   message: ProviderAdapterV2TurnInput["message"],
+  delivery: PromptDelivery,
 ) {
   const { providerThread, runtimePolicy } = turn;
   const folder = runtimePolicy.cwd;
@@ -70,12 +72,7 @@ export const withPointerNote = Effect.fnUntraced(function* (
   )
     return message;
   const paths = (yield* Effect.promise(() => sharedFiles(folder))).map(({ path }) => path);
-  if (!paths.length) return message;
-  const signature = paths.join("\n");
-  const before = told.get(providerThread.id);
-  if (before?.signature === signature && before.message !== message.messageId) return message;
-  told.delete(providerThread.id);
-  told.set(providerThread.id, { signature, message: message.messageId });
-  if (told.size > 512) told.delete(told.keys().next().value!);
+  if (!needsPaths(delivery, providerThread, message, paths.length ? paths.join("\n") : null))
+    return message;
   return { ...message, text: `${message.text}\n\n${note(paths)}` };
 });

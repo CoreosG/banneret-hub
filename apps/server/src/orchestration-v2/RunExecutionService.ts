@@ -2347,7 +2347,7 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...banneretTurn,
+          ...banneretTurn.overrides,
           ...(appContext.length === 0 ? {} : { appContext }),
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}
@@ -2439,6 +2439,7 @@ export const layer: Layer.Layer<
                     );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           TurnPolicy.withAnswerTurn(turnInput.answerTurn),
+          Effect.tap(() => banneretTurn.acceptContext),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
