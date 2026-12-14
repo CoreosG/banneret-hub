@@ -532,12 +532,10 @@ export function makeSetupSync(
     files: SetupFiles,
     writes: readonly Write[],
     {
-      suppress = false,
       undoOf,
       reviewedSource,
       adaptation = false,
     }: {
-      suppress?: boolean;
       undoOf?: string;
       reviewedSource?: Versions;
       adaptation?: boolean;
@@ -669,9 +667,15 @@ export function makeSetupSync(
     agreeEquivalent(scope, result);
     for (const { id, provider } of successful) {
       // A translation for an added provider says nothing about whether the synced ones agree.
-      if (adaptation && isSynced(provider)) scope.saved.agreed[id] = result.versions[id] ?? absent;
+      // Only a restored item should stay different after Undo. Other changes still need review.
+      if ((undoOf || adaptation) && isSynced(provider))
+        scope.saved.agreed[id] = result.versions[id] ?? absent;
     }
-    if (suppress) scope.saved.agreed = result.versions;
+    if (undoOf) {
+      // Undo can consume the file change notification for an unrelated edit. Re-arm its batch.
+      const remaining = planSetup(result, scope.saved.agreed, scope.saved.separate);
+      if (remaining.writes.length || remaining.hooks.length) scope.saved.observed = null;
+    }
     const appliedIds = new Set(successful.map(({ id }) => id));
     if (
       Object.keys(result.versions).some(
@@ -994,7 +998,6 @@ export function makeSetupSync(
             )
               throw new Error("stale");
             await apply(key, scope, files, writes, {
-              suppress: !!candidate,
               adaptation: batch.preview.kind === "proposal",
               ...(candidate ? { undoOf: candidate.path } : {}),
               ...(batch.preview.kind === "proposal" || batch.preview.kind === "undo"
