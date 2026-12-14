@@ -124,6 +124,25 @@ interface Candidate {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
 }
 
+type ReviewItem = KeptWorktree & { readonly projectId: ProjectId };
+
+// The stored Keep decision tracks disk state. A card also names the owner who saw it.
+// A project move need not touch a single file in the worktree.
+const reviewFingerprint = (item: ReviewItem, workspaceId: string) =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([workspaceId, item.projectId, item.threadId, item.path, item.fingerprint]),
+    )
+    .digest("hex");
+
+interface Decision {
+  readonly path: string;
+  readonly fingerprint: string;
+  readonly action: KeptWorktreeAction;
+  /** Recheck the inbox scope inside the decision lock, after inspecting the current candidate. */
+  readonly currentReview?: (item: ReviewItem) => Effect.Effect<string, BanneretWorktreeError>;
+}
+
 interface JanitorShape {
   /** Moves back any worktree an interrupted action or process check left aside. */
   readonly recover: Effect.Effect<void>;
@@ -132,11 +151,7 @@ interface JanitorShape {
     ReadonlyArray<KeptWorktree & { readonly projectId: ProjectId }>,
     BanneretWorktreeError
   >;
-  readonly resolve: (input: {
-    readonly path: string;
-    readonly fingerprint: string;
-    readonly action: KeptWorktreeAction;
-  }) => Effect.Effect<KeptWorktreeResult, BanneretWorktreeError>;
+  readonly resolve: (input: Decision) => Effect.Effect<KeptWorktreeResult, BanneretWorktreeError>;
   readonly disk: Effect.Effect<WorktreeDiskUsage, BanneretWorktreeError>;
 }
 
@@ -667,11 +682,7 @@ export const make = Effect.gen(function* () {
     return { archivePath: saved.path, deletedBranch } satisfies KeptWorktreeResult;
   });
 
-  const decide = Effect.fn("BanneretWorktrees.decide")(function* (input: {
-    readonly path: string;
-    readonly fingerprint: string;
-    readonly action: KeptWorktreeAction;
-  }) {
+  const decide = Effect.fn("BanneretWorktrees.decide")(function* (input: Decision) {
     const settings = yield* settingsService.getSettings;
     const now = yield* Clock.currentTimeMillis;
     // The client names a path; only a worktree that is being asked about can be acted on.
@@ -690,7 +701,8 @@ export const make = Effect.gen(function* () {
         : yield* inspect(candidate, yield* managedRoots(settings), now);
     if (candidate === undefined || item === null)
       return yield* refuse("This worktree no longer waits for a decision.");
-    if (item.fingerprint !== input.fingerprint)
+    const current = input.currentReview ? yield* input.currentReview(item) : item.fingerprint;
+    if (current !== input.fingerprint)
       return yield* refuse("The worktree changed. Look at it again before deciding.");
     if (input.action === "keep") {
       yield* state.update((current) => ({
@@ -812,26 +824,57 @@ export const layer = Layer.effect(
   }),
 );
 
-export const rpcHandlers = {
+type Place = Pick<OrchestrationV2ThreadShell, "id" | "projectId">;
+
+/** Listing and deciding must use the same workspace resolver, with a fresh lookup on each action. */
+export const worktreeReviewHandlers = <E, R>(
+  lookup: (
+    threads: ReadonlyArray<Place>,
+  ) => Effect.Effect<(thread: Place) => string | undefined, E, R>,
+) => ({
   [BANNERET_WORKTREES_WS_METHODS.needs]: Effect.fn(
     function* ({ workspaceId }: { workspaceId: string }) {
       const items = yield* (yield* WorktreeJanitor).needs;
       if (items.length === 0) return [];
       const shells = items.map(({ threadId: id, projectId }) => ({ id, projectId }));
-      const workspaceOf = yield* needsWorkspaceLookup(shells);
-      return items.flatMap(({ projectId, ...item }) =>
-        workspaceOf({ id: item.threadId, projectId }) === workspaceId ? [item] : [],
-      );
+      const workspaceOf = yield* lookup(shells);
+      return items.flatMap((item) => {
+        const { projectId, ...card } = item;
+        return workspaceOf({ id: item.threadId, projectId }) === workspaceId
+          ? [{ ...card, fingerprint: reviewFingerprint(item, workspaceId) }]
+          : [];
+      });
     },
     Effect.mapError((cause) =>
       isWorktreeError(cause) ? cause : refuse("Worktree ownership could not be read."),
     ),
   ),
-  [BANNERET_WORKTREES_WS_METHODS.resolve]: (input: {
-    readonly path: string;
-    readonly fingerprint: string;
-    readonly action: KeptWorktreeAction;
-  }) => Effect.flatMap(WorktreeJanitor, (janitor) => janitor.resolve(input)),
+  [BANNERET_WORKTREES_WS_METHODS.resolve]: Effect.fn(function* (
+    input: Omit<Decision, "currentReview">,
+  ) {
+    const services = yield* Effect.context<R>();
+    const janitor = yield* WorktreeJanitor;
+    return yield* janitor.resolve({
+      ...input,
+      currentReview: (item) => {
+        const thread = { id: item.threadId, projectId: item.projectId };
+        return lookup([thread]).pipe(
+          Effect.provideContext(services),
+          Effect.mapError(() => refuse("Worktree ownership could not be read.")),
+          Effect.flatMap((workspaceOf) => {
+            const workspaceId = workspaceOf(thread);
+            return workspaceId === undefined
+              ? Effect.fail(refuse("Worktree ownership could not be read."))
+              : Effect.succeed(reviewFingerprint(item, workspaceId));
+          }),
+        );
+      },
+    });
+  }),
+});
+
+export const rpcHandlers = {
+  ...worktreeReviewHandlers(needsWorkspaceLookup),
   [BANNERET_WORKTREES_WS_METHODS.disk]: ({
     workspaceId,
   }: {
