@@ -204,6 +204,20 @@ export function askMovePlan(place: MovePlace): Promise<ThreadMovePlan> {
   return pending;
 }
 
+// Creating a worktree can take seconds. Avoid flashing a notice for quick moves.
+async function withMoveProgress<T>(title: string, run: () => Promise<T>): Promise<T> {
+  let id: ReturnType<typeof toastManager.add> | undefined;
+  const timer = setTimeout(() => {
+    id = toastManager.add({ type: "loading", title, timeout: 0 });
+  }, 600);
+  try {
+    return await run();
+  } finally {
+    clearTimeout(timer);
+    if (id !== undefined) toastManager.close(id);
+  }
+}
+
 /**
  * Moves the thread, or copies it when it has a folder of its own. A move's toast offers Undo, which
  * moves it back the same way. A thread that cannot move is told why.
@@ -240,14 +254,18 @@ export async function moveThread(
     return;
   }
   const copying = plan.mode === "copy";
-  const result = await runAtomCommand(appAtomRegistry, copying ? copyCommand : moveCommand, {
-    environmentId: ref.environmentId,
-    input: {
-      threadId: ref.threadId,
-      projectId,
-      ...(destinationWorkspace ? { destinationWorkspace } : {}),
-    },
-  });
+  const result = await withMoveProgress(
+    copying ? `Copying into ${target.label}…` : `Moving to ${target.label}…`,
+    () =>
+      runAtomCommand(appAtomRegistry, copying ? copyCommand : moveCommand, {
+        environmentId: ref.environmentId,
+        input: {
+          threadId: ref.threadId,
+          projectId,
+          ...(destinationWorkspace ? { destinationWorkspace } : {}),
+        },
+      }),
+  );
   if (result._tag === "Failure")
     return failure(
       copying ? "Could not copy the thread" : "Could not move the thread",
