@@ -73,13 +73,24 @@ Rules for assigning owners and filtering tools
   [relay internal/hub/enrolment/machines.go, relay internal/hub/enrolment/agent_tools.go]
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
-- The reference relay filters `mcpTools` by capability owner [relay internal/hub/enrolment/agent_tools.go:40-96].
-- An `mcpTools` entry may name its `capability`, one of the nine. The Hub and the fake relay hide the tool when Banneret does not own that capability, when the value cannot be read, or when it contradicts the capability in the tool's name [docs/banneret/relay-v1/openapi.yaml `McpTool`; apps/server/src/banneret/relay/RelayFeed.ts].
-  Without the field, which is what the reference relay sends, the capability comes from the name: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts `toolCapability`, `mcpToolCapability`].
-  Agent decision, pending review: the name mapping stays until the reference relay sends `capability`, so its tools stay filtered.
-  Agent decision, pending review: while the mapping stays, `capability` can add a gate to a tool but never move it to another owner than its name has.
+- The reference relay sends `capability` on an `mcpTools` entry when the name identifies an owner or the company assigns a capability to a tool with a neutral name. For example, `banneret_board` carries `tasks`. A company can assign `deploy_status` to `search`. The relay rejects a setting that contradicts the name [relay internal/hub/config/config.go `MCPTools`, internal/hub/enrolment/agent_tools.go `capabilityTools`, internal/hub/enrolment/owners_test.go `TestCapabilitiesSendEachToolsCapability`].
+- The Hub and fake relay use the field when present. The Hub hides a tool if the field is invalid or disagrees with the name [apps/server/src/banneret/relay/RelayFeed.ts `mcpToolsOf`]. When a relay omits the field, relay v1 requires the Hub to infer the capability from the name. A tool with neither a field nor a matching name has no capability owner [docs/banneret/relay-v1/openapi.yaml `McpTool`, packages/contracts/src/banneretCapabilityOwners.ts `mcpToolCapability`, `capabilityContradictsName`, packages/banneret-relay-fake/src/spec.ts `offersOwnedTool`].
+- An external owner normally hides Banneret’s corresponding tools. A task provider that supports leases can still use the common task and lease tools. The Hub also checks the person's permissions and only offers tools it implements [apps/server/src/banneret/agents/AgentRelays.ts `offeredTools`].
+  The Hub recognizes the following names [packages/contracts/src/banneretCapabilityOwners.ts `toolCapability`].
+
+  | Name                                                                                       | Capability |
+  | ------------------------------------------------------------------------------------------ | ---------- |
+  | `banneret_board`, `banneret_task`, `banneret_lease_*`                                      | tasks      |
+  | `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` | chat       |
+  | `banneret_memory_*`                                                                        | memory     |
+  | `banneret_skills_*`, `skill://*`                                                           | skills     |
+  | `banneret_kb_search`                                                                       | search     |
+  | `banneret_changes_*`                                                                       | changes    |
+  | `banneret_identity_*`                                                                      | identity   |
+  | `banneret_repoaccess_*`                                                                    | repoAccess |
+
 - The capability in a tool name is lower case, so the `repoAccess` tools are `repoaccess_*`. The Hub reads the capability in a source's tool name without regard to case [apps/server/src/banneret/sources/filters.ts]; it reads the tools of its own toolkit by their lower-case names.
-- `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
+- `banneret_needs` and `banneret_team` are relay views. They follow no owner unless the relay assigns one [docs/banneret/agents.md:49].
 - A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:57-99].
 - The built-in memory and skills switches under Settings → Chat do not hide a company's memory or skills [docs/banneret/agents.md:90-91].
 
@@ -554,7 +565,6 @@ Product code and documentation use no company-specific names. Providers and host
 ## Known gaps
 
 - The reference relay accepts external owners for tasks, skills, memory, chat, search, health and changes. Config requires the built-in owners for identity and repository access, though compatible relays can advertise both to Banneret Hub. [relay internal/hub/config/config.go:400-410; apps/server/src/banneret/sources/filters.ts] → [PRD-PLUG-neutral-1-provider-seams](../prd/PRD-PLUG-neutral-1-provider-seams.md) R4.
-- The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
 - The relay checks no source's plugin contract version. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
 - A relay-issued token and the machine key are files the person's OS user can read, so an agent that deliberately reads them can use them. → [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - Company source servers reach Claude, Codex, Cursor, OpenCode and Antigravity sessions, except OpenCode on a server URL the person set. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
