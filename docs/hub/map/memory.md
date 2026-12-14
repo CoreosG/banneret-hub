@@ -129,14 +129,27 @@ gate, including its access and secret checks.
 In Settings → Chat → Memory, the person picks a workspace on a machine and chooses its mode. The
 mode picker offers only Layered while the machine's **Use Banneret memory** switch is off. Choosing
 Banneret-only opens an import offer. Cancel keeps Layered, and Skip import saves Banneret-only without
-reading files. The person can explicitly choose Markdown files and identify their provider. The preview
-shows each accepted proposal with its provider and source file. Files caught by the secret scanner are
-omitted in full, including their names. Import saves proposals to the workspace orchestrator for review.
-Returning to Layered keeps the notes and restores provider settings on the next launch.
+reading files. The person can explicitly choose Markdown files and identify their provider.
+
+The offer names the workspace and machine. The preview names the reviewing orchestrator and lists only
+the notes an import would add, each with its provider, source file and [box](#memory-boxes): Workspace, or
+Project for the orchestrator's project. It counts the rest without naming them:
+
+- files refused whole, including any the secret scanner catches;
+- duplicates: the same key, text and box, already saved or earlier in the selection;
+- conflicts: the same key with other text or another box. Stored notes are never changed or shown;
+- notes marked personal.
+
+Import saves the listed proposals for review, all or none, then turns Banneret-only on. It saves nothing
+if the orchestrator, its project, the store or the outcome differs from the preview; the person reviews
+again. With nothing new, only Skip import turns the mode on. If saving the mode fails, or the answer to a
+submission is lost, a further click turns it on without staging the notes twice. Returning to Layered
+keeps the notes and restores provider settings on the next launch.
 
 `memory.getMode` returns the workspace choice, change time and any availability reason.
 `memory.setMode` and `memory.importProvider` require settings write access. Import accepts up to 16 selected
-Markdown files of at most 65,536 characters each. It scans again before staging and never opens a provider
+Markdown files of at most 65,536 characters each. A preview returns a hash of the destination and
+outcome, and a submission must send it back. It scans again before staging and never opens a provider
 file on the host. `memory.sessionMode` reports the latest matching launch for the thread's current provider
 session. A known Claude or Codex session with no record is **unconfirmed**. A launch that could not apply the
 stored choice reports **unavailable** with its reason. The Memory strip shows these states and tells the

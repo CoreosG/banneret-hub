@@ -27,7 +27,10 @@ const providerImport = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(16),
   ),
-  batch: Schema.NullOr(bounded(64)),
+  /** Marks the notes this import dialog stages, so asking again recognises them. */
+  batch: bounded(64),
+  /** Null previews. A preview's `review` stages exactly the proposals and destination it showed. */
+  review: Schema.NullOr(bounded(64)),
 });
 export type MemoryProviderImport = typeof providerImport.Type;
 const launchMode = Schema.Literals(["layered", "unconfirmed", "unavailable"]);
@@ -647,16 +650,33 @@ export const MEMORY_RPCS = [
   Rpc.make("memory.importProvider", {
     payload: providerImport,
     success: Schema.Struct({
+      review: Schema.String,
+      /** The orchestrator that reviews the proposals, and the project its project notes go to. */
+      destination: Schema.Struct({
+        orchestrator: Schema.String,
+        main: Schema.Boolean,
+        project: Schema.NullOr(Schema.String),
+      }),
+      /** The notes this import would add. Empty on a submission. */
       proposals: Schema.Array(
         Schema.Struct({
           provider: memoryImportProvider,
           file: Schema.String,
           key: Schema.String,
           text: Schema.String,
+          scope: Schema.Literals(["project", "workspace"]),
         }),
       ),
+      /** Notes left out, and whole files refused. None of them is named. */
+      duplicates: Schema.Int,
+      conflicts: Schema.Int,
+      personal: Schema.Int,
+      rejected: Schema.Int,
+      /** Notes this batch had already staged. */
+      saved: Schema.Int,
       staged: Schema.Int,
-      skipped: Schema.Int,
+      /** The submission no longer matched its review, so nothing was written. */
+      changed: Schema.Boolean,
     }),
     error,
   }),

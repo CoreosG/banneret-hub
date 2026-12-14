@@ -334,6 +334,13 @@ function notes(
       );
     }
   };
+  /** Everything `propose` refuses before it writes, so an import preview refuses the same. */
+  const checked = (input: Proposal) => {
+    for (const value of [input.key, input.text, input.source, input.why ?? ""]) scan(value);
+    const limits = checkedScope(input);
+    const source = input.kind === "skill" ? parseSkill(input.text).name : input.source;
+    return { limits, source };
+  };
   const masked = (value: string) => (safeMemoryPayload(value, scan) ? value : "[redacted]");
   const modelNote = (key: string, context: ModelNoteScope) => {
     const note = read(key);
@@ -590,6 +597,64 @@ function notes(
         throw error;
       }
     },
+    /**
+     * What a provider import would add here. Writes nothing and never returns a stored note. A refused
+     * file drops out whole. A key already used, here or earlier in the import, is a duplicate when the
+     * same box holds the same text and a conflict otherwise; `saved` counts those this batch staged.
+     */
+    planImport(
+      files: ReadonlyArray<{ readonly name: string; readonly content: string }>,
+      provider: string,
+      batch: string,
+    ) {
+      const stored = db.prepare(
+        "select text,projectId,batch from notes left join imports using(key) where notes.key=?",
+      );
+      const planned = new Map<string, { file: string; note: Proposal; projectId: string | null }>();
+      const counts = { duplicates: 0, conflicts: 0, personal: 0, rejected: 0, saved: 0 };
+      const resaved = new Set<string>();
+      for (const { name, content } of files) {
+        let parsed: Proposal[];
+        try {
+          scan(name);
+          parsed = parseImport(name, content, scan);
+          if (!safeMemoryPayload(parsed, scan)) throw memoryRefusal("Private text.");
+          parsed = parsed.map((note) => ({ ...note, source: `${provider} · ${name}` }));
+          for (const note of parsed) checked(note);
+        } catch {
+          // Parsing and checking only read the file, so any failure refuses that file alone.
+          counts.rejected++;
+          continue;
+        }
+        for (const note of parsed) {
+          if (note.scope === "personal") {
+            counts.personal++;
+            continue;
+          }
+          const projectId = note.scope === "project" ? (note.projectId ?? project) : null;
+          // A key an earlier note took counts like a stored one that no batch has staged.
+          const earlier = planned.get(note.key);
+          const used = earlier
+            ? { text: earlier.note.text, projectId: earlier.projectId, batch: null }
+            : stored.get(note.key);
+          if (!used) planned.set(note.key, { file: name, note, projectId });
+          else if (used.text !== note.text || used.projectId !== projectId) counts.conflicts++;
+          else if (used.batch !== batch || resaved.has(note.key)) counts.duplicates++;
+          else {
+            resaved.add(note.key);
+            counts.saved++;
+          }
+        }
+      }
+      return { notes: [...planned.values()], ...counts };
+    },
+    /** Proposes what `planImport` returned, in the same transaction as that call. */
+    stageImport(planned: ReadonlyArray<{ readonly note: Proposal }>, batch: string) {
+      for (const { note } of planned) {
+        this.propose(note);
+        db.prepare("insert into imports values(?,?)").run(note.key, batch);
+      }
+    },
     proposeSkill(text: string, scope: Proposal["scope"], why: string, origin?: Proposal["origin"]) {
       const { name } = parseSkill(text);
       const key = "skill-" + NodeCrypto.randomUUID();
@@ -604,9 +669,7 @@ function notes(
       return this.propose({ key, text, kind: "skill", scope, source: name, why, origin });
     },
     propose(input: Proposal) {
-      for (const value of [input.key, input.text, input.source, input.why ?? ""]) scan(value);
-      const limits = checkedScope(input);
-      const source = input.kind === "skill" ? parseSkill(input.text).name : input.source;
+      const { limits, source } = checked(input);
       db.prepare(
         "insert into notes(key,text,kind,projectId,source,createdAt) values(?,?,?,?,?,?)",
       ).run(

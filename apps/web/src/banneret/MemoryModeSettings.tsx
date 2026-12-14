@@ -56,14 +56,25 @@ const memoryOffNotice = "Turn on Banneret memory to choose Banneret-only.";
 type Source = MemoryProviderImport["provider"];
 type ImportFile = MemoryProviderImport["files"][number];
 
+const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
+
+/**
+ * The offer is choosing, reviewed (the preview matches the files and provider), submitting, or saved
+ * (notes are staged and only the mode is left to save). Nothing but an exact submission or a click
+ * turns Banneret-only on.
+ */
 function ImportOffer({
   environmentId,
   workspaceId,
+  workspace,
+  machine,
   close,
   enable,
 }: {
   environmentId: EnvironmentId;
   workspaceId: string | null;
+  workspace: string;
+  machine: string;
   close: () => void;
   enable: () => Promise<boolean>;
 }) {
@@ -75,18 +86,20 @@ function ImportOffer({
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   const [batch] = useState(randomUUID);
-  const [staged, setStaged] = useState(false);
+  const [staged, setStaged] = useState(0);
   const preview = useChatRead(
     async () => {
       if (!source || !files.length) return null;
       const result = await runAtomCommand(appAtomRegistry, providerImport, {
         environmentId,
-        input: { workspaceId, provider: source, files, batch: null },
+        input: { workspaceId, provider: source, files, batch, review: null },
       });
       if (result._tag !== "Success")
         throw new Error(
           "Could not preview provider notes. Check that this workspace has an orchestrator.",
         );
+      // The notes are there after all: an earlier failure no longer says anything true.
+      if (result.value.saved && !result.value.proposals.length) setError("");
       return { source, revision, result: result.value };
     },
     JSON.stringify([source, revision]),
@@ -95,6 +108,19 @@ function ImportOffer({
     preview.value?.source === source && preview.value?.revision === revision
       ? preview.value?.result
       : undefined;
+  // Staged just now, or found again by a new preview after the answer to a submission was lost.
+  const saved = staged || (reviewed?.proposals.length ? 0 : (reviewed?.saved ?? 0));
+  const rejected = discarded + (reviewed?.rejected ?? 0);
+  const leftOut = [
+    rejected > 0 &&
+      `${count(rejected, "file")} not imported: unsupported, too large, over the 16-file limit or containing private text.`,
+    !!reviewed?.duplicates &&
+      `${count(reviewed.duplicates, "note")} not added again: already saved or repeated.`,
+    !!reviewed?.conflicts &&
+      `${count(reviewed.conflicts, "note")} not imported: another note already uses the same name. Existing notes are not changed.`,
+    !!reviewed?.personal &&
+      `${count(reviewed.personal, "personal note")} not imported into workspace memory.`,
+  ].filter((line) => line !== false);
 
   async function pick(selected: File[]) {
     setBusy(true);
@@ -115,7 +141,7 @@ function ImportOffer({
         ),
       );
       setDiscarded(selected.length - accepted.length);
-      refresh(revision + 1);
+      refresh((current) => current + 1);
     } catch {
       setError("Could not read the selected files.");
     }
@@ -125,21 +151,28 @@ function ImportOffer({
   async function finish(importNotes: boolean) {
     setBusy(true);
     setError("");
-    if (importNotes && !staged && source) {
+    if (importNotes && !saved) {
+      if (!source || !reviewed) return setBusy(false);
       const result = await runAtomCommand(appAtomRegistry, providerImport, {
         environmentId,
-        input: { workspaceId, provider: source, files, batch },
+        input: { workspaceId, provider: source, files, batch, review: reviewed.review },
       }).catch(() => undefined);
-      if (result?._tag !== "Success") {
-        setError("Could not save provider notes for review.");
+      const answer = result?._tag === "Success" ? result.value : undefined;
+      if (!answer?.staged || answer.staged !== reviewed.proposals.length) {
+        setError(
+          answer?.changed
+            ? "This import changed since you reviewed it, so nothing was saved. Review it again."
+            : "Could not save provider notes for review. Review the list and try again.",
+        );
+        refresh((current) => current + 1);
         setBusy(false);
         return;
       }
-      setStaged(true);
+      setStaged(answer.staged);
     }
-    const saved = await enable();
+    const enabled = await enable();
     setBusy(false);
-    if (saved) close();
+    if (enabled) close();
     else setError("Could not save Banneret-only mode.");
   }
 
@@ -154,13 +187,13 @@ function ImportOffer({
         <DialogHeader>
           <DialogTitle>Import learned memory?</DialogTitle>
           <DialogDescription>
-            Choose Markdown files from your provider to import as proposals. Confirm proposals in
-            Memory to use them.
+            Choose Markdown files from your provider to import into {workspace} on {machine} as
+            proposals. Confirm proposals in Memory to use them.
           </DialogDescription>
         </DialogHeader>
         {(files.length > 0 || discarded > 0 || error) && (
           <DialogPanel>
-            {files.length > 0 && !staged && (
+            {files.length > 0 && !saved && (
               <label className="flex items-center justify-between gap-3 text-sm">
                 Provider
                 <select
@@ -170,7 +203,8 @@ function ImportOffer({
                   onChange={(event) => {
                     const value = event.currentTarget.value;
                     setSource(value === "Claude" || value === "Codex" ? value : undefined);
-                    refresh(revision + 1);
+                    setError("");
+                    refresh((current) => current + 1);
                   }}
                 >
                   <option value="">Choose provider</option>
@@ -179,7 +213,14 @@ function ImportOffer({
                 </select>
               </label>
             )}
-            {!!reviewed?.proposals.length && !staged && (
+            {!!reviewed?.proposals.length && !saved && (
+              <p className="text-sm wrap-anywhere">
+                {count(reviewed.proposals.length, "proposal")} for the{" "}
+                {reviewed.destination.main ? "main" : "project"} orchestrator “
+                {reviewed.destination.orchestrator}” to review.
+              </p>
+            )}
+            {!!reviewed?.proposals.length && !saved && (
               <ul
                 aria-label="Provider proposals"
                 className="max-h-56 space-y-3 overflow-y-auto text-sm"
@@ -192,18 +233,33 @@ function ImportOffer({
                     <p className="font-medium">
                       {note.provider} · {note.file}
                     </p>
+                    <p>
+                      {note.scope === "workspace"
+                        ? `All of ${workspace}`
+                        : `Only the project ${reviewed.destination.project ?? "of this orchestrator"}`}
+                    </p>
                     <p className="text-muted-foreground whitespace-pre-wrap">{note.text}</p>
                   </li>
                 ))}
               </ul>
             )}
-            {discarded + (reviewed?.skipped ?? 0) > 0 && (
-              <p role="status" className="text-muted-foreground text-sm">
-                Some files were skipped because they were unsupported, too large, or contained
-                private text.
+            {reviewed && !reviewed.proposals.length && !saved && (
+              <p role="status" className="text-sm">
+                Nothing new to import. Choose other files or skip the import.
               </p>
             )}
-            {staged && <p role="status">Proposals are saved for review.</p>}
+            {leftOut.length > 0 && (
+              <ul aria-label="Not imported" className="text-muted-foreground text-sm">
+                {leftOut.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+            {saved > 0 && (
+              <p role="status">
+                {count(saved, "proposal")} saved for review. Banneret-only is not on yet.
+              </p>
+            )}
             {(error || (source && preview.error)) && <p role="alert">{error || preview.error}</p>}
           </DialogPanel>
         )}
@@ -224,12 +280,12 @@ function ImportOffer({
           <Button variant="outline" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          {!staged && (
+          {!saved && (
             <Button variant="outline" disabled={busy} onClick={() => void finish(false)}>
               Skip import
             </Button>
           )}
-          {!staged && (
+          {!saved && (
             <Button
               variant={reviewed?.proposals.length ? "outline" : "default"}
               disabled={busy}
@@ -238,9 +294,9 @@ function ImportOffer({
               Choose files…
             </Button>
           )}
-          {(!!reviewed?.proposals.length || staged) && (
+          {(!!reviewed?.proposals.length || saved > 0) && (
             <Button disabled={busy} onClick={() => void finish(true)}>
-              {staged ? "Enable Banneret-only" : "Import proposals"}
+              {saved ? "Enable Banneret-only" : "Import proposals"}
             </Button>
           )}
         </DialogFooter>
@@ -252,10 +308,14 @@ function ImportOffer({
 function ModeRow({
   environmentId,
   workspaceId,
+  workspace,
+  machine,
   enabled,
 }: {
   environmentId: EnvironmentId;
   workspaceId: string | null;
+  workspace: string;
+  machine: string;
   enabled: boolean;
 }) {
   const writable = useAtomValue(write.permissionAtom(environmentId));
@@ -336,6 +396,8 @@ function ModeRow({
         <ImportOffer
           environmentId={environmentId}
           workspaceId={workspaceId}
+          workspace={workspace}
+          machine={machine}
           close={() => offerImport(false)}
           enable={() => save("banneret_only")}
         />
@@ -346,9 +408,12 @@ function ModeRow({
 
 export function MemoryModeSettings({
   environmentId,
+  label,
   enabled,
 }: {
   environmentId: EnvironmentId;
+  /** The machine's name as Settings shows it. */
+  label: string;
   enabled: boolean;
 }) {
   const workspaces = useWorkspaces();
@@ -379,6 +444,8 @@ export function MemoryModeSettings({
         key={JSON.stringify([environmentId, selected?.id])}
         environmentId={environmentId}
         workspaceId={selected?.id ?? null}
+        workspace={selected?.name ?? DEFAULT_WORKSPACE_LABEL}
+        machine={label}
         enabled={enabled}
       />
     </>
