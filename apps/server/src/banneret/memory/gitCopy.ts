@@ -460,11 +460,10 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
           if (row) s.review(key, row.version, { kind: "remove" });
           if (conflict || incoming) {
             const note =
-              incoming ?? (local ? parseNote("note-" + key + ".md", local, scan).note : undefined);
+              conflict && local ? parseNote("note-" + key + ".md", local, scan).note : incoming;
             if (!note) throw new Error("Missing conflict text.");
             s.propose({
               ...note,
-              text: conflict ? (row?.text ?? note.text) : note.text,
               why: conflict
                 ? row && incoming
                   ? "Both copies changed. Choose the text to keep."
@@ -472,7 +471,7 @@ export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
                 : "Copied from your private repository.",
             });
             if (conflict) {
-              s.repo.conflict(key, row && incoming ? incoming.text : null);
+              s.repo.conflict(key, row && incoming ? incoming : null);
               issues.add("Review the proposal for " + key + ".");
             }
             if (!conflict && parsed) s.repo.restore(key, parsed.meta);

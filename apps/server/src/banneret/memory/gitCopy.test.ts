@@ -617,3 +617,52 @@ it("still owes a change made while a copy ran, and not one whose copy failed", a
   await repoCommands({ ...a.ctx, delay: idle, allowed: async () => false }).sync();
   expect(owed(a)).toBeUndefined();
 });
+
+it.each(["local", "repository"])(
+  "keeps the %s note's path and provider limits after a conflict",
+  async (choice) => {
+    const { a, b } = setup();
+    const write = (machine: typeof a, provider: string) =>
+      machine.open((s) => {
+        const old = s.list(false)[0];
+        if (old) s.review("style", old.version, { kind: "remove" });
+        s.propose({
+          scope: "workspace",
+          key: "style",
+          text: provider + " instructions",
+          kind: "feedback",
+          source: "person",
+          providers: [provider],
+          pathGlobs: [provider + "/**"],
+        });
+        s.review("style", s.list(true)[0]!.version, { kind: "confirm" });
+      });
+    write(a, "claudeAgent");
+    write(b, "codex");
+    await a.sync();
+    await b.sync();
+    const selected = choice === "local" ? "codex" : "claudeAgent";
+    b.open((s) => {
+      const note = s.list(true)[0]!;
+      expect(note).toMatchObject({
+        text: "codex instructions",
+        alternative: "claudeAgent instructions",
+      });
+      s.review(
+        "style",
+        note.version,
+        choice === "local" ? { kind: "confirm" } : { kind: "editConfirm", text: note.alternative! },
+      );
+    });
+    await b.sync();
+    await a.sync();
+    for (const m of [a, b])
+      m.open((s) => {
+        expect(s.read("style").text).toBe(selected + " instructions");
+        expect(s.scopeFor("style")).toEqual({
+          providers: [selected],
+          pathGlobs: [selected + "/**"],
+        });
+      });
+  },
+);

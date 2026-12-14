@@ -1,9 +1,13 @@
 import type * as NodeSqlite from "node:sqlite";
 
+import type { Proposal } from "./store.ts";
+
 export const syncTables = `
 create table if not exists repo_settings(singleton integer primary key check(singleton=1),url text,projects integer,status text);
 create table if not exists repo_base(url text, folder text, key text, local text, remote text, primary key(url,folder,key));
 create table if not exists repo_conflicts(key text primary key,alternative text);
+create table if not exists repo_conflict_scope(key text primary key,globs text,providers text,file text);
+create trigger if not exists clear_repo_conflict_scope after delete on repo_conflicts begin delete from repo_conflict_scope where key=old.key; end;
 create table if not exists repo_confirmed(url text primary key);
 create table if not exists repo_pending(project text primary key,revision integer not null);
 create table if not exists repo_encryption(singleton integer primary key check(singleton=1),salt text not null);
@@ -98,8 +102,19 @@ export function syncState(db: NodeSqlite.DatabaseSync) {
         key,
       );
     },
-    conflict(key: string, alternative: string | null) {
-      db.prepare("insert or replace into repo_conflicts values(?,?)").run(key, alternative);
+    conflict(key: string, alternative: Proposal | null) {
+      db.prepare("insert or replace into repo_conflicts values(?,?)").run(
+        key,
+        alternative?.text ?? null,
+      );
+      db.prepare("delete from repo_conflict_scope where key=?").run(key);
+      if (alternative)
+        db.prepare("insert into repo_conflict_scope values(?,?,?,?)").run(
+          key,
+          alternative.pathGlobs?.length ? JSON.stringify(alternative.pathGlobs) : null,
+          alternative.providers?.length ? JSON.stringify(alternative.providers) : null,
+          alternative.file ?? null,
+        );
     },
     pending(key: string) {
       return Boolean(db.prepare("select 1 from repo_conflicts where key=?").get(key));

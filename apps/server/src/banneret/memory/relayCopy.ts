@@ -253,7 +253,7 @@ export async function syncRelayCopy(
               ? "This note is gone from your relay copy. Confirm to keep it here or dismiss to delete it."
               : "One machine edited this note and another deleted it. Confirm to keep the edited text or dismiss to delete it.",
       });
-      s.repo.conflict(key, here && there ? there.note.text : null);
+      s.repo.conflict(key, here && there ? there.note : null);
       s.copy.conflict(key);
       remember(remoteRevision, UNRESOLVED);
       issues.add("Review the proposal for " + key + ".");

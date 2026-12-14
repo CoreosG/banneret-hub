@@ -18,6 +18,7 @@ const snapshotTables = [
   "review",
   "uses",
   "repo_conflicts",
+  "repo_conflict_scope",
 ] as const;
 type Snapshot = Partial<Record<(typeof snapshotTables)[number], NodeSqlite.SQLInputValue[][]>>;
 
@@ -32,7 +33,10 @@ export function proposalUndo(db: NodeSqlite.DatabaseSync, thread: string, now: n
       const result: Snapshot = {};
       // Confirming can resolve a repository conflict or replace an earlier skill and its metadata.
       for (const table of snapshotTables) {
-        const keys = table === "repo_conflicts" ? [key, ...replaced] : replaced;
+        const keys =
+          table === "repo_conflicts" || table === "repo_conflict_scope"
+            ? [key, ...replaced]
+            : replaced;
         if (!keys.length) continue;
         const read = db.prepare(`select * from ${table} where key=?`);
         result[table] = keys.flatMap((id) => read.all(id).map((row) => Object.values(row)));

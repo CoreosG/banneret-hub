@@ -15,6 +15,7 @@ const noteTables = [
   "review",
   "uses",
   "repo_conflicts",
+  "repo_conflict_scope",
   "funnel",
   "note_links",
   "send_anyway",
