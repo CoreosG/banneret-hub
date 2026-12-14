@@ -35,6 +35,8 @@ const summary = Schema.Struct({
   versionStatus: Schema.optionalKey(Schema.Literals(["retiring", "refused"])),
   /** For `retiring`: the last day the version is accepted, as YYYY-MM-DD. */
   worksUntil: Schema.optionalKey(Schema.String),
+  /** A task provider's own word that simultaneous claims of one task have a single winner. */
+  atomicClaim: Schema.optionalKey(Schema.Boolean),
 });
 const preview = Schema.Struct({
   ...summary.fields,

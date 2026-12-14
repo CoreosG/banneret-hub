@@ -250,6 +250,15 @@ const inspectPlugin = Effect.fn("SoloPlugins.inspect")(function* (input: PluginL
     return yield* typeof declared === "number"
       ? new TaskLeaseError({ reason: "plugin_version", detail: refused })
       : failure(refused);
+  const claims = json as { capabilities?: unknown; atomicClaim?: unknown };
+  if (
+    Array.isArray(claims.capabilities) &&
+    claims.capabilities.includes("tasks") &&
+    typeof claims.atomicClaim !== "boolean"
+  )
+    return yield* failure(
+      "plugin.json lists tasks, so it also needs atomicClaim. The provider should set it to true only if two simultaneous claims of one task can never both succeed, and otherwise to false.",
+    );
   const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
   // Checked here, not in the schema, so a plugin saved earlier still loads.
   if (manifest.source.toLowerCase().startsWith("co-"))

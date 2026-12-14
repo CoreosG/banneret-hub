@@ -269,7 +269,7 @@ release answers `released` again, releases nothing newer and does not rewrite th
 | Answered  | The same key again                  | Answered. Return the saved result and change nothing |
 | Answered  | At least 10 minutes have passed     | May become Unknown                                   |
 
-Every task provider must set `atomicClaim`. Set it to true only when the backing store can guarantee one winner across simultaneous competing claims. If your tracker uses a read followed by a separate write, declare false so clients can account for that race.
+Every task provider must set `atomicClaim`. Set it to true only when the backing store can guarantee one winner across simultaneous competing claims. If your tracker uses a read followed by a separate write, declare false so clients can account for that race. When a person adds your plugin to a Solo workspace, the Hub shows them what you declared, and it refuses a task plugin that does not declare it.
 
 ## Skills
 

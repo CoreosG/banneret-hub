@@ -54,6 +54,24 @@ const capabilityNames = new Map([
   ["health", "Health checks"],
 ]);
 
+/** What a task provider declared about claims. A machine that does not say gets no line. */
+function ClaimNote({
+  capabilities,
+  atomicClaim,
+}: {
+  capabilities: readonly string[];
+  atomicClaim: boolean | undefined;
+}) {
+  if (atomicClaim === undefined || !capabilities.includes("tasks")) return null;
+  return (
+    <p className="text-xs">
+      {atomicClaim
+        ? "The provider says that if two people claim a task at once, only one gets it."
+        : "Two people could both think they claimed the same task."}
+    </p>
+  );
+}
+
 function showNotice(node: HTMLParagraphElement | null) {
   node?.scrollIntoView({ block: "nearest" });
 }
@@ -83,6 +101,7 @@ interface ListedPlugin {
   readonly warning?: string;
   readonly versionStatus?: "retiring" | "refused";
   readonly worksUntil?: string;
+  readonly atomicClaim?: boolean;
 }
 
 function Plugins({
@@ -317,6 +336,7 @@ function Plugins({
               </span>
             ))}
           </div>
+          <ClaimNote capabilities={p.capabilities} atomicClaim={p.atomicClaim} />
           <p className="text-xs text-muted-foreground">
             {p.auth === "per-user-token" ? "Personal access token" : "Service account"}
           </p>
@@ -425,6 +445,7 @@ function Plugins({
                   </span>
                 ))}
               </div>
+              <ClaimNote capabilities={review.capabilities} atomicClaim={review.atomicClaim} />
               <dl className="grid min-w-0 gap-1 text-xs">
                 <dt className="text-muted-foreground">Plugin server</dt>
                 <dd dir="ltr">{review.endpoint}</dd>

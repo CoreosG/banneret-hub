@@ -19,6 +19,7 @@ import {
   ThreadId,
   RunId,
   ProviderInstanceId,
+  WsRpcGroup,
   type OrchestrationProjectShell,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import { liveThreadShell, idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
@@ -386,6 +388,29 @@ it.live("checks a Solo plugin's contract version when it is added and when it is
     expect(
       yield* pluginHandlers["plugins.remove"]({ workspaceId: personal, source: "pulse" }),
     ).toEqual([]);
+
+    // A task provider's claim declaration crosses the wire, and changing only it asks for a new review.
+    const board = { ...health, source: "board", capabilities: ["tasks"], contractVersion: 1 };
+    served = board;
+    expect((yield* Effect.flip(pluginHandlers["plugins.preview"](link))).message).toContain(
+      "needs atomicClaim",
+    );
+    served = { ...board, atomicClaim: true };
+    const exclusive = yield* pluginHandlers["plugins.preview"](link);
+    const wire = WsRpcGroup.requests.get("plugins.preview")!.successSchema as Schema.Codec<unknown>;
+    expect(yield* Schema.encodeEffect(wire)(exclusive)).toMatchObject({ atomicClaim: true });
+    served = { ...board, atomicClaim: false };
+    expect(
+      (yield* Effect.flip(
+        pluginHandlers["plugins.add"]({ ...target, reviewId: exclusive.reviewId }),
+      )).message,
+    ).toContain("details changed");
+    const shared = yield* pluginHandlers["plugins.preview"](link);
+    expect(shared.atomicClaim).toBe(false);
+    expect(
+      yield* pluginHandlers["plugins.add"]({ ...target, reviewId: shared.reviewId }),
+    ).toMatchObject([{ source: "board", atomicClaim: false }]);
+
     expect(yield* pluginHandlers["plugins.list"]({ workspaceId })).toMatchObject([
       { source: "pulse" },
     ]);
