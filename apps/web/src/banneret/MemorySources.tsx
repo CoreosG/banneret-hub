@@ -158,6 +158,7 @@ export interface MemoryFile {
 
 export function ImportMemoryFileDialog({
   open,
+  loading,
   picker,
   files,
   selected,
@@ -166,6 +167,7 @@ export function ImportMemoryFileDialog({
   onPreview,
 }: {
   readonly open: boolean;
+  readonly loading?: boolean;
   /** Chooses another project to take the files from. */
   readonly picker?: ReactNode;
   readonly files: ReadonlyArray<MemoryFile>;
@@ -198,7 +200,7 @@ export function ImportMemoryFileDialog({
                 key={file.id}
                 className="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm"
               >
-                <Radio className="mt-0.5" value={file.id} />
+                <Radio disabled={loading} className="mt-0.5" value={file.id} />
                 <span className="flex flex-col">
                   <span className="font-medium">{file.name}</span>
                   <span className="text-muted-foreground text-xs">
@@ -213,8 +215,8 @@ export function ImportMemoryFileDialog({
           <Button size="sm" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!selected} onClick={onPreview}>
-            Preview
+          <Button size="sm" disabled={loading || !selected} onClick={onPreview}>
+            {loading ? "Loading…" : "Preview"}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -232,6 +234,8 @@ export interface ImportLine {
 /** The lines of one file. "secret" reads nothing; "stale" imports nothing until reloaded. */
 export function ImportMemoryPreviewDialog({
   open,
+  loading,
+  saving,
   file,
   state,
   lines,
@@ -243,6 +247,8 @@ export function ImportMemoryPreviewDialog({
   onChooseAnother,
 }: {
   readonly open: boolean;
+  readonly loading?: boolean;
+  readonly saving?: boolean;
   readonly file: string;
   readonly state: "ready" | "stale" | "secret";
   readonly lines: ReadonlyArray<ImportLine>;
@@ -256,7 +262,7 @@ export function ImportMemoryPreviewDialog({
 }) {
   const count = lines.filter((item) => item.picked && !item.alreadyImported).length;
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
+    <Dialog open={open} onOpenChange={(next) => (next || saving ? undefined : onCancel())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Import from {file}</DialogTitle>
@@ -286,7 +292,7 @@ export function ImportMemoryPreviewDialog({
                     Nothing was imported. Look at the new version.
                   </AlertDescription>
                   <AlertAction>
-                    <Button size="xs" variant="outline" onClick={onReload}>
+                    <Button size="xs" variant="outline" disabled={loading} onClick={onReload}>
                       Reload
                     </Button>
                   </AlertAction>
@@ -299,7 +305,7 @@ export function ImportMemoryPreviewDialog({
                       <Checkbox
                         className="mt-0.5"
                         checked={item.picked || item.alreadyImported === true}
-                        disabled={item.alreadyImported === true || state === "stale"}
+                        disabled={saving || item.alreadyImported === true || state === "stale"}
                         onCheckedChange={() => onToggle(item.line)}
                       />
                       <span className="flex flex-col">
@@ -325,17 +331,21 @@ export function ImportMemoryPreviewDialog({
               <Button size="sm" variant="outline" onClick={onChooseAnother}>
                 Choose another file
               </Button>
-              <Button size="sm" onClick={onCancel}>
+              <Button size="sm" disabled={saving} onClick={onCancel}>
                 Close
               </Button>
             </>
           ) : (
             <>
-              <Button size="sm" variant="outline" onClick={onCancel}>
+              <Button size="sm" variant="outline" disabled={saving} onClick={onCancel}>
                 Cancel
               </Button>
-              <Button size="sm" disabled={state === "stale" || count === 0} onClick={onImport}>
-                Import {count} {count === 1 ? "note" : "notes"}
+              <Button
+                size="sm"
+                disabled={saving || state === "stale" || count === 0}
+                onClick={onImport}
+              >
+                {saving ? "Importing…" : `Import ${count} ${count === 1 ? "note" : "notes"}`}
               </Button>
             </>
           )}

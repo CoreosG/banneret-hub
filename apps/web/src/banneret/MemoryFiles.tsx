@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { FileTextIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -115,18 +115,31 @@ export function MemoryPageWithFiles({
     view.refresh();
   }
 
+  // Reads can outlive Cancel and even the next visit to the picker.
+  const pendingRead = useRef<symbol | null>(null);
+  function cancelImport() {
+    pendingRead.current = null;
+    setImporting(undefined);
+    setLoading(false);
+  }
+  const [loading, setLoading] = useState(false);
+
   async function preview(source: string) {
     const opened = { step: "preview", source, picked: new Set<number>() } as const;
-    setBusy(true);
+    const read = Symbol();
+    pendingRead.current = read;
+    setLoading(true);
     try {
       const { preview } = await call({ kind: "preview", source, ...project });
+      if (pendingRead.current !== read) return;
       setImporting({ ...opened, state: "ready", preview: preview ?? undefined });
     } catch (error) {
+      if (pendingRead.current !== read) return;
       if ((error as Error).message === MEMORY_SECRET_REFUSED)
         setImporting({ ...opened, state: "secret", preview: undefined });
       else toastManager.add({ type: "error", title: (error as Error).message });
     }
-    setBusy(false);
+    setLoading(false);
   }
 
   async function importPicked(current: Extract<Importing, { step: "preview" }>) {
@@ -160,15 +173,19 @@ export function MemoryPageWithFiles({
   }
 
   async function chooseProject(projectId: ProjectId) {
-    setBusy(true);
+    const read = Symbol();
+    pendingRead.current = read;
+    setLoading(true);
     try {
       const { sources } = await call({ kind: "read", projectId });
+      if (pendingRead.current !== read) return;
       setFrom({ projectId, sources });
       setImporting({ step: "choose", selected: sources[0]?.id ?? "" });
     } catch (error) {
+      if (pendingRead.current !== read) return;
       toastManager.add({ type: "error", title: (error as Error).message });
     }
-    setBusy(false);
+    setLoading(false);
   }
 
   const sources = from?.sources ?? files?.sources ?? [];
@@ -253,6 +270,7 @@ export function MemoryPageWithFiles({
         }
       />
       <ImportMemoryFileDialog
+        loading={loading}
         open={importing?.step === "choose"}
         picker={
           projects.length ? (
@@ -260,7 +278,7 @@ export function MemoryPageWithFiles({
               <span className="font-medium">Project</span>
               <Select
                 value={chosen?.id ?? ""}
-                disabled={busy}
+                disabled={busy || loading}
                 onValueChange={(value) => {
                   if (value) void chooseProject(value as ProjectId);
                 }}
@@ -282,12 +300,14 @@ export function MemoryPageWithFiles({
         files={importableFiles(sources)}
         selected={importing?.step === "choose" ? importing.selected : ""}
         onSelect={(selected) => setImporting({ step: "choose", selected })}
-        onCancel={() => setImporting(undefined)}
+        onCancel={cancelImport}
         onPreview={() => {
           if (importing?.step === "choose" && !busy) void preview(importing.selected);
         }}
       />
       <ImportMemoryPreviewDialog
+        loading={loading}
+        saving={busy}
         open={open !== undefined}
         file={fileName}
         state={open?.state ?? "ready"}
@@ -304,12 +324,12 @@ export function MemoryPageWithFiles({
           if (!picked.delete(line)) picked.add(line);
           setImporting({ ...open, picked });
         }}
-        onCancel={() => setImporting(undefined)}
+        onCancel={cancelImport}
         onImport={() => {
           if (open && !busy) void importPicked(open);
         }}
         onReload={() => {
-          if (open) void preview(open.source);
+          if (open && !loading) void preview(open.source);
         }}
         onChooseAnother={choose}
       />
