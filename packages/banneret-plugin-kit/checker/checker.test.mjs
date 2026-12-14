@@ -59,6 +59,29 @@ test("reference skills over stdio and HTTP, including broken resource hint", asy
     NodePath.join(import.meta.dirname, "skills-server.fixture.mjs"),
   ];
   NodeAssert.equal(JSON.parse((await run(process.execPath, stdio)).stdout).passed, true);
+  const future = NodePath.join(dir, "future.json");
+  const started = NodePath.join(dir, "started");
+  await NodeFSP.writeFile(future, JSON.stringify({ ...manifest, contractVersion: 2 }));
+  await NodeAssert.rejects(
+    run(process.execPath, [
+      bundle,
+      "--json",
+      "--manifest",
+      future,
+      "--",
+      process.execPath,
+      "-e",
+      "require('node:fs').writeFileSync(process.argv[1], 'started')",
+      started,
+    ]),
+    (error) => {
+      const result = JSON.parse(error.stdout);
+      NodeAssert.equal(result.checks[0].name, "contractVersion");
+      NodeAssert.match(result.checks[0].hint, /version 2\..*1 to 1/);
+      return error.code === 1;
+    },
+  );
+  await NodeAssert.rejects(NodeFSP.stat(started), { code: "ENOENT" });
   const unversioned = NodePath.join(dir, "unversioned.json");
   await NodeFSP.writeFile(unversioned, JSON.stringify({ ...manifest, contractVersion: undefined }));
   await NodeAssert.rejects(
@@ -271,6 +294,9 @@ test("a deprecated contract version passes with a warning; one out of range fail
   const report = await check(memory, fake("one", {}), { versions, today: "2027-01-01" });
   NodeAssert.equal(report.passed, true, JSON.stringify(report));
   NodeAssert.match(report.warnings[0], /2027-06-30/);
+  const expired = await check(memory, fake("one", {}), { versions, today: "2027-07-01" });
+  NodeAssert.equal(expired.passed, false);
+  NodeAssert.doesNotMatch(expired.checks[0].hint, /Infinity/);
   const newer = await check({ ...memory, contractVersion: 2 }, fake("one", {}));
   NodeAssert.equal(newer.passed, false);
   NodeAssert.match(newer.checks[0].hint, /version 2\..*1 to 1/);

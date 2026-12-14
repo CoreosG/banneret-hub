@@ -29,9 +29,11 @@ export function checkContractVersion(
   const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
   const numbers = accepted.map((v) => v.version);
   const range =
-    numbers.length === 1
-      ? `This Hub accepts version ${numbers[0]}.`
-      : `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
+    numbers.length === 0
+      ? "No supported versions remain. Update Banneret Hub."
+      : numbers.length === 1
+        ? `This Hub accepts version ${numbers[0]}.`
+        : `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
   if (typeof declared !== "number" || !Number.isSafeInteger(declared) || declared < 1)
     return { refused: `plugin.json needs contractVersion, a positive whole number. ${range}` };
   const match = accepted.find((v) => v.version === declared);
