@@ -214,6 +214,8 @@ it("tells a member in one line what their company turned on, in that workspace o
     crossWorkspaceGrants: false,
   });
   await using screen = await render(<FeatureSettings />);
+  const scope = screen.getByText(/They don’t apply to Default/);
+  await expect.element(scope).toBeVisible();
   const line = screen.getByText(/^Your company turned on:/);
   await expect
     .element(line)
@@ -221,6 +223,7 @@ it("tells a member in one line what their company turned on, in that workspace o
   const picker = screen.getByRole("combobox", { name: "Workspace" });
   await picker.selectOptions("");
   await expect.element(line).not.toBeInTheDocument();
+  await expect.element(scope).not.toBeInTheDocument();
   await picker.selectOptions(workspaceId);
   await expect.element(line).toBeVisible();
 });

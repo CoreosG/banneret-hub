@@ -101,6 +101,10 @@ it("saves each change at once as the role's whole safeguards", async () => {
   const expiry = screen.getByRole("combobox", { name: "Unanswered cards expire after" });
 
   await expect.element(add).toBeVisible();
+  await expect
+    .element(screen.getByText(/They don’t apply to Default or Solo workspaces/))
+    .toBeVisible();
+  await expect.element(screen.getByText(/before opening company threads/)).toBeVisible();
   await expect.element(expiry).not.toBeInTheDocument();
   await add.selectOptions("mcp:tracker");
   expect(await sent(1)).toEqual({
