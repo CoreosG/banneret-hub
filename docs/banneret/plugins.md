@@ -129,7 +129,7 @@ on the person's machine, not an MCP server, and its manifest declares that one c
 
 `provider` is the target. `items` lists what you map, from `skill`, `prompt`, `server` and `hook`. This
 machine accepts `contractVersion` 1. The person saves the manifest as
-`<stateDir>/banneret/setup-adapters/<provider>.json` and chooses **Try local adapter** on an item.
+`<stateDir>/banneret/setup-adapters/<provider>.json` and chooses **Adapter or paste → Try local adapter** on an item.
 
 For a provider other than `claudeCode`, `codex` and `cursor`, also declare where it keeps its setup:
 

@@ -261,11 +261,11 @@ it("previews a pasted skill proposal before enabling its apply button", async ()
   );
   await using _screen = await render(<Example />);
   await details();
-  await page.getByRole("button", { name: "Paste proposal" }).click();
+  await page.getByRole("button", { name: "Adapter or paste" }).click();
   const proposal = '{"text":"Check headings."}';
   await page.getByRole("textbox", { name: "Agent proposal" }).fill(proposal);
   await page.getByRole("button", { name: "Review proposal" }).click();
-  const dialog = page.getByRole("dialog", { name: "Review agent proposal" });
+  const dialog = page.getByRole("dialog", { name: "Review setup proposal" });
   await expect.element(dialog.getByText(paths.codex)).toBeVisible();
   expect(send).toHaveBeenCalledExactlyOnceWith({
     kind: "proposal",
@@ -275,6 +275,45 @@ it("previews a pasted skill proposal before enabling its apply button", async ()
   });
   await dialog.getByRole("button", { name: "Apply proposal" }).click();
   expect(send).toHaveBeenLastCalledWith({ kind: "apply", token: "proposal-preview" });
+});
+
+it("opens a local adapter change for review without applying it", async () => {
+  const skill = { ...skip, id: "skill:review" };
+  const { Example, send } = harness({ ...on, status: "attention", skips: [skill] }, () => ({
+    ...on,
+    status: "attention",
+    skips: [skill, { ...skill, provider: "cursor", detail: "Cursor still needs translation." }],
+    preview: preview("proposal"),
+  }));
+  await using screen = await render(<Example />);
+  await details();
+  await screen.getByRole("button", { name: "Adapter or paste" }).click();
+  await screen.getByRole("button", { name: "Try local adapter" }).click();
+  await expect.element(screen.getByRole("button", { name: "Apply proposal" })).toBeVisible();
+  await expect.element(screen.getByText(/no supported mapping/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Cursor still needs translation/)).toBeVisible();
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    kind: "localAdapter",
+    id: skill.id,
+    provider: skill.provider,
+  });
+});
+
+it("keeps a local adapter refusal visible instead of opening an earlier proposal", async () => {
+  const previous = { ...on, preview: preview("proposal"), skips: [skip] };
+  const reason = "No local adapter is registered for this provider.";
+  const { Example } = harness(previous, () => ({
+    ...previous,
+    skips: [{ ...skip, detail: reason }],
+  }));
+  await using screen = await render(<Example />);
+  await details();
+  await screen.getByRole("button", { name: "Adapter or paste" }).click();
+  await screen.getByRole("button", { name: "Try local adapter" }).click();
+  await expect.element(screen.getByText(reason)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Apply proposal" }))
+    .not.toBeInTheDocument();
 });
 
 it("shows a secret refusal without offering to send the item to an agent", async () => {

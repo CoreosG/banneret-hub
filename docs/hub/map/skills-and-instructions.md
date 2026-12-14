@@ -496,7 +496,7 @@ restriction that cannot be preserved stays with its original provider. If a rest
 with certainty, it blocks transfer of every server it could apply to.
 
 **Fix with agent** opens a read-only Plan draft on the target provider in the project or **No project**.
-The person can paste the agent's JSON into **Sync details → Paste proposal → Review proposal**. The server
+The person can paste the agent's JSON into **Sync details → Adapter or paste → Review proposal**. The server
 validates the item and derives its destination. The normal preview and guarded apply are required, and
 any proposed hook requires its own approval.
 
