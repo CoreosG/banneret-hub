@@ -44,6 +44,7 @@ import {
 function useWorkspaceSync() {
   const connected = useConnectedEnvironmentIds();
   const loaded = useRef(new Set<EnvironmentId>());
+  const ready = useRef(new Set<EnvironmentId>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to workspace ownership on connected machines
   useEffect(() => {
     const releases = connected.map(subscribeScratchOwners);
@@ -53,18 +54,22 @@ function useWorkspaceSync() {
   useEffect(() => {
     for (const environmentId of loaded.current) {
       // A reconnect reads the copy again; it may have changed meanwhile.
-      if (!connected.includes(environmentId)) loaded.current.delete(environmentId);
+      if (!connected.includes(environmentId)) {
+        loaded.current.delete(environmentId);
+        ready.current.delete(environmentId);
+      }
     }
     for (const environmentId of connected) {
       if (loaded.current.has(environmentId)) continue;
       loaded.current.add(environmentId);
-      void loadEnvironmentWorkspaces(environmentId);
+      void loadEnvironmentWorkspaces(environmentId, 0, ready.current, loaded.current);
     }
   }, [connected]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- another client may have changed workspaces while this window was in the background
   useEffect(() => {
     const refresh = () => {
-      for (const environmentId of loaded.current) void loadEnvironmentWorkspaces(environmentId);
+      for (const environmentId of loaded.current)
+        void loadEnvironmentWorkspaces(environmentId, 0, ready.current, loaded.current);
     };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);

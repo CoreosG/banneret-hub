@@ -209,20 +209,43 @@ function storeEnvironmentCopy(
  * has no workspaces. No answer keeps the last copy, or settles on none so its threads still show,
  * and asks again a few times.
  */
-export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId, attempt = 0) {
+export async function loadEnvironmentWorkspaces(
+  environmentId: EnvironmentId,
+  attempt = 0,
+  ready = new Set<EnvironmentId>(),
+  connected?: ReadonlySet<EnvironmentId>,
+) {
+  if (connected && !connected.has(environmentId)) return;
+  ready.delete(environmentId);
   const listed = await workspacesRpc.list(environmentId);
+  if (connected && !connected.has(environmentId)) return;
   if (listed === null || listed === UNSUPPORTED) {
     if (!Object.hasOwn(useWorkspacesStore.getState().byEnvironment, environmentId))
       storeEnvironmentCopy(environmentId, []);
     if (listed === null && attempt < LIST_RETRIES)
-      setTimeout(() => void loadEnvironmentWorkspaces(environmentId, attempt + 1), RPC_TIMEOUT_MS);
+      setTimeout(
+        () => void loadEnvironmentWorkspaces(environmentId, attempt + 1, ready, connected),
+        RPC_TIMEOUT_MS,
+      );
     return;
   }
   storeEnvironmentCopy(environmentId, listed.workspaces);
-  const stale = staleOnEnvironment(allCopies(useWorkspacesStore.getState()), listed.workspaces);
-  if (stale.length === 0) return;
-  const stored = await workspacesRpc.put(environmentId, stale);
-  if (stored !== null) storeEnvironmentCopy(environmentId, stored.workspaces);
+  // A peer that answered first may lack a newer claim (or release) in this answer.
+  // Only revisit successful reads. An empty timeout placeholder could hide a company tombstone.
+  ready.add(environmentId);
+  const state = useWorkspacesStore.getState();
+  const copies = allCopies(state);
+  await Promise.all(
+    Array.from(ready, async (id) => {
+      const copy = state.byEnvironment[id];
+      if (!copy) return;
+      const stale = staleOnEnvironment(copies, copy);
+      if (!stale.length) return;
+      const stored = await workspacesRpc.put(id, stale);
+      if (stored !== null && useWorkspacesStore.getState().byEnvironment[id] === copy)
+        storeEnvironmentCopy(id, stored.workspaces);
+    }),
+  );
 }
 
 /**
