@@ -732,8 +732,8 @@ same check authorizes changes to limits, models and the roundup.
 
 - **Memory budget** (`server.banneretMemoryBudget`, S34). What memory adds to the chat's next turn: the standing
   rules, the index, the chat summary and the path-scoped notes already delivered, in tokens (one token is
-  counted as four bytes), against the chat's context window from the provider. With no window the view shows
-  tokens only and judges nothing. At 5% the state is `warn`; at 10% it is `indexOnly`, and then the chat
+  counted as four bytes), against the context window reported by the active provider session. An older
+  session's window is ignored. With no current window the view shows tokens only and judges nothing. At 5% the state is `warn`; at 10% it is `indexOnly`, and then the chat
   summary and path-scoped notes are not delivered, so only the index is sent. A layer that is off is skipped,
   Personal path bytes count in a mixed read, and a cost that cannot be worked out reads as `indexOnly` with
   `measured: false`, never as under the limit. The person's limits are kept in

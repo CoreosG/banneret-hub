@@ -244,7 +244,13 @@ export interface Held {
 }
 const noneHeld: Held = { workspace: new Set(), personal: new Set() };
 
-type Matcher = (access: MatchAccess, thread: ThreadId, driver: FileDriver) => Effect.Effect<Held>;
+type MatchPurpose = "preview" | "delivery";
+type Matcher = (
+  access: MatchAccess,
+  thread: ThreadId,
+  driver: FileDriver,
+  purpose: MatchPurpose,
+) => Effect.Effect<Held>;
 let matcher: Matcher | undefined;
 
 /** A chat run outside the workspace sandbox loads no provider files, so nothing is held back. */
@@ -252,9 +258,10 @@ export const heldByProvider = (
   access: MatchAccess,
   thread: string | undefined,
   driver: string | undefined,
+  purpose: MatchPurpose = "delivery",
 ) =>
   matcher && thread && isFileDriver(driver) && !isOutsideThread(thread)
-    ? matcher(access, ThreadId.make(thread), driver)
+    ? matcher(access, ThreadId.make(thread), driver, purpose)
     : Effect.succeed(noneHeld);
 
 export const setupProviderMatching = Effect.gen(function* () {
@@ -264,6 +271,7 @@ export const setupProviderMatching = Effect.gen(function* () {
     access: MatchAccess,
     thread: ThreadId,
     driver: FileDriver,
+    purpose: MatchPurpose,
   ) {
     if (!(yield* fileMatchingEnabled)) return noneHeld;
     const { thread: row, providerThreads } = yield* threads.getThreadRecords(thread, [
@@ -290,7 +298,7 @@ export const setupProviderMatching = Effect.gen(function* () {
       ...(shared?.unasked ?? []).map((note) => ({ ...note, layer: "workspace" as const })),
       ...(own?.unasked ?? []).map((note) => ({ ...note, layer: "personal" as const })),
     ];
-    if (unasked.length && !judging.has(thread)) {
+    if (purpose === "delivery" && unasked.length && !judging.has(thread)) {
       judging.add(thread);
       // A turn never waits for a model: what it finds applies from the next delivery.
       yield* judgeFileMatches(access, thread, loaded, unasked).pipe(
@@ -305,8 +313,8 @@ export const setupProviderMatching = Effect.gen(function* () {
     };
   });
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof match>>>();
-  const installed: Matcher = (access, thread, driver) =>
-    match(access, thread, driver).pipe(
+  const installed: Matcher = (access, thread, driver, purpose) =>
+    match(access, thread, driver, purpose).pipe(
       Effect.provideContext(context),
       Effect.catchCause(() => Effect.succeed(noneHeld)),
     );

@@ -1083,7 +1083,8 @@ it.effect(
           });
 
         // What this chat follows: the provider's files, then the confirmed rules.
-        const follows = yield* rpcHandlers["memory.chatFollows"]({ threadId });
+        const report = rpcHandlers["memory.chatFollows"]({ threadId });
+        const follows = yield* report;
         expect(follows).toMatchObject({
           startFolder: root,
           memory: { boxes: ["project", "workspace", "personal"] },
@@ -1101,16 +1102,19 @@ it.effect(
         });
         expect(yield* sent("claudeAgent")).not.toContain(noteText);
         expect(yield* sent("codex")).toContain(noteText);
+        expect((yield* report).memory.rules.map(({ text }) => text)).not.toContain(noteText);
 
         const note = { threadId, layer: match.layer, key: match.key } as const;
         const anyway = { ...note, kind: "sendAnyway", provider: "Claude" } as const;
         yield* files({ ...anyway, on: true });
+        expect((yield* report).memory.rules.map(({ text }) => text)).toContain(noteText);
         expect(yield* sent("claudeAgent")).toContain(noteText);
         yield* files({ ...anyway, on: false });
 
         // The file changes: the note is sent again, and keeps its words until the person takes the new ones.
         yield* fs.writeFileString(claudeFile, rewritten);
         expect(yield* sent("claudeAgent")).toContain(noteText);
+        expect((yield* report).memory.rules.map(({ text }) => text)).toContain(noteText);
         const link = (yield* files({ kind: "read", threadId })).links.find(
           ({ key }) => key === note.key,
         )!;
@@ -1133,16 +1137,26 @@ it.effect(
         // A reworded rule is held back once a memory model says it is the same.
         const reworded = "- Keep every pull request small.\n";
         yield* fs.writeFileString(claudeFile, reworded);
+        let requests = 0;
         yield* installMemoryModelAccess({
           info: () => Effect.succeed({ driver: "claudeAgent", local: false, unavailable: null }),
           own: () => Effect.succeed({ instanceId: "claude", driver: "claudeAgent" }),
-          ask: (_entry, { schema }) =>
-            Schema.decodeUnknownEffect(schema)({ same: [0] }).pipe(Effect.orDie),
+          ask: (_entry, { schema }) => {
+            requests++;
+            return Schema.decodeUnknownEffect(schema)({ same: [0] }).pipe(Effect.orDie);
+          },
         });
         yield* setMemoryModels({
           entries: [{ instanceId: ProviderInstanceId.make("claude"), model: "small" }],
           sameProviderOnly: true,
         });
+        // Inspecting the rule or the omitted count must not start a model comparison.
+        const reported = report.pipe(
+          Effect.map(({ memory }) => memory.rules.map(({ text }) => text)),
+        );
+        expect(yield* reported).toContain("Keep pull requests small.");
+        yield* rpcHandlers["memory.summary"]({ threadId });
+        expect(requests).toBe(0);
         const access = yield* agentAccess(threadId, environment);
         const claudeFiles = yield* filesFor("claudeAgent", "claudeAgent", root);
         const loaded = yield* Effect.promise(() => loadedFiles(claudeFiles, true));
@@ -1154,6 +1168,8 @@ it.effect(
             text: "Keep pull requests small.",
           },
         ]);
+        expect(requests).toBe(1);
+        expect(yield* reported).not.toContain("Keep pull requests small.");
         expect(yield* sent("claudeAgent")).not.toContain("Keep pull requests small.");
 
         yield* fs.writeFileString(claudeFile, "- Use npm test.\n\n-----BEGIN PRIVATE KEY-----\n");

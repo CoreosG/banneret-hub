@@ -2237,7 +2237,7 @@ export const rpcHandlers = {
     const scoped = serves ? yield* agentAccess(threadId, environmentId) : undefined;
     const omitted =
       scoped && readsNotes(scoped.boxes)
-        ? (yield* layeredIndex(scoped, { thread: threadId, driver }, "watcher")).omitted
+        ? (yield* layeredIndex(scoped, { thread: threadId, driver }, "preview")).omitted
         : 0;
     const own = access.orchestrator
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)

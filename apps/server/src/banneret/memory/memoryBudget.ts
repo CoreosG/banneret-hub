@@ -165,15 +165,16 @@ const measure = Effect.fn("BanneretMemory.budget.measure")(function* (thread: Th
     const threads = yield* ThreadManagementService;
     const access = yield* agentAccess(thread, environment);
     const records = yield* threads.getThreadRecords(thread, ["providerThreads"]);
-    const provider = records.providerThreads.find(
-      (p) => p.providerInstanceId === records.thread.providerInstanceId,
-    );
-    window = provider?.contextUsage?.maxTokens ?? null;
+    const { activeProviderThreadId, providerInstanceId } = records.thread;
+    const mine = records.providerThreads.filter((p) => p.providerInstanceId === providerInstanceId);
+    const active = mine.find((p) => p.id === activeProviderThreadId);
+    // A provider can have several sessions after a hand-off. Only the current one owns this window.
+    window = active?.contextUsage?.maxTokens ?? null;
     if (readsNotes(access.boxes)) {
       const { parts } = yield* layeredIndex(
         access,
-        { thread, driver: provider?.driver },
-        "watcher",
+        { thread, driver: active?.driver ?? mine.at(-1)?.driver },
+        "preview",
       );
       Object.assign(bytes, splitIndexBytes(parts));
       bytes.paths = yield* pathBytesAcross(access, thread);

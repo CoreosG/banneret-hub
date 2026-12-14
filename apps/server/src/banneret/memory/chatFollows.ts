@@ -24,14 +24,13 @@ import { isOutsideThread } from "../sandbox/OutsideThread.ts";
 import { hubServes, unavailable } from "./access.ts";
 import { agentAccess, readsNotes } from "./agentAccess.ts";
 import { instructionChain } from "./instructionChain.ts";
-import { clashes } from "./layers.ts";
+import { indexBudget, indexExclusions } from "./layers.ts";
 import { observedMemoryMode, sessionInstructions } from "./modeLaunch.ts";
 import { instanceHomeFolder } from "./providerMatch.ts";
 import type { NoteStore } from "./store.ts";
 
 // Facts and skills are looked up, not followed.
 const notRules = new Set(["reference", "skill"]);
-const indexRoom = 6144;
 
 type Rule = ChatFollows["memory"]["rules"][number];
 
@@ -80,16 +79,16 @@ const memoryRules = Effect.fn("BanneretMemory.chatFollows.memory")(function* (
   if (!(yield* hubServes(thread, environment, "memory"))) return none;
   const access = yield* agentAccess(thread, environment);
   if (!readsNotes(access.boxes)) return { ...none, boxes: access.boxes };
-  // A key both stores hold is sent from one of them, as in the turn's index.
-  const clash = yield* clashes(access);
-  const lost = (personal: boolean) =>
-    new Set(clash.filter((c) => (c.winner === "personal") !== personal).map((c) => c.key));
+  const excluded = yield* indexExclusions(access, { thread, driver }, "preview");
   const shared = access.notes
-    ? yield* access.open(storeRules(thread, driver, indexRoom, true, lost(false)), "watcher")
+    ? yield* access.open(
+        storeRules(thread, driver, indexBudget, true, excluded.workspace),
+        "watcher",
+      )
     : undefined;
   const own = access.personal
     ? yield* access.openPersonal(
-        storeRules(thread, driver, indexRoom - (shared?.bytes ?? 0), !shared, lost(true)),
+        storeRules(thread, driver, indexBudget - (shared?.bytes ?? 0), !shared, excluded.personal),
         "watcher",
       )
     : undefined;
