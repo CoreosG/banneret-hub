@@ -64,6 +64,10 @@ export function scheduleLabel(
     );
   }
   if (schedule.type === "interval") {
+    // Fixed intervals keep elapsed time across daylight saving changes.
+    const hours = schedule.everyMs / 3_600_000;
+    if (hours === 1) return resolve(msg("Every hour"));
+    if (Number.isInteger(hours)) return resolve(msg`Every ${{ hours }} hours`);
     const minutes = schedule.everyMs / 60_000;
     return Number.isInteger(minutes)
       ? resolve(msg`Every ${{ minutes }} min`)

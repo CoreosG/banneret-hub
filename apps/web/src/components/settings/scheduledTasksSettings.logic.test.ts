@@ -17,6 +17,7 @@ import {
   changeDraftProject,
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  scheduleLabel,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
 
@@ -233,5 +234,18 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
+  });
+});
+
+describe("interval labels", () => {
+  it.each([
+    [3_600_000, "Every hour"],
+    [86_400_000, "Every 24 hours"],
+    [5_400_000, "Every 90 min"],
+    [90_000, "Every 90 sec"],
+  ] as const)("shows %i ms without changing the cadence", (everyMs, expected) => {
+    const schedule = { type: "interval", everyMs } as const;
+    expect(scheduleLabel(schedule, "locale")).toBe(expected);
+    expect(scheduleFromDraft(taskToDraft({ ...legacyTask, schedule }))).toEqual(schedule);
   });
 });
