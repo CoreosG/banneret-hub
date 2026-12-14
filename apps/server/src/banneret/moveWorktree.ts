@@ -177,7 +177,7 @@ export const createMoveWorktree = Effect.fn("BanneretThreadMove.createWorktree")
         )
           ? new BanneretThreadMoveError({
               message:
-                "The current commit doesn’t include this project folder. If its files belong in the containing repository, commit them there, then try Move to… again.",
+                "This folder isn’t in the current commit. If it belongs in this repository, commit its files and retry Move to…",
             })
           : error,
       ),

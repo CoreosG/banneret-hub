@@ -213,14 +213,14 @@ it.live("asks for a commit before moving to an untracked or staged project folde
     yield* write(pkg, "index.ts", "export {}\n");
     const nested = { projectId, workspaceRoot: pkg };
 
+    const expected =
+      "This folder isn’t in the current commit. If it belongs in this repository, commit its files and retry Move to…";
     const untrackedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
-    assert.include(untrackedErr.message, "commit them");
-    assert.notInclude(untrackedErr.message, root);
+    assert.equal(untrackedErr.message, expected);
 
     yield* run(root, "add", "pkg");
     const stagedErr = yield* Effect.flip(createMoveWorktree(threadId, nested));
-    assert.include(stagedErr.message, "commit them");
-    assert.notInclude(stagedErr.message, root);
+    assert.equal(stagedErr.message, expected);
 
     yield* run(root, "commit", "-m", "add pkg");
     const worktree = yield* createMoveWorktree(threadId, nested);
