@@ -18,6 +18,8 @@ import * as Cause from "effect/Cause";
 import { FolderGit2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { namedClipboardTarget, useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -65,7 +67,7 @@ type CardState =
   | { readonly step: "asking"; readonly problem?: string }
   | { readonly step: "confirmingDelete" }
   | { readonly step: "working"; readonly action: KeptWorktreeAction }
-  | { readonly step: "done"; readonly message: string };
+  | { readonly step: "done"; readonly message: string; readonly patch: string | null };
 
 function doneMessage(action: KeptWorktreeAction, result: KeptWorktreeResult) {
   if (action === "keep") return "Kept. You will be asked again if it changes.";
@@ -73,9 +75,52 @@ function doneMessage(action: KeptWorktreeAction, result: KeptWorktreeResult) {
     result.deletedBranch === null ? "" : ` Deleted the local branch ${result.deletedBranch}.`;
   const saved =
     result.archivePath === null
-      ? "A remote holds all its commits, so there was nothing to save."
-      : `The unsaved work is saved at ${result.archivePath}. Restore it with git am --keep-cr.`;
-  return `Removed the worktree.${branch} ${saved}`;
+      ? " A remote holds all its commits, so there was nothing to save."
+      : "";
+  return `Removed the worktree.${branch}${saved}`;
+}
+
+function PatchReceipt({
+  path,
+  machine,
+}: {
+  readonly path: string;
+  readonly machine: string | null;
+}) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("patch path"),
+  });
+  // The archive name records the base, if any. Match the suffix written by savePatch.
+  const match = /-\d{8}T\d{9}Z(?:-on-([0-9a-f]{12}))?\.patch$/.exec(path);
+  return (
+    <div className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong className="min-w-0 break-words">
+          {machine ? `Saved patch on ${machine}` : "Saved patch"}
+        </strong>
+        <Button size="sm" variant="outline" onClick={() => copyToClipboard(path, undefined)}>
+          {isCopied ? "Copied" : "Copy patch path"}
+        </Button>
+      </div>
+      <code className="min-w-0 select-all break-all rounded-md bg-muted px-2 py-1.5 text-xs">
+        {path}
+      </code>
+      <p>
+        {match === null ? (
+          "Check which commit the patch starts from before applying it."
+        ) : match[1] ? (
+          <>
+            To restore, start a clean branch at commit <code>{match[1]}</code> in the original
+            repository.
+          </>
+        ) : (
+          "To restore, start in a new empty Git repository."
+        )}{" "}
+        Run <code className="whitespace-nowrap">git am --keep-cr</code> followed by the patch path
+        in quotes.
+      </p>
+    </div>
+  );
 }
 
 export function WorktreeNeedCard(props: {
@@ -88,7 +133,12 @@ export function WorktreeNeedCard(props: {
   const act = async (action: KeptWorktreeAction) => {
     setState({ step: "working", action });
     try {
-      setState({ step: "done", message: doneMessage(action, await props.resolve(action)) });
+      const result = await props.resolve(action);
+      setState({
+        step: "done",
+        message: doneMessage(action, result),
+        patch: action === "keep" ? null : result.archivePath,
+      });
     } catch (error) {
       setState({
         step: "asking",
@@ -97,33 +147,50 @@ export function WorktreeNeedCard(props: {
     }
   };
   const busy = state.step === "working";
+  const patch = state.step === "done" ? state.patch : null;
   // A confirmed delete keeps its question on screen while it runs, with both answers off.
   const confirming =
     state.step === "confirmingDelete" || (state.step === "working" && state.action === "delete");
   return (
     <section
       aria-label={`Worktree of ${item.threadTitle}`}
-      className="my-2 grid min-w-0 gap-2 rounded-lg border border-warning/40 bg-card p-3 text-sm"
+      className={cn(
+        "my-2 grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-sm",
+        state.step !== "done" && "border-warning/40",
+      )}
     >
       <header className="flex min-w-0 items-center gap-2">
-        <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-warning" />
+        <FolderGit2Icon
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0",
+            state.step === "done" ? "text-muted-foreground" : "text-warning",
+          )}
+        />
         <strong className="min-w-0 truncate">{item.threadTitle}</strong>
         <span className="ml-auto shrink-0 text-xs">
           {state.step === "done" ? "Done" : "Waiting for you"}
         </span>
       </header>
-      <p>
-        {item.reason}. Idle for {item.idleDays} {item.idleDays === 1 ? "day" : "days"}, so cleanup
-        asks before it touches this worktree.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        {[props.machine, item.branch].filter(Boolean).join(" · ")}
-      </p>
-      <code className="min-w-0 break-all text-xs">{item.path}</code>
-      {state.step === "done" ? (
-        <p role="status" className="break-words">
-          {state.message}
+      {state.step !== "done" && (
+        <p>
+          {item.reason}. Idle for {item.idleDays} {item.idleDays === 1 ? "day" : "days"}, so cleanup
+          asks before it touches this worktree.
         </p>
+      )}
+      {(!patch || item.branch) && (
+        <p className="min-w-0 break-words text-xs text-muted-foreground">
+          {patch ? item.branch : [props.machine, item.branch].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      {!patch && <code className="min-w-0 break-all text-xs">{item.path}</code>}
+      {state.step === "done" ? (
+        <>
+          <p role="status" className="break-words">
+            {state.message}
+          </p>
+          {state.patch && <PatchReceipt path={state.patch} machine={props.machine} />}
+        </>
       ) : confirming ? (
         <>
           <p>
