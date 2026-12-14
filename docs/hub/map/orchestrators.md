@@ -308,7 +308,8 @@ that sends to it is switched off the next time it runs. On top of that, in the w
 
 - **Needs you** lists those tasks under **Paused after a move**, per thread, each with **Recreate on `<machine>`**
   and **Delete task**. Recreating makes the same task on that machine, sending to the moved thread, then deletes
-  the one here; if it cannot be made there, the row says so and stays. Webhook tasks are not listed
+  the one here. If cleanup fails, a retry reuses the matching destination task. If either copy has changed,
+  the destination refuses the retry so the person can compare both copies. Webhook tasks are not listed
   [apps/web/src/banneret/MovedTaskNeeds.tsx].
 - When a move the app watched finishes and left such tasks, a toast says how many, with **Review tasks** and **Show
   old copy**. A move that left none adds nothing [apps/web/src/banneret/MovedThreadToasts.tsx].

@@ -1,15 +1,16 @@
+import { VerifiedInputAuthor } from "../banneret/messageProvenance.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskError,
   ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
+  ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -1095,42 +1096,108 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const destinationFixture = Effect.gen(function* () {
+  const project = ProjectId.make("project:test");
+  const otherProject = ProjectId.make("project:other");
+  const destination = ThreadId.make("thread:destination");
+  const archivedAt = "2026-11-05T00:00:00.000Z";
+  const shells = yield* Ref.make<ReadonlyMap<ThreadId, never>>(
+    new Map([
+      [destination, threadShell(project)],
+      [ThreadId.make("thread:archived"), threadShell(project, { archivedAt })],
+      [ThreadId.make("thread:deleted"), threadShell(project, { deletedAt: archivedAt })],
+      [ThreadId.make("thread:other-project"), threadShell(otherProject)],
+    ]),
+  );
+  const consumed = yield* Ref.make(0);
+  const layer = ScheduledTaskService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ManagedPolicy.layerTest(),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Ref.get(shells).pipe(Effect.map((all) => all.get(threadId) ?? null)),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({
+          consume: () => Ref.update(consumed, (count) => count + 1).pipe(Effect.as("secret")),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        NodeCrypto.layer,
+        Scheduler.layer,
+      ),
+    ),
+  );
+  return { layer, project, destination, archivedAt, shells, consumed };
+});
+
+const moved = Schema.decodeSync(ScheduledTaskUpsertInput)({
+  commandId: "move-task-" + "a".repeat(64),
+  title: "Review",
+  prompt: "Review changes",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 60000 },
+  projectId: "project:test",
+  threadId: "thread:destination",
+  threadMode: "continue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+});
+
+const moveDestination = Layer.unwrap(Effect.map(destinationFixture, ({ layer }) => layer)).pipe(
+  Layer.provide(SqlitePersistence.layerMemory),
+);
+
+it.effect("a lost move response can be retried without rewriting the destination task", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const { task } = yield* service
+      .upsert(moved)
+      .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+    yield* TestClock.adjust("1 second");
+    expect((yield* service.upsert(moved)).task).toEqual(task);
+    expect((yield* service.list()).tasks).toEqual([task]);
+  }).pipe(Effect.provide(moveDestination)),
+);
+
+it.effect.each([
+  { enabled: false },
+  { prompt: "New instructions" },
+  { schedule: { type: "interval", everyMs: 120000 } },
+  { gateScript: "check-progress" },
+] as const)("a retry after failed cleanup preserves the destination edit %o", (edit) =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const { task } = yield* service.upsert(moved);
+    const edited = yield* service.upsert({ ...moved, id: task.id, ...edit });
+    const retry = yield* Effect.flip(service.upsert(moved));
+    expect(retry.message).toContain("destination schedule has changed");
+    expect(yield* service.find(task.id)).toEqual(edited.task);
+  }).pipe(Effect.provide(moveDestination)),
+);
+
+it.effect("a retry after an expired one-time move still finds its paused copy", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const input = {
+      ...moved,
+      enabled: false,
+      schedule: { type: "once", runAt: "1969-12-31T23:00:00.000Z" },
+    } as const;
+    const first = yield* service.upsert(input);
+    yield* TestClock.adjust("1 second");
+    expect(yield* service.upsert(input)).toEqual(first);
+  }).pipe(Effect.provide(moveDestination)),
+);
+
 it.effect("checks a task's destination thread only when the destination changes", () =>
   Effect.gen(function* () {
-    const project = ProjectId.make("project:test");
-    const otherProject = ProjectId.make("project:other");
-    const destination = ThreadId.make("thread:destination");
-    const archivedAt = "2026-11-05T00:00:00.000Z";
-    const shells = yield* Ref.make<ReadonlyMap<ThreadId, never>>(
-      new Map([
-        [destination, threadShell(project)],
-        [ThreadId.make("thread:archived"), threadShell(project, { archivedAt })],
-        [ThreadId.make("thread:deleted"), threadShell(project, { deletedAt: archivedAt })],
-        [ThreadId.make("thread:other-project"), threadShell(otherProject)],
-      ]),
-    );
-    const consumed = yield* Ref.make(0);
-    const layer = ScheduledTaskService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ManagedPolicy.layerTest(),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: (threadId) =>
-              Ref.get(shells).pipe(Effect.map((all) => all.get(threadId) ?? null)),
-          }),
-          Layer.mock(SecretRequests.SecretRequests)({
-            consume: () => Ref.update(consumed, (count) => count + 1).pipe(Effect.as("secret")),
-          }),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
-            isScratchProject: () => Effect.succeed(false),
-          }),
-          NodeCrypto.layer,
-          Scheduler.layer,
-        ),
-      ),
-    );
+    const { layer, project, destination, archivedAt, shells, consumed } = yield* destinationFixture;
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const id = ScheduledTaskId.make("task:destination");

@@ -152,11 +152,15 @@ export const saveScheduleAsCaller =
   (sql: SqlClient.SqlClient, notifyChanged: Effect.Effect<void>) =>
   <I extends ReadonlyArray<unknown>, A extends { task: ScheduledTask }, R>(
     save: (...args: I) => Effect.Effect<A, ScheduledTaskError, R>,
+    replay: (...args: I) => Effect.Effect<A | null, ScheduledTaskError, R>,
   ) =>
   (...args: I) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
+          // Check before writing either the task or its author, in the same transaction.
+          const previous = yield* replay(...args);
+          if (previous !== null) return previous;
           const result = yield* save(...args);
           const createdBy = yield* VerifiedInputAuthor;
           yield* sql`UPDATE scheduled_tasks SET created_by = ${storeScheduleAuthor(createdBy)}
