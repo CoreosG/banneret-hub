@@ -80,6 +80,7 @@ export function recreatedTask(
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
   },
+  now = Date.now(),
 ): ScheduledTaskUpsertInput | null {
   if (task.schedule.type === "webhook" || (task.gateScript && !destination.supportsGateScripts))
     return null;
@@ -91,7 +92,8 @@ export function recreatedTask(
     title: task.title,
     prompt: task.prompt,
     // A script written for the old folder needs review in its new location.
-    enabled: !task.gateScript,
+    enabled:
+      !task.gateScript && (task.schedule.type !== "once" || Date.parse(task.schedule.runAt) > now),
     ...(task.gateScript ? { gateScript: task.gateScript } : {}),
     schedule: task.schedule,
     projectId: destination.projectId,
