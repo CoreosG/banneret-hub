@@ -220,17 +220,22 @@ export function SetupSyncPanel({
   initialDetails?: boolean;
   showProjectPicker?: boolean;
   send: (action: Action) => Promise<SetupSyncView | null>;
-  fix: (skip: Skip) => Promise<boolean>;
+  fix: (skip: Skip) => Promise<boolean | "unavailable">;
 }) {
   const [mode, setMode] = useState<DialogMode | null>(initialDetails ? { kind: "details" } : null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<boolean | string>(false);
+  const failure =
+    failed === true ? "Could not update agent setup. Refresh the preview and try again." : failed;
   const [proposal, setProposal] = useState("");
   const preview = view.preview;
   const reviewingHook = mode?.kind === "hook" && mode.token === preview?.token;
   const place = `${project ?? "Global setup"} · ${machine}`;
   const manual = view.skips.filter((skip) => skip.source);
-  const details = () => setMode({ kind: "details" });
+  const details = () => {
+    setFailed(false);
+    setMode({ kind: "details" });
+  };
   const title =
     mode?.kind === "conflict"
       ? "Choose which version to use"
@@ -245,6 +250,23 @@ export function SetupSyncPanel({
             : mode?.kind === "proposal"
               ? "Paste agent proposal"
               : "Sync details";
+
+  async function openDraft(skip: Skip) {
+    setFailed(false);
+    setBusy(true);
+    const result = await fix(skip).catch(() => false);
+    setBusy(false);
+    if (result === true) {
+      setMode(null);
+    } else if (result === "unavailable") {
+      const agent = skip.provider === "claudeCode" ? "Claude Code" : "Codex";
+      setFailed(
+        `To open a draft, enable ${agent} and choose an available model on ${machine} in Settings → Providers.`,
+      );
+    } else {
+      setFailed(`Could not open the draft. Check the connection to ${machine} and try again.`);
+    }
+  }
 
   async function act(action: Action, next?: DialogMode | null) {
     setFailed(false);
@@ -416,15 +438,16 @@ export function SetupSyncPanel({
           control={<span className="text-sm">Supported</span>}
         />
       </SettingsSection>
-      {failed && mode === null && (
+      {failure && mode === null && (
         <p role="alert" className="text-sm text-destructive">
-          Could not update agent setup. Refresh the preview and try again.
+          {failure}
         </p>
       )}
       <Dialog
         open={mode !== null && !readState}
         onOpenChange={(open) => {
           if (!open) {
+            setFailed(false);
             if (preview?.kind === "first") void act({ kind: "cancel", token: preview.token }, null);
             else setMode(null);
           }
@@ -438,9 +461,9 @@ export function SetupSyncPanel({
                 <DialogTitle>{title}</DialogTitle>
                 <DialogDescription>{place}</DialogDescription>
               </DialogHeader>
-              {failed && (
+              {failure && (
                 <p role="alert" className="px-6 text-sm text-destructive">
-                  Could not update agent setup. Refresh the preview and try again.
+                  {failure}
                 </p>
               )}
               {mode?.kind === "conflict" ? (
@@ -474,7 +497,14 @@ export function SetupSyncPanel({
                     </p>
                   </DialogPanel>
                   <DialogFooter>
-                    <Button onClick={() => setMode(null)}>Done</Button>
+                    <Button
+                      onClick={() => {
+                        setFailed(false);
+                        setMode(null);
+                      }}
+                    >
+                      Done
+                    </Button>
                   </DialogFooter>
                 </>
               ) : mode?.kind === "proposal" ? (
@@ -699,20 +729,19 @@ export function SetupSyncPanel({
                               <Button
                                 variant="outline"
                                 size="sm"
-                                onClick={() =>
-                                  void fix(skip).then((opened) => {
-                                    if (opened) setMode(null);
-                                    else setFailed(true);
-                                  })
-                                }
+                                disabled={busy || disabled}
+                                onClick={() => void openDraft(skip)}
                               >
-                                Fix with agent
+                                {skip.provider === "claudeCode" || skip.provider === "codex"
+                                  ? "Fix with agent"
+                                  : "Fix with Codex"}
                               </Button>
                               {view.enabled && (
                                 <Button
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => {
+                                    setFailed(false);
                                     setProposal("");
                                     setMode({ kind: "proposal", skip });
                                   }}
@@ -745,7 +774,14 @@ export function SetupSyncPanel({
                         Undo last sync
                       </Button>
                     )}
-                    <Button onClick={() => setMode(null)}>Done</Button>
+                    <Button
+                      onClick={() => {
+                        setFailed(false);
+                        setMode(null);
+                      }}
+                    >
+                      Done
+                    </Button>
                   </DialogFooter>
                 </>
               )}
