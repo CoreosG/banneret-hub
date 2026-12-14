@@ -2353,30 +2353,32 @@ const make = Effect.gen(function* () {
   });
 });
 
-const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
-  restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
-    return Effect.void;
-  }),
-  restoreLeased: Effect.fn("ThreadWorktreeRestore.restoreLeased")(function () {
-    return Effect.void;
-  }),
-  markSetupPending: Effect.fn("ThreadWorktreeRestore.markSetupPending")(function () {
-    return Effect.void;
-  }),
-  pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function () {
-    return Effect.undefined;
-  }),
-  setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function () {
-    return Effect.void;
-  }),
-  runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
-    _worktreePath: string,
-    setup: Effect.Effect<A, E, R>,
-    _options: { readonly recreated: boolean },
-  ) {
-    return yield* setup;
-  }),
-});
+// Workspace restoration can import this module through relay facts during startup.
+const layerThreadWorktreeRestoreNoop = () =>
+  Layer.succeed(ThreadWorktreeRestore, {
+    restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
+      return Effect.void;
+    }),
+    restoreLeased: Effect.fn("ThreadWorktreeRestore.restoreLeased")(function () {
+      return Effect.void;
+    }),
+    markSetupPending: Effect.fn("ThreadWorktreeRestore.markSetupPending")(function () {
+      return Effect.void;
+    }),
+    pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function () {
+      return Effect.undefined;
+    }),
+    setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function () {
+      return Effect.void;
+    }),
+    runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
+      _worktreePath: string,
+      setup: Effect.Effect<A, E, R>,
+      _options: { readonly recreated: boolean },
+    ) {
+      return yield* setup;
+    }),
+  });
 
 const layerLegacyV1ThreadImporterNoop = Layer.succeed(
   LegacyV1ThreadImporter.LegacyV1ThreadImporter,
@@ -2399,7 +2401,7 @@ export const layer: Layer.Layer<
   | CommandReceiptStore.CommandReceiptStoreV2
 > = Layer.effect(ThreadManagementService, make).pipe(
   Layer.provide(layerLegacyV1ThreadImporterNoop),
-  Layer.provide(layerThreadWorktreeRestoreNoop),
+  Layer.provide(Layer.suspend(layerThreadWorktreeRestoreNoop)),
   Layer.provide(ThreadCommandExecutor.layer),
 );
 

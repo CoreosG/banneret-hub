@@ -26,7 +26,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   });
 
   it.effect(
-    "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
+    "offers force stop after 30s and holds a racing provider wake until the turn ends",
     () => {
       const t1 = Thread.ref("unconfirmed-stop-wake");
       return story(
@@ -46,11 +46,20 @@ describe("Spec: Thread Stop & Held Queues", () => {
         ),
         Story.runs(t1, ["running", "queued:held", "queued:held"]),
 
-        // Provider accepts interruptTurn but never sends turn.terminal; 2s timeout settles it.
+        // Accepting Stop does not end the turn. A silent provider gets the full grace period.
         Story.succeed(Provider.interruptTurn),
         Story.advance("1999 millis"),
         Story.runs(t1, ["running", "queued:held", "queued:held"]),
-        Story.advance("1 millis"),
+        Story.advance("28001 millis"),
+        Story.runs(t1, ["running", "queued:held", "queued:held"]),
+        Story.projection(t1, (p) => {
+          assert.isTrue(
+            p.turnItems.some(
+              (item) => item.type === "run_interrupt_request" && item.unresponsiveAt !== undefined,
+            ),
+          );
+        }),
+        Story.emit(Provider.turnInterrupted(t1)),
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
       );
@@ -123,7 +132,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
-      Story.advance("2 seconds"),
+      Story.emit(Provider.turnInterrupted(t1)),
 
       Story.runs(t1, ["interrupted", "queued:held"]),
       Story.projection(t1, (p) => {

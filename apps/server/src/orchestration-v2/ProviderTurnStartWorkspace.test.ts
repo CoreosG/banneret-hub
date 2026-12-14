@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Effect cannot create a Windows directory junction.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -308,7 +310,9 @@ it.effect(
       const outside = path.join(baseDir, "outside");
       yield* fs.makeDirectory(outside);
       yield* fs.makeDirectory(worktreesDir, { recursive: true });
-      yield* fs.symlink(outside, path.join(worktreesDir, "escape"));
+      yield* Effect.promise(() =>
+        NodeFSP.symlink(outside, path.join(worktreesDir, "escape"), "junction"),
+      );
       for (const worktreePath of [
         path.join(workspaceRoot, ".git", "missing"),
         path.join(worktreesDir, "escape", "missing"),
@@ -324,7 +328,7 @@ it.effect(
       yield* fs.remove(path.join(worktreesDir, "escape"));
       yield* fs.remove(worktreesDir);
       yield* fs.makeDirectory(realManaged);
-      yield* fs.symlink(realManaged, worktreesDir);
+      yield* Effect.promise(() => NodeFSP.symlink(realManaged, worktreesDir, "junction"));
       const worktreePath = path.join(realManaged, "project", "restore");
       yield* restore.restore({ ...thread, worktreePath });
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));

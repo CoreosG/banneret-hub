@@ -633,14 +633,44 @@ describe("default model settings and new-thread composer parity", () => {
   );
 });
 
-describe("composer fallback to another instance of the same driver", () => {
-  const claude = ProviderDriverKind.make("claudeAgent");
+it("holds an unavailable Claude account even before the first turn", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
   const disabled = ProviderInstanceId.make("claudeAgent");
-  const fallback = ProviderInstanceId.make("claude_team");
+  const other = ProviderInstanceId.make("claude_team");
+  const entries = providerInstanceEntriesFor(
+    [
+      { ...provider({ provider: driver, instanceId: disabled }), enabled: false },
+      provider({ provider: driver, instanceId: other }),
+    ],
+    {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [disabled]: { driver, enabled: false, config: {} },
+        [other]: { driver, enabled: true, config: {} },
+      },
+    },
+    null,
+  );
+  expect(entries.find((entry) => entry.instanceId === other)?.enabled).toBe(true);
+  const result = resolveComposerProviderSelection({
+    entries,
+    candidateInstanceIds: [disabled],
+    lockedProvider: null,
+    lockedInstanceId: undefined,
+  });
+  expect(result.selectedProviderEntry).toBeUndefined();
+  expect(result.unavailableProviderInstanceId).toBe(disabled);
+});
+
+// Claude logins require an exact match. Exercise fallback with a driver that allows it.
+describe("composer fallback to another instance of the same driver", () => {
+  const codex = ProviderDriverKind.make("codex");
+  const disabled = ProviderInstanceId.make("codex");
+  const fallback = ProviderInstanceId.make("codex_team");
   const effortModels: ServerProvider["models"] = [
     {
-      slug: "claude-opus-5-5",
-      name: "Claude Opus 5.5",
+      slug: "gpt-5.5",
+      name: "GPT-5.5",
       isCustom: false,
       capabilities: {
         optionDescriptors: [
@@ -660,15 +690,13 @@ describe("composer fallback to another instance of the same driver", () => {
   ];
   const providers: ReadonlyArray<ServerProvider> = [
     {
-      ...provider({ provider: claude, instanceId: disabled }),
+      ...provider({ provider: codex, instanceId: disabled }),
       enabled: false,
       models: effortModels,
     },
-    { ...provider({ provider: claude, instanceId: fallback }), models: effortModels },
+    { ...provider({ provider: codex, instanceId: fallback }), models: effortModels },
   ];
-  const picked = createModelSelection(disabled, "claude-opus-5-5", [
-    { id: "effort", value: "xhigh" },
-  ]);
+  const picked = createModelSelection(disabled, "gpt-5.5", [{ id: "effort", value: "xhigh" }]);
 
   // The same steps useComposerProviderModel takes, without the draft store.
   function composerFor(input: {
@@ -731,29 +759,27 @@ describe("composer fallback to another instance of the same driver", () => {
     });
 
     expect(selectedInstanceId).toBe(fallback);
-    expect(state.selectedModel).toBe("claude-opus-5-5");
+    expect(state.selectedModel).toBe("gpt-5.5");
     expect(traits.promptEffort).toBe("xhigh");
     expect(
       createModelSelection(fallback, state.selectedModel, traits.modelOptionsForDispatch),
-    ).toEqual(
-      createModelSelection(fallback, "claude-opus-5-5", [{ id: "effort", value: "xhigh" }]),
-    );
+    ).toEqual(createModelSelection(fallback, "gpt-5.5", [{ id: "effort", value: "xhigh" }]));
   });
 
   it("does not carry options picked with another model", () => {
     // An optionless draft pick takes its options from the thread, which holds another model.
     const { state, traits } = composerFor({
       providers,
-      threadModelSelection: createModelSelection(disabled, "claude-sonnet-4-6", [
+      threadModelSelection: createModelSelection(disabled, "gpt-5.4", [
         { id: "effort", value: "high" },
       ]),
       draft: {
         activeProvider: disabled,
-        modelSelectionByProvider: { [disabled]: createModelSelection(disabled, "claude-opus-5-5") },
+        modelSelectionByProvider: { [disabled]: createModelSelection(disabled, "gpt-5.5") },
       },
     });
 
-    expect(state.selectedModel).toBe("claude-opus-5-5");
+    expect(state.selectedModel).toBe("gpt-5.5");
     expect(traits.promptEffort).toBe("medium");
     expect(traits.modelOptionsForDispatch).toBeUndefined();
   });
