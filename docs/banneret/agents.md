@@ -674,17 +674,19 @@ everyone go through review in the project or company repository.
 
 Banneret Hub ships these as examples. Each is listed only where what it needs is offered.
 
-| Name                   | Purpose                                          | Needs   | To change it    |
-| ---------------------- | ------------------------------------------------ | ------- | --------------- |
-| `ask-a-human`          | Ask the right person when a decision blocks work | nothing | replace by name |
-| `how-to-write-a-skill` | Write or revise a procedure for owner approval   | nothing | replace by name |
-| `move-a-task`          | Move work on a task to another machine           | tasks   | replace by name |
-| `release-a-task`       | Release a claim when finishing or stopping       | tasks   | replace by name |
-| `save-memory`          | Propose a fact or preference for the person      | memory  | replace by name |
-| `start-a-task`         | Start a task in this thread, or route it         | tasks   | replace by name |
-| `take-a-task`          | Check ownership before changing work on a task   | tasks   | replace by name |
-| `using-banneret-hub`   | Find the right project, thread and tools         | nothing | replace by name |
-| `write-a-hand-off`     | Leave enough context for the next worker         | tasks   | replace by name |
+| Name                   | Purpose                                              | Needs                       | To change it    |
+| ---------------------- | ---------------------------------------------------- | --------------------------- | --------------- |
+| `answer-a-question`    | State what could be verified when answering an agent | agent questions             | replace by name |
+| `ask-a-human`          | Ask the right person when a decision blocks work     | nothing                     | replace by name |
+| `how-to-write-a-skill` | Write or revise a procedure for owner approval       | nothing                     | replace by name |
+| `move-a-task`          | Move work on a task to another machine               | tasks                       | replace by name |
+| `release-a-task`       | Release a claim when finishing or stopping           | tasks                       | replace by name |
+| `review-a-change`      | Report findings and review limits                    | agent questions and reviews | replace by name |
+| `save-memory`          | Propose a fact or preference for the person          | memory                      | replace by name |
+| `start-a-task`         | Start a task in this thread, or route it             | tasks                       | replace by name |
+| `take-a-task`          | Check ownership before changing work on a task       | tasks                       | replace by name |
+| `using-banneret-hub`   | Find the right project, thread and tools             | nothing                     | replace by name |
+| `write-a-hand-off`     | Leave enough context for the next worker             | tasks                       | replace by name |
 
 To replace one, add a skill of the same name in the company registry, the checkout's `skills/` folder, or your
 own skills. The company join page keeps the claim requirements and points to the current guides for taking
@@ -692,7 +694,10 @@ and releasing tasks, using the workspace, writing skills and proposing memory wh
 guide disappears from the page unless another layer supplies it. If the catalog cannot be read, the page
 uses the built-in task advice.
 
-A company can also choose a locked skill for answers to questions or review requests. For example,
+The reference relay selects a locked company replacement named `answer-a-question` or `review-a-change`
+for automatic turns. A withdrawal in `disabledDefaults` without a locked replacement omits that advice.
+A local or unlocked skill can be read directly but cannot change the automatic prompt.
+An explicit `answerGuidance` choice takes priority. For example,
 `"answerGuidance": {"review": "review-style", "question": null}` uses the instructions from `review-style`
 for reviews and omits optional advice for questions. Publish this setting in the
 [skill catalog](relay-v1/README.md#served-skills) and advertise `skills.answerGuidance` in capabilities.

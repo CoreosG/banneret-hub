@@ -118,7 +118,7 @@ or company repository, not through proposals [apps/server/src/banneret/agents/to
 Each default opens with "Default from Banneret Hub. Replace it with a skill of the same name." and carries
 trust `shipped`. A default is listed only where what it needs is offered to the thread: **tasks** (a company
 workspace whose tasks are not off, or a Solo workspace with a tasks plugin, with the task features on) or
-**memory** (Banneret's, a plugin's or the company's own)
+**memory** (Banneret's, a plugin's or the company's own), **agent questions** or **reviews** (when enabled in company chat)
 [apps/server/src/banneret/skills/catalog.ts], [apps/server/src/banneret/memory/access.ts]. The names, purposes
 and needs are in the [default skills table](../../banneret/agents.md#default-skills). A company replaces one by
 shipping a skill of the same name.

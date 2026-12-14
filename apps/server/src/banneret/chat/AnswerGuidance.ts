@@ -2,12 +2,20 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { featureEnabled } from "../Features.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
+import { defaultText } from "../skills/defaults.ts";
 import { parseSkillDocument, skillName } from "../skills/format.ts";
 
 type Kind = "question" | "review";
+const documents = defaultText.map(parseSkillDocument);
+function shippedAdvice(name: string) {
+  const entry = documents.find(({ skill }) => skill.name === name);
+  if (!entry) throw new Error(`Missing default skill: ${name}`);
+  // The replacement notice is metadata for readers, never part of the answer prompt.
+  return entry.instructions.replace(/^[^\n]*\n\s*/, "") + " ";
+}
 const shipped = {
-  question: "Say what you could not verify. ",
-  review: "Return findings and what you did not check. ",
+  question: shippedAdvice("answer-a-question"),
+  review: shippedAdvice("review-a-change"),
 };
 const choice = Schema.optional(Schema.NullOr(Schema.String.check(Schema.isPattern(skillName))));
 const catalog = Schema.is(
