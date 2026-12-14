@@ -4905,6 +4905,24 @@ describe("agent toolkit listing", () => {
         const solo = yield* session("solo");
         const name = "how-to-write-a-skill";
         const uri = `skill://${name}/`;
+        const listsSkill = (skillName: string) => ({
+          skills: expect.arrayContaining([expect.objectContaining({ name: skillName })]),
+        });
+        const soloCatalog = (yield* solo.call("banneret_skills_list", {})).result
+          ?.structuredContent;
+        expect(soloCatalog).toMatchObject(listsSkill(name));
+        for (const task of [
+          "take-a-task",
+          "release-a-task",
+          "move-a-task",
+          "start-a-task",
+          "write-a-hand-off",
+        ]) {
+          expect(soloCatalog).not.toMatchObject(listsSkill(task));
+        }
+        expect(
+          (yield* company.call("banneret_skills_list", {})).result?.structuredContent,
+        ).toMatchObject(listsSkill("write-a-hand-off"));
         for (const guide of ["answer-a-question", "review-a-change"]) {
           expect(yield* company.resources).toContain(`skill://${guide}/`);
           expect(yield* solo.resources).not.toContain(`skill://${guide}/`);
@@ -4967,6 +4985,13 @@ describe("agent toolkit listing", () => {
         expect(withdrawn).not.toContain("Read take-a-task");
         expect(withdrawn).toContain("Call banneret_lease_take and change nothing");
         expect(yield* company.resources).not.toContain("skill://write-a-hand-off/");
+        const afterRemoval = (yield* company.call("banneret_skills_list", {})).result
+          ?.structuredContent;
+        expect(afterRemoval).toMatchObject(listsSkill("release-a-task"));
+        expect(afterRemoval).not.toMatchObject(listsSkill("write-a-hand-off"));
+        expect(
+          (yield* company.call("banneret_skills_get", { name: "write-a-hand-off" })).result,
+        ).toMatchObject({ isError: true });
         expect(yield* company.resources).not.toContain(uri);
         expect((yield* company.readSkill(name)).error).toBeDefined();
         expect(yield* solo.resources).toContain(uri);
