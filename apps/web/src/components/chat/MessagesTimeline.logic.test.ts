@@ -3163,6 +3163,21 @@ it("keeps the working header in place across worktree setup handoff", () => {
   expect(endedTurnRows.map((row) => row.kind)).toEqual(["message", "worktree-setup"]);
   expect(endedTurnRows[1]).toMatchObject({ snapshot: asyncSnapshot, embedded: true });
 
+  // Moving an existing chat starts setup after the last reply, even in a one-turn thread.
+  const moved = deriveMessagesTimelineRows({
+    timelineEntries: [
+      userEntry,
+      { ...assistantEntry, message: { ...assistantEntry.message, streaming: false } },
+    ],
+    latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:00:40Z" },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: { ...asyncSnapshot, startedAt: "2026-01-01T00:00:50Z" },
+  });
+  expect(moved.at(-1)?.kind).toBe("worktree-setup");
+
   const zenAnsweredRows = deriveMessagesTimelineRows({
     timelineEntries: [
       userEntry,

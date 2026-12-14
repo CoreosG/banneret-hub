@@ -2694,7 +2694,14 @@ export function deriveMessagesTimelineRows(
           userRows.map((row) => row.sentAt),
         )
       : -1;
-    if (lateTurn > 0) {
+    // A move can start setup after the whole conversation. Keep its progress and any
+    // failure below the last reply instead of attaching them to the first prompt.
+    if (
+      input.latestRun?.completedAt &&
+      Date.parse(input.worktreeSetup.startedAt) > Date.parse(input.latestRun.completedAt)
+    ) {
+      nextRows.push(setupRow);
+    } else if (lateTurn > 0) {
       nextRows.splice(userRows[lateTurn + 1]?.index ?? nextRows.length, 0, setupRow);
     } else if (workingRowIndex >= 0) {
       nextRows.splice(workingRowIndex + 1, 0, setupRow);

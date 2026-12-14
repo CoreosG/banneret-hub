@@ -315,7 +315,11 @@ describe("ProjectSetupScriptRunner", () => {
 });
 
 const runObservedSetup = Effect.fnUntraced(function* (command: string) {
-  const { writes, outputLines, emit, completion } = yield* setup({ command });
+  const powershell = HostProcess.Platform.defaultValue() === "win32";
+  const { writes, outputLines, emit, completion } = yield* setup({
+    command,
+    ...(powershell ? { shell: "powershell.exe" } : {}),
+  });
   yield* emit({ ...event, type: "output", data: "\x1b[?2004h" });
   const submitted = yield* Queue.take(writes);
   const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
@@ -328,11 +332,17 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(
-        "/bin/bash",
-        ["--noprofile", "--norc", "-c", shellInput.replaceAll("\r", "\n")],
+        powershell ? "powershell.exe" : "/bin/bash",
+        [
+          ...(powershell
+            ? ["-NoProfile", "-NonInteractive", "-Command"]
+            : ["--noprofile", "--norc", "-c"]),
+          shellInput.replaceAll("\r", "\n"),
+        ],
         {
           cwd,
-          env: { PATH: env.PATH },
+          // Without PATHEXT, Windows PowerShell can launch an exe without waiting for its status.
+          env: powershell ? { PATH: env.PATH, PATHEXT: ".COM;.EXE;.BAT;.CMD" } : { PATH: env.PATH },
         },
       ),
     );
@@ -389,3 +399,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
       }),
   );
 });
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "PowerShell setup completion",
+  () => {
+    it.live.each([
+      { command: "Write-Output ready", exitCode: 0 },
+      { command: "T3MissingSetupCommand", exitCode: 1 },
+      { command: "cmd.exe /d /c exit 0\nWrite-Error 'failed after success'", exitCode: 1 },
+      { command: "Write-Error 'setup failed'", exitCode: 1 },
+      { command: "cmd.exe /d /c exit 7", exitCode: 7 },
+    ])("reports $exitCode for $command", ({ command, exitCode }) =>
+      Effect.gen(function* () {
+        const result = yield* runObservedSetup(command);
+        assert.equal(result.exitCode, exitCode);
+      }),
+    );
+  },
+);
