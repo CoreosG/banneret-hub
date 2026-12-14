@@ -23,6 +23,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../state/server";
+import { CurrentChatFollows } from "./ChatFollows";
 import { useChatRead } from "./chat/client";
 import { countLabel } from "./countLabel";
 
@@ -82,7 +83,15 @@ function SideFiles({ side, lead }: { side: ProviderSwitchSide; lead: string }) {
   );
 }
 
-function SwitchNoticeCard({ notice, resumed }: { notice: SwitchNotice; resumed: boolean }) {
+function SwitchNoticeCard({
+  notice,
+  resumed,
+  children,
+}: {
+  notice: SwitchNotice;
+  resumed: boolean;
+  children: React.ReactNode;
+}) {
   const { from, to, notes, carried } = notice;
   const term = "font-medium text-muted-foreground";
   return (
@@ -124,10 +133,10 @@ function SwitchNoticeCard({ notice, resumed }: { notice: SwitchNotice; resumed: 
       </dl>
       {(to.project || to.personal || from.project || from.personal) && (
         <p className="mt-2 text-2xs text-muted-foreground">
-          These are the file names each provider looks for. The Hub has not checked which files
-          exist.
+          These are the names each provider looks for. Files may have changed since the switch.
         </p>
       )}
+      {children}
     </section>
   );
 }
@@ -141,6 +150,20 @@ type DividerRow = ComponentType<{
   readonly endpoints: ReturnType<typeof resolveHandoffEndpoints>;
   readonly failed: boolean;
 }>;
+
+// Keep the check available on follow-up turns, but never attach it to a previous stint
+// with the same provider after switching away and back.
+function isCurrentSwitch(item: HandoffItem, runs: RowProps["runs"]) {
+  if (item.status !== "completed") return false;
+  const selected = runs.find((run) => run.id === item.runId);
+  return (
+    selected !== undefined &&
+    !runs.some(
+      (run) =>
+        run.ordinal > selected.ordinal && run.providerInstanceId !== item.toProviderInstanceId,
+    )
+  );
+}
 
 function ProviderSwitchRow({
   item,
@@ -163,7 +186,19 @@ function ProviderSwitchRow({
         endpoints={resolveHandoffEndpoints(item, runs)}
         failed={item.status === "failed"}
       />
-      {ends && notice && <SwitchNoticeCard notice={notice} resumed={ends.resumed} />}
+      {ends && notice && (
+        <SwitchNoticeCard notice={notice} resumed={ends.resumed}>
+          {isCurrentSwitch(item, runs) ? (
+            <div className="mt-2 empty:hidden">
+              <CurrentChatFollows
+                environmentId={environmentId}
+                threadId={item.threadId}
+                instance={ends.to}
+              />
+            </div>
+          ) : null}
+        </SwitchNoticeCard>
+      )}
     </>
   );
 }

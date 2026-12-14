@@ -18,8 +18,10 @@ import {
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { TriangleAlertIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, use, useEffect, useState } from "react";
 
+import { CurrentChatFollows } from "./ChatFollows";
+import { ModalThread } from "./modalThread";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -401,6 +403,7 @@ function ProjectInstructions({
 }
 
 export function InstructionsGroup() {
+  const chat = use(ModalThread);
   const { connectedEnvironments } = useSettingsScope();
   const machines = connectedEnvironments.map(({ environmentId, label }) => ({
     environmentId,
@@ -408,6 +411,9 @@ export function InstructionsGroup() {
   }));
   return (
     <>
+      {chat && machines.some(({ environmentId }) => environmentId === chat.environmentId) ? (
+        <CurrentChatFollows {...chat} />
+      ) : null}
       {machines.map((props) => (
         <InstructionsFiles key={props.environmentId} {...props} />
       ))}
