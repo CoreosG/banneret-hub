@@ -25,7 +25,7 @@ import { hubServes, unavailable } from "./access.ts";
 import { agentAccess, readsNotes } from "./agentAccess.ts";
 import { instructionChain } from "./instructionChain.ts";
 import { clashes } from "./layers.ts";
-import { observedMemoryMode } from "./modeLaunch.ts";
+import { observedMemoryMode, sessionInstructions } from "./modeLaunch.ts";
 import { instanceHomeFolder } from "./providerMatch.ts";
 import type { NoteStore } from "./store.ts";
 
@@ -116,7 +116,12 @@ const chatFollows = Effect.fn("BanneretMemory.chatFollows")(function* (threadId:
   const workspace = yield* threadWorkspace(threadId, thread.projectId, environment);
   if (!workspace) return yield* unavailable();
   const instance = thread.providerInstanceId;
+  const active = providerThreads.find(
+    (provider) =>
+      provider.id === thread.activeProviderThreadId && provider.providerInstanceId === instance,
+  );
   const driver =
+    active?.driver ??
     providerThreads.find((provider) => provider.providerInstanceId === instance)?.driver ??
     (yield* (yield* ServerSettingsService).getSettings).providerInstances[instance]?.driver ??
     ProviderDriverKind.make(instance);
@@ -132,6 +137,7 @@ const chatFollows = Effect.fn("BanneretMemory.chatFollows")(function* (threadId:
     : yield* Effect.promise(() =>
         instructionChain({
           driver,
+          session: active && sessionInstructions(threadId, instance, active.providerSessionId),
           startFolder: startFolder ?? undefined,
           home,
           providerHome,

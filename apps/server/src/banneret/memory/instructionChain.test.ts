@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { instructionChain } from "./instructionChain.ts";
+import { instructionChain, type ChainInput } from "./instructionChain.ts";
 import { sentInstructions } from "./sentInstructions.ts";
 
 let base = "";
@@ -33,9 +33,11 @@ async function chain(
   providerHome?: string,
   fullAccess = true,
   company = false,
+  session?: ChainInput["session"],
 ) {
   const result = await instructionChain({
     driver,
+    session,
     startFolder: NodePath.join(base, folder),
     home: NodePath.join(base, "home"),
     providerHome,
@@ -57,6 +59,57 @@ const states = (files: ReadonlyArray<{ path: string; state: string }>) =>
   files.map(({ path, state }) => `${path} ${state}`);
 
 describe("Codex, as measured with 0.175.0", () => {
+  it("uses the session project budget independently of the personal file", async () => {
+    await write({
+      "home/.codex/AGENTS.md": "Read the guide.\n",
+      "repo/AGENTS.md": "Read the guide.\n",
+      "repo/sub/AGENTS.override.md": "Use local tests.\n",
+      "repo/sub/AGENTS.md": "Ignored.",
+    });
+    const paths = ["home/.codex/AGENTS.md", "repo/AGENTS.md", "repo/sub/AGENTS.override.md"];
+    // Observed with codex-cli 0.177.4, ephemeral thread/start, without a model turn.
+    for (const [bytes, count] of [
+      [32768, 3],
+      [0, 1],
+      [5, 2],
+      [16, 2],
+      [18, 3],
+      [34, 3],
+    ] as const) {
+      const sources = paths.slice(0, count).map((path) => NodePath.join(base, path));
+      const { files } = await chain("codex", "repo/sub", undefined, true, false, {
+        bytes,
+        sources,
+      });
+      expect(
+        files.filter((f) => f.state === "loaded" || f.state === "cut").map((f) => f.path),
+        String(bytes),
+      ).toEqual(paths.slice(0, count));
+      if (bytes === 18) expect(files.find((f) => f.path === paths[2])?.loadedBytes).toBe(2);
+    }
+  });
+
+  it("does not count a join link beyond the session budget when only the limit is known", async () => {
+    await write({ "repo/AGENTS.md": "Guide.\nbanneret://join" });
+    const check = (bytes: number) => chain("codex", "repo", undefined, true, false, { bytes });
+    expect((await check(0)).files[0]?.state).toBe("skipped");
+    expect((await check(7)).found).toBe(false);
+    expect((await check(100)).found).toBe(true);
+  });
+
+  it("honors an empty source report and does not treat a newer override as loaded", async () => {
+    await write({
+      "repo/AGENTS.md": "Originally here.",
+      "repo/AGENTS.override.md": "Added later.",
+    });
+    const checked = (sources: string[]) =>
+      chain("codex", "repo", undefined, true, false, { sources });
+    expect((await checked([])).files.some((f) => f.state === "loaded")).toBe(false);
+    const { files } = await checked([NodePath.join(base, "repo/AGENTS.md")]);
+    expect(files.find((f) => f.path === "repo/AGENTS.md")?.state).toBe("loaded");
+    expect(files.find((f) => f.path === "repo/AGENTS.override.md")?.state).toBe("notLoaded");
+  });
+
   it("reads the personal file, then project files from the root to the chat's folder", async () => {
     await write({
       "home/.codex/AGENTS.md": "Personal.",
