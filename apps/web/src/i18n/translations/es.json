@@ -23450,5 +23450,5 @@
   "cad6bdfa85fa1bc3": "Cuenta de Claude",
   "0ce717a2a31031c8": "Inicia sesión en Claude en Gestionar proveedores en este equipo y actualiza la lista.",
   "a91554ae06c947c1": "Gestionar proveedores",
-  "4f27cc83ac18580a": "Elige la cuenta de Claude que usará este espacio de trabajo en cada equipo. Los cambios se aplican de inmediato. Inicia un hilo nuevo si cambias de cuenta o de perfil."
+  "95a7d70bd50ce5f0": "Elige la cuenta de Claude que usará este espacio de trabajo en cada equipo. Los cambios se aplican de inmediato. Tras la primera selección, puedes continuar en el mismo hilo. Inicia un hilo nuevo si en este ya usaste otra cuenta u otro perfil de Claude."
 }

@@ -23291,5 +23291,5 @@
   "cad6bdfa85fa1bc3": "Claude-konto",
   "0ce717a2a31031c8": "Logga in på Claude under Hantera leverantörer på den här datorn och uppdatera sedan listan.",
   "a91554ae06c947c1": "Hantera leverantörer",
-  "4f27cc83ac18580a": "Välj vilket Claude-konto arbetsytan ska använda på varje dator. Ändringar gäller direkt. Starta en ny tråd efter byte av konto eller profil."
+  "95a7d70bd50ce5f0": "Välj vilket Claude-konto arbetsytan ska använda på varje dator. Ändringar gäller direkt. Efter ditt första val kan du fortsätta i samma tråd. Starta en ny tråd om du redan har använt ett annat Claude-konto eller en annan Claude-profil i den här tråden."
 }
