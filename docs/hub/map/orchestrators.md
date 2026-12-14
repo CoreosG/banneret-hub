@@ -490,12 +490,13 @@ while the worktree is untouched (on its branch, no changed or new file, every co
 **Undo** works; the worktree stays on disk
 [apps/server/src/banneret/moveWorktree.ts] [apps/server/src/banneret/moveWorktree.test.ts].
 
-**The setup script runs when a person's Move to… made the worktree.** The project's setup script starts in it
-once the move is done, with the same runner, terminal and setup card as a new worktree thread. A script that
+**The setup script runs when a person's Move to… made the worktree.** The saved setup action runs after the move, with the same runner, terminal and setup card as a new worktree thread. A declaration in `t3.json` alone does not run.
+Review the command before choosing **Settings → Projects → Actions → Import scripts**. A script that
 fails leaves the thread moved, and the card reads **Worktree ready, setup script failed**. A script that does not
-run alongside the agent holds back sending until it ends. Nothing else that moves a thread runs it: an agent's
-`banneret_thread_move`, a linked machine's, a copy, and a thread arriving from another machine. A thread that a
-link below Full access started never runs it
+run alongside the agent holds back sending until it ends. When a move targets a thread that already has replies,
+setup runs after the move and its saved record appears at the end of the conversation. Nothing else that moves a
+thread runs it: an agent's `banneret_thread_move`, a linked machine's, a copy, and a thread arriving from another
+machine. A thread that a link below Full access started never runs it
 [apps/server/src/banneret/moveSetupScript.ts] [apps/server/src/banneret/ThreadMove.test.ts].
 
 `plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
