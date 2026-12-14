@@ -511,7 +511,10 @@ const joinResource = Layer.effectDiscard(
         const procedures =
           relay && skillsOffered
             ? yield* skillCatalog(id, scope.environmentId).pipe(
-                Effect.map(({ skills }) => new Set(skills.keys())),
+                Effect.map(({ skills, companyInstructions }) => ({
+                  guides: new Set(skills.keys()),
+                  companyInstructions,
+                })),
                 Effect.timeout(CHAT_READ_TIMEOUT),
                 Effect.catchCause(() => Effect.succeed(null)),
                 Effect.provideContext(memoryContext),
@@ -573,7 +576,8 @@ const joinResource = Layer.effectDiscard(
               elsewhere,
               offered: callable,
               skillProposals,
-              guides: procedures ?? undefined,
+              guides: procedures?.guides,
+              companyInstructions: procedures?.companyInstructions === true && level !== "none",
               renamed: renamedServersOf(id),
             }),
           !relay && skillsOffered && skillRules(skillProposals),

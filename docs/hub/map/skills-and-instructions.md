@@ -237,6 +237,18 @@ Read-only checks on any machine:
 
 ### Served skills on a machine
 
+A company can publish a locked skill named `company-instructions` in the versioned catalog.
+The reference relay renders `skillRegistry.companyInstructions` as this entry. Use either that
+setting or a manually supplied entry with that name, never both. The guide counts toward the normal
+catalog and document limits. Changing it changes the bundle hash.
+
+The join page points to the guide through `banneret_skills_get` only when the company owns the skill,
+the bundle verifies and this chat has access. Personal copies and unlocked procedures do not qualify.
+The live company catalog works without local installation. On an opted-in machine the copy is a
+`SKILL.md` in the provider's shared skills folder. Other sessions using that folder may see the copy.
+Keep confidential material out of it. The Hub never merges this guide into personal or project
+`AGENTS.md` files.
+
 Off on every machine until its person turns it on. Until then the Hub reads the company's set live for each
 chat, as above, and writes no provider file. The screen is **Company skills** in **Settings → Agent setup sync**,
 shown only where the machine has joined the active workspace's company with the `skills` feature on, or already

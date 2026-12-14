@@ -38,6 +38,7 @@ interface JoinInput {
   readonly elsewhere?: ElsewhereOwners | null;
   readonly chatTools?: readonly string[];
   readonly skillProposals?: boolean;
+  readonly companyInstructions?: boolean;
   /** A readable catalog owns optional advice, even when all examples have been withdrawn. */
   readonly guides?: ReadonlySet<string> | undefined;
   /** The relay tools this thread may call, so the page never names a missing tool or relay view. */
@@ -277,6 +278,8 @@ export const joinText = (input: JoinInput): string => {
   // Proposals are Banneret notes: without Banneret's memory there is nothing to submit one to.
   const canPropose = !input.elsewhere?.memory && input.skillProposals !== false;
   const procedures = [
+    input.companyInstructions &&
+      "Read company-instructions with banneret_skills_get for this workspace. Use the live company copy only here. Tool permissions and approval rules still apply.",
     skillRules(canPropose, input.guides?.has("how-to-write-a-skill") ?? false),
     input.guides?.has("using-banneret-hub") && "Workspace guide: using-banneret-hub.",
     canPropose && input.guides?.has("save-memory") && "Memory guide: save-memory.",
