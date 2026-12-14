@@ -2022,7 +2022,9 @@ it("shows an approval's characters that a screen would not draw, and the beginni
     .element(
       page
         .elementLocator(cut!)
-        .getByText("… 113,402 characters in the middle are not shown. The text ends with:"),
+        .getByText(
+          `… ${(113_402).toLocaleString()} characters in the middle are not shown. The text ends with:`,
+        ),
     )
     .toBeVisible();
   const beginning = cut!.querySelector('[data-approval-detail="cut"]')!;
